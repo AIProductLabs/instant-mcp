@@ -1,0 +1,92 @@
+# Architecture decisions
+
+## Design principle
+
+Define small interfaces at boundaries where local and operator-managed environments may need different implementations. Keep tool generation and invocation behavior common. Provide a simple default for optional capabilities, and avoid a general plugin marketplace before there are real alternate implementations to support.
+
+## Request path
+
+```mermaid
+flowchart LR
+    A["MCP client"] --> B["Transport adapter"]
+    B --> C["Runtime and tool catalog"]
+    C --> D["Policy check"]
+    D --> E["API executor"]
+    E --> F["Configured upstream API"]
+    C -. "configured providers" .-> G["Config, credentials, cache, telemetry"]
+```
+
+The runtime reads validated configuration, builds the current tool list from the configured API description, checks each invocation against policy, and makes requests only to the configured upstream origin. Tool arguments must never choose an arbitrary destination URL.
+
+## CLI and MCP surfaces
+
+The CLI is the operator interface; MCP is the agent interface. Both use the same configuration schema and runtime services.
+
+| Surface | Responsibility | Initial role |
+| --- | --- | --- |
+| CLI | Create, inspect, validate, test, and run configuration | Initial operator workflow |
+| Execution MCP | Expose selected upstream operations as tools | Initial agent workflow; stdio first |
+| Builder MCP | Help an agent inspect an API description and draft configuration | Optional later workflow |
+
+Any builder workflow should produce a proposed configuration for the CLI/runtime to validate. It should not silently enable write operations, persist secrets in generated files, or change the active tool set without operator review.
+
+## Provider boundaries
+
+| Boundary | Initial implementation | Possible alternate implementation | Why it belongs behind a contract |
+| --- | --- | --- | --- |
+| Configuration | Local file and environment variables | Mounted configuration or another operator-managed source | Keep one schema across operating environments |
+| API descriptions | OpenAPI file | Additional structured API description formats | Add input formats without changing tool execution |
+| Credentials | Environment or mounted secret | Other operator-managed secret providers | Keep secret retrieval separate from tool definitions |
+| MCP transport | stdio | Streamable HTTP | Let the same runtime serve local and container clients |
+| Outbound API client | Standard HTTP client with bounded timeouts | Operator-selected egress proxy | Centralize destination checks, retries, and network policy |
+| Authorization policy | Per-operation allowlist | More detailed local policy providers | Enforce permissions in the runtime, not just in tool descriptions |
+| Result cache | No-op by default | In-memory, Redis/Valkey-compatible adapters | Allow opt-in performance without a mandatory service dependency |
+| Telemetry | Redacted local logs | Metrics and traces | Preserve operational visibility without logging secrets or payloads by default |
+
+Start these as internal interfaces with dependency injection. Document public extension points after multiple implementations prove the contract is useful and stable.
+
+## Caching and performance
+
+Caching is optional and disabled by default.
+
+- The default cache provider is no-op, so local and self-hosted installs work without Redis.
+- An in-memory provider may be offered for local development and single-process deployments. It is not a shared cache across replicas.
+- A Redis/Valkey-compatible provider can be an optional adapter for multi-instance deployments.
+- Cache policy is set per operation. Only explicitly allowed, read-only operations are cacheable. Writes, errors, and authorization failures bypass the response cache by default.
+- Use a bounded TTL, response-size limit, and explicit invalidation/refresh controls. Honor upstream cache directives and validators where possible.
+- Namespace entries by API connection, credential identity, operation, normalized arguments, and relevant representation headers. Never put raw credentials in keys, logs, or traces.
+- Do not reuse authenticated responses across identities unless the upstream response explicitly permits shared caching. Follow [RFC 9111](https://www.rfc-editor.org/rfc/rfc9111.html).
+
+Other performance controls can include connection reuse, per-upstream concurrency limits, request timeouts, bounded retries for safe/idempotent calls, response-size caps, and latency/error metrics. Retries must not silently repeat non-idempotent writes.
+
+## Configuration and credential rules
+
+- Use a versioned runtime configuration schema.
+- Keep secrets out of ordinary configuration documents where possible. Resolve them at invocation time through a credential provider.
+- Separate MCP client authentication from authentication to the upstream API.
+- Never pass an MCP access token upstream as an API credential.
+- Do not log authorization headers, raw secrets, or full request/response bodies by default.
+
+## Safety boundaries
+
+- Validate configured API origins and reject private, loopback, link-local, and cloud metadata destinations by default. Provide documented operator controls for legitimate private APIs.
+- Revalidate DNS and redirects when importing descriptions or calling upstream APIs to reduce server-side request forgery risk.
+- Do not allow tool arguments to alter the upstream host or protocol.
+- MCP annotations are descriptive hints; runtime policy is authoritative for writes and other sensitive operations.
+- Treat API descriptions and generated tool metadata as untrusted input. Validate them before adding tools to a catalog.
+
+## Runtime and deployment
+
+- Build a TypeScript runtime on the official [MCP TypeScript SDK](https://ts.sdk.modelcontextprotocol.io/v2/).
+- Keep the execution core independent of documentation, user interface, and cloud-provider-specific services.
+- Use stdio for local agent installation and Streamable HTTP for container hosting.
+- Keep HTTP handling stateless where practical so operator-managed replicas can scale horizontally; use external providers only when shared state is needed.
+- Treat the OCI container as the first self-hosting contract. Add serverless adapters only after validating protocol streaming, authentication, and platform limits.
+
+## Initial non-goals
+
+- Running arbitrary user code as a runtime extension
+- Supporting every cloud deployment target with a custom integration
+- Automatic write access to every discovered endpoint
+- Caching every API response by default
+- A broad extension marketplace before the core contracts stabilize
