@@ -1,7 +1,7 @@
 {
   "name": "instant-mcp",
   "version": "0.1.1-rc.0",
-  "description": "Turn configured APIs into tools that MCP-compatible agents can discover and call.",
+  "description": "Turn an API you already have into a small, safe set of tools for an AI agent.",
   "license": "Apache-2.0",
   "type": "module",
   "bin": {
