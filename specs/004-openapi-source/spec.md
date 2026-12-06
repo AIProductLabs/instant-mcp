@@ -70,8 +70,10 @@ hostile documents and assert the error code or warning.
 
 - **FR-001**: The loader MUST read OpenAPI 3.0.x and 3.1.x documents from a local file path. `.json`
   files parse as JSON; any other extension parses as YAML 1.2 (core schema).
-- **FR-002**: The loader MUST reject files that are not regular files, exceed the byte limit (default
-  5 MiB), or are not valid UTF-8.
+- **FR-002**: The loader MUST reject files that are not regular files, exceed the byte limit, or are
+  not valid UTF-8. The limit defaults to 5 MiB and is configurable up to a hard ceiling of 64 MiB
+  (`api.maxDocumentBytes`, or `--max-document-bytes` on the command line; see #17). Memory for the
+  read is sized from the file, not the limit. Schema-expansion budgets do not change with it.
 - **FR-003**: Only same-document `$ref`s of the form `#/...` MUST be resolved. Pointer lookup MUST use
   own properties only. Any other `$ref` MUST NOT be fetched or read. A Path Item with a `$ref`
   MUST keep the fields next to it: operations and other fields from the referenced Path Item are
@@ -83,9 +85,11 @@ hostile documents and assert the error code or warning.
   (true for any method other than GET, HEAD, OPTIONS).
 - **FR-005**: Path-level parameters MUST apply to each operation unless the operation redefines the
   same name and location.
-- **FR-006**: Operations without an operationId MUST be skipped with a warning. operationIds MUST
-  match the MCP tool-name character set (`[A-Za-z0-9_.-]{1,128}`); others are skipped. No ids are
-  derived.
+- **FR-006**: Operations without an operationId MUST be skipped with a warning. Any non-empty string
+  operationId of at most 512 characters, with no surrounding whitespace and no control, bidi, or
+  zero-width characters, MUST be accepted as written (for example GitHub's `repos/list-for-org`);
+  others are skipped with `invalid-operation-id`. Duplicates are still skipped. The loader does not
+  decide tool names; the catalog derives them (005 FR-003, #17).
 - **FR-007**: Document-level problems MUST throw `OpenApiLoadError` with a code. Operation-level
   problems MUST skip that operation and add a `LoadWarning` with a code and the operation label.
 - **FR-008**: Unsupported constructs (cookie parameters, `content`-style parameters, recursive

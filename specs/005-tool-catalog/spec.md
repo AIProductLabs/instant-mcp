@@ -65,8 +65,12 @@ directly.
   `PolicyProvider` allows MUST become tools.
 - **FR-002**: Allowlisted operationIds absent from the description MUST fail catalog construction
   with a `CatalogError` that lists every such id (sanitized).
-- **FR-003**: The tool name MUST be the operationId, which MUST match `[A-Za-z0-9_.-]{1,128}` and be
-  unique in the catalog.
+- **FR-003**: The tool name MUST be derived from the operationId by replacing each character outside
+  `[A-Za-z0-9_.-]` with `_` and truncating to 128 characters (`toolNameFor`), so an operationId that
+  is already a valid MCP tool name is used unchanged. The allowlist stays keyed by the original
+  operationId. If two allowlisted operationIds present in the description derive the same name,
+  catalog construction MUST fail with a `CatalogError` naming both, regardless of write policy; no
+  suffix is ever added, so names stay stable as the API grows (#17).
 - **FR-004**: The tool description MUST be built from the sanitized summary and description
   (`Deprecated.` prefix when deprecated), bounded to 4096 characters, falling back to
   `METHOD /path`. The summary, when present, is also the tool title.
@@ -100,6 +104,6 @@ directly.
 
 ## Assumptions
 
-- The operation list comes from `ApiDescriptionSource` (#4), whose operationIds are already unique
-  and MCP-safe; the catalog re-checks both.
+- The operation list comes from `ApiDescriptionSource` (#4), whose operationIds are already unique;
+  the catalog re-checks that and derives MCP-safe names from them.
 - Registering tools with the MCP SDK and executing HTTP requests are sibling sub-issues.

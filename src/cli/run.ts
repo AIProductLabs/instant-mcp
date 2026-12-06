@@ -3,6 +3,7 @@ import { CatalogError } from "../catalog/index.js";
 import {
   ConfigError,
   LocalFileConfigProvider,
+  MAX_DOCUMENT_BYTES_LIMIT,
   type RuntimeConfig,
 } from "../config/index.js";
 import {
@@ -50,24 +51,30 @@ Options:
   -v, --version    Show version
 `;
 
-const SERVE_HELP = `Usage: instant-mcp serve --config <path>
+const SERVE_HELP = `Usage: instant-mcp serve --config <path> [--max-document-bytes <n>]
 
 Run the MCP server over stdio for a configuration. stdout carries the MCP
 protocol; logs go to stderr.
 
 Options:
-  -c, --config <path>  Configuration file (YAML or JSON)
-  -h, --help           Show help
+  -c, --config <path>             Configuration file (YAML or JSON)
+      --max-document-bytes <n>    Largest OpenAPI document to load, in bytes
+                                  (overrides api.maxDocumentBytes; at most
+                                  ${MAX_DOCUMENT_BYTES_LIMIT})
+  -h, --help                      Show help
 `;
 
-const VALIDATE_HELP = `Usage: instant-mcp validate --config <path>
+const VALIDATE_HELP = `Usage: instant-mcp validate --config <path> [--max-document-bytes <n>]
 
 Load a configuration and its OpenAPI document, then list the tools it exposes.
 Exits non-zero if anything is invalid.
 
 Options:
-  -c, --config <path>  Configuration file (YAML or JSON)
-  -h, --help           Show help
+  -c, --config <path>             Configuration file (YAML or JSON)
+      --max-document-bytes <n>    Largest OpenAPI document to load, in bytes
+                                  (overrides api.maxDocumentBytes; at most
+                                  ${MAX_DOCUMENT_BYTES_LIMIT})
+  -h, --help                      Show help
 `;
 
 const COMMAND_HELP: Readonly<Record<string, string>> = {
@@ -91,6 +98,7 @@ export async function run(
         help: { type: "boolean", short: "h" },
         version: { type: "boolean", short: "v" },
         config: { type: "string", short: "c" },
+        "max-document-bytes": { type: "string" },
       },
     });
   } catch (err) {
@@ -135,8 +143,31 @@ export async function run(
     return 2;
   }
 
+  let maxDocumentBytes: number | undefined;
+  const rawMax = values["max-document-bytes"];
+  if (rawMax !== undefined) {
+    maxDocumentBytes = /^[0-9]+$/.test(rawMax) ? Number(rawMax) : NaN;
+    if (
+      !Number.isSafeInteger(maxDocumentBytes) ||
+      maxDocumentBytes < 1 ||
+      maxDocumentBytes > MAX_DOCUMENT_BYTES_LIMIT
+    ) {
+      io.stderr(
+        `instant-mcp ${command}: --max-document-bytes must be an integer from 1 to ${MAX_DOCUMENT_BYTES_LIMIT}\n\n${help}`,
+      );
+      return 2;
+    }
+  }
+
   const logger = stderrLogger(io);
-  const loaded = await load(command, values.config, io, deps, logger);
+  const loaded = await load(
+    command,
+    values.config,
+    io,
+    deps,
+    logger,
+    maxDocumentBytes,
+  );
   if (loaded === undefined) return 1;
 
   return command === "serve" ? serve(loaded, io, deps) : validate(loaded, io);
@@ -154,13 +185,19 @@ async function load(
   io: CliIo,
   deps: CliDeps,
   logger: ExecutionLogger,
+  maxDocumentBytes: number | undefined,
 ): Promise<Loaded | undefined> {
   try {
-    const config = await new LocalFileConfigProvider({
+    const loaded = await new LocalFileConfigProvider({
       path,
       ...(deps.env !== undefined && { env: deps.env }),
       ...(deps.cwd !== undefined && { cwd: deps.cwd }),
     }).load();
+    // The command-line flag wins over the configuration file.
+    const config: RuntimeConfig =
+      maxDocumentBytes === undefined
+        ? loaded
+        : { ...loaded, api: { ...loaded.api, maxDocumentBytes } };
     // Credentials resolve from the same environment the configuration was
     // checked against, so an injected env is never mixed with process.env.
     const runtime = await createRuntime({

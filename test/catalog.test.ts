@@ -4,7 +4,9 @@ import {
   BODY_ARGUMENT,
   CatalogError,
   MAX_TOOL_DESCRIPTION_LENGTH,
+  TOOL_NAME_PATTERN,
   buildToolCatalog,
+  toolNameFor,
   type CatalogTool,
   type ToolCatalog,
 } from "../src/catalog/index.js";
@@ -103,6 +105,82 @@ describe("buildToolCatalog: allowlist", () => {
       policy: allowAll,
     });
     expect(names(catalog)).toEqual(["listPets"]);
+  });
+});
+
+describe("buildToolCatalog: tool names", () => {
+  it.each([
+    ["listPets", "listPets"],
+    ["a.b_c-D9", "a.b_c-D9"],
+    ["repos/list-for-org", "repos_list-for-org"],
+    ["get pet {id}", "get_pet__id_"],
+    ["caf\u00e9", "caf_"],
+    ["\u{1F600}x", "_x"],
+    ["x".repeat(300), "x".repeat(128)],
+  ])("derives the tool name for %j", (id, name) => {
+    expect(toolNameFor(id)).toBe(name);
+    expect(TOOL_NAME_PATTERN.test(name)).toBe(true);
+  });
+
+  it("names a tool from an operationId with a slash and keeps the operation's id", () => {
+    const description = describeDoc({
+      "/orgs/{org}/repos": {
+        get: {
+          operationId: "repos/list-for-org",
+          parameters: [
+            {
+              name: "org",
+              in: "path",
+              required: true,
+              schema: { type: "string" },
+            },
+          ],
+        },
+      },
+    });
+    const catalog = buildToolCatalog({
+      description,
+      operations: allow({ "repos/list-for-org": false }),
+    });
+    expect(names(catalog)).toEqual(["repos_list-for-org"]);
+    const tool = mustGet(catalog, "repos_list-for-org");
+    expect(tool.operation.operationId).toBe("repos/list-for-org");
+    expect(catalog.get("repos/list-for-org")).toBeUndefined();
+  });
+
+  it("fails when two allowlisted operationIds derive the same tool name", () => {
+    const description = describeDoc({
+      "/a": { get: { operationId: "repos/get" } },
+      "/b": {
+        get: { operationId: "repos_get" },
+        post: { operationId: "repos get" },
+      },
+    });
+    const error = catalogError(() =>
+      buildToolCatalog({
+        description,
+        operations: allow({ "repos/get": false, "repos get": false }),
+      }),
+    );
+    expect(error.issues).toHaveLength(1);
+    expect(error.issues[0]).toContain('"repos get"');
+    expect(error.issues[0]).toContain('"repos/get"');
+    expect(error.issues[0]).toContain('"repos_get"');
+  });
+
+  it("does not fail when only one of the colliding operationIds is allowlisted", () => {
+    const description = describeDoc({
+      "/a": { get: { operationId: "repos/get" } },
+      "/b": { get: { operationId: "repos_get" } },
+    });
+    const catalog = buildToolCatalog({
+      description,
+      operations: allow({ "repos/get": false }),
+    });
+    expect(names(catalog)).toEqual(["repos_get"]);
+    expect(mustGet(catalog, "repos_get").operation.operationId).toBe(
+      "repos/get",
+    );
   });
 });
 

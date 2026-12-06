@@ -4,9 +4,11 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import {
   ConfigError,
+  DEFAULT_MAX_DOCUMENT_BYTES,
   DEFAULT_MAX_RESPONSE_BYTES,
   DEFAULT_TIMEOUT_MS,
   LocalFileConfigProvider,
+  MAX_DOCUMENT_BYTES_LIMIT,
   loadConfigFile,
   parseConfig,
   type ConfigProvider,
@@ -60,6 +62,23 @@ describe("parseConfig: valid documents", () => {
     });
     expect(cfg.credentials).toBeUndefined();
     expect(cfg.operations.get("listPets")).toEqual({ allowWrite: false });
+  });
+
+  it("defaults and accepts api.maxDocumentBytes", () => {
+    expect(
+      parseConfig(base(), { source: SOURCE, env: {} }).api.maxDocumentBytes,
+    ).toBe(DEFAULT_MAX_DOCUMENT_BYTES);
+    const cfg = parseConfig(
+      base({
+        api: {
+          openapi: "a.yaml",
+          baseUrl: "http://x.test",
+          maxDocumentBytes: MAX_DOCUMENT_BYTES_LIMIT,
+        },
+      }),
+      { source: SOURCE, env: {} },
+    );
+    expect(cfg.api.maxDocumentBytes).toBe(MAX_DOCUMENT_BYTES_LIMIT);
   });
 
   it("keeps writes disabled unless opted in per operation", () => {
@@ -291,6 +310,25 @@ describe("parseConfig: invalid documents", () => {
     );
     expect(paths(err)).toEqual([path]);
   });
+
+  it.each([0, -1, 1.5, "5MB", MAX_DOCUMENT_BYTES_LIMIT + 1])(
+    "rejects api.maxDocumentBytes %j",
+    (maxDocumentBytes) => {
+      const err = errorOf(() =>
+        parseConfig(
+          base({
+            api: {
+              openapi: "a.yaml",
+              baseUrl: "http://x.test",
+              maxDocumentBytes,
+            },
+          }),
+          { source: SOURCE, env: {} },
+        ),
+      );
+      expect(paths(err)).toEqual(["api.maxDocumentBytes"]);
+    },
+  );
 
   it.each([
     [{ timeoutMs: 0 }, "http.timeoutMs"],

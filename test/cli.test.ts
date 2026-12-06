@@ -128,6 +128,106 @@ describe("cli", () => {
       expect(io.err).toContain("noSuchOp");
     });
 
+    describe("document size limit", () => {
+      // A valid document just over the default 5 MiB limit.
+      function largeDocument(): string {
+        const dir = mkdtempSync(join(tmpdir(), "instant-mcp-cli-"));
+        dirs.push(dir);
+        const path = join(dir, "large.json");
+        writeFileSync(
+          path,
+          JSON.stringify({
+            openapi: "3.1.0",
+            info: { title: "Large", version: "1" },
+            "x-padding": "x".repeat(5 * 1024 * 1024),
+            paths: {
+              "/repos/{org}": {
+                get: {
+                  operationId: "repos/list-for-org",
+                  parameters: [
+                    {
+                      name: "org",
+                      in: "path",
+                      required: true,
+                      schema: { type: "string" },
+                    },
+                  ],
+                },
+              },
+            },
+          }),
+        );
+        return path;
+      }
+      const config = (doc: string, extra = "") => `
+version: 1
+api:
+  openapi: ${JSON.stringify(doc)}
+  baseUrl: https://api.example.com${extra}
+operations:
+  repos/list-for-org:
+`;
+
+      it("rejects a document over the default limit", async () => {
+        const io = capture();
+        const path = writeConfig(config(largeDocument()));
+        expect(await run(["validate", "--config", path], io)).toBe(1);
+        expect(io.err).toContain("the limit is 5242880");
+      });
+
+      it("loads it when api.maxDocumentBytes is raised", async () => {
+        const io = capture();
+        const path = writeConfig(
+          config(largeDocument(), "\n  maxDocumentBytes: 10485760"),
+        );
+        expect(await run(["validate", "--config", path], io)).toBe(0);
+        expect(io.out).toMatch(
+          /repos_list-for-org\s+read\s+GET \/repos\/\{org\}/,
+        );
+      });
+
+      it("loads it when --max-document-bytes is raised", async () => {
+        const io = capture();
+        const path = writeConfig(config(largeDocument()));
+        expect(
+          await run(
+            ["validate", "--config", path, "--max-document-bytes", "10485760"],
+            io,
+          ),
+        ).toBe(0);
+        expect(io.out).toContain("repos_list-for-org");
+      });
+
+      it("lets --max-document-bytes override the configuration", async () => {
+        const io = capture();
+        const path = writeConfig(
+          config(largeDocument(), "\n  maxDocumentBytes: 10485760"),
+        );
+        expect(
+          await run(
+            ["validate", "--config", path, "--max-document-bytes", "1024"],
+            io,
+          ),
+        ).toBe(1);
+        expect(io.err).toContain("the limit is 1024");
+      });
+
+      it.each(["0", "-1", "1.5", "5MB", "", String(64 * 1024 * 1024 + 1)])(
+        "rejects --max-document-bytes %j",
+        async (value) => {
+          const io = capture();
+          const path = writeConfig(VALID);
+          expect(
+            await run(
+              ["validate", "--config", path, `--max-document-bytes=${value}`],
+              io,
+            ),
+          ).toBe(2);
+          expect(io.err).toContain("--max-document-bytes must be an integer");
+        },
+      );
+    });
+
     it("fails when the OpenAPI document cannot be loaded", async () => {
       const io = capture();
       const path = writeConfig(VALID.replace(PETSTORE, "/nonexistent.yaml"));

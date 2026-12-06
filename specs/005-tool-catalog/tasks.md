@@ -22,3 +22,8 @@
 
 - [x] T006 Document allowlist-to-tool behavior in `docs/configuration.md`
 - [x] T007 `npm run lint`, `npm run typecheck`, `npm test`, `npm run build` pass
+
+## Phase 5: Derived tool names (#17)
+
+- [x] T008 Derive tool names with `toolNameFor` and fail on allowlisted name collisions (FR-003) in
+  `src/catalog/index.ts`; tests in `test/catalog.test.ts`; document in `docs/configuration.md`

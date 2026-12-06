@@ -150,7 +150,13 @@ export class Runtime {
  */
 export async function createRuntime(options: RuntimeOptions): Promise<Runtime> {
   const { config } = options;
-  const source = options.source ?? new OpenApiFileSource(config.api.openapi);
+  const source =
+    options.source ??
+    new OpenApiFileSource(config.api.openapi, {
+      ...(config.api.maxDocumentBytes !== undefined && {
+        maxBytes: config.api.maxDocumentBytes,
+      }),
+    });
   const description = await source.load();
   const policy =
     options.policy ?? new AllowlistPolicyProvider(config.operations);
