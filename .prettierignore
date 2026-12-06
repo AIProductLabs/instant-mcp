@@ -8,3 +8,5 @@ LICENSE
 examples/nws/openapi.json
 # Local, untracked agent settings
 .claude/
+# Written by Release Please
+.release-please-manifest.json
