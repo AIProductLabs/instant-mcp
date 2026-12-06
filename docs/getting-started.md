@@ -6,7 +6,7 @@ or key. An [offline example](#offline-example-pet-store) that runs entirely on y
 it.
 
 Instant MCP reads a configuration file and an OpenAPI document, then serves the operations you
-allowlist as MCP tools over stdio. The full configuration reference is in
+allowlist as MCP tools, over stdio or over HTTP on your own machine. The full configuration reference is in
 [configuration.md](configuration.md).
 
 ## 1. Install
@@ -113,6 +113,8 @@ starts it. stdout carries only protocol messages. Logs go to stderr: a start lin
 line per tool call (operation, method, path, status, duration). Logs never contain credentials,
 request headers, or bodies. The server exits when the client closes the connection.
 
+For a client that connects by URL instead, see [Connect over HTTP](#connect-over-http).
+
 ## 5. Connect an MCP client
 
 Any MCP client that can start a local stdio server works. The client needs a command, its
@@ -162,6 +164,32 @@ claude mcp add weather -- npx -y instant-mcp serve --config /path/to/instant-mcp
 ```
 
 (Add `-e MY_API_TOKEN=...` before `--` for an API with credentials.)
+
+### Connect over HTTP
+
+Some clients add a server by URL instead of starting a process. For those, run the server yourself
+with the Streamable HTTP transport:
+
+```sh
+npx instant-mcp serve --config instant-mcp/examples/nws/instant-mcp.yaml --transport http
+```
+
+```text
+instant-mcp serve: serving 3 tool(s) over http at http://127.0.0.1:3000/mcp
+```
+
+Then give the client that URL. With Claude Code:
+
+```sh
+claude mcp add --transport http weather http://127.0.0.1:3000/mcp
+```
+
+`--port` (or the `PORT` environment variable) changes the port. `GET /healthz` answers `200` while
+the server is up. Stop the server with Ctrl+C; calls in progress are allowed to finish.
+
+The HTTP transport has no inbound authentication yet, so it listens on `127.0.0.1` only and refuses
+any other address: it is for clients on the same machine. The tools and the safety rules are the
+same as over stdio. See [Serving over HTTP](configuration.md#serving-over-http).
 
 ## 6. Ask the agent
 
@@ -256,6 +284,10 @@ The mock API listens on loopback, which Instant MCP refuses by default. The exam
   if the upstream echoes it, and is never logged. The allowlist, `allowWrite`, credentials, and
   `allowPrivateNetwork` cannot be overridden from the environment, so they always come from the
   file you reviewed.
+
+- **HTTP is loopback only.** `serve --transport http` has no inbound authentication, so it refuses
+  to listen on anything but a loopback address, and it rejects requests whose `Host` or `Origin`
+  header names another site.
 
 ## Build from source
 

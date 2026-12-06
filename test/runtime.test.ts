@@ -24,6 +24,7 @@ function config(
     api: { openapi: PETSTORE, baseUrl: "https://api.example.com/v1" },
     operations: new Map(Object.entries(operations)),
     http: httpSettings({ allowPrivateNetwork: false }),
+    server: { transport: "stdio", host: "127.0.0.1", port: 3000 },
   };
 }
 

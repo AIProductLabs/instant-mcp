@@ -45,6 +45,18 @@ These follow `Invalid configuration in <file>:`, one per line, each starting wit
 | `credentials.env: environment variable NAME is not set`    | The variable is missing or empty in the environment of the process. In a client, set it in the server's `env`: [Add an API key or token](add-credentials.md#2-pass-the-variable-from-your-client).      |
 | `INSTANT_MCP_HTTP_TIMEOUT_MS: must be a positive integer` (also `INSTANT_MCP_HTTP_MAX_RESPONSE_BYTES`) | An override variable is set to something that is not a whole number. Fix or unset it.                                                                           |
 
+### Serving over HTTP
+
+These come from `instant-mcp serve --transport http`.
+
+| Message                                                    | What to do                                                                                                                                                                                              |
+| ---------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `refusing to listen on <host>: without inbound authentication ...` | The HTTP transport has no inbound authentication, so it only listens on `127.0.0.1`, `::1`, or `localhost`. Remove `--host` or `server.host`. There is no option to allow another address: [Serving over HTTP](../configuration.md#loopback-only). |
+| `cannot listen on <host>:<port>: the port is already in use` | Another process has the port. Pick another with `--port`, `PORT`, or `server.port`.                                                                                                                    |
+| `PORT must be an integer from 0 to 65535`                  | The `PORT` environment variable is set to something else. Fix or unset it, or pass `--port`.                                                                                                            |
+| `--port is only used with --transport http`                | Add `--transport http`, or set `server.transport: http` in the file.                                                                                                                                    |
+| The client gets `403`                                      | The request's `Host` or `Origin` header names a host other than `localhost` or `127.0.0.1`. Connect to `http://127.0.0.1:<port>/mcp` directly rather than through another name.                          |
+
 ### The API description
 
 These follow `cannot load the OpenAPI document:`.

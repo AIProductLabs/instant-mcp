@@ -159,6 +159,7 @@ export function parseConfig(
     },
     operations: parsed.operations,
     http: parsed.http,
+    server: parsed.server,
     ...(parsed.credentials ? { credentials: parsed.credentials } : {}),
   };
   return config;

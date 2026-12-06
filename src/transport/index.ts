@@ -3,3 +3,16 @@
 // connect it to clients.
 export { createMcpServer, toMcpTool, type McpServerOptions } from "./server.js";
 export { StdioTransportAdapter, type TransportAdapter } from "./stdio.js";
+export {
+  BindRefusedError,
+  DEFAULT_HTTP_HOST,
+  DEFAULT_HTTP_PORT,
+  DEFAULT_REQUEST_TIMEOUT_MS,
+  HEALTH_PATH,
+  HttpListenError,
+  HttpTransportAdapter,
+  isLoopbackAddress,
+  MCP_PATH,
+  type HttpTransportOptions,
+} from "./http.js";
+export { currentRequestId } from "./request-context.js";
