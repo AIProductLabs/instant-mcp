@@ -15,6 +15,8 @@ export interface HttpRequest {
   readonly timeoutMs: number;
   /** Bytes of body kept; anything beyond is dropped and `truncated` is set. */
   readonly maxResponseBytes: number;
+  /** When aborted, the request is dropped and `send` rejects with `cancelled`. */
+  readonly signal?: AbortSignal;
 }
 
 export interface HttpResponse {
@@ -36,7 +38,11 @@ export interface HttpClient {
 }
 
 export type HttpClientErrorCode =
-  "timeout" | "blocked-destination" | "network" | "invalid-response";
+  | "timeout"
+  | "blocked-destination"
+  | "network"
+  | "invalid-response"
+  | "cancelled";
 
 /** A request that produced no HTTP response. Messages never contain secrets. */
 export class HttpClientError extends Error {
@@ -96,6 +102,15 @@ export interface ExecutionLogEntry {
   readonly durationMs: number;
   readonly responseBytes?: number;
   readonly truncated?: boolean;
+}
+
+/** Per-call options for running an operation. */
+export interface ExecuteOptions {
+  /**
+   * Aborted when the caller no longer wants the result: the client
+   * cancelled or disconnected, or the server is shutting down.
+   */
+  readonly signal?: AbortSignal;
 }
 
 export interface ExecutionLogger {

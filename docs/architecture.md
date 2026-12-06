@@ -25,7 +25,7 @@ The CLI is the operator interface; MCP is the agent interface. Both use the same
 | Surface | Responsibility | Initial role |
 | --- | --- | --- |
 | CLI | Create, inspect, validate, test, and run configuration | Initial operator workflow |
-| Execution MCP | Expose selected upstream operations as tools | Initial agent workflow; stdio first |
+| Execution MCP | Expose selected upstream operations as tools | Initial agent workflow; stdio and Streamable HTTP |
 | Builder MCP | Help an agent inspect an API description and draft configuration | Optional later workflow |
 
 Any builder workflow should produce a proposed configuration for the CLI/runtime to validate. It should not silently enable write operations, persist secrets in generated files, or change the active tool set without operator review.
@@ -37,7 +37,7 @@ Any builder workflow should produce a proposed configuration for the CLI/runtime
 | Configuration | Local file and environment variables | Mounted configuration or another operator-managed source | Keep one schema across operating environments |
 | API descriptions | OpenAPI file | Additional structured API description formats | Add input formats without changing tool execution |
 | Credentials | Environment or mounted secret | Other operator-managed secret providers | Keep secret retrieval separate from tool definitions |
-| MCP transport | stdio | Streamable HTTP | Let the same runtime serve local and container clients |
+| MCP transport | stdio and Streamable HTTP (`serve --transport http`) | Further transports | Let the same runtime serve local and container clients |
 | Outbound API client | Standard HTTP client with bounded timeouts | Operator-selected egress proxy | Centralize destination checks, retries, and network policy |
 | Authorization policy | Per-operation allowlist | More detailed local policy providers | Enforce permissions in the runtime, not just in tool descriptions |
 | Result cache | No-op by default | In-memory, Redis/Valkey-compatible adapters | Allow opt-in performance without a mandatory service dependency |
@@ -74,13 +74,15 @@ Other performance controls can include connection reuse, per-upstream concurrenc
 - Do not allow tool arguments to alter the upstream host or protocol.
 - MCP annotations are descriptive hints; runtime policy is authoritative for writes and other sensitive operations.
 - Treat API descriptions and generated tool metadata as untrusted input. Validate them before adding tools to a catalog.
+- Over HTTP, check the `Host` and `Origin` headers of every request to block DNS rebinding from a browser, and bound the request body size and the request time.
 
 ## Runtime and deployment
 
 - Build a TypeScript runtime on the official [MCP TypeScript SDK](https://ts.sdk.modelcontextprotocol.io/v2/).
 - Keep the execution core independent of documentation, user interface, and cloud-provider-specific services.
 - Use stdio for local agent installation and Streamable HTTP for container hosting.
-- Keep HTTP handling stateless where practical so operator-managed replicas can scale horizontally; use external providers only when shared state is needed.
+- Keep HTTP handling stateless where practical so operator-managed replicas can scale horizontally; use external providers only when shared state is needed. The Streamable HTTP transport builds an MCP server per request, keeps no session, and answers `GET /healthz` without contacting the upstream API.
+- Without inbound authentication the Streamable HTTP transport binds only to a loopback address. An unauthenticated server that holds an upstream credential must not be reachable from a network, so there is no option to turn this off.
 - Treat the OCI container as the first self-hosting contract. Add serverless adapters only after validating protocol streaming, authentication, and platform limits.
 
 ## Initial non-goals

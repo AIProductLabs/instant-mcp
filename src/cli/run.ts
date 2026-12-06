@@ -5,7 +5,10 @@ import {
   DEFAULT_MAX_DOCUMENT_BYTES,
   LocalFileConfigProvider,
   MAX_DOCUMENT_BYTES_LIMIT,
+  MAX_PORT,
+  SERVER_TRANSPORTS,
   type RuntimeConfig,
+  type ServerTransport,
 } from "../config/index.js";
 import {
   EnvCredentialProvider,
@@ -16,6 +19,9 @@ import { OpenApiLoadError } from "../openapi/index.js";
 import { createRuntime, type Runtime } from "../runtime/index.js";
 import {
   createMcpServer,
+  currentRequestId,
+  HttpListenError,
+  HttpTransportAdapter,
   StdioTransportAdapter,
   type TransportAdapter,
 } from "../transport/index.js";
@@ -31,8 +37,10 @@ export interface CliIo {
 export interface CliDeps {
   readonly env?: Readonly<Record<string, string | undefined>>;
   readonly cwd?: string;
-  /** Default: stdio on the current process. */
+  /** The stdio transport. Default: stdio on the current process. */
   readonly transport?: () => TransportAdapter;
+  /** Stops an HTTP `serve` when aborted, as SIGTERM and SIGINT do. */
+  readonly signal?: AbortSignal;
 }
 
 const defaultIo: CliIo = {
@@ -45,7 +53,7 @@ const HELP = `Usage: instant-mcp <command> [options]
 Turn an API you already have into a small, safe set of tools for an AI agent.
 
 Commands:
-  serve            Run the MCP server over stdio for a configuration
+  serve            Run the MCP server for a configuration (stdio or HTTP)
   validate         Check a configuration and list the tools it exposes
   fetch            Download an OpenAPI document, check it, and print its SHA-256
   refresh          Download api.source.url again and show what changed
@@ -55,13 +63,25 @@ Options:
   -v, --version    Show version
 `;
 
-const SERVE_HELP = `Usage: instant-mcp serve --config <path> [--max-document-bytes <n>]
+const SERVE_HELP = `Usage: instant-mcp serve --config <path> [--transport stdio|http]
+                         [--host <host>] [--port <n>] [--max-document-bytes <n>]
 
-Run the MCP server over stdio for a configuration. stdout carries the MCP
-protocol; logs go to stderr.
+Run the MCP server for a configuration. Logs go to stderr.
+
+Over stdio (the default), stdout carries the MCP protocol. Over http, the
+server answers Streamable HTTP on http://<host>:<port>/mcp and a health check
+on /healthz. It has no inbound authentication, so it only listens on a
+loopback address.
 
 Options:
   -c, --config <path>             Configuration file (YAML or JSON)
+      --transport <name>          stdio or http (overrides server.transport;
+                                  default stdio)
+      --host <host>               Address to listen on over http (overrides
+                                  server.host; default 127.0.0.1; loopback
+                                  only)
+      --port <n>                  Port to listen on over http (overrides PORT
+                                  and server.port; default 3000)
       --max-document-bytes <n>    Largest OpenAPI document to load, in bytes
                                   (overrides api.maxDocumentBytes; at most
                                   ${MAX_DOCUMENT_BYTES_LIMIT})
@@ -123,6 +143,9 @@ Options:
 type OptionName =
   | "config"
   | "max-document-bytes"
+  | "transport"
+  | "host"
+  | "port"
   | "out"
   | "force"
   | "write"
@@ -137,7 +160,10 @@ interface CommandSpec {
 }
 
 const COMMANDS: Readonly<Record<string, CommandSpec>> = {
-  serve: { help: SERVE_HELP, options: ["config", "max-document-bytes"] },
+  serve: {
+    help: SERVE_HELP,
+    options: ["config", "max-document-bytes", "transport", "host", "port"],
+  },
   validate: { help: VALIDATE_HELP, options: ["config", "max-document-bytes"] },
   fetch: {
     help: FETCH_HELP,
@@ -171,6 +197,9 @@ export async function run(
         force: { type: "boolean" },
         write: { type: "boolean" },
         "allow-private-network": { type: "boolean" },
+        transport: { type: "string" },
+        host: { type: "string" },
+        port: { type: "string" },
       },
     });
   } catch (err) {
@@ -239,6 +268,17 @@ export async function run(
     }
   }
 
+  const transport = values.transport;
+  if (transport !== undefined && !isServerTransport(transport))
+    return usage("--transport must be stdio or http");
+  if (values.host === "") return usage("--host must not be empty");
+  let port: number | undefined;
+  if (values.port !== undefined) {
+    port = parsePort(values.port);
+    if (port === undefined)
+      return usage(`--port must be an integer from 0 to ${MAX_PORT}`);
+  }
+
   const allowPrivateNetwork = values["allow-private-network"] ?? false;
   if (command === "fetch") {
     return fetchCommand(
@@ -278,7 +318,45 @@ export async function run(
   );
   if (loaded === undefined) return 1;
 
-  return command === "serve" ? serve(loaded, io, deps) : validate(loaded, io);
+  if (command !== "serve") return validate(loaded, io);
+
+  const settings = loaded.config.server;
+  if ((transport ?? settings.transport) === "stdio") {
+    for (const name of ["host", "port"] as const) {
+      if (values[name] !== undefined)
+        return usage(`--${name} is only used with --transport http`);
+    }
+    return serve(loaded, io, deps);
+  }
+  // Hosts set PORT; it wins over the file, and --port wins over both.
+  if (port === undefined) {
+    const fromEnv = (deps.env ?? process.env)["PORT"];
+    if (typeof fromEnv === "string" && fromEnv !== "") {
+      port = parsePort(fromEnv);
+      if (port === undefined) {
+        io.stderr(
+          `instant-mcp serve: PORT must be an integer from 0 to ${MAX_PORT}\n`,
+        );
+        return 1;
+      }
+    }
+  }
+  return serveHttp(
+    loaded,
+    { host: values.host ?? settings.host, port: port ?? settings.port },
+    io,
+    deps,
+  );
+}
+
+function isServerTransport(value: string): value is ServerTransport {
+  return (SERVER_TRANSPORTS as readonly string[]).includes(value);
+}
+
+function parsePort(text: string): number | undefined {
+  if (!/^[0-9]{1,5}$/.test(text)) return undefined;
+  const port = Number(text);
+  return port <= MAX_PORT ? port : undefined;
 }
 
 interface Loaded {
@@ -386,11 +464,75 @@ async function serve(
   return 0;
 }
 
-/** One JSON line per tool call on stderr. Entries never carry secrets or bodies. */
+// Room for the response to be written after the upstream call's own timeout.
+const REQUEST_TIMEOUT_MARGIN_MS = 5_000;
+
+async function serveHttp(
+  { config, runtime }: Loaded,
+  listen: { readonly host: string; readonly port: number },
+  io: CliIo,
+  deps: CliDeps,
+): Promise<number> {
+  const version = readVersion();
+  const adapter = new HttpTransportAdapter({
+    createServer: () => createMcpServer(runtime, { version }),
+    info: { version, toolCount: runtime.tools.length },
+    host: listen.host,
+    port: listen.port,
+    requestTimeoutMs: config.http.timeoutMs + REQUEST_TIMEOUT_MARGIN_MS,
+  });
+  let url: string;
+  try {
+    url = await adapter.listen();
+  } catch (error) {
+    if (!(error instanceof HttpListenError)) throw error;
+    io.stderr(`instant-mcp serve: ${error.message}\n`);
+    return 1;
+  }
+  io.stderr(
+    `instant-mcp serve: serving ${runtime.tools.length} tool(s) over http at ${url}\n`,
+  );
+
+  let closing: Promise<number> | undefined;
+  const stop = () => {
+    if (closing !== undefined) return;
+    io.stderr("instant-mcp serve: shutting down\n");
+    closing = adapter.close();
+  };
+  process.once("SIGTERM", stop);
+  process.once("SIGINT", stop);
+  deps.signal?.addEventListener("abort", stop, { once: true });
+  if (deps.signal?.aborted) stop();
+  try {
+    await adapter.closed();
+  } finally {
+    process.off("SIGTERM", stop);
+    process.off("SIGINT", stop);
+    deps.signal?.removeEventListener("abort", stop);
+  }
+  const cutOff = (await closing) ?? 0;
+  if (cutOff > 0)
+    io.stderr(
+      `instant-mcp serve: closed ${cutOff} request(s) that did not finish in time\n`,
+    );
+  return 0;
+}
+
+/**
+ * One JSON line per tool call on stderr. Entries never carry secrets or
+ * bodies. Over HTTP the line also carries the id of the request.
+ */
 function stderrLogger(io: CliIo): ExecutionLogger {
   return {
     log(entry: ExecutionLogEntry) {
-      io.stderr(`${JSON.stringify({ event: "tool-call", ...entry })}\n`);
+      const requestId = currentRequestId();
+      io.stderr(
+        `${JSON.stringify({
+          event: "tool-call",
+          ...entry,
+          ...(requestId !== undefined && { requestId }),
+        })}\n`,
+      );
     },
   };
 }

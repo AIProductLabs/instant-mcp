@@ -34,6 +34,12 @@ http:
   timeoutMs: 30000
   maxResponseBytes: 5242880
   allowPrivateNetwork: false
+
+# Optional. Defaults shown. host and port are used by the http transport only.
+server:
+  transport: stdio # or http
+  host: 127.0.0.1
+  port: 3000
 ```
 
 ## Fields
@@ -54,6 +60,9 @@ http:
 | `http.timeoutMs`           | no       | Integer from 1 to 300000. Default 30000.                                                                                                                                                                                    |
 | `http.maxResponseBytes`    | no       | Integer from 1 to 104857600 (100 MiB). Default 5242880 (5 MiB).                                                                                                                                                             |
 | `http.allowPrivateNetwork` | no       | Default `false`. Set `true` only for a legitimate private API. It allows upstream addresses that are private, loopback, or link-local.                                                                                      |
+| `server.transport`         | no       | `stdio` (default) or `http`. The `--transport` option of `serve` overrides it. See [Serving over HTTP](#serving-over-http).                                                                                                  |
+| `server.host`              | no       | Address the HTTP transport listens on. Default `127.0.0.1`. Must be a loopback address (`127.0.0.1`, `::1`, or `localhost`); anything else stops `serve`. The `--host` option overrides it.                                 |
+| `server.port`              | no       | Port the HTTP transport listens on. Integer from 0 to 65535; `0` picks a free port. Default `3000`. The `PORT` environment variable overrides it, and the `--port` option overrides both.                                    |
 
 Fields not listed above are rejected. Because of that, a secret placed inline (for example `credentials.value` or `token`) causes an error instead of being ignored.
 
@@ -84,6 +93,57 @@ The operation allowlist, `allowWrite`, credentials, `allowPrivateNetwork`, `api.
 - Redirects are followed (at most 5) only when they stay on the same origin and under the base path. Any other redirect is refused.
 - Requests are never retried.
 - Non-2xx responses are returned to the agent as tool errors. Credentials, request headers, and bodies are not logged.
+
+## Serving over HTTP
+
+`serve` speaks MCP over stdio by default: the client starts the process. With `--transport http` (or `server.transport: http`) it listens for [Streamable HTTP](https://modelcontextprotocol.io/specification/2025-06-18/basic/transports#streamable-http) instead, for clients that add a server by URL. The tools, the allowlist, and the way upstream requests are made are the same over both transports.
+
+```sh
+instant-mcp serve --config instant-mcp.yaml --transport http
+# instant-mcp serve: serving 3 tool(s) over http at http://127.0.0.1:3000/mcp
+```
+
+| Setting   | Command line  | Environment | File               | Default     |
+| --------- | ------------- | ----------- | ------------------ | ----------- |
+| Transport | `--transport` |             | `server.transport` | `stdio`     |
+| Host      | `--host`      |             | `server.host`      | `127.0.0.1` |
+| Port      | `--port`      | `PORT`      | `server.port`      | `3000`      |
+
+The command line wins over the environment, which wins over the file. `--host` and `--port` are errors when the transport is stdio; `PORT` is ignored there.
+
+### Endpoints
+
+| Request        | Answer                                                                                                                                                                  |
+| -------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `POST /mcp`    | MCP. Each request is answered with one JSON response.                                                                                                                   |
+| `GET /healthz` | `200` with `{"status":"ok","version":"...","tools":N}`. It is answered from memory and never contacts the upstream API, so it stays `200` when the API is unreachable. |
+| Anything else  | `404`. `GET` and `DELETE` on `/mcp` are `405`.                                                                                                                          |
+
+The server is stateless. It keeps no session between requests and opens no server-to-client stream, so any request can be answered by any instance, and an instance can be stopped between requests. The legacy HTTP+SSE transport is not supported.
+
+### Loopback only
+
+**The HTTP transport has no inbound authentication yet, so it only listens on a loopback address.** The process holds the upstream credential; anyone who can reach the port can call the tools with it. `serve` therefore refuses any other address, including `0.0.0.0`, and exits 1:
+
+```text
+instant-mcp serve: refusing to listen on 0.0.0.0: without inbound authentication the HTTP transport only binds to a loopback address (127.0.0.1, ::1 or localhost), because anyone who can reach the port could use the upstream credential. There is no option to turn this off.
+```
+
+There is no option that turns this off. Inbound authentication is tracked in [#33](https://github.com/AIProductLabs/instant-mcp/issues/33) and [#34](https://github.com/AIProductLabs/instant-mcp/issues/34); until then the HTTP transport is for clients on the same machine. The server does not terminate TLS. When it can be exposed, put it behind a reverse proxy or a host that provides HTTPS.
+
+### Request checks and limits
+
+- **`Host` and `Origin`.** A web page on another site can make a browser send requests to `127.0.0.1` (DNS rebinding). Every request, including `/healthz`, must carry a `Host` header naming `localhost`, `127.0.0.1`, `[::1]`, or the address the server listens on, with any port. If an `Origin` header is present it must name one of those hosts too. Anything else is answered `403`.
+- **Body size.** A request body larger than 4 MiB is answered `413`.
+- **Time.** A request that has no response after `http.timeoutMs` plus 5 seconds is answered `504`. The time is counted from the arrival of the request, so it includes the time its body takes to arrive. A tool call that is running at that point is cancelled, and so is one whose client disconnects. A client that takes more than 30 seconds to send its request is disconnected.
+
+### Logs
+
+Logs go to stderr, as over stdio: one JSON line per tool call, with the same fields plus `requestId`. The same id is returned to the client in the `X-Request-Id` response header. Request headers and bodies are never logged. See [Read the logs](how-to/read-the-logs.md).
+
+### Shutdown
+
+On `SIGTERM` or `SIGINT` the server stops accepting connections and lets requests in flight finish. Requests still running after 10 seconds are closed and their upstream requests are cancelled, so nothing keeps the process running. The process then exits 0.
 
 ## Downloading and pinning a description
 

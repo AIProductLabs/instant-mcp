@@ -41,10 +41,12 @@ export function createMcpServer(
 
   server.setRequestHandler(ListToolsRequestSchema, () => ({ tools }));
 
-  server.setRequestHandler(CallToolRequestSchema, async (request) => {
+  server.setRequestHandler(CallToolRequestSchema, async (request, extra) => {
     const { name, arguments: args } = request.params;
     try {
-      return await runtime.callTool(name, args);
+      // The SDK aborts this signal when the client cancels the call or the
+      // connection closes, which stops the upstream request.
+      return await runtime.callTool(name, args, { signal: extra.signal });
     } catch (error) {
       if (error instanceof UnknownToolError)
         throw new McpError(ErrorCode.InvalidParams, error.message);

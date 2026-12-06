@@ -2,8 +2,9 @@ import type { Server } from "@modelcontextprotocol/sdk/server/index.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 
 /**
- * Connects an MCP server to a client. stdio is the local transport;
- * Streamable HTTP can be added as another implementation.
+ * Connects an MCP server to a client. stdio is the local transport, one
+ * client per process. Streamable HTTP serves many clients and builds a server
+ * per request, so it has its own adapter: see `HttpTransportAdapter`.
  */
 export interface TransportAdapter {
   /** Serve until the client disconnects or {@link TransportAdapter.close} is called. */

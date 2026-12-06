@@ -196,6 +196,43 @@ const http = z
       },
   );
 
+export const SERVER_TRANSPORTS = ["stdio", "http"] as const;
+export const DEFAULT_SERVER_HOST = "127.0.0.1";
+export const DEFAULT_SERVER_PORT = 3000;
+export const MAX_PORT = 65_535;
+
+/** How `serve` is reached. Command-line flags and PORT override these. */
+const server = z
+  .strictObject({
+    transport: z
+      .enum(SERVER_TRANSPORTS, { error: "must be 'stdio' or 'http'" })
+      .optional()
+      .default("stdio"),
+    host: z
+      .string({ error: "must be a host name or IP address" })
+      .regex(/^[A-Za-z0-9.\-:[\]]+$/, {
+        error: "must be a host name or IP address",
+      })
+      .optional()
+      .default(DEFAULT_SERVER_HOST),
+    port: z
+      .number({ error: "must be a number" })
+      .int({ error: "must be an integer" })
+      .min(0, { error: "must be at least 0" })
+      .max(MAX_PORT, { error: `must be at most ${MAX_PORT}` })
+      .optional()
+      .default(DEFAULT_SERVER_PORT),
+  })
+  .optional()
+  .transform(
+    (v): ServerSettings =>
+      v ?? {
+        transport: "stdio",
+        host: DEFAULT_SERVER_HOST,
+        port: DEFAULT_SERVER_PORT,
+      },
+  );
+
 /** Zod schema for a version 1 configuration document (before path resolution). */
 export const configDocumentSchema = z.strictObject({
   version: z.literal(CONFIG_VERSION, {
@@ -215,6 +252,7 @@ export const configDocumentSchema = z.strictObject({
   operations,
   credentials: credentials.optional(),
   http,
+  server,
 });
 
 export interface OperationPolicy {
@@ -230,6 +268,17 @@ export interface HttpSettings {
   readonly timeoutMs: number;
   readonly maxResponseBytes: number;
   readonly allowPrivateNetwork: boolean;
+}
+
+export type ServerTransport = (typeof SERVER_TRANSPORTS)[number];
+
+/** The `server` section: which transport `serve` uses and where HTTP listens. */
+export interface ServerSettings {
+  readonly transport: ServerTransport;
+  /** Used by the HTTP transport only. */
+  readonly host: string;
+  /** Used by the HTTP transport only. 0 picks a free port. */
+  readonly port: number;
 }
 
 /** Where `api.openapi` was downloaded from, and the hash it is pinned to. */
@@ -260,4 +309,5 @@ export interface RuntimeConfig {
   /** Reference to where the upstream credential comes from; never the value. */
   readonly credentials?: CredentialsRef;
   readonly http: HttpSettings;
+  readonly server: ServerSettings;
 }

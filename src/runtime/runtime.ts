@@ -9,6 +9,7 @@ import type { RuntimeConfig } from "../config/index.js";
 import { ApiExecutor, errorResult, noopLogger } from "../executor/index.js";
 import { setOwn } from "../executor/own.js";
 import type {
+  ExecuteOptions,
   ExecutionLogEntry,
   ExecutionLogger,
   ExecutorErrorCode,
@@ -34,6 +35,7 @@ export interface OperationExecutor {
   execute(
     operation: NormalizedOperation,
     args: unknown,
+    options?: ExecuteOptions,
   ): Promise<CallToolResult>;
 }
 
@@ -99,9 +101,14 @@ export class Runtime {
   /**
    * Invoke a tool. Throws {@link UnknownToolError} for a name that is not
    * in the catalog. Policy is evaluated again on every call, so a tool that
-   * policy no longer allows is refused even though it was listed.
+   * policy no longer allows is refused even though it was listed. Aborting
+   * `options.signal` cancels the upstream request.
    */
-  async callTool(name: string, args: unknown): Promise<CallToolResult> {
+  async callTool(
+    name: string,
+    args: unknown,
+    options: ExecuteOptions = {},
+  ): Promise<CallToolResult> {
     const started = Date.now();
     // Calls rejected here never reach the executor, which logs the rest, so
     // each call still yields exactly one entry. Argument values are not logged.
@@ -140,7 +147,7 @@ export class Runtime {
 
     const grouped = groupArguments(tool.bindings, args);
     if (!grouped.ok) return reject("invalid-arguments", grouped.message);
-    return this.#executor.execute(tool.operation, grouped.args);
+    return this.#executor.execute(tool.operation, grouped.args, options);
   }
 }
 

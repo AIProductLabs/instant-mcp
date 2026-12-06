@@ -439,3 +439,57 @@ describe("ApiExecutor: credentials and logging", () => {
     expect(JSON.stringify(logs)).not.toContain("private-value");
   });
 });
+
+describe("ApiExecutor: cancellation", () => {
+  it("drops the upstream request when the signal is aborted", async () => {
+    let upstreamClosed = false;
+    const s = await server((_req, _res, raw) => {
+      /* never respond */
+      raw.socket.once("close", () => (upstreamClosed = true));
+    });
+    const logs: ExecutionLogEntry[] = [];
+    const cancel = new AbortController();
+    const started = Date.now();
+    const pending = executor(s.origin, {
+      http: httpSettings({ timeoutMs: 30_000 }),
+      logger: { log: (entry) => logs.push(entry) },
+    }).execute(getItem, { path: { id: "1" } }, { signal: cancel.signal });
+    await expect.poll(() => s.requests.length).toBe(1);
+    cancel.abort();
+
+    const result = await pending;
+    expect(result.isError).toBe(true);
+    expect(textOf(result)).toContain("Error (cancelled)");
+    // Long before the 30 s timeout, and nothing is left running.
+    expect(Date.now() - started).toBeLessThan(5_000);
+    await expect.poll(() => upstreamClosed).toBe(true);
+    expect(logs).toMatchObject([{ outcome: "failed", errorCode: "cancelled" }]);
+  });
+
+  it("sends nothing when the signal is already aborted", async () => {
+    const s = await server((_req, res) => res.end("{}"));
+    const result = await executor(s.origin).execute(
+      getItem,
+      { path: { id: "1" } },
+      { signal: AbortSignal.abort() },
+    );
+    expect(textOf(result)).toContain("Error (cancelled)");
+    expect(s.requests).toHaveLength(0);
+  });
+
+  it("does not follow a redirect after the signal is aborted", async () => {
+    const cancel = new AbortController();
+    const s = await server((_req, res) => {
+      cancel.abort();
+      res.writeHead(302, { location: "/items/2" });
+      res.end();
+    });
+    const result = await executor(s.origin).execute(
+      getItem,
+      { path: { id: "1" } },
+      { signal: cancel.signal },
+    );
+    expect(textOf(result)).toContain("Error (cancelled)");
+    expect(s.requests).toHaveLength(1);
+  });
+});

@@ -71,15 +71,24 @@ export class NodeHttpClient implements HttpClient {
     ) {
       return Promise.reject(blocked());
     }
+    const { signal } = request;
+    if (signal?.aborted) return Promise.reject(cancelled());
     const transport = url.protocol === "https:" ? https : http;
 
     return new Promise<HttpResponse>((resolve, reject) => {
       let settled = false;
       const timers: NodeJS.Timeout[] = [];
+      // The caller gave up (client gone, server shutting down): drop the
+      // request so that nothing keeps running, or keeps the process alive.
+      const onAbort = () => {
+        fail(cancelled());
+        req?.destroy();
+      };
       const finish = (fn: () => void) => {
         if (settled) return;
         settled = true;
         timers.forEach(clearTimeout);
+        signal?.removeEventListener("abort", onAbort);
         fn();
       };
       const fail = (error: unknown) =>
@@ -89,7 +98,7 @@ export class NodeHttpClient implements HttpClient {
       if (request.body !== undefined) {
         headers["content-length"] = String(request.body.byteLength);
       }
-      let req: http.ClientRequest;
+      let req: http.ClientRequest | undefined;
       try {
         req = transport.request(url, {
           method: request.method,
@@ -101,6 +110,8 @@ export class NodeHttpClient implements HttpClient {
         fail(error);
         return;
       }
+      const sent = req;
+      signal?.addEventListener("abort", onAbort, { once: true });
       const timer = setTimeout(() => {
         fail(
           new HttpClientError(
@@ -108,12 +119,12 @@ export class NodeHttpClient implements HttpClient {
             `no complete response within ${request.timeoutMs} ms`,
           ),
         );
-        req.destroy();
+        sent.destroy();
       }, request.timeoutMs);
       timers.push(timer);
 
-      req.on("error", fail);
-      req.on("response", (res) => {
+      sent.on("error", fail);
+      sent.on("response", (res) => {
         const chunks: Buffer[] = [];
         let size = 0;
         let truncated = false;
@@ -153,9 +164,13 @@ export class NodeHttpClient implements HttpClient {
             );
         });
       });
-      req.end(request.body);
+      sent.end(request.body);
     });
   }
+}
+
+function cancelled(): HttpClientError {
+  return new HttpClientError("cancelled", "the request was cancelled");
 }
 
 function blocked(): HttpClientError {
