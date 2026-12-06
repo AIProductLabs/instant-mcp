@@ -226,3 +226,29 @@ describe("OpenApiFileSource", () => {
     );
   });
 });
+
+describe("OpenApiFileSource expectedSha256", () => {
+  const path = fixture("petstore.json");
+
+  it("loads a file whose hash matches, in either letter case", async () => {
+    const { createHash } = await import("node:crypto");
+    const { readFile } = await import("node:fs/promises");
+    const hash = createHash("sha256")
+      .update(await readFile(path))
+      .digest("hex");
+    for (const expectedSha256 of [hash, hash.toUpperCase()]) {
+      const api = await new OpenApiFileSource(path, { expectedSha256 }).load();
+      expect(api.title).toBe("Petstore");
+    }
+  });
+
+  it("rejects a file whose hash differs, before parsing it", async () => {
+    const file = await tempFile("broken.json", "{ not json");
+    const error = await loadError(
+      new OpenApiFileSource(file, { expectedSha256: "0".repeat(64) }),
+    );
+    expect(error.code).toBe("hash-mismatch");
+    expect(error.message).toContain(`expected ${"0".repeat(64)}`);
+    expect(error.message).toMatch(/actual [0-9a-f]{64}/);
+  });
+});

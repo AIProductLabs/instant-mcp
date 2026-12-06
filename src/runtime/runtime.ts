@@ -156,6 +156,9 @@ export async function createRuntime(options: RuntimeOptions): Promise<Runtime> {
       ...(config.api.maxDocumentBytes !== undefined && {
         maxBytes: config.api.maxDocumentBytes,
       }),
+      ...(config.api.source?.sha256 !== undefined && {
+        expectedSha256: config.api.source.sha256,
+      }),
     });
   const description = await source.load();
   const policy =

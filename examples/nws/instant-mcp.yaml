@@ -5,6 +5,11 @@ version: 1
 api:
   # The published OpenAPI document, committed unaltered (see README.md).
   openapi: ./openapi.json
+  # Where it came from and the hash it is pinned to. serve and validate never
+  # download it; "instant-mcp refresh" does, and shows what changed.
+  source:
+    url: https://api.weather.gov/openapi.json
+    sha256: ae478b69cdac6449e3b834dca636300f830dde552ac6abc180b1d5e82e2f1d35
   baseUrl: https://api.weather.gov
 
 # 3 of the 69 operations in the document. Everything else stays invisible.

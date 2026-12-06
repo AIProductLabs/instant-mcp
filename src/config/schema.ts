@@ -77,6 +77,44 @@ const baseUrl = z
     return `${url.origin}${path}`;
   });
 
+/** Where the local OpenAPI document was downloaded from. Stored as written by `new URL`. */
+const sourceUrl = z
+  .string({ error: "must be an http(s) URL string" })
+  .transform((value, ctx) => {
+    let url: URL;
+    try {
+      url = new URL(value);
+    } catch {
+      ctx.addIssue({ code: "custom", message: "must be an absolute URL" });
+      return z.NEVER;
+    }
+    if (url.protocol !== "http:" && url.protocol !== "https:") {
+      ctx.addIssue({ code: "custom", message: "must use http or https" });
+      return z.NEVER;
+    }
+    if (url.username !== "" || url.password !== "") {
+      ctx.addIssue({ code: "custom", message: "must not contain credentials" });
+      return z.NEVER;
+    }
+    if (url.hash !== "" || value.includes("#")) {
+      ctx.addIssue({ code: "custom", message: "must not contain a fragment" });
+      return z.NEVER;
+    }
+    return url.href;
+  });
+
+const sha256 = z
+  .string({ error: "must be a SHA-256 hash: 64 hexadecimal characters" })
+  .regex(/^[0-9a-fA-F]{64}$/, {
+    error: "must be a SHA-256 hash: 64 hexadecimal characters",
+  })
+  .transform((v) => v.toLowerCase());
+
+const apiSource = z.strictObject(
+  { url: sourceUrl, sha256: sha256.optional() },
+  { error: "must be a mapping with url and, optionally, sha256" },
+);
+
 const operationPolicy = z
   .strictObject({
     allowWrite: z
@@ -170,6 +208,7 @@ export const configDocumentSchema = z.strictObject({
       maxDocumentBytes: positiveInt(MAX_DOCUMENT_BYTES_LIMIT, "bytes")
         .optional()
         .default(DEFAULT_MAX_DOCUMENT_BYTES),
+      source: apiSource.optional(),
     },
     { error: "must be a mapping with openapi and baseUrl" },
   ),
@@ -193,6 +232,14 @@ export interface HttpSettings {
   readonly allowPrivateNetwork: boolean;
 }
 
+/** Where `api.openapi` was downloaded from, and the hash it is pinned to. */
+export interface ApiSourcePin {
+  /** The URL `instant-mcp refresh` downloads from. Never contacted by `serve` or `validate`. */
+  readonly url: string;
+  /** Lower-case hex SHA-256 the local document must have, when set. */
+  readonly sha256?: string;
+}
+
 /** A validated, fully resolved runtime configuration. Contains no secret values. */
 export interface RuntimeConfig {
   readonly version: typeof CONFIG_VERSION;
@@ -205,6 +252,8 @@ export interface RuntimeConfig {
     readonly baseUrl: string;
     /** Largest OpenAPI document accepted, in bytes. Defaults to 5 MiB. */
     readonly maxDocumentBytes?: number;
+    /** Download origin and pinned hash of the document, when recorded. */
+    readonly source?: ApiSourcePin;
   };
   /** Allowlist keyed by operationId. Operations not present are not exposed. */
   readonly operations: ReadonlyMap<string, OperationPolicy>;

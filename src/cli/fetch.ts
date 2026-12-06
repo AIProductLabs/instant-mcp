@@ -1,0 +1,388 @@
+// The `fetch` and `refresh` commands: the only places a description is
+// downloaded. Both validate the download with the loader `validate` uses
+// before anything is written.
+import { randomBytes } from "node:crypto";
+import { readFile, rename, rm, stat, writeFile } from "node:fs/promises";
+import { basename, dirname, extname, join, resolve } from "node:path";
+import {
+  ConfigError,
+  DEFAULT_MAX_DOCUMENT_BYTES,
+  DEFAULT_TIMEOUT_MS,
+  LocalFileConfigProvider,
+  MAX_DOCUMENT_BYTES_LIMIT,
+  setSourceSha256,
+  type RuntimeConfig,
+} from "../config/index.js";
+import {
+  DescriptionFetchError,
+  diffDescriptions,
+  downloadDescription,
+  type DescriptionDiff,
+  type OperationRef,
+} from "../fetch/index.js";
+import {
+  formatForPath,
+  loadOpenApiBytes,
+  OpenApiLoadError,
+  readBoundedBytes,
+  sha256Hex,
+  type ApiDescription,
+} from "../openapi/index.js";
+import type { CliDeps, CliIo } from "./run.js";
+
+export interface FetchArgs {
+  readonly url: string;
+  readonly out?: string;
+  readonly force: boolean;
+  readonly allowPrivateNetwork: boolean;
+  readonly maxDocumentBytes?: number;
+}
+
+export interface RefreshArgs {
+  readonly config: string;
+  readonly write: boolean;
+  readonly allowPrivateNetwork: boolean;
+  readonly maxDocumentBytes?: number;
+}
+
+/** `instant-mcp fetch <url>`: download, check that it loads, save, print the hash. */
+export async function fetchCommand(
+  args: FetchArgs,
+  io: CliIo,
+  deps: CliDeps,
+): Promise<number> {
+  const fail = (message: string) => {
+    io.stderr(`instant-mcp fetch: ${message}\n`);
+    return 1;
+  };
+  const cwd = deps.cwd ?? process.cwd();
+  const maxBytes = args.maxDocumentBytes ?? DEFAULT_MAX_DOCUMENT_BYTES;
+
+  // Fail before downloading when the destination is already taken.
+  if (args.out !== undefined && !args.force) {
+    const taken = await exists(resolve(cwd, args.out));
+    if (taken) return fail(alreadyExists(resolve(cwd, args.out)));
+  }
+
+  let bytes: Uint8Array;
+  try {
+    ({ bytes } = await downloadDescription(args.url, {
+      maxBytes,
+      timeoutMs: DEFAULT_TIMEOUT_MS,
+      allowPrivateNetwork: args.allowPrivateNetwork,
+    }));
+  } catch (error) {
+    if (error instanceof DescriptionFetchError) return fail(error.message);
+    throw error;
+  }
+
+  const out = resolve(cwd, args.out ?? defaultFileName(args.url, bytes));
+  let description: ApiDescription;
+  try {
+    description = loadOpenApiBytes(bytes, formatForPath(out));
+  } catch (error) {
+    if (error instanceof OpenApiLoadError)
+      return fail(
+        `the downloaded document does not load, so nothing was saved: ${error.message}`,
+      );
+    throw error;
+  }
+  printWarnings("fetch", description, io);
+
+  try {
+    if (args.force) await replaceFile(out, bytes);
+    else await writeFile(out, bytes, { flag: "wx" });
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException).code;
+    return fail(
+      code === "EEXIST"
+        ? alreadyExists(out)
+        : `cannot write ${out} (${code ?? "error"})`,
+    );
+  }
+
+  const sha256 = sha256Hex(bytes);
+  io.stdout(
+    [
+      `Saved: ${out} (${bytes.byteLength} bytes)`,
+      `API: ${description.title} ${description.version}`,
+      `Operations: ${description.operations.length}`,
+      `SHA-256: ${sha256}`,
+      "",
+      'To pin it, add this under "api" in the configuration:',
+      "  source:",
+      // A JSON string is also a YAML string.
+      `    url: ${JSON.stringify(args.url)}`,
+      `    sha256: ${sha256}`,
+      "",
+    ].join("\n"),
+  );
+  return 0;
+}
+
+/** `instant-mcp refresh`: download `api.source.url` again and report what changed. */
+export async function refreshCommand(
+  args: RefreshArgs,
+  io: CliIo,
+  deps: CliDeps,
+): Promise<number> {
+  const fail = (message: string) => {
+    io.stderr(`instant-mcp refresh: ${message}\n`);
+    return 1;
+  };
+
+  let config: RuntimeConfig;
+  try {
+    config = await new LocalFileConfigProvider({
+      path: args.config,
+      ...(deps.env !== undefined && { env: deps.env }),
+      ...(deps.cwd !== undefined && { cwd: deps.cwd }),
+      // refresh never calls the upstream API, so it needs no credential.
+      requireCredentialEnv: false,
+    }).load();
+  } catch (error) {
+    if (error instanceof ConfigError) return fail(error.message);
+    throw error;
+  }
+  const pin = config.api.source;
+  if (pin === undefined) {
+    return fail(
+      `api.source.url is not set in ${config.source}, so there is nothing to download. ` +
+        "Add api.source.url, or download a description with 'instant-mcp fetch <url>'.",
+    );
+  }
+  const path = config.api.openapi;
+  const format = formatForPath(path);
+
+  let bytes: Uint8Array;
+  try {
+    ({ bytes } = await downloadDescription(pin.url, {
+      maxBytes:
+        args.maxDocumentBytes ??
+        config.api.maxDocumentBytes ??
+        DEFAULT_MAX_DOCUMENT_BYTES,
+      timeoutMs: config.http.timeoutMs,
+      allowPrivateNetwork: args.allowPrivateNetwork,
+    }));
+  } catch (error) {
+    if (error instanceof DescriptionFetchError) return fail(error.message);
+    throw error;
+  }
+  let next: ApiDescription;
+  try {
+    next = loadOpenApiBytes(bytes, format);
+  } catch (error) {
+    if (error instanceof OpenApiLoadError)
+      return fail(
+        `the downloaded document does not load, so nothing was changed: ${error.message}`,
+      );
+    throw error;
+  }
+  printWarnings("refresh", next, io);
+
+  // The local file as it is now, whatever the pin says.
+  let localBytes: Uint8Array | undefined;
+  let local: ApiDescription | undefined;
+  let localProblem: string | undefined;
+  try {
+    localBytes = await readBoundedBytes(path, MAX_DOCUMENT_BYTES_LIMIT);
+    local = loadOpenApiBytes(localBytes, format);
+  } catch (error) {
+    if (!(error instanceof OpenApiLoadError)) throw error;
+    localProblem = error.message;
+  }
+
+  const newHash = sha256Hex(bytes);
+  const localHash =
+    localBytes === undefined ? undefined : sha256Hex(localBytes);
+  const lines = [`Source: ${pin.url}`, `Local:  ${path}`, ""];
+  const documentChanged = localHash !== newHash;
+  const pinChanged = pin.sha256 !== newHash;
+
+  if (!documentChanged) {
+    lines.push(`No change: the local file matches the source.`);
+    lines.push(`SHA-256: ${newHash}`);
+    if (pinChanged) {
+      lines.push(
+        "",
+        pin.sha256 === undefined
+          ? "api.source.sha256 is not set."
+          : `api.source.sha256 is ${pin.sha256}, which is not the hash of this document.`,
+      );
+    }
+  } else {
+    lines.push(
+      localBytes === undefined
+        ? `The local file cannot be read: ${localProblem ?? "unknown error"}`
+        : "Changed: the source differs from the local file.",
+      `SHA-256: ${localHash ?? "(none)"} -> ${newHash}`,
+      `API: ${next.title} ${next.version}`,
+    );
+    if (local === undefined) {
+      if (localBytes !== undefined) {
+        lines.push(
+          "",
+          `The local file does not load, so operations cannot be compared: ${localProblem ?? "unknown error"}`,
+        );
+      }
+      lines.push("", `Operations in the source: ${next.operations.length}`);
+    } else {
+      lines.push(
+        `Operations: ${local.operations.length} -> ${next.operations.length}`,
+        ...formatDiff(diffDescriptions(local, next, config.operations.keys())),
+      );
+    }
+  }
+
+  if (!documentChanged && !pinChanged) {
+    io.stdout(`${lines.join("\n")}\n`);
+    return 0;
+  }
+  if (!args.write) {
+    lines.push(
+      "",
+      `Nothing was written. Run again with --write to save ${
+        documentChanged ? "the document and its hash" : "the hash"
+      }.`,
+    );
+    io.stdout(`${lines.join("\n")}\n`);
+    return 0;
+  }
+
+  // Work out the new configuration text before touching either file.
+  let configText: string;
+  try {
+    configText = setSourceSha256(
+      await readFile(config.source, "utf8"),
+      extname(config.source).toLowerCase() === ".json" ? "json" : "yaml",
+      newHash,
+    );
+  } catch (error) {
+    io.stdout(`${lines.join("\n")}\n`);
+    return fail(
+      `cannot update api.source.sha256 in ${config.source} (${(error as Error).message}); nothing was written`,
+    );
+  }
+  try {
+    if (documentChanged) await replaceFile(path, bytes);
+    await replaceFile(config.source, Buffer.from(configText, "utf8"));
+  } catch (error) {
+    io.stdout(`${lines.join("\n")}\n`);
+    const code = (error as NodeJS.ErrnoException).code;
+    return fail(`cannot write the refreshed files (${code ?? "error"})`);
+  }
+  lines.push("");
+  if (documentChanged) lines.push(`Wrote ${path}`);
+  lines.push(
+    `Set api.source.sha256 in ${config.source}`,
+    `Check the result with: instant-mcp validate --config ${config.source}`,
+  );
+  io.stdout(`${lines.join("\n")}\n`);
+  return 0;
+}
+
+const describe = (op: OperationRef) => `${op.method} ${op.pathTemplate}`;
+
+function formatDiff(diff: DescriptionDiff): string[] {
+  const { added, removed, changed, affected } = diff;
+  const lines: string[] = [];
+  if (added.length + removed.length + changed.length === 0) {
+    lines.push(
+      "",
+      "No operation was added or removed, and none changed method or path.",
+    );
+  }
+  const section = (title: string, rows: readonly string[]) => {
+    if (rows.length > 0) lines.push("", `${title} (${rows.length}):`, ...rows);
+  };
+  section(
+    "Added",
+    added.map((op) => `  ${op.operationId}  ${describe(op)}`),
+  );
+  section(
+    "Removed",
+    removed.map((op) => `  ${op.operationId}  ${describe(op)}`),
+  );
+  section(
+    "Changed method or path",
+    changed.map(
+      (c) =>
+        `  ${c.operationId}  ${describe(c.before)} -> ${describe(c.after)}`,
+    ),
+  );
+  if (affected.length === 0) {
+    lines.push("", "Allowlisted operations affected: none");
+  } else {
+    section(
+      "Allowlisted operations affected",
+      affected.map((a) =>
+        a.change === undefined
+          ? `  ${a.operationId}  removed`
+          : `  ${a.operationId}  ${describe(a.change.before)} -> ${describe(a.change.after)}`,
+      ),
+    );
+    lines.push(
+      "Review these entries under 'operations' before serving the new document.",
+    );
+  }
+  return lines;
+}
+
+function printWarnings(
+  command: string,
+  description: ApiDescription,
+  io: CliIo,
+): void {
+  const count = description.warnings.length;
+  if (count > 0) {
+    io.stderr(
+      `instant-mcp ${command}: the document loads with ${count} warning${count === 1 ? "" : "s"}; 'instant-mcp validate' lists them\n`,
+    );
+  }
+}
+
+/** The URL's file name when it has a known extension; otherwise by content. */
+function defaultFileName(rawUrl: string, bytes: Uint8Array): string {
+  let name = "";
+  try {
+    name = basename(new URL(rawUrl).pathname);
+  } catch {
+    // downloadDescription already rejected an invalid URL.
+  }
+  if (/^[A-Za-z0-9][A-Za-z0-9._-]*\.(json|ya?ml)$/i.test(name)) return name;
+  // JSON documents start with "{", after an optional BOM and whitespace.
+  let i = 0;
+  if (bytes[0] === 0xef && bytes[1] === 0xbb && bytes[2] === 0xbf) i = 3;
+  while (i < bytes.length && [0x20, 0x09, 0x0a, 0x0d].includes(bytes[i] ?? 0))
+    i++;
+  return bytes[i] === 0x7b ? "openapi.json" : "openapi.yaml";
+}
+
+function alreadyExists(path: string): string {
+  return `${path} already exists; pass --force to replace it, or choose another file with --out`;
+}
+
+async function exists(path: string): Promise<boolean> {
+  try {
+    await stat(path);
+    return true;
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return false;
+    throw error;
+  }
+}
+
+/** Write next to the target, then rename, so a reader never sees half a file. */
+async function replaceFile(path: string, bytes: Uint8Array): Promise<void> {
+  const temp = join(
+    dirname(path),
+    `.${basename(path)}.${randomBytes(6).toString("hex")}.tmp`,
+  );
+  try {
+    await writeFile(temp, bytes, { flag: "wx" });
+    await rename(temp, path);
+  } catch (error) {
+    await rm(temp, { force: true });
+    throw error;
+  }
+}

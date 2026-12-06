@@ -45,6 +45,9 @@ version: 1
 
 api:
   openapi: ./openapi.json # relative to this file
+  source: # where the file came from, and the hash it must have
+    url: https://api.weather.gov/openapi.json
+    sha256: ae478b69cdac6449e3b834dca636300f830dde552ac6abc180b1d5e82e2f1d35
   baseUrl: https://api.weather.gov
 
 operations:
@@ -53,10 +56,15 @@ operations:
   alerts_active_area: # GET /alerts/active/area/{area}
 ```
 
-- `api.openapi` must be a local file. Instant MCP does not download descriptions. The NWS
-  description is committed next to the configuration as
-  [`examples/nws/openapi.json`](../examples/nws/openapi.json) (see its
-  [README](../examples/nws/README.md) for where it came from and how to refresh it).
+- `api.openapi` must be a local file. `serve` and `validate` never download a description. The
+  NWS description is committed next to the configuration as
+  [`examples/nws/openapi.json`](../examples/nws/openapi.json).
+- `api.source` is optional. It records the URL the file was downloaded from and its SHA-256. With
+  the hash set, `validate` and `serve` stop if the local file no longer matches it. To get a
+  description for your own API, run `npx instant-mcp fetch <url>`, which saves the file and prints
+  the hash; `npx instant-mcp refresh --config <file>` downloads it again later and shows what
+  changed. See
+  [Downloading and pinning a description](configuration.md#downloading-and-pinning-a-description).
 - The NWS description has 69 operations. Only the three listed under `operations` become tools.
 - NWS needs no key, so there is no `credentials` section. NWS asks callers for an identifying
   `User-Agent`; Instant MCP sends `instant-mcp/<version>` on every request.

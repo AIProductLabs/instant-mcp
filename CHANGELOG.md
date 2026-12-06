@@ -5,6 +5,17 @@ All notable changes to Instant MCP are recorded here. The format follows
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html). Until 1.0, a minor version may change
 the configuration schema.
 
+## [Unreleased]
+
+### Added
+
+- `instant-mcp fetch <url>`: download an OpenAPI document, check that it loads, save it, and print
+  its SHA-256.
+- `api.source` in the configuration: the URL the document came from and, optionally, its SHA-256.
+  When the hash is set, `validate` and `serve` stop if the local file differs.
+- `instant-mcp refresh --config <file>`: download `api.source.url` again and list the operations
+  that were added, removed, or changed method or path. It writes only with `--write`.
+
 ## [0.1.0] - 2026-12-06
 
 First release published to npm. Run it with `npx instant-mcp`.

@@ -25,6 +25,11 @@ export interface ParseConfigOptions {
   readonly source: string;
   /** Environment used for overrides and credential presence checks. */
   readonly env?: Env;
+  /**
+   * Fail when the credential's environment variable is unset. Default true.
+   * Commands that never call the upstream API (`refresh`) turn it off.
+   */
+  readonly requireCredentialEnv?: boolean;
 }
 
 /** Small boundary so other configuration sources can be added later. */
@@ -37,6 +42,8 @@ export interface LocalFileConfigProviderOptions {
   readonly path: string;
   readonly env?: Env;
   readonly cwd?: string;
+  /** See {@link ParseConfigOptions.requireCredentialEnv}. */
+  readonly requireCredentialEnv?: boolean;
 }
 
 /** Loads configuration from a local YAML or JSON file plus documented env overrides. */
@@ -48,7 +55,12 @@ export class LocalFileConfigProvider implements ConfigProvider {
   }
 
   async load(): Promise<RuntimeConfig> {
-    const { path, env = process.env, cwd = process.cwd() } = this.#options;
+    const {
+      path,
+      env = process.env,
+      cwd = process.cwd(),
+      requireCredentialEnv,
+    } = this.#options;
     const source = resolve(cwd, path);
     const format = formatFor(source);
 
@@ -70,7 +82,11 @@ export class LocalFileConfigProvider implements ConfigProvider {
 
     const raw =
       format === "json" ? parseJson(text, source) : parseYamlText(text, source);
-    return parseConfig(raw, { source, env });
+    return parseConfig(raw, {
+      source,
+      env,
+      ...(requireCredentialEnv !== undefined && { requireCredentialEnv }),
+    });
   }
 }
 
@@ -87,7 +103,7 @@ export function parseConfig(
   raw: unknown,
   options: ParseConfigOptions,
 ): RuntimeConfig {
-  const { source, env = process.env } = options;
+  const { source, env = process.env, requireCredentialEnv = true } = options;
   const issues: ConfigIssue[] = [];
   const doc = applyEnvOverrides(raw, env, issues);
   // Zod's record parser silently drops a `__proto__` key; reject it instead
@@ -114,7 +130,7 @@ export function parseConfig(
   }
 
   const parsed = result.data;
-  if (parsed.credentials) {
+  if (parsed.credentials && requireCredentialEnv) {
     if (readEnv(env, parsed.credentials.env) === undefined) {
       throw new ConfigError(source, [
         {
@@ -132,6 +148,14 @@ export function parseConfig(
       openapi: resolve(dirname(source), parsed.api.openapi),
       baseUrl: parsed.api.baseUrl,
       maxDocumentBytes: parsed.api.maxDocumentBytes,
+      ...(parsed.api.source !== undefined && {
+        source: {
+          url: parsed.api.source.url,
+          ...(parsed.api.source.sha256 !== undefined && {
+            sha256: parsed.api.source.sha256,
+          }),
+        },
+      }),
     },
     operations: parsed.operations,
     http: parsed.http,

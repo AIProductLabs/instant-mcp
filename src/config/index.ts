@@ -9,12 +9,14 @@ export {
   type LocalFileConfigProviderOptions,
   type ParseConfigOptions,
 } from "./loader.js";
+export { setSourceSha256 } from "./pin.js";
 export {
   CONFIG_VERSION,
   DEFAULT_MAX_DOCUMENT_BYTES,
   DEFAULT_MAX_RESPONSE_BYTES,
   MAX_DOCUMENT_BYTES_LIMIT,
   DEFAULT_TIMEOUT_MS,
+  type ApiSourcePin,
   type CredentialsRef,
   type HttpSettings,
   type OperationPolicy,

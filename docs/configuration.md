@@ -10,6 +10,10 @@ version: 1
 api:
   # Local OpenAPI document. A relative path is resolved from this file's directory.
   openapi: ./petstore.yaml
+  # Optional. Where the document was downloaded from, and the hash it must have.
+  source:
+    url: https://api.example.com/openapi.yaml
+    sha256: 3f1c0d9a5b7e2c4f6a8b0c1d2e3f4a5b6c7d8e9f0a1b2c3d4e5f6a7b8c9d0e1f
   # The only upstream destination. http or https, optional port and base path.
   baseUrl: https://api.example.com/v1
 
@@ -40,6 +44,8 @@ http:
 | `api.openapi`              | yes      | Path to a local OpenAPI document. URLs are rejected. Relative paths resolve from the directory of the configuration file.                                                                                                   |
 | `api.baseUrl`              | yes      | Absolute `http` or `https` URL: scheme, host, optional port, optional base path. No user info, query, or fragment. A trailing slash is removed.                                                                              |
 | `api.maxDocumentBytes`     | no       | Largest OpenAPI document to load, in bytes. Integer from 1 to 67108864 (64 MiB). Default 5242880 (5 MiB). Raise it for large descriptions such as GitHub's or Stripe's. The `--max-document-bytes` option of `serve` and `validate` overrides it. |
+| `api.source.url`           | with `api.source` | The `http` or `https` URL the document was downloaded from. No user info or fragment. Only `instant-mcp refresh` contacts it; `serve` and `validate` never do. |
+| `api.source.sha256`        | no       | SHA-256 of the local document, as 64 hexadecimal characters. When set, `serve` and `validate` hash the file at `api.openapi` and stop if it differs. See [Downloading and pinning a description](#downloading-and-pinning-a-description). |
 | `operations`               | yes      | Mapping of operationId to options; at least one entry. An empty entry (`listPets:`) or `{}` means read access only.                                                                                                         |
 | `operations.<id>.allowWrite` | no     | `true` lets the operation use non-safe methods. Default `false`.                                                                                                                                                            |
 | `credentials.type`         | no       | `bearer` (sends `Authorization: Bearer <value>`) or `header` (sends the value in `credentials.header`).                                                                                                                     |
@@ -68,7 +74,7 @@ These variables replace the matching value in the file. The result is then valid
 | `INSTANT_MCP_HTTP_TIMEOUT_MS`         | `http.timeoutMs`        |
 | `INSTANT_MCP_HTTP_MAX_RESPONSE_BYTES` | `http.maxResponseBytes` |
 
-The operation allowlist, `allowWrite`, credentials, and `allowPrivateNetwork` cannot be overridden from the environment. They change what an agent can reach, so they have to be set in the reviewed configuration file.
+The operation allowlist, `allowWrite`, credentials, `allowPrivateNetwork`, `api.openapi`, and `api.source` cannot be overridden from the environment. They change what an agent can reach, so they have to be set in the reviewed configuration file.
 
 ## How upstream requests are made
 
@@ -78,3 +84,55 @@ The operation allowlist, `allowWrite`, credentials, and `allowPrivateNetwork` ca
 - Redirects are followed (at most 5) only when they stay on the same origin and under the base path. Any other redirect is refused.
 - Requests are never retried.
 - Non-2xx responses are returned to the agent as tool errors. Credentials, request headers, and bodies are not logged.
+
+## Downloading and pinning a description
+
+`api.openapi` is always a local file. `serve` and `validate` never use the network to load a description, so the operations an agent can call are decided by a file you have reviewed, and that file cannot change underneath you. Two commands download a description when you ask for it, and `api.source` records what was downloaded.
+
+### `instant-mcp fetch <url>`
+
+```sh
+npx instant-mcp fetch https://api.weather.gov/openapi.json --out openapi.json
+```
+
+Downloads the document once, checks that it loads (the same loader and limits as `validate`), saves it, and prints its title, version, operation count, and SHA-256, followed by the `source` block to paste under `api`. If the document does not load, nothing is saved.
+
+| Option                       | Meaning                                                                                                                                                       |
+| ---------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `-o`, `--out <file>`         | Where to save it. Default: the file name in the URL when it ends in `.json`, `.yaml`, or `.yml`; otherwise `openapi.json` or `openapi.yaml`, by content. A `.json` file is read as JSON, anything else as YAML. |
+| `--force`                    | Replace the file if it already exists. Without it, an existing file is left alone and the command fails.                                                      |
+| `--allow-private-network`    | Allow plain `http`, and private, loopback, and link-local addresses. For a description served on your own machine or network.                                 |
+| `--max-document-bytes <n>`   | Largest document to download. Default 5242880 (5 MiB), at most 67108864 (64 MiB).                                                                             |
+
+### The pin
+
+When `api.source.sha256` is set, `validate` and `serve` compute the SHA-256 of the file at `api.openapi` and exit with status 1 if it differs. The message names the expected and the actual hash. The hash is taken over the bytes of the file, so any edit changes it, including reformatting. If you edit the file on purpose, review the change and put the new hash in the configuration.
+
+`api.source.url` without `sha256` records where the file came from but checks nothing.
+
+### `instant-mcp refresh --config <file>`
+
+```sh
+npx instant-mcp refresh --config instant-mcp.yaml          # show what changed
+npx instant-mcp refresh --config instant-mcp.yaml --write  # save it
+```
+
+Downloads `api.source.url` again and compares it with the local file.
+
+- If the document is the same, it says so and writes nothing.
+- If it changed, it prints the operationIds that were added, removed, or changed method or path, and lists the allowlisted operations among the removed and changed ones. Other changes (parameters, schemas, descriptions) change the hash but are not listed; compare the files to see them.
+- Nothing is written without `--write`. With `--write`, the new document replaces the local file and `api.source.sha256` is set in the configuration file. In a YAML configuration, comments and layout are kept. A JSON configuration is rewritten with two-space indentation.
+- If the new document does not load, nothing is written.
+- `refresh` does not change the allowlist. If an allowlisted operation was removed, `validate` fails until you remove or replace the entry.
+- `refresh` does not read the upstream credential, so `credentials.env` does not have to be set.
+
+`refresh` takes `--allow-private-network` and `--max-document-bytes` with the same meaning as `fetch`. Without `--max-document-bytes`, the limit is `api.maxDocumentBytes`. The time limit is `http.timeoutMs`; for `fetch` it is 30 seconds.
+
+### How a description is downloaded
+
+- Only `https` URLs are accepted. Plain `http` is accepted only together with `--allow-private-network`.
+- The host name is resolved and private, loopback, link-local, cloud-metadata, and other reserved addresses are refused unless `--allow-private-network` is given. The check runs on the address that is connected to, for every connection, including after a redirect. `http.allowPrivateNetwork` in the configuration applies to API calls only; it does not allow a private download address.
+- At most 5 redirects are followed. A redirect may go to another host (descriptions are often served from a CDN), but each target must pass the same scheme and address checks.
+- The download stops as soon as the body is longer than the size limit, and the command fails.
+- No credentials are sent: no `Authorization` header, no cookies, and not the credential named in `credentials`. A description that needs authentication to download has to be downloaded another way and saved as a local file.
+- The request is not retried, and proxy environment variables are ignored.

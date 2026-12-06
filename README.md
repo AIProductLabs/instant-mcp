@@ -39,7 +39,7 @@ An MCP client starts the server with the same package:
 
 ## Project status
 
-Early. `instant-mcp validate` and `instant-mcp serve` load a [configuration file](docs/configuration.md) and a local OpenAPI 3.0 or 3.1 document, and serve the allowlisted operations as MCP tools over stdio. Releases are listed in the [changelog](CHANGELOG.md); until 1.0 the configuration schema may still change. Streamable HTTP, the container image, and the other CLI commands are planned; see [the roadmap](docs/roadmap.md).
+Early. `instant-mcp validate` and `instant-mcp serve` load a [configuration file](docs/configuration.md) and a local OpenAPI 3.0 or 3.1 document, and serve the allowlisted operations as MCP tools over stdio. `instant-mcp fetch` downloads a description and prints its hash, and `instant-mcp refresh` shows what changed upstream; the description is [pinned by hash](docs/configuration.md#downloading-and-pinning-a-description) and is never downloaded while serving. Releases are listed in the [changelog](CHANGELOG.md); until 1.0 the configuration schema may still change. Streamable HTTP, the container image, and the other CLI commands are planned; see [the roadmap](docs/roadmap.md).
 
 ## Architecture
 

@@ -96,6 +96,7 @@ export type OpenApiLoadErrorCode =
   | "file-not-found"
   | "not-a-file"
   | "too-large"
+  | "hash-mismatch"
   | "parse-error"
   | "invalid-document"
   | "unsupported-version"
