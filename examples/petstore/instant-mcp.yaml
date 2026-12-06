@@ -1,0 +1,22 @@
+# Instant MCP example: a small pet store API served by ./mock-api.mjs on
+# your own machine. No network access is needed. See docs/getting-started.md.
+version: 1
+
+api:
+  openapi: ./openapi.yaml
+  # Where mock-api.mjs listens. INSTANT_MCP_BASE_URL overrides this.
+  baseUrl: http://127.0.0.1:4010/v1
+
+operations:
+  listPets: # read access only
+  showPetById: {} # read access only
+  deletePet: {} # a write without allowWrite: listed here, but never exposed
+
+credentials:
+  type: bearer # sends "Authorization: Bearer <value of PETSTORE_TOKEN>"
+  env: PETSTORE_TOKEN
+
+http:
+  # The mock API listens on loopback, which is refused by default.
+  # Leave this false for any API on the public internet.
+  allowPrivateNetwork: true
