@@ -6,10 +6,14 @@ NWS publishes it in the public domain; see the
 [NWS disclaimer](https://www.weather.gov/disclaimer). This example is not affiliated with or
 endorsed by NOAA or the National Weather Service.
 
-To refresh it:
+`instant-mcp.yaml` records that URL and the file's SHA-256 under `api.source`, so `validate` and
+`serve` stop if the file is changed. To see whether NWS has published a new version, and which
+operations it adds, removes, or changes:
 
 ```sh
-curl -fsSL -o examples/nws/openapi.json https://api.weather.gov/openapi.json
+npx instant-mcp refresh --config examples/nws/instant-mcp.yaml
 ```
+
+Add `--write` to save the new document and its hash.
 
 The walkthrough is in [docs/getting-started.md](../../docs/getting-started.md).

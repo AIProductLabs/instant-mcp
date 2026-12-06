@@ -2,6 +2,7 @@ import { parseArgs } from "node:util";
 import { CatalogError } from "../catalog/index.js";
 import {
   ConfigError,
+  DEFAULT_MAX_DOCUMENT_BYTES,
   LocalFileConfigProvider,
   MAX_DOCUMENT_BYTES_LIMIT,
   type RuntimeConfig,
@@ -18,6 +19,7 @@ import {
   StdioTransportAdapter,
   type TransportAdapter,
 } from "../transport/index.js";
+import { fetchCommand, refreshCommand } from "./fetch.js";
 import { readVersion } from "./version.js";
 
 export interface CliIo {
@@ -45,6 +47,8 @@ Turn configured APIs into tools that MCP-compatible agents can discover and call
 Commands:
   serve            Run the MCP server over stdio for a configuration
   validate         Check a configuration and list the tools it exposes
+  fetch            Download an OpenAPI document, check it, and print its SHA-256
+  refresh          Download api.source.url again and show what changed
 
 Options:
   -h, --help       Show help
@@ -77,9 +81,73 @@ Options:
   -h, --help                      Show help
 `;
 
-const COMMAND_HELP: Readonly<Record<string, string>> = {
-  serve: SERVE_HELP,
-  validate: VALIDATE_HELP,
+const FETCH_HELP = `Usage: instant-mcp fetch <url> [--out <file>] [--force]
+                         [--allow-private-network] [--max-document-bytes <n>]
+
+Download an OpenAPI document once, check that it loads, save it, and print its
+title, version, operation count and SHA-256. Nothing is saved if the document
+does not load. No credentials are sent.
+
+Options:
+  -o, --out <file>                Where to save it. Default: the file name in
+                                  the URL, or openapi.json / openapi.yaml
+      --force                     Replace the file if it exists
+      --allow-private-network     Allow plain http, and private, loopback and
+                                  link-local addresses (for a local server)
+      --max-document-bytes <n>    Largest document to download, in bytes
+                                  (default ${DEFAULT_MAX_DOCUMENT_BYTES}; at most
+                                  ${MAX_DOCUMENT_BYTES_LIMIT})
+  -h, --help                      Show help
+`;
+
+const REFRESH_HELP = `Usage: instant-mcp refresh --config <path> [--write]
+                           [--allow-private-network] [--max-document-bytes <n>]
+
+Download the document at api.source.url again and compare it with the local
+file. Prints the operationIds that were added, removed, or changed method or
+path, and which allowlisted operations are affected. Without --write, nothing
+is written.
+
+Options:
+  -c, --config <path>             Configuration file (YAML or JSON)
+      --write                     Save the new document and set
+                                  api.source.sha256 in the configuration
+      --allow-private-network     Allow plain http, and private, loopback and
+                                  link-local addresses (for a local server)
+      --max-document-bytes <n>    Largest document to download, in bytes
+                                  (overrides api.maxDocumentBytes; at most
+                                  ${MAX_DOCUMENT_BYTES_LIMIT})
+  -h, --help                      Show help
+`;
+
+type OptionName =
+  | "config"
+  | "max-document-bytes"
+  | "out"
+  | "force"
+  | "write"
+  | "allow-private-network";
+
+interface CommandSpec {
+  readonly help: string;
+  /** Options the command accepts, besides --help. */
+  readonly options: readonly OptionName[];
+  /** Name of the single positional argument, when the command takes one. */
+  readonly positional?: string;
+}
+
+const COMMANDS: Readonly<Record<string, CommandSpec>> = {
+  serve: { help: SERVE_HELP, options: ["config", "max-document-bytes"] },
+  validate: { help: VALIDATE_HELP, options: ["config", "max-document-bytes"] },
+  fetch: {
+    help: FETCH_HELP,
+    options: ["out", "force", "allow-private-network", "max-document-bytes"],
+    positional: "url",
+  },
+  refresh: {
+    help: REFRESH_HELP,
+    options: ["config", "write", "allow-private-network", "max-document-bytes"],
+  },
 };
 
 /** Runs the CLI with the given arguments (excluding node and script path) and resolves to an exit code. */
@@ -99,6 +167,10 @@ export async function run(
         version: { type: "boolean", short: "v" },
         config: { type: "string", short: "c" },
         "max-document-bytes": { type: "string" },
+        out: { type: "string", short: "o" },
+        force: { type: "boolean" },
+        write: { type: "boolean" },
+        "allow-private-network": { type: "boolean" },
       },
     });
   } catch (err) {
@@ -123,25 +195,34 @@ export async function run(
     return 2;
   }
 
-  const help = COMMAND_HELP[command];
-  if (help === undefined || !Object.hasOwn(COMMAND_HELP, command)) {
+  const spec = Object.hasOwn(COMMANDS, command) ? COMMANDS[command] : undefined;
+  if (spec === undefined) {
     io.stderr(`instant-mcp: unknown command '${command}'\n\n${HELP}`);
     return 2;
   }
+  const { help } = spec;
   if (values.help) {
     io.stdout(help);
     return 0;
   }
-  if (rest.length > 0) {
-    io.stderr(
-      `instant-mcp ${command}: unexpected argument '${rest[0]}'\n\n${help}`,
-    );
+  const usage = (message: string) => {
+    io.stderr(`instant-mcp ${command}: ${message}\n\n${help}`);
     return 2;
+  };
+  for (const name of Object.keys(values)) {
+    if (name !== "version" && !spec.options.includes(name as OptionName))
+      return usage(`option --${name} is not valid here`);
   }
-  if (values.config === undefined || values.config === "") {
-    io.stderr(`instant-mcp ${command}: --config is required\n\n${help}`);
-    return 2;
-  }
+  const extra = rest[spec.positional === undefined ? 0 : 1];
+  if (extra !== undefined) return usage(`unexpected argument '${extra}'`);
+  const positional = rest[0];
+  if (spec.positional !== undefined && positional === undefined)
+    return usage(`<${spec.positional}> is required`);
+  if (
+    spec.options.includes("config") &&
+    (values.config === undefined || values.config === "")
+  )
+    return usage("--config is required");
 
   let maxDocumentBytes: number | undefined;
   const rawMax = values["max-document-bytes"];
@@ -152,17 +233,44 @@ export async function run(
       maxDocumentBytes < 1 ||
       maxDocumentBytes > MAX_DOCUMENT_BYTES_LIMIT
     ) {
-      io.stderr(
-        `instant-mcp ${command}: --max-document-bytes must be an integer from 1 to ${MAX_DOCUMENT_BYTES_LIMIT}\n\n${help}`,
+      return usage(
+        `--max-document-bytes must be an integer from 1 to ${MAX_DOCUMENT_BYTES_LIMIT}`,
       );
-      return 2;
     }
+  }
+
+  const allowPrivateNetwork = values["allow-private-network"] ?? false;
+  if (command === "fetch") {
+    return fetchCommand(
+      {
+        url: positional ?? "",
+        ...(values.out !== undefined && { out: values.out }),
+        force: values.force ?? false,
+        allowPrivateNetwork,
+        ...(maxDocumentBytes !== undefined && { maxDocumentBytes }),
+      },
+      io,
+      deps,
+    );
+  }
+  const configPath = values.config ?? "";
+  if (command === "refresh") {
+    return refreshCommand(
+      {
+        config: configPath,
+        write: values.write ?? false,
+        allowPrivateNetwork,
+        ...(maxDocumentBytes !== undefined && { maxDocumentBytes }),
+      },
+      io,
+      deps,
+    );
   }
 
   const logger = stderrLogger(io);
   const loaded = await load(
     command,
-    values.config,
+    configPath,
     io,
     deps,
     logger,

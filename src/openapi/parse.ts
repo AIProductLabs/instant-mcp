@@ -14,6 +14,26 @@ export async function readBoundedFile(
   path: string,
   maxBytes: number,
 ): Promise<string> {
+  return decodeDocument(await readBoundedBytes(path, maxBytes));
+}
+
+/** Decode document bytes as UTF-8, refusing invalid sequences. */
+export function decodeDocument(bytes: Uint8Array): string {
+  try {
+    return new TextDecoder("utf-8", { fatal: true }).decode(bytes);
+  } catch {
+    throw new OpenApiLoadError(
+      "parse-error",
+      "OpenAPI document is not valid UTF-8",
+    );
+  }
+}
+
+/** Like {@link readBoundedFile}, but returns the bytes exactly as stored. */
+export async function readBoundedBytes(
+  path: string,
+  maxBytes: number,
+): Promise<Uint8Array> {
   let handle;
   try {
     // Check before opening: opening a FIFO or device for reading can block.
@@ -76,17 +96,7 @@ export async function readBoundedFile(
         );
       }
     }
-    return new TextDecoder("utf-8", { fatal: true }).decode(
-      buffer.subarray(0, total),
-    );
-  } catch (error) {
-    if (error instanceof OpenApiLoadError) throw error;
-    if (error instanceof TypeError)
-      throw new OpenApiLoadError(
-        "parse-error",
-        "OpenAPI document is not valid UTF-8",
-      );
-    throw error;
+    return buffer.subarray(0, total);
   } finally {
     await handle.close();
   }

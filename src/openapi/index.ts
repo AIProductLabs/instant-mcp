@@ -1,6 +1,11 @@
 // API-description boundary (see docs/architecture.md). The MVP reads a local
 // OpenAPI 3.0/3.1 file; other formats would add another ApiDescriptionSource.
-export { OpenApiFileSource, type OpenApiFileSourceOptions } from "./source.js";
+export {
+  loadOpenApiBytes,
+  OpenApiFileSource,
+  sha256Hex,
+  type OpenApiFileSourceOptions,
+} from "./source.js";
 export {
   normalizeOpenApiDocument,
   DEFAULT_MAX_OPERATIONS,
@@ -8,7 +13,9 @@ export {
   type NormalizeOptions,
 } from "./normalize.js";
 export {
+  formatForPath,
   parseDocumentText,
+  readBoundedBytes,
   DEFAULT_MAX_DOCUMENT_BYTES,
   MAX_DOCUMENT_BYTES_LIMIT,
   type DocumentFormat,
