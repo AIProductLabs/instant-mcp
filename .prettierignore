@@ -6,3 +6,5 @@ LICENSE
 *.md
 .specify/
 examples/nws/openapi.json
+# Local, untracked agent settings
+.claude/

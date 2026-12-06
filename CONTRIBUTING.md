@@ -32,15 +32,22 @@ directory, and runs the installed `instant-mcp` (`--help`, `--version`, and `val
 ## Releasing
 
 Releases are published to npm by [`.github/workflows/release.yml`](.github/workflows/release.yml)
-when a version tag is pushed. The workflow authenticates with an npm access token stored in the
-`NPM_TOKEN` repository secret, and publishes with a
-[provenance attestation](https://docs.npmjs.com/generating-provenance-statements).
+when a version tag is pushed. The workflow has four jobs:
+
+| Job | What it does |
+| --- | --- |
+| `verify` | Checks that the tag, `package.json`, `package-lock.json` and `CHANGELOG.md` agree and that the tagged commit is on `main`. Runs lint, typecheck, tests and the packed-tarball smoke test, then packs the tarball. |
+| `publish` | Uploads that exact tarball to npm with a [provenance attestation](https://docs.npmjs.com/generating-provenance-statements). Skipped if the version is already on npm. |
+| `github-release` | Creates the GitHub Release for the tag, with the version's `CHANGELOG.md` section as the notes and the tarball attached. |
+| `verify-published` | Waits for the version to appear on npm, then runs it with `npx`. |
 
 To release version `X.Y.Z`:
 
 1. In a pull request, set the version with `npm version X.Y.Z --no-git-tag-version` (it updates
-   `package.json` and `package-lock.json`), and in `CHANGELOG.md` move the entries under a
-   `## [X.Y.Z] - YYYY-MM-DD` heading with the release date. Merge it.
+   `package.json` and `package-lock.json`). In `CHANGELOG.md`, put the entries under a
+   `## [X.Y.Z] - YYYY-MM-DD` heading with the release date, and add the `[X.Y.Z]: <url>` link line
+   at the bottom. Merge it. CI runs `node scripts/release-check.mjs` on every pull request, so a
+   version without a changelog section fails there.
 2. Tag the merge commit on `main` and push the tag:
 
    ```sh
@@ -49,24 +56,43 @@ To release version `X.Y.Z`:
    git push origin vX.Y.Z
    ```
 
-3. Watch the Release workflow. It fails before publishing if the tag is not `v` followed by the
-   version in `package.json`, or if lint, typecheck, tests, the build, or the packed-tarball smoke
-   test fail.
-4. Check that `npx instant-mcp@X.Y.Z --version` prints `X.Y.Z` and that the package page on
+3. Watch the Release workflow. Nothing is published unless every check in `verify` passes.
+4. The workflow ends by running `npx instant-mcp@X.Y.Z --version`. Check that the package page on
    npmjs.com shows the provenance attestation.
 
 A published version cannot be replaced. If a release is wrong, fix it and release the next patch
 version.
 
+### Pre-releases
+
+A version with a pre-release part, such as `1.3.0-rc.1`, is published under the npm dist-tag `next`
+and its GitHub Release is marked as a pre-release. `npx instant-mcp` keeps resolving to the latest
+stable version; `npx instant-mcp@next` runs the pre-release.
+
+### If a release run fails
+
+- **Before `publish`:** nothing was published. Fix the problem in a pull request. If the fix
+  changes the tagged commit, delete the tag (`git push origin :vX.Y.Z`), then tag the new merge
+  commit.
+- **In `publish`:** nothing was published. After fixing the npm access problem, re-run the failed
+  jobs from the run's page.
+- **After `publish`:** the version is on npm. Re-running is safe: `publish` is skipped because the
+  version exists, and an existing GitHub Release is left unchanged.
+
 ### One-time setup (maintainer)
 
-The workflow needs an npm access token in the `NPM_TOKEN` repository secret (GitHub: Settings,
-Secrets and variables, Actions).
+**npm access.** The `publish` job works with either of these. Trusted publishing is preferred
+because the repository then stores no npm credential.
 
-- Create a granular access token on npmjs.com with read and write access to packages, owned by
-  the account or organization that owns `instant-mcp`. Publishing from CI needs a token that is
-  allowed to bypass two-factor authentication.
-- Set an expiry and replace the secret before the token expires. A publish with an expired or
-  missing token fails at the last step, after the checks have passed.
-- The first publication creates the package, so the token must be allowed to create packages for
-  that account or organization, not only to update one named package.
+- _Trusted publishing (OIDC)._ On npmjs.com, in the settings of the `instant-mcp` package, add a
+  trusted publisher: GitHub Actions, organization or user `AIProductLabs`, repository
+  `instant-mcp`, workflow filename `release.yml`, environment `npm`. Then delete the `NPM_TOKEN`
+  secret if one exists.
+- _Access token._ Store a granular npm access token in the `NPM_TOKEN` repository secret. It needs
+  read and write access to `instant-mcp`, must be allowed to bypass two-factor authentication, and
+  must not be restricted to IP addresses, because GitHub-hosted runners do not have fixed
+  addresses. Set an expiry and replace the secret before it expires.
+
+**Approval before publishing (optional).** The `publish` job runs in the `npm` environment. To
+require a person to approve each publish, add required reviewers to that environment in the
+repository's Settings, under Environments.
