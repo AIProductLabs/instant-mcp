@@ -1,0 +1,44 @@
+name: Release Please
+
+# Keeps a release pull request open on main. It collects the conventional
+# commits merged since the last release, and proposes the next version and the
+# CHANGELOG.md section. Merging that pull request creates the version tag and
+# the GitHub Release; the tag then starts the Release workflow (release.yml),
+# which publishes to npm. See "Releasing" in CONTRIBUTING.md.
+#
+# This workflow uses a GitHub App token, not the built-in GITHUB_TOKEN:
+# pull requests and tags created with GITHUB_TOKEN do not start other
+# workflows, so CI would not run on the release pull request and the tag would
+# not start the Release workflow.
+
+on:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-please
+  cancel-in-progress: false
+
+jobs:
+  release-please:
+    # Does nothing until the release App is configured (see CONTRIBUTING.md).
+    if: github.repository == 'AIProductLabs/instant-mcp' && vars.RELEASE_APP_CLIENT_ID != ''
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/create-github-app-token@v3
+        id: app-token
+        with:
+          client-id: ${{ vars.RELEASE_APP_CLIENT_ID }}
+          private-key: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}
+          permission-contents: write
+          permission-pull-requests: write
+          permission-issues: write # release-please labels its pull requests
+
+      - uses: googleapis/release-please-action@v5
+        with:
+          token: ${{ steps.app-token.outputs.token }}
+          config-file: release-please-config.json
+          manifest-file: .release-please-manifest.json

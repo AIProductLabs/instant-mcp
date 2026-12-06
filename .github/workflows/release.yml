@@ -1,16 +1,19 @@
 name: Release
 
-# Publishes a version to npm when a version tag (vX.Y.Z) is pushed, then
-# creates the GitHub Release and checks the published package. See "Releasing"
-# in CONTRIBUTING.md.
+# Publishes a version to npm when a version tag (vX.Y.Z) is created, then
+# completes the GitHub Release and checks the published package. The tag is
+# normally created by merging the Release Please pull request (see
+# release-please.yml); an admin can also push one by hand. See "Releasing" in
+# CONTRIBUTING.md.
 #
 #   verify            checks, then packs the tarball that gets published
 #   publish           uploads that exact tarball to npm, with provenance
-#   github-release    creates the GitHub Release from the CHANGELOG section
+#   github-release    attaches the tarball to the GitHub Release, creating the
+#                     release from the CHANGELOG section if there is none
 #   verify-published  installs the version from npm and runs it
 #
 # Re-running a failed run is safe: a version that is already on npm is not
-# published again, and an existing GitHub Release is left as it is.
+# published again, and an existing GitHub Release keeps its notes.
 
 on:
   push:
@@ -128,7 +131,9 @@ jobs:
           VERSION: ${{ needs.verify.outputs.version }}
           DIST_TAG: ${{ needs.verify.outputs.dist_tag }}
         run: |
-          npm publish "release/instant-mcp-$VERSION.tgz" \
+          # The leading "./" matters: npm reads "release/<name>" as the GitHub
+          # repository shorthand "<owner>/<repo>", not as a file path.
+          npm publish "./release/instant-mcp-$VERSION.tgz" \
             --provenance --access public --tag "$DIST_TAG"
 
   github-release:
@@ -152,8 +157,11 @@ jobs:
           VERSION: ${{ needs.verify.outputs.version }}
           PRERELEASE: ${{ needs.verify.outputs.prerelease }}
         run: |
+          # Release Please creates the GitHub Release when it creates the tag.
+          # In that case only the tarball is added; the notes are left as is.
           if gh release view "$TAG" >/dev/null 2>&1; then
-            echo "::notice::GitHub Release $TAG already exists; leaving it unchanged."
+            gh release upload "$TAG" "release/instant-mcp-$VERSION.tgz" --clobber
+            echo "::notice::GitHub Release $TAG already exists; attached the tarball."
             exit 0
           fi
           flags=()

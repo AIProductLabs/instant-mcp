@@ -7,8 +7,11 @@
 //
 // Always checked:
 //   - package.json and package-lock.json agree on the version
-//   - CHANGELOG.md has a "## [<version>] - <date or Unreleased>" section with
-//     content, and a "[<version>]: <url>" link line
+//   - CHANGELOG.md has a section for the version, with content. Two heading
+//     forms are accepted:
+//       "## [<version>](<url>) (<date>)"   written by Release Please
+//       "## [<version>] - <date or Unreleased>"   written by hand, which also
+//                                          needs a "[<version>]: <url>" line
 //
 // With --tag, additionally:
 //   - the tag is "v" followed by the package.json version
@@ -53,16 +56,31 @@ function escapeForRegExp(text) {
 
 /**
  * Finds the CHANGELOG section for a version. Returns its date text (a date or
- * "Unreleased") and its body, or undefined if there is no such section.
+ * "Unreleased"), whether the heading itself carries the link (the Release
+ * Please form), and its body; or undefined if there is no such section.
  */
 function findChangelogSection(changelog, version) {
   const lines = changelog.split(/\r?\n/);
-  const heading = new RegExp(
-    `^## \\[${escapeForRegExp(version)}\\] - (\\S+)\\s*$`,
+  const escaped = escapeForRegExp(version);
+  // "## [1.2.3](https://...) (2026-12-06)" or "## 1.2.3 (2026-12-06)"
+  const generated = new RegExp(
+    `^## (?:\\[${escaped}\\]\\(\\S+\\)|${escaped}) \\((\\S+)\\)\\s*$`,
   );
-  const start = lines.findIndex((line) => heading.test(line));
+  // "## [1.2.3] - 2026-12-06" or "## [1.2.3] - Unreleased"
+  const handWritten = new RegExp(`^## \\[${escaped}\\] - (\\S+)\\s*$`);
+  let start = -1;
+  let date;
+  let linkInHeading = false;
+  for (let i = 0; i < lines.length; i += 1) {
+    const match = generated.exec(lines[i]) ?? handWritten.exec(lines[i]);
+    if (match) {
+      start = i;
+      date = match[1];
+      linkInHeading = generated.test(lines[i]);
+      break;
+    }
+  }
   if (start === -1) return undefined;
-  const date = heading.exec(lines[start])[1];
   let end = lines.length;
   for (let i = start + 1; i < lines.length; i += 1) {
     // The section ends at the next version heading or at the link lines.
@@ -75,7 +93,7 @@ function findChangelogSection(changelog, version) {
     .slice(start + 1, end)
     .join("\n")
     .trim();
-  return { date, body };
+  return { date, linkInHeading, body };
 }
 
 function check(options) {
@@ -100,7 +118,7 @@ function check(options) {
 
   const section = findChangelogSection(changelog, version);
   if (section === undefined) {
-    problems.push(`CHANGELOG.md has no "## [${version}] - ..." section`);
+    problems.push(`CHANGELOG.md has no section for version ${version}`);
   } else {
     if (section.body.length === 0) {
       problems.push(`the CHANGELOG.md section for ${version} is empty`);
@@ -118,6 +136,7 @@ function check(options) {
     }
   }
   if (
+    section?.linkInHeading !== true &&
     !new RegExp(`^\\[${escapeForRegExp(version)}\\]: \\S+`, "m").test(changelog)
   ) {
     problems.push(`CHANGELOG.md has no "[${version}]: <url>" link line`);
