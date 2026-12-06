@@ -2,6 +2,7 @@ import {
   DEFAULT_RESOLVE_LIMITS,
   UnsupportedConstructError,
   derefObject,
+  resolvePathItem,
   inlineSchema,
   isObject,
   SchemaBudgetError,
@@ -180,10 +181,14 @@ export function normalizeOpenApiDocument(
     }
     let pathItem: JsonObject;
     try {
-      const resolved = derefObject(root, rawPathItem);
-      if (!isObject(resolved))
-        throw new UnsupportedConstructError("path item must be an object");
-      pathItem = resolved;
+      const resolved = resolvePathItem(root, rawPathItem);
+      pathItem = resolved.pathItem;
+      for (const field of resolved.overlaps) {
+        warnings.push({
+          code: "unsupported-construct",
+          message: `path ${quote(pathTemplate)}: ${quote(field)} is defined both next to "$ref" and in the referenced path item; using the local definition`,
+        });
+      }
     } catch (error) {
       if (!(error instanceof UnsupportedConstructError)) throw error;
       warnings.push({
