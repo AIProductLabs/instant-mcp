@@ -12,12 +12,16 @@ jobs:
   check:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
         with:
           node-version: lts/*
           cache: npm
       - run: npm ci
+      # Version, lockfile and CHANGELOG.md must agree, so a release is never
+      # blocked by something a pull request could have caught.
+      - name: Check release metadata
+        run: node scripts/release-check.mjs
       - run: npm run lint
       - run: npm run typecheck
       - run: npm test

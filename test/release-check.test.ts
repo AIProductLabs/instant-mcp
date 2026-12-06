@@ -1,0 +1,203 @@
+// scripts/release-check.mjs gates every release: it decides whether the tag,
+// package.json, package-lock.json and CHANGELOG.md agree. These tests run the
+// script against small fixture directories.
+import { spawnSync } from "node:child_process";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
+import { afterEach, describe, expect, it } from "vitest";
+
+const SCRIPT = resolve(__dirname, "../scripts/release-check.mjs");
+
+interface Fixture {
+  version?: string;
+  lockVersion?: string;
+  changelog?: string;
+}
+
+const dirs: string[] = [];
+
+function changelogFor(version: string, date: string): string {
+  return [
+    "# Changelog",
+    "",
+    `## [${version}] - ${date}`,
+    "",
+    "### Added",
+    "",
+    "- A new thing.",
+    "",
+    "## [0.0.1] - 2026-01-01",
+    "",
+    "- The first thing.",
+    "",
+    `[${version}]: https://example.test/releases/v${version}`,
+    "[0.0.1]: https://example.test/releases/v0.0.1",
+    "",
+  ].join("\n");
+}
+
+function fixture(options: Fixture = {}): string {
+  const version = options.version ?? "1.2.3";
+  const lockVersion = options.lockVersion ?? version;
+  const dir = mkdtempSync(join(tmpdir(), "instant-mcp-release-check-"));
+  dirs.push(dir);
+  writeFileSync(join(dir, "package.json"), JSON.stringify({ version }));
+  writeFileSync(
+    join(dir, "package-lock.json"),
+    JSON.stringify({
+      version: lockVersion,
+      packages: { "": { version: lockVersion } },
+    }),
+  );
+  writeFileSync(
+    join(dir, "CHANGELOG.md"),
+    options.changelog ?? changelogFor(version, "2026-12-06"),
+  );
+  return dir;
+}
+
+function runCheck(
+  dir: string,
+  args: string[] = [],
+  env: Record<string, string> = {},
+): { status: number | null; stdout: string; stderr: string } {
+  const result = spawnSync(process.execPath, [SCRIPT, "--root", dir, ...args], {
+    encoding: "utf8",
+    // GITHUB_OUTPUT is cleared so that running these tests inside GitHub
+    // Actions cannot write to the real step output file.
+    env: { ...process.env, GITHUB_OUTPUT: "", ...env },
+  });
+  return {
+    status: result.status,
+    stdout: result.stdout,
+    stderr: result.stderr,
+  };
+}
+
+afterEach(() => {
+  for (const dir of dirs.splice(0)) {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+describe("release-check", () => {
+  it("passes when version, lockfile and changelog agree", () => {
+    const result = runCheck(fixture());
+    expect(result.stderr).toBe("");
+    expect(result.status).toBe(0);
+    expect(result.stdout).toContain("1.2.3 is consistent");
+  });
+
+  it("accepts an Unreleased changelog section when no tag is given", () => {
+    const dir = fixture({ changelog: changelogFor("1.2.3", "Unreleased") });
+    expect(runCheck(dir).status).toBe(0);
+  });
+
+  it("rejects an Unreleased changelog section when releasing a tag", () => {
+    const dir = fixture({ changelog: changelogFor("1.2.3", "Unreleased") });
+    const result = runCheck(dir, ["--tag", "v1.2.3"]);
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain("has no release date");
+  });
+
+  it("rejects a tag that does not match package.json", () => {
+    const result = runCheck(fixture(), ["--tag", "v1.2.4"]);
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain(
+      "tag v1.2.4 does not match package.json version 1.2.3",
+    );
+  });
+
+  it("rejects a tag without the v prefix", () => {
+    const result = runCheck(fixture(), ["--tag", "1.2.3"]);
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain("expected v1.2.3");
+  });
+
+  it("rejects a lockfile with a different version", () => {
+    const result = runCheck(fixture({ lockVersion: "1.2.2" }));
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain("package-lock.json");
+  });
+
+  it("rejects a version with no changelog section", () => {
+    const dir = fixture({
+      version: "1.3.0",
+      changelog: changelogFor("1.2.3", "2026-12-06"),
+    });
+    const result = runCheck(dir);
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain('no "## [1.3.0] - ..." section');
+    expect(result.stderr).toContain('no "[1.3.0]: <url>" link line');
+  });
+
+  it("rejects an empty changelog section", () => {
+    const changelog = [
+      "# Changelog",
+      "",
+      "## [1.2.3] - 2026-12-06",
+      "",
+      "## [0.0.1] - 2026-01-01",
+      "",
+      "- The first thing.",
+      "",
+      "[1.2.3]: https://example.test/releases/v1.2.3",
+      "",
+    ].join("\n");
+    const result = runCheck(fixture({ changelog }));
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain("section for 1.2.3 is empty");
+  });
+
+  it("does not treat a longer version as a match", () => {
+    // 1.2.30 must not satisfy a check for 1.2.3.
+    const dir = fixture({ changelog: changelogFor("1.2.30", "2026-12-06") });
+    expect(runCheck(dir).status).toBe(1);
+  });
+
+  it("writes only this version's notes", () => {
+    const dir = fixture();
+    const notes = join(dir, "notes.md");
+    const result = runCheck(dir, ["--tag", "v1.2.3", "--notes-out", notes]);
+    expect(result.status).toBe(0);
+    const written = readFileSync(notes, "utf8");
+    expect(written).toContain("- A new thing.");
+    expect(written).not.toContain("The first thing");
+    expect(written).not.toContain("example.test");
+    expect(written).not.toContain("## [");
+  });
+
+  it("reports a stable release under the latest dist-tag", () => {
+    const dir = fixture();
+    const output = join(dir, "github-output");
+    writeFileSync(output, "");
+    const result = runCheck(dir, ["--tag", "v1.2.3"], {
+      GITHUB_OUTPUT: output,
+    });
+    expect(result.status).toBe(0);
+    expect(readFileSync(output, "utf8")).toBe(
+      "version=1.2.3\ndist_tag=latest\nprerelease=false\n",
+    );
+  });
+
+  it("reports a pre-release under the next dist-tag", () => {
+    const dir = fixture({ version: "1.3.0-rc.1" });
+    const output = join(dir, "github-output");
+    writeFileSync(output, "");
+    const result = runCheck(dir, ["--tag", "v1.3.0-rc.1"], {
+      GITHUB_OUTPUT: output,
+    });
+    expect(result.stderr).toBe("");
+    expect(result.status).toBe(0);
+    expect(readFileSync(output, "utf8")).toBe(
+      "version=1.3.0-rc.1\ndist_tag=next\nprerelease=true\n",
+    );
+  });
+
+  it("rejects an unknown argument", () => {
+    const result = runCheck(fixture(), ["--publish"]);
+    expect(result.status).toBe(2);
+    expect(result.stderr).toContain("unknown argument: --publish");
+  });
+});
