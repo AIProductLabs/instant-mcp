@@ -5,6 +5,15 @@ All notable changes to Instant MCP are recorded here. The format follows
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html). Until 1.0, a minor version may change
 the configuration schema.
 
+## [0.1.1-rc.0] - 2026-12-06
+
+Pre-release that exercises the new release pipeline. The runtime is the same as 0.1.0.
+
+### Changed
+
+- Releases are published by the Release workflow with npm trusted publishing and a provenance
+  attestation, and each release has a GitHub Release with the package tarball attached.
+
 ## [0.1.0] - 2026-12-06
 
 First release published to npm. Run it with `npx instant-mcp`.
@@ -24,4 +33,5 @@ First release published to npm. Run it with `npx instant-mcp`.
   for large descriptions.
 - Getting-started guide with a National Weather Service example and an offline pet store example.
 
+[0.1.1-rc.0]: https://github.com/AIProductLabs/instant-mcp/releases/tag/v0.1.1-rc.0
 [0.1.0]: https://github.com/AIProductLabs/instant-mcp/releases/tag/v0.1.0
