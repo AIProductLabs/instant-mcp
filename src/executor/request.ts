@@ -64,9 +64,14 @@ function parts(
   return { kind: "scalar", value: text(value) };
 }
 
+/**
+ * Percent-encode a component. encodeURIComponent leaves "'" alone, but the
+ * WHATWG URL parser encodes it in the query of http(s) URLs, which would fail
+ * the exact-match origin-pinning check; encode it here so both agree.
+ */
 function encode(param: NormalizedParameter, raw: string): string {
   try {
-    return encodeURIComponent(raw);
+    return encodeURIComponent(raw).replaceAll("'", "%27");
   } catch {
     throw new ArgumentError(`${label(param)} is not valid Unicode text`);
   }

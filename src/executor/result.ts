@@ -27,15 +27,31 @@ export function errorResult(
   };
 }
 
+export const REDACTED = "[REDACTED]";
+
+/** Replace every occurrence of each non-empty secret in `text`. */
+export function redact(text: string, secrets: readonly string[]): string {
+  // Longest first, so a secret that contains another is replaced whole.
+  const ordered = [...new Set(secrets)]
+    .filter((s) => s !== "")
+    .sort((a, b) => b.length - a.length);
+  let out = text;
+  for (const secret of ordered) out = out.split(secret).join(REDACTED);
+  return out;
+}
+
 /**
  * Map an upstream response to a tool result: status line, content type, and
  * the body as text (binary bodies are summarized, not returned). Non-2xx
  * responses are tool errors. Response headers other than Content-Type are
- * not returned.
+ * not returned. Every upstream-controlled string (status text, content type,
+ * body) has each of `secrets` redacted, so an upstream that echoes the
+ * request's credential does not hand it to the agent.
  */
 export function responseResult(
   response: HttpResponse,
   maxResponseBytes: number,
+  secrets: readonly string[] = [],
 ): CallToolResult {
   const status = `HTTP ${response.status}${
     response.statusText
@@ -60,6 +76,11 @@ export function responseResult(
   const ok = response.status >= 200 && response.status < 300;
   return {
     ...(!ok && { isError: true }),
-    content: [{ type: "text", text: `${lines.join("\n")}\n\n${body}` }],
+    content: [
+      {
+        type: "text",
+        text: redact(`${lines.join("\n")}\n\n${body}`, secrets),
+      },
+    ],
   };
 }

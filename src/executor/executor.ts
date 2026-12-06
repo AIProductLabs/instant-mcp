@@ -120,6 +120,8 @@ export class ApiExecutor {
     if (prepared.body !== undefined)
       headers["content-type"] = "application/json";
 
+    // Credential strings to redact from anything the upstream sends back.
+    const secrets: string[] = [];
     if (this.options.credentials !== undefined) {
       const credential = await this.credentialProvider.resolve(
         this.options.credentials,
@@ -132,25 +134,45 @@ export class ApiExecutor {
       }
       // The configured credential wins over a header parameter of the same name.
       headers[credential.header] = credential.value;
+      secrets.push(credential.value);
+      // A bearer token can be echoed without its scheme prefix.
+      const scheme = /^bearer\s+/i.exec(credential.value);
+      if (scheme) secrets.push(credential.value.slice(scheme[0].length));
     }
 
+    // One timeout budget covers the whole redirect chain.
+    const deadline = Date.now() + this.options.http.timeoutMs;
     let method: HttpMethod = prepared.method;
     let url = prepared.url;
     let body = prepared.body;
     let response: HttpResponse;
     for (let redirects = 0; ; redirects++) {
+      const remainingMs = deadline - Date.now();
+      if (remainingMs <= 0) {
+        return reject(
+          "timeout",
+          `no complete response within ${this.options.http.timeoutMs} ms`,
+          url.pathname,
+        );
+      }
       try {
         response = await this.httpClient.send({
           method,
           url,
           headers,
           ...(body !== undefined && { body }),
-          timeoutMs: this.options.http.timeoutMs,
+          timeoutMs: remainingMs,
           maxResponseBytes: this.options.http.maxResponseBytes,
         });
       } catch (error) {
-        if (error instanceof HttpClientError)
-          return reject(error.code, error.message, url.pathname);
+        if (error instanceof HttpClientError) {
+          // The client only saw the remaining budget; report the configured one.
+          const message =
+            error.code === "timeout"
+              ? `no complete response within ${this.options.http.timeoutMs} ms`
+              : error.message;
+          return reject(error.code, message, url.pathname);
+        }
         throw error;
       }
 
@@ -210,6 +232,10 @@ export class ApiExecutor {
       responseBytes: response.body.byteLength,
       truncated: response.truncated,
     });
-    return responseResult(response, this.options.http.maxResponseBytes);
+    return responseResult(
+      response,
+      this.options.http.maxResponseBytes,
+      secrets,
+    );
   }
 }

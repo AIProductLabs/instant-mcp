@@ -117,3 +117,66 @@ describe("ArgumentValidator", () => {
     expect(result.ok).toBe(false);
   });
 });
+
+describe("read-only properties in request bodies", () => {
+  const create = operation({
+    method: "POST",
+    requestBody: {
+      required: true,
+      contentType: "application/json",
+      schema: {
+        type: "object",
+        required: ["id", "name", "owner"],
+        properties: {
+          id: { type: "string", readOnly: true },
+          name: { type: "string" },
+          owner: {
+            type: "object",
+            required: ["createdAt", "email"],
+            properties: {
+              createdAt: { type: "string", readOnly: true },
+              email: { type: "string" },
+            },
+          },
+          tags: {
+            type: "array",
+            items: {
+              allOf: [
+                {
+                  type: "object",
+                  required: ["tagId"],
+                  properties: { tagId: { type: "string", readOnly: true } },
+                },
+              ],
+            },
+          },
+        },
+      },
+    },
+  });
+  const validator = new ArgumentValidator();
+
+  it("does not require read-only properties, at any depth", () => {
+    expect(
+      validator.check(create, {
+        body: { name: "x", owner: { email: "a@b.c" }, tags: [{}] },
+      }).ok,
+    ).toBe(true);
+  });
+
+  it("still requires the writable properties", () => {
+    const result = validator.check(create, { body: { owner: {} } });
+    expect(result.ok).toBe(false);
+    if (!result.ok) {
+      expect(result.message).toContain("name");
+      expect(result.message).toContain("email");
+    }
+  });
+
+  it("leaves the operation's schema unchanged", () => {
+    buildInputSchema(create);
+    expect(
+      (create.requestBody?.schema as { required: string[] }).required,
+    ).toEqual(["id", "name", "owner"]);
+  });
+});

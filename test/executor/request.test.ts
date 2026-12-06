@@ -112,6 +112,26 @@ describe("buildRequest: query parameters", () => {
     expect(url.pathname).toBe("/v1/items");
     expect(url.hash).toBe("");
   });
+
+  it("percent-encodes apostrophes in query names, values, and object keys", () => {
+    expect(
+      new URL(urlFor(listOp(true), { query: { id: "O'Reilly" } })).search,
+    ).toBe("?id=O%27Reilly");
+    expect(
+      new URL(urlFor(listOp(true), { query: { id: { "it's": "a'b" } } }))
+        .search,
+    ).toBe("?it%27s=a%27b");
+    const named = operation({ parameters: [param("o'k", "query")] });
+    expect(new URL(urlFor(named, { query: { "o'k": "1" } })).search).toBe(
+      "?o%27k=1",
+    );
+  });
+
+  it("encodes an apostrophe in a path value the same way", () => {
+    expect(urlFor(getItem, { path: { id: "O'Reilly" } })).toBe(
+      "https://api.example.com/v1/items/O%27Reilly",
+    );
+  });
 });
 
 describe("buildRequest: headers and body", () => {

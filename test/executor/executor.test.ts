@@ -247,6 +247,24 @@ describe("ApiExecutor: redirects", () => {
     expect(s.requests).toHaveLength(1);
   });
 
+  it("shares one timeout budget across the redirect chain", async () => {
+    let hop = 0;
+    const s = await server((_req, res) => {
+      hop++;
+      setTimeout(() => {
+        res.writeHead(302, { location: `/items/${hop}` });
+        res.end();
+      }, 60);
+    });
+    const result = await executor(s.origin, {
+      http: httpSettings({ timeoutMs: 150 }),
+    }).execute(getItem, { path: { id: "1" } });
+    expect(result.isError).toBe(true);
+    expect(textOf(result)).toContain("Error (timeout)");
+    expect(textOf(result)).toContain("within 150 ms");
+    expect(s.requests.length).toBeLessThanOrEqual(3);
+  });
+
   it("stops after too many redirects", async () => {
     const s = await server((_req, res) => {
       res.writeHead(302, { location: "/items/1" });
@@ -324,6 +342,37 @@ describe("ApiExecutor: credentials and logging", () => {
       }),
     ]);
   });
+
+  it.each([
+    ["a bearer token", { type: "bearer", env: "TOKEN" }],
+    [
+      "an API-key header",
+      { type: "header", env: "TOKEN", header: "X-Api-Key" },
+    ],
+  ] as const)(
+    "redacts %s that the upstream echoes back",
+    async (_name, credentials) => {
+      const s = await server((req, res) => {
+        res.writeHead(401, `Bad ${req.headers.authorization ?? "-"}`, {
+          "content-type": "application/json",
+        });
+        res.end(
+          JSON.stringify({
+            authorization: req.headers.authorization,
+            key: req.headers["x-api-key"],
+            raw: SECRET,
+          }),
+        );
+      });
+      const result = await executor(s.origin, {
+        credentials,
+        credentialProvider: new EnvCredentialProvider({ TOKEN: SECRET }),
+      }).execute(getItem, { path: { id: "1" } });
+      expect(result.isError).toBe(true);
+      expect(JSON.stringify(result)).not.toContain(SECRET);
+      expect(textOf(result)).toContain("[REDACTED]");
+    },
+  );
 
   it("sends a bearer token", async () => {
     const s = await server((_req, res) => res.end());
