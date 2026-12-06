@@ -26,6 +26,22 @@ import {
 
 /** MCP tool names: 1-128 of A-Z a-z 0-9 _ - . (case-sensitive). */
 export const TOOL_NAME_PATTERN = /^[A-Za-z0-9_.-]{1,128}$/;
+/** Longest MCP tool name. */
+export const MAX_TOOL_NAME_LENGTH = 128;
+
+/**
+ * Derive the MCP tool name for an operationId: every character outside
+ * `[A-Za-z0-9_.-]` becomes `_` (one per code point), then the result is cut
+ * to 128 characters. An operationId that is already a valid tool name is
+ * returned unchanged.
+ */
+export function toolNameFor(operationId: string): string {
+  return Array.from(operationId, (ch) =>
+    /^[A-Za-z0-9_.-]$/.test(ch) ? ch : "_",
+  )
+    .join("")
+    .slice(0, MAX_TOOL_NAME_LENGTH);
+}
 /** Upper bound on a generated tool description, in characters. */
 export const MAX_TOOL_DESCRIPTION_LENGTH = MAX_DESCRIPTION_LENGTH;
 /** Argument that carries the JSON request body, when an operation has one. */
@@ -59,7 +75,7 @@ export type ArgumentBinding =
   | { readonly argument: string; readonly in: "body" };
 
 export interface CatalogTool {
-  /** MCP tool name; equal to the operationId. */
+  /** MCP tool name, derived from the operationId by {@link toolNameFor}. */
   readonly name: string;
   readonly title?: string;
   readonly description: string;
@@ -105,8 +121,9 @@ export interface BuildToolCatalogOptions {
 
 /**
  * Build the tool catalog. Throws `CatalogError` when an allowlisted
- * operationId is not in the description or an allowlisted operation cannot be
- * turned into a tool.
+ * operationId is not in the description, two allowlisted operationIds derive
+ * the same tool name, or an allowlisted operation cannot be turned into a
+ * tool.
  */
 export function buildToolCatalog(
   options: BuildToolCatalogOptions,
@@ -134,6 +151,25 @@ export function buildToolCatalog(
     );
   }
 
+  // Two allowlisted operationIds that derive the same tool name are a
+  // configuration error. Checked before policy, so the outcome never depends
+  // on allowWrite, and never resolved with a suffix, so names stay stable as
+  // the API description grows.
+  const byName = new Map<string, string[]>();
+  for (const id of [...operations.keys()].sort()) {
+    if (!byId.has(id)) continue;
+    const name = toolNameFor(id);
+    const ids = byName.get(name);
+    if (ids === undefined) byName.set(name, [id]);
+    else ids.push(id);
+  }
+  for (const [name, ids] of byName) {
+    if (ids.length > 1)
+      issues.push(
+        `allowlisted operationIds ${ids.map((id) => quote(id)).join(", ")} all map to tool name ${quote(name)}; allowlist only one of them`,
+      );
+  }
+
   const tools: CatalogTool[] = [];
   const excluded: ExcludedOperation[] = [];
   for (const id of [...operations.keys()].sort()) {
@@ -150,6 +186,7 @@ export function buildToolCatalog(
 
   if (issues.length > 0) throw new CatalogError(issues);
 
+  tools.sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
   const index = new Map(tools.map((t) => [t.name, t]));
   return Object.freeze({
     tools: Object.freeze(tools),
@@ -162,9 +199,11 @@ function buildTool(
   operation: NormalizedOperation,
   issues: string[],
 ): CatalogTool | undefined {
-  const name = operation.operationId;
+  const name = toolNameFor(operation.operationId);
   if (!TOOL_NAME_PATTERN.test(name)) {
-    issues.push(`operationId ${quote(name)} is not a valid MCP tool name`);
+    issues.push(
+      `operationId ${quote(operation.operationId)} does not yield a valid MCP tool name`,
+    );
     return undefined;
   }
   const bindings = bindArguments(operation, issues);

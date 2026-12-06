@@ -69,7 +69,7 @@ Operators reference an env var for the upstream credential and can override depl
 
 - **FR-001**: The schema MUST carry `version: 1`; other versions MUST be rejected.
 - **FR-002**: `api.openapi` MUST be a local path (URLs rejected), resolved relative to the configuration file.
-- **FR-003**: `api.baseUrl` MUST be an absolute http(s) URL with no user info, query, or fragment, normalized without a trailing slash.
+- **FR-003**: `api.baseUrl` MUST be an absolute http(s) URL with no user info, query, or fragment, normalized without a trailing slash. Optional `api.maxDocumentBytes` MUST be an integer from 1 to 67108864 (64 MiB), default 5242880 (5 MiB); the CLI flag `--max-document-bytes` overrides it (#17).
 - **FR-004**: `operations` MUST be a non-empty allowlist keyed by operationId; `allowWrite` defaults to `false`.
 - **FR-005**: `credentials` MUST reference an env var name and an application method (`bearer` or named `header`); inline secret fields MUST be rejected.
 - **FR-006**: `http.timeoutMs` and `http.maxResponseBytes` MUST be bounded positive integers with safe defaults; `http.allowPrivateNetwork` defaults to `false`.
@@ -79,7 +79,7 @@ Operators reference an env var for the upstream credential and can override depl
 
 ### Key Entities
 
-- **RuntimeConfig**: version, source path, api (openapi path, baseUrl), operations map, optional credentials reference, http settings. Holds no secret values.
+- **RuntimeConfig**: version, source path, api (openapi path, baseUrl, maxDocumentBytes), operations map, optional credentials reference, http settings. Holds no secret values.
 - **ConfigError**: source path plus a list of `{ path, message }` issues.
 
 ## Success Criteria *(mandatory)*

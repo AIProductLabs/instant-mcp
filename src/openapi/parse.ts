@@ -5,6 +5,8 @@ import { OpenApiLoadError } from "./types.js";
 import type { Json } from "./refs.js";
 
 export const DEFAULT_MAX_DOCUMENT_BYTES = 5 * 1024 * 1024;
+/** Hard ceiling for a configured document size limit. */
+export const MAX_DOCUMENT_BYTES_LIMIT = 64 * 1024 * 1024;
 const MAX_YAML_ALIASES = 100;
 
 /** Read a local file, refusing anything that is not a regular file or is over `maxBytes`. */
@@ -48,10 +50,17 @@ export async function readBoundedFile(
         `OpenAPI document is ${stats.size} bytes; the limit is ${maxBytes}`,
       );
     }
-    // Read at most maxBytes + 1 so a file that grows after stat is still caught.
-    const buffer = Buffer.alloc(maxBytes + 1);
+    // Size the buffer from stat rather than the limit, so a raised limit does
+    // not allocate memory a small document never uses. One spare byte, and
+    // growing up to maxBytes + 1, catches a file that grows after stat.
+    let buffer = Buffer.alloc(stats.size + 1);
     let total = 0;
     for (;;) {
+      if (total === buffer.length) {
+        const grown = Buffer.alloc(Math.min(buffer.length * 2, maxBytes + 1));
+        buffer.copy(grown, 0, 0, total);
+        buffer = grown;
+      }
       const { bytesRead } = await handle.read(
         buffer,
         total,

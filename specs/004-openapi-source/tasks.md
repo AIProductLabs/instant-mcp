@@ -29,3 +29,12 @@
 ## Phase 5: Polish
 
 - [x] T012 `npm run lint`, `npm run typecheck`, `npm test`, `npm run build` pass
+
+## Phase 6: Large real-world documents (#17)
+
+- [x] T013 Accept any safe non-empty operationId (FR-006) in `src/openapi/normalize.ts`; tests in
+  `test/openapi/normalize.test.ts`
+- [x] T014 Configurable document size limit with a 64 MiB ceiling and file-sized read buffer (FR-002)
+  in `src/openapi/parse.ts`, `src/config/schema.ts`, `src/runtime/runtime.ts`, and
+  `--max-document-bytes` in `src/cli/run.ts`; tests in `test/openapi/source.test.ts`,
+  `test/config.test.ts`, `test/cli.test.ts`

@@ -1,4 +1,10 @@
 import { z } from "zod";
+import {
+  DEFAULT_MAX_DOCUMENT_BYTES,
+  MAX_DOCUMENT_BYTES_LIMIT,
+} from "../openapi/parse.js";
+
+export { DEFAULT_MAX_DOCUMENT_BYTES, MAX_DOCUMENT_BYTES_LIMIT };
 
 /** The only configuration schema version this runtime understands. */
 export const CONFIG_VERSION = 1;
@@ -158,7 +164,13 @@ export const configDocumentSchema = z.strictObject({
     error: `unsupported or missing version; expected ${CONFIG_VERSION}`,
   }),
   api: z.strictObject(
-    { openapi: openapiPath, baseUrl },
+    {
+      openapi: openapiPath,
+      baseUrl,
+      maxDocumentBytes: positiveInt(MAX_DOCUMENT_BYTES_LIMIT, "bytes")
+        .optional()
+        .default(DEFAULT_MAX_DOCUMENT_BYTES),
+    },
     { error: "must be a mapping with openapi and baseUrl" },
   ),
   operations,
@@ -191,6 +203,8 @@ export interface RuntimeConfig {
     readonly openapi: string;
     /** Normalized upstream origin plus optional base path, without trailing slash. */
     readonly baseUrl: string;
+    /** Largest OpenAPI document accepted, in bytes. Defaults to 5 MiB. */
+    readonly maxDocumentBytes?: number;
   };
   /** Allowlist keyed by operationId. Operations not present are not exposed. */
   readonly operations: ReadonlyMap<string, OperationPolicy>;

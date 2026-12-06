@@ -4,11 +4,13 @@ export { OpenApiFileSource, type OpenApiFileSourceOptions } from "./source.js";
 export {
   normalizeOpenApiDocument,
   DEFAULT_MAX_OPERATIONS,
+  MAX_OPERATION_ID_LENGTH,
   type NormalizeOptions,
 } from "./normalize.js";
 export {
   parseDocumentText,
   DEFAULT_MAX_DOCUMENT_BYTES,
+  MAX_DOCUMENT_BYTES_LIMIT,
   type DocumentFormat,
 } from "./parse.js";
 export { DEFAULT_RESOLVE_LIMITS, type ResolveLimits } from "./refs.js";

@@ -43,8 +43,11 @@ const METHODS: readonly HttpMethod[] = [
   "TRACE",
 ];
 
-/** operationIds become MCP tool names: 1-128 of A-Z a-z 0-9 _ - . */
-const OPERATION_ID_PATTERN = /^[A-Za-z0-9_.-]{1,128}$/;
+/**
+ * Upper bound on an operationId, in characters. Any other non-empty string
+ * is accepted; the catalog derives an MCP-safe tool name from it.
+ */
+export const MAX_OPERATION_ID_LENGTH = 512;
 const HEADER_TOKEN_PATTERN = /^[!#$%&'*+.^_`|~0-9A-Za-z-]{1,128}$/;
 const PATH_TEMPLATE_PARAM = /\{([^{}]*)\}/g;
 /** RFC 3986 path characters plus template braces; no query, fragment, or whitespace. */
@@ -301,11 +304,14 @@ function normalizeOperation(ctx: OperationContext): NormalizedOperation {
   }
   if (
     typeof operationId !== "string" ||
-    !OPERATION_ID_PATTERN.test(operationId)
+    operationId.length === 0 ||
+    operationId.length > MAX_OPERATION_ID_LENGTH ||
+    operationId.trim() !== operationId ||
+    hasUnsafeNameChars(operationId)
   ) {
     throw new OperationSkip(
       "invalid-operation-id",
-      `operationId ${quote(operationId)} must be 1-128 characters of A-Z, a-z, 0-9, "_", "-", "."`,
+      `operationId ${quote(operationId)} must be a non-empty string of at most ${MAX_OPERATION_ID_LENGTH} characters with no surrounding whitespace or control, bidi, or zero-width characters`,
     );
   }
 

@@ -121,17 +121,36 @@ describe("normalizeOpenApiDocument: operations", () => {
     expect(api.operations[0]?.summary).toBe("s");
   });
 
+  it("accepts operationIds outside the MCP tool-name character set", () => {
+    const api = normalizeOpenApiDocument(
+      doc({
+        "/a": { get: op("repos/list-for-org") },
+        "/b": { get: op("has space") },
+        "/c": { get: op("x".repeat(512)) },
+      }),
+    );
+    expect(api.operations.map((o) => o.operationId)).toEqual([
+      "repos/list-for-org",
+      "has space",
+      "x".repeat(512),
+    ]);
+    expect(api.warnings).toEqual([]);
+  });
+
   it("skips operations with invalid operationIds", () => {
     const api = normalizeOpenApiDocument(
       doc({
-        "/a": { get: op("has space") },
-        "/b": { get: op("x".repeat(129)) },
+        "/a": { get: op("") },
+        "/b": { get: op("x".repeat(513)) },
         "/c": { get: { operationId: 7 } },
+        "/d": { get: op("a\u200Bb") },
+        "/e": { get: op("a\nb") },
+        "/f": { get: op(" padded ") },
       }),
     );
     expect(api.operations).toEqual([]);
     expect(api.warnings.map((w) => w.code)).toEqual(
-      Array(3).fill("invalid-operation-id"),
+      Array(6).fill("invalid-operation-id"),
     );
   });
 

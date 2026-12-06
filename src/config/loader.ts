@@ -131,6 +131,7 @@ export function parseConfig(
     api: {
       openapi: resolve(dirname(source), parsed.api.openapi),
       baseUrl: parsed.api.baseUrl,
+      maxDocumentBytes: parsed.api.maxDocumentBytes,
     },
     operations: parsed.operations,
     http: parsed.http,

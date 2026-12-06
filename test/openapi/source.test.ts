@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import {
+  DEFAULT_MAX_DOCUMENT_BYTES,
   OpenApiFileSource,
   OpenApiLoadError,
   type ApiDescriptionSource,
@@ -171,6 +172,22 @@ describe("OpenApiFileSource", () => {
       maxBytes: Buffer.byteLength(doc),
     }).load();
     expect(api.operations).toEqual([]);
+  });
+
+  it("loads a document over the default limit when the limit is raised", async () => {
+    const doc = JSON.stringify({
+      openapi: "3.1.0",
+      info: { title: "t", version: "1" },
+      "x-padding": "x".repeat(DEFAULT_MAX_DOCUMENT_BYTES),
+    });
+    const path = await tempFile("large.json", doc);
+    expect((await loadError(new OpenApiFileSource(path))).code).toBe(
+      "too-large",
+    );
+    const api = await new OpenApiFileSource(path, {
+      maxBytes: DEFAULT_MAX_DOCUMENT_BYTES * 2,
+    }).load();
+    expect(api.title).toBe("t");
   });
 
   it("rejects invalid UTF-8", async () => {
