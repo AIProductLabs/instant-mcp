@@ -1,0 +1,250 @@
+import type {
+  HttpMethod,
+  NormalizedOperation,
+  NormalizedParameter,
+} from "../openapi/index.js";
+import { quote } from "../openapi/sanitize.js";
+import type { ToolArguments } from "./arguments.js";
+import { setOwn } from "./own.js";
+
+/** A tool argument that cannot be turned into a safe request. */
+export class ArgumentError extends Error {
+  override readonly name = "ArgumentError";
+}
+
+/** The built URL left the configured origin or base path. Never expected. */
+export class OriginPinError extends Error {
+  override readonly name = "OriginPinError";
+}
+
+export interface PreparedRequest {
+  readonly method: HttpMethod;
+  readonly url: URL;
+  /** Lower-case header names from header parameters. */
+  readonly headers: Record<string, string>;
+  readonly body?: Uint8Array;
+}
+
+type Scalar = string | number | boolean;
+
+function isScalar(value: unknown): value is Scalar {
+  return (
+    typeof value === "string" ||
+    typeof value === "boolean" ||
+    (typeof value === "number" && Number.isFinite(value))
+  );
+}
+
+function label(param: NormalizedParameter): string {
+  return `${param.in} parameter ${quote(param.name)}`;
+}
+
+/** Splits a parameter value into the strings OpenAPI serializes. */
+function parts(
+  param: NormalizedParameter,
+  value: unknown,
+):
+  | { kind: "scalar"; value: string }
+  | { kind: "array"; items: string[] }
+  | { kind: "object"; entries: [string, string][] } {
+  const text = (v: unknown): string => {
+    if (!isScalar(v)) {
+      throw new ArgumentError(
+        `${label(param)} has a nested or non-finite value that cannot be serialized`,
+      );
+    }
+    return String(v);
+  };
+  if (Array.isArray(value)) return { kind: "array", items: value.map(text) };
+  if (typeof value === "object" && value !== null) {
+    return {
+      kind: "object",
+      entries: Object.entries(value).map(([k, v]) => [k, text(v)]),
+    };
+  }
+  return { kind: "scalar", value: text(value) };
+}
+
+/**
+ * Percent-encode a component. encodeURIComponent leaves "'" alone, but the
+ * WHATWG URL parser encodes it in the query of http(s) URLs, which would fail
+ * the exact-match origin-pinning check; encode it here so both agree.
+ */
+function encode(param: NormalizedParameter, raw: string): string {
+  try {
+    return encodeURIComponent(raw).replaceAll("'", "%27");
+  } catch {
+    throw new ArgumentError(`${label(param)} is not valid Unicode text`);
+  }
+}
+
+// eslint-disable-next-line no-control-regex
+const CONTROL = /[\u0000-\u001f\u007f]/;
+
+/**
+ * Path values are percent-encoded, so "/", ":", "@", "?" and "#" cannot change
+ * the path or origin. Values that a server might still decode into a path
+ * change ("/", "\", dot segments) are rejected outright.
+ */
+function checkPathPiece(param: NormalizedParameter, raw: string): string {
+  if (
+    raw.includes("/") ||
+    raw.includes("\\") ||
+    raw.includes("..") ||
+    raw === "." ||
+    CONTROL.test(raw)
+  ) {
+    throw new ArgumentError(
+      `${label(param)} must not contain "/", "\\", "..", or control characters`,
+    );
+  }
+  return encode(param, raw);
+}
+
+function serializePath(param: NormalizedParameter, value: unknown): string {
+  const p = parts(param, value);
+  const enc = (raw: string) => checkPathPiece(param, raw);
+  let out: string;
+  if (p.kind === "scalar") out = enc(p.value);
+  else if (p.kind === "array") out = p.items.map(enc).join(",");
+  else
+    out = p.entries
+      .map(([k, v]) =>
+        param.explode ? `${enc(k)}=${enc(v)}` : `${enc(k)},${enc(v)}`,
+      )
+      .join(",");
+  if (out === "") throw new ArgumentError(`${label(param)} must not be empty`);
+  return out;
+}
+
+function serializeQuery(
+  param: NormalizedParameter,
+  value: unknown,
+): [string, string][] {
+  const p = parts(param, value);
+  const name = encode(param, param.name);
+  const enc = (raw: string) => encode(param, raw);
+  if (p.kind === "scalar") return [[name, enc(p.value)]];
+  if (p.kind === "array") {
+    return param.explode
+      ? p.items.map((item) => [name, enc(item)])
+      : [[name, p.items.map(enc).join(",")]];
+  }
+  return param.explode
+    ? p.entries.map(([k, v]) => [enc(k), enc(v)])
+    : [[name, p.entries.map(([k, v]) => `${enc(k)},${enc(v)}`).join(",")]];
+}
+
+// Visible ASCII plus space and tab; no CR/LF or other control characters.
+const HEADER_VALUE = /^[\t\x20-\x7e]*$/;
+
+function serializeHeader(param: NormalizedParameter, value: unknown): string {
+  const p = parts(param, value);
+  const out =
+    p.kind === "scalar"
+      ? p.value
+      : p.kind === "array"
+        ? p.items.join(",")
+        : p.entries
+            .map(([k, v]) => (param.explode ? `${k}=${v}` : `${k},${v}`))
+            .join(",");
+  if (!HEADER_VALUE.test(out)) {
+    throw new ArgumentError(
+      `${label(param)} must be printable ASCII without line breaks`,
+    );
+  }
+  return out;
+}
+
+const TEMPLATE_PARAM = /\{([^{}]*)\}/g;
+
+/** Base path of a configured base URL: "" for the root, else "/v1" style. */
+export function basePathOf(base: URL): string {
+  return base.pathname === "/" ? "" : base.pathname.replace(/\/+$/, "");
+}
+
+/** True when `url` is on the configured origin and under its base path. */
+export function isWithinBase(url: URL, base: URL): boolean {
+  if (url.origin !== base.origin) return false;
+  const basePath = basePathOf(base);
+  return (
+    basePath === "" ||
+    url.pathname === basePath ||
+    url.pathname.startsWith(`${basePath}/`)
+  );
+}
+
+/**
+ * Build the upstream request from the configured base URL and the operation's
+ * path template. Arguments only fill template variables, query pairs, header
+ * values, and the JSON body; the result is checked to still be on the
+ * configured origin and base path.
+ */
+export function buildRequest(
+  baseUrl: string,
+  operation: NormalizedOperation,
+  args: ToolArguments,
+): PreparedRequest {
+  const base = new URL(baseUrl);
+  const byLocation = (loc: NormalizedParameter["in"]) =>
+    operation.parameters.filter((p) => p.in === loc);
+  const valueOf = (p: NormalizedParameter): unknown => args[p.in]?.[p.name];
+
+  const pathValues = new Map<string, string>();
+  for (const p of byLocation("path")) {
+    const value = valueOf(p);
+    if (value === undefined || value === null) {
+      throw new ArgumentError(`${label(p)} is required`);
+    }
+    pathValues.set(p.name, serializePath(p, value));
+  }
+  const expanded = operation.pathTemplate.replace(
+    TEMPLATE_PARAM,
+    (_match, name: string) => {
+      const value = pathValues.get(name);
+      // The normalizer guarantees every template variable has a parameter.
+      if (value === undefined)
+        throw new OriginPinError("unbound path variable");
+      return value;
+    },
+  );
+  const path = `${basePathOf(base)}${expanded}`;
+
+  const pairs: [string, string][] = [];
+  for (const p of byLocation("query")) {
+    const value = valueOf(p);
+    if (value === undefined || value === null) continue;
+    pairs.push(...serializeQuery(p, value));
+  }
+  const search = pairs.map(([k, v]) => `${k}=${v}`).join("&");
+
+  const headers: Record<string, string> = {};
+  for (const p of byLocation("header")) {
+    const value = valueOf(p);
+    if (value === undefined || value === null) continue;
+    setOwn(headers, p.name.toLowerCase(), serializeHeader(p, value));
+  }
+
+  const url = new URL(`${base.origin}${path}${search ? `?${search}` : ""}`);
+  // The URL parser must not have rewritten anything (dot segments, encoding).
+  if (
+    url.origin !== base.origin ||
+    url.pathname !== path ||
+    url.search !== (search ? `?${search}` : "") ||
+    !isWithinBase(url, base)
+  ) {
+    throw new OriginPinError(
+      "the request URL does not match the configured origin and base path",
+    );
+  }
+
+  return {
+    method: operation.method,
+    url,
+    headers,
+    ...(operation.requestBody !== undefined &&
+      args.body !== undefined && {
+        body: new TextEncoder().encode(JSON.stringify(args.body)),
+      }),
+  };
+}

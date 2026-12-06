@@ -26,4 +26,5 @@ export {
   type NormalizedRequestBody,
   type OpenApiLoadErrorCode,
   type ParameterLocation,
+  type ParameterStyle,
 } from "./types.js";

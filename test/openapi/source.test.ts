@@ -78,6 +78,8 @@ describe("OpenApiFileSource", () => {
         in: "query",
         required: false,
         description: "How many items to return at one time (max 100)",
+        style: "form",
+        explode: true,
         schema: { type: "integer", format: "int32", maximum: 100 },
       },
     ]);
@@ -87,6 +89,8 @@ describe("OpenApiFileSource", () => {
         in: "path",
         required: true,
         description: "The id of the pet",
+        style: "simple",
+        explode: false,
         schema: { type: "string" },
       },
     ]);

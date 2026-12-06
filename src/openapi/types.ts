@@ -18,12 +18,23 @@ export const READ_METHODS: ReadonlySet<HttpMethod> = new Set<HttpMethod>([
 
 export type ParameterLocation = "path" | "query" | "header";
 
+/**
+ * Serialization styles the executor supports. Path and header parameters use
+ * `simple`; query parameters use `form`. Other OpenAPI styles are dropped
+ * during normalization with an `unsupported-parameter-style` warning.
+ */
+export type ParameterStyle = "simple" | "form";
+
 export interface NormalizedParameter {
   readonly name: string;
   readonly in: ParameterLocation;
   readonly required: boolean;
   readonly description?: string;
   readonly deprecated?: boolean;
+  /** Defaults per OpenAPI: `form` for query, `simple` for path and header. */
+  readonly style: ParameterStyle;
+  /** Defaults per OpenAPI: true for `form`, false otherwise. */
+  readonly explode: boolean;
   /** Self-contained JSON Schema: every local `$ref` is inlined. */
   readonly schema: JsonSchema;
 }
@@ -58,7 +69,8 @@ export type LoadWarningCode =
   | "unsupported-construct"
   | "invalid-operation"
   | "ignored-parameter"
-  | "ignored-request-body";
+  | "ignored-request-body"
+  | "unsupported-parameter-style";
 
 export interface LoadWarning {
   readonly code: LoadWarningCode;
