@@ -128,8 +128,65 @@ describe("release-check", () => {
     });
     const result = runCheck(dir);
     expect(result.status).toBe(1);
-    expect(result.stderr).toContain('no "## [1.3.0] - ..." section');
+    expect(result.stderr).toContain("no section for version 1.3.0");
     expect(result.stderr).toContain('no "[1.3.0]: <url>" link line');
+  });
+
+  it("accepts the heading Release Please writes, without a link line", () => {
+    const changelog = [
+      "# Changelog",
+      "",
+      "## [1.2.3](https://example.test/compare/v1.2.2...v1.2.3) (2026-12-06)",
+      "",
+      "### Added",
+      "",
+      "- a generated entry ([#12](https://example.test/issues/12))",
+      "",
+      "## [1.2.2] - 2026-11-01",
+      "",
+      "- An older, hand-written entry.",
+      "",
+      "[1.2.2]: https://example.test/releases/v1.2.2",
+      "",
+    ].join("\n");
+    const dir = fixture({ changelog });
+    const notes = join(dir, "notes.md");
+    const result = runCheck(dir, ["--tag", "v1.2.3", "--notes-out", notes]);
+    expect(result.stderr).toBe("");
+    expect(result.status).toBe(0);
+    const written = readFileSync(notes, "utf8");
+    expect(written).toContain("a generated entry");
+    expect(written).not.toContain("older, hand-written");
+  });
+
+  it("accepts a generated heading without a compare link", () => {
+    const changelog = [
+      "# Changelog",
+      "",
+      "## 1.2.3 (2026-12-06)",
+      "",
+      "### Fixed",
+      "",
+      "- a first generated entry",
+      "",
+    ].join("\n");
+    const result = runCheck(fixture({ changelog }), ["--tag", "v1.2.3"]);
+    expect(result.stderr).toBe("");
+    expect(result.status).toBe(0);
+  });
+
+  it("still requires the link line for a hand-written heading", () => {
+    const changelog = [
+      "# Changelog",
+      "",
+      "## [1.2.3] - 2026-12-06",
+      "",
+      "- A thing.",
+      "",
+    ].join("\n");
+    const result = runCheck(fixture({ changelog }));
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain('no "[1.2.3]: <url>" link line');
   });
 
   it("rejects an empty changelog section", () => {
