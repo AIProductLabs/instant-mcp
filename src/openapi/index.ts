@@ -20,6 +20,7 @@ export {
   MAX_DOCUMENT_BYTES_LIMIT,
   type DocumentFormat,
 } from "./parse.js";
+export { requestSchema } from "./request-schema.js";
 export { DEFAULT_RESOLVE_LIMITS, type ResolveLimits } from "./refs.js";
 export {
   OpenApiLoadError,

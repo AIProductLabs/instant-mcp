@@ -1,33 +1,67 @@
 # Instant MCP
 
-Instant MCP is an open-source CLI and runtime for turning configured APIs into tools that MCP-compatible agents can discover and call. It is a shared, reusable utility for developers and technical users who want to connect an agent to an API they can access.
+[![npm version](https://img.shields.io/npm/v/instant-mcp)](https://www.npmjs.com/package/instant-mcp)
+[![CI](https://github.com/AIProductLabs/instant-mcp/actions/workflows/ci.yml/badge.svg)](https://github.com/AIProductLabs/instant-mcp/actions/workflows/ci.yml)
 
-The project is designed to run locally beside an agent and in operator-managed environments. Configuration is explicit and portable, so the same API connection can be inspected, validated, and served across supported deployment modes.
+Instant MCP turns an API you already have into a small, safe set of tools for an AI agent. You give
+it the API's OpenAPI description and a configuration file that lists the operations the agent may
+use; it serves those operations as [MCP](https://modelcontextprotocol.io) tools. There is no server
+to write.
 
-## Product direction
+## Why it's needed
 
-- **CLI for operators:** initialize, inspect, validate, test, and run configurations from the command line.
-- **MCP for agents:** connect the runtime to a local agent over stdio or to a remote-capable client through Streamable HTTP.
-- **Self-hostable:** use the same runtime configuration in a Docker container and deploy it on a container platform of choice.
-- **Spec-led:** start from OpenAPI descriptions and expose selected operations as tools.
-- **Safe by configuration:** make exposed operations explicit; keep write access and result caching opt-in.
-- **Reusable by design:** keep runtime capabilities behind small interfaces so operators can adapt configuration, credentials, caching, and telemetry to their environment.
+Agents need to call real APIs, and the two common ways to let them both cost something.
+
+| Approach                            | What it looks like                                | Cost                                                                                  |
+| ----------------------------------- | ------------------------------------------------- | ------------------------------------------------------------------------------------- |
+| Build an MCP server per API         | A hand-written server for each API                | One codebase per API to build, secure, test and keep in step with the API             |
+| Let the agent call the API directly | Give the agent credentials and docs               | No filtering: the agent can call everything the credentials allow                     |
+| **Instant MCP**                     | One runtime, an API description and a configuration | One codebase for many APIs; the configuration decides what the agent can see and call |
 
 ## Quick start
 
-Instant MCP is on npm as [`instant-mcp`](https://www.npmjs.com/package/instant-mcp). With Node.js 22.12 or later, there is nothing to build:
+Instant MCP is on npm as [`instant-mcp`](https://www.npmjs.com/package/instant-mcp). With Node.js
+22.12 or later there is nothing to build:
 
 ```sh
 npx instant-mcp --help
-npx instant-mcp validate --config /path/to/instant-mcp.yaml
 ```
 
-An MCP client starts the server with the same package:
+This example exposes three operations of the public US National Weather Service API, which needs no
+account or key. In an empty directory, download the API's description:
+
+```sh
+curl -o openapi.json https://api.weather.gov/openapi.json
+```
+
+Save this next to it as `instant-mcp.yaml`:
+
+```yaml
+version: 1
+
+api:
+  openapi: ./openapi.json
+  baseUrl: https://api.weather.gov
+
+operations:
+  point: # GET /points/{latitude},{longitude}
+  gridpoint_forecast: # GET /gridpoints/{wfo}/{x},{y}/forecast
+  alerts_active_area: # GET /alerts/active/area/{area}
+```
+
+Check it. `validate` prints the tools an agent will see: these three, out of the 69 operations in
+the description.
+
+```sh
+npx instant-mcp validate --config instant-mcp.yaml
+```
+
+Then add the server to your MCP client, with the absolute path to the file:
 
 ```json
 {
   "mcpServers": {
-    "my-api": {
+    "weather": {
       "command": "npx",
       "args": ["-y", "instant-mcp", "serve", "--config", "/path/to/instant-mcp.yaml"]
     }
@@ -35,22 +69,48 @@ An MCP client starts the server with the same package:
 }
 ```
 
-**Start here:** [Getting started](docs/getting-started.md) takes you from an empty machine to an agent calling the US National Weather Service API, and has an offline example that runs entirely on your machine.
+Ask the agent for the forecast at 39.7456, -97.0892. [Getting started](docs/getting-started.md)
+walks through the same example in detail, covers APIs that need a key, and has an offline example
+that runs entirely on your machine.
 
-## Project status
+## What keeps it safe
 
-Early. `instant-mcp validate` and `instant-mcp serve` load a [configuration file](docs/configuration.md) and a local OpenAPI 3.0 or 3.1 document, and serve the allowlisted operations as MCP tools over stdio. `instant-mcp fetch` downloads a description and prints its hash, and `instant-mcp refresh` shows what changed upstream; the description is [pinned by hash](docs/configuration.md#downloading-and-pinning-a-description) and is never downloaded while serving. Releases are listed in the [changelog](CHANGELOG.md); until 1.0 the configuration schema may still change. Streamable HTTP, the container image, and the other CLI commands are planned; see [the roadmap](docs/roadmap.md).
+- **Allowlist.** Only the operations listed in the configuration become tools. The rest of the API
+  is invisible to the agent, and a call to an unlisted operation is rejected.
+- **Writes are off by default.** Anything other than GET, HEAD or OPTIONS is left out unless its
+  entry sets `allowWrite: true`.
+- **Requests are pinned to one origin.** Every request goes to the configured `baseUrl`. Tool
+  arguments cannot change the host, port or base path.
+- **Private networks are refused.** Private, loopback, link-local and cloud-metadata addresses are
+  blocked unless the configuration allows them.
+- **Secrets come from the environment only.** The configuration names an environment variable. A
+  secret written in the file is an error, and the value is never logged.
 
-## Architecture
+The details are in the [safety notes](docs/getting-started.md#safety-notes).
 
-The runtime is intended to remain portable across transports and deployment models. Local files and environment variables are the initial configuration sources. A separate, optional builder MCP may later help an agent inspect API descriptions and prepare configuration. The execution core stays independent of any particular cloud provider or deployment environment.
+## What works today and what is planned
 
-See [architecture decisions](docs/architecture.md) and [product direction](docs/product-direction.md).
+Until 1.0 the configuration schema may still change.
 
-## Contributing
+| Feature                                                              | Status                                                                               |
+| -------------------------------------------------------------------- | ------------------------------------------------------------------------------------ |
+| `validate`: check a configuration and list the tools it exposes      | Available                                                                            |
+| `serve`: MCP server over stdio                                       | Available                                                                            |
+| OpenAPI 3.0 and 3.1 descriptions, from a local JSON or YAML file     | Available                                                                            |
+| Bearer and header credentials                                        | Available                                                                            |
+| `fetch` and `refresh`: download a description and pin it by hash     | Next release ([#22](https://github.com/AIProductLabs/instant-mcp/issues/22))         |
+| `init`: create a configuration from an API URL                       | Planned ([#23](https://github.com/AIProductLabs/instant-mcp/issues/23))              |
+| Streamable HTTP transport                                            | Planned ([#32](https://github.com/AIProductLabs/instant-mcp/issues/32))              |
+| OAuth client credentials                                             | Planned ([#41](https://github.com/AIProductLabs/instant-mcp/issues/41))              |
+| Container image                                                      | Planned ([#36](https://github.com/AIProductLabs/instant-mcp/issues/36))              |
 
-See [CONTRIBUTING.md](CONTRIBUTING.md) for how feature specs are organized and how releases are made. To run from a checkout, see [Build from source](docs/getting-started.md#build-from-source).
+## Links
 
-## License
-
-Instant MCP is licensed under the Apache License, Version 2.0. See [LICENSE](LICENSE).
+- Documentation: [getting started](docs/getting-started.md),
+  [configuration reference](docs/configuration.md), [architecture](docs/architecture.md),
+  [roadmap](docs/roadmap.md)
+- [Changelog](CHANGELOG.md)
+- [Contributing](CONTRIBUTING.md)
+- Security policy: not published yet; it is tracked in
+  [#43](https://github.com/AIProductLabs/instant-mcp/issues/43)
+- License: [Apache License 2.0](LICENSE)
