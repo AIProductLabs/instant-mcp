@@ -107,6 +107,8 @@ export async function downloadDescription(
     );
   }
   checkUrl(url, allowPrivateNetwork, "the URL");
+  // A fragment is never sent; drop it so it cannot reach a message either.
+  url.hash = "";
 
   const headers = {
     "user-agent": `instant-mcp/${readVersion()}`,

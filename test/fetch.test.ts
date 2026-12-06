@@ -2,6 +2,7 @@
 // server. Nothing here needs outside network access.
 import { createHash } from "node:crypto";
 import {
+  chmodSync,
   existsSync,
   mkdtempSync,
   readdirSync,
@@ -164,6 +165,34 @@ describe("fetch", () => {
     const check = capture();
     expect(await run(["validate", "--config", config], check)).toBe(0);
     expect(check.out).toContain("Tools (1):");
+  });
+
+  it("prints a source URL the configuration accepts when the URL has a fragment", async () => {
+    const { url } = await serveDocument(V1);
+    const { config, openapi } = writeProject({});
+    const io = capture();
+    expect(
+      await run(
+        ["fetch", `${url}#/paths`, "--out", openapi, "--allow-private-network"],
+        io,
+      ),
+    ).toBe(0);
+    expect(io.out).toContain(`    url: "${url}"\n`);
+    expect(io.out).not.toContain("#/paths");
+
+    // Paste the printed block into the configuration: it must validate.
+    const block = /^ {2}source:\n {4}url: .*\n {4}sha256: .*\n/m.exec(io.out);
+    expect(block).not.toBeNull();
+    writeFileSync(
+      config,
+      readFileSync(config, "utf8").replace(
+        "  baseUrl:",
+        `${block?.[0] ?? ""}  baseUrl:`,
+      ),
+    );
+    const check = capture();
+    expect(await run(["validate", "--config", config], check)).toBe(0);
+    expect(check.err).toBe("");
   });
 
   it("names the file after the URL when --out is not given", async () => {
@@ -532,6 +561,45 @@ describe("refresh", () => {
     expect(io.err).toContain("does not load, so nothing was changed");
     expect(readFileSync(openapi, "utf8")).toBe(V1);
   });
+
+  it.skipIf(process.getuid?.() === 0)(
+    "leaves the document and its pin alone when the configuration cannot be written",
+    async () => {
+      const { url, state } = await serveDocument(V1);
+      // The document lives in another, writable directory.
+      const documents = tempDir();
+      const openapi = join(documents, "openapi.json");
+      writeFileSync(openapi, V1);
+      const { dir, config } = writeProject({ url, sha256: sha256(V1) });
+      writeFileSync(
+        config,
+        readFileSync(config, "utf8").replace(
+          "./openapi.json",
+          JSON.stringify(openapi),
+        ),
+      );
+      const before = readFileSync(config, "utf8");
+      state.body = V2;
+
+      chmodSync(dir, 0o555);
+      const io = capture();
+      try {
+        expect(
+          await run(
+            ["refresh", "-c", config, "--allow-private-network", "--write"],
+            io,
+          ),
+        ).toBe(1);
+      } finally {
+        chmodSync(dir, 0o755);
+      }
+      expect(io.err).toContain("nothing was changed");
+      expect(readFileSync(openapi, "utf8")).toBe(V1);
+      expect(readFileSync(config, "utf8")).toBe(before);
+      expect(readdirSync(documents)).toEqual(["openapi.json"]);
+      expect(await run(["validate", "--config", config], capture())).toBe(0);
+    },
+  );
 
   it("refuses a private source address without --allow-private-network", async () => {
     const { config } = writeProject({

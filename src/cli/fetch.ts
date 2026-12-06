@@ -112,7 +112,7 @@ export async function fetchCommand(
       'To pin it, add this under "api" in the configuration:',
       "  source:",
       // A JSON string is also a YAML string.
-      `    url: ${JSON.stringify(args.url)}`,
+      `    url: ${JSON.stringify(pinUrl(args.url))}`,
       `    sha256: ${sha256}`,
       "",
     ].join("\n"),
@@ -263,13 +263,55 @@ export async function refreshCommand(
       `cannot update api.source.sha256 in ${config.source} (${(error as Error).message}); nothing was written`,
     );
   }
+  // Stage both files before replacing either, so a destination that cannot
+  // be written is found while the document and its pin still agree.
+  const codeOf = (error: unknown) =>
+    (error as NodeJS.ErrnoException).code ?? "error";
+  const documentExisted = documentChanged && (await exists(path));
+  let stagedDocument: string | undefined;
+  let stagedConfig: string | undefined;
   try {
-    if (documentChanged) await replaceFile(path, bytes);
-    await replaceFile(config.source, Buffer.from(configText, "utf8"));
+    if (documentChanged) stagedDocument = await stageFile(path, bytes);
+    stagedConfig = await stageFile(
+      config.source,
+      Buffer.from(configText, "utf8"),
+    );
+    if (stagedDocument !== undefined) await rename(stagedDocument, path);
   } catch (error) {
+    for (const staged of [stagedDocument, stagedConfig]) {
+      if (staged !== undefined) await rm(staged, { force: true });
+    }
     io.stdout(`${lines.join("\n")}\n`);
-    const code = (error as NodeJS.ErrnoException).code;
-    return fail(`cannot write the refreshed files (${code ?? "error"})`);
+    return fail(
+      `cannot write the refreshed files (${codeOf(error)}); nothing was changed`,
+    );
+  }
+  try {
+    await rename(stagedConfig, config.source);
+  } catch (error) {
+    await rm(stagedConfig, { force: true });
+    // The document is already replaced: put the previous one back so it
+    // still matches the hash that stays in the configuration.
+    let restored = !documentChanged;
+    if (documentChanged) {
+      try {
+        if (localBytes !== undefined) {
+          await replaceFile(path, localBytes);
+          restored = true;
+        } else if (!documentExisted) {
+          await rm(path, { force: true });
+          restored = true;
+        }
+      } catch {
+        // Reported below.
+      }
+    }
+    io.stdout(`${lines.join("\n")}\n`);
+    return fail(
+      restored
+        ? `cannot update ${config.source} (${codeOf(error)}); the previous document was put back and nothing was changed`
+        : `cannot update ${config.source} (${codeOf(error)}), and the previous document could not be put back. ${path} now holds the new document; set api.source.sha256 to ${newHash} by hand`,
+    );
   }
   lines.push("");
   if (documentChanged) lines.push(`Wrote ${path}`);
@@ -358,6 +400,16 @@ function defaultFileName(rawUrl: string, bytes: Uint8Array): string {
   return bytes[i] === 0x7b ? "openapi.json" : "openapi.yaml";
 }
 
+/**
+ * The URL as `api.source.url` accepts it: normalized, and without a fragment
+ * (a fragment is never sent to the server, and the configuration rejects it).
+ */
+function pinUrl(rawUrl: string): string {
+  const url = new URL(rawUrl);
+  url.hash = "";
+  return url.href;
+}
+
 function alreadyExists(path: string): string {
   return `${path} already exists; pass --force to replace it, or choose another file with --out`;
 }
@@ -372,14 +424,25 @@ async function exists(path: string): Promise<boolean> {
   }
 }
 
-/** Write next to the target, then rename, so a reader never sees half a file. */
-async function replaceFile(path: string, bytes: Uint8Array): Promise<void> {
+/** Write the new content to a temporary file next to the target; returns its path. */
+async function stageFile(path: string, bytes: Uint8Array): Promise<string> {
   const temp = join(
     dirname(path),
     `.${basename(path)}.${randomBytes(6).toString("hex")}.tmp`,
   );
   try {
     await writeFile(temp, bytes, { flag: "wx" });
+  } catch (error) {
+    await rm(temp, { force: true });
+    throw error;
+  }
+  return temp;
+}
+
+/** Write next to the target, then rename, so a reader never sees half a file. */
+async function replaceFile(path: string, bytes: Uint8Array): Promise<void> {
+  const temp = await stageFile(path, bytes);
+  try {
     await rename(temp, path);
   } catch (error) {
     await rm(temp, { force: true });

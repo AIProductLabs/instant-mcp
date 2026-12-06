@@ -45,9 +45,10 @@ No deviations.
 - **`refresh` compares with the local file, not with the pin.** If the local file was edited and
   no longer matches the pin, `refresh` still shows the difference from upstream and `--write`
   restores a consistent state.
-- **Writing.** Files are written to a temporary file in the same directory and renamed. The new
-  configuration text is computed before either file is written. The document is written first: if
-  the configuration write then fails, the stale hash makes `validate` fail instead of passing.
+- **Writing.** The new configuration text is computed first. Both files are then written to
+  temporary files next to their targets before either target is replaced, so an unwritable
+  destination is found while the document and its pin still agree. The document is renamed into
+  place first; if renaming the configuration then fails, the previous document is put back.
 - **Editing the configuration.** YAML is edited through the `yaml` document model, which keeps
   comments and layout. JSON is parsed and re-serialized.
 - **`refresh` and credentials.** The configuration loader gets `requireCredentialEnv` (default
