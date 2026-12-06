@@ -277,6 +277,8 @@ your `PATH`.
 
 ## Next steps
 
+- [How-to guides](how-to/README.md): one task each, such as choosing operations, adding an API key,
+  allowing a write, checking a configuration, fixing errors, and reading the logs.
 - [configuration.md](configuration.md): every field, environment-variable overrides, and how
   requests are made.
 - [architecture.md](architecture.md) and [roadmap.md](roadmap.md): where the project is going.

@@ -1,0 +1,121 @@
+# Add an API key or token
+
+**Goal:** have Instant MCP send a secret with every request, without writing the secret in the
+configuration file.
+
+The configuration names an environment variable. The secret is the variable's value, and you give
+it to the server through your MCP client. The agent never sees it.
+
+## Steps
+
+### 1. Name the variable in the configuration
+
+For an API that expects `Authorization: Bearer <token>`:
+
+```yaml
+credentials:
+  type: bearer
+  env: MY_API_TOKEN
+```
+
+For an API that expects a key in a header of its own:
+
+```yaml
+credentials:
+  type: header
+  header: X-API-Key
+  env: MY_API_TOKEN
+```
+
+`env` is the variable's name; choose any name. The value is sent as it is, so store only the token
+or key, without a `Bearer` prefix. One configuration has one credential, and it is sent with every
+operation.
+
+Do not put the secret itself in the file. A field such as `token` or `value` is rejected as an
+unknown field.
+
+### 2. Pass the variable from your client
+
+Most clients do not forward your shell environment to the servers they start, so setting the
+variable in your terminal is not enough.
+
+Clients that use the `mcpServers` JSON shape, including Claude Desktop and Cursor, take an `env`
+object:
+
+```json
+{
+  "mcpServers": {
+    "my-api": {
+      "command": "npx",
+      "args": ["-y", "instant-mcp", "serve", "--config", "/path/to/instant-mcp.yaml"],
+      "env": { "MY_API_TOKEN": "..." }
+    }
+  }
+}
+```
+
+Claude Code takes `-e` before the `--`:
+
+```sh
+claude mcp add my-api -e MY_API_TOKEN=... -- npx -y instant-mcp serve --config /path/to/instant-mcp.yaml
+```
+
+When you run `validate` or `serve` yourself, set the variable in the shell:
+
+```sh
+MY_API_TOKEN=... npx instant-mcp validate --config instant-mcp.yaml
+```
+
+On Windows PowerShell: `$env:MY_API_TOKEN = "..."`, then the command on the next line.
+
+The client's file now holds the secret. Keep it out of version control and out of anything you
+share.
+
+### 3. Rotate it
+
+The server reads the variable from its own environment, which is fixed when the client starts it.
+To change the secret:
+
+1. Create the new key or token at the API provider.
+2. Replace the value in the client's `env` (or run `claude mcp remove my-api` and add it again).
+3. Restart or reload the client so it starts the server again.
+4. Revoke the old key at the provider.
+
+The configuration file does not change.
+
+## Check it worked
+
+`validate` confirms that the variable is set. It does not send it anywhere.
+
+```sh
+npx instant-mcp validate --config instant-mcp.yaml
+```
+
+Without the variable it stops with:
+
+```text
+instant-mcp validate: Invalid configuration in /path/to/instant-mcp.yaml:
+  - credentials.env: environment variable MY_API_TOKEN is not set
+```
+
+To confirm that the API accepts the secret, run one read by hand as described in
+[Check a configuration](check-a-configuration.md#3-run-a-tool-call-by-hand). You can try this with
+the [pet store setup](README.md#before-you-start), whose token is `example-token`. A result that
+starts with `HTTP 200` means the secret was accepted. With a wrong value, the API's own refusal
+comes back as a tool error:
+
+```text
+HTTP 401 Unauthorized
+Content-Type: application/json
+
+{"error":"missing or wrong bearer token"}
+```
+
+If the API repeats the secret in a response, the tool result shows `[REDACTED]` in its place. The
+secret is not written to the logs.
+
+## Related
+
+- [`credentials` fields](../configuration.md#fields)
+- [Getting started, step 5](../getting-started.md#5-connect-an-mcp-client): client configuration in
+  full

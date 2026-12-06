@@ -1,0 +1,163 @@
+# Fix common errors
+
+**Goal:** find an error message, learn what it means, and know what to change.
+
+There are two kinds. [Startup errors](#startup-errors) stop `validate` and `serve` before any tool
+exists; you see them in your terminal or in the client's server log.
+[Tool errors](#tool-errors) happen during a call; the agent sees them, and so do you in the log.
+
+Messages name fields and rules. They never repeat a value from the configuration, so a secret
+pasted in the wrong place is not printed.
+
+## Startup errors
+
+Each is printed to stderr after `instant-mcp validate:` or `instant-mcp serve:`, and the command
+exits with status 1. Fix the configuration, then run `validate` again; it reports every
+configuration problem it finds, not only the first.
+
+### The command line
+
+These exit with status 2 and print the usage text.
+
+| Message                                         | What to change                                                                                                                  |
+| ----------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------- |
+| `--config is required`                          | Add `--config <path>`.                                                                                                          |
+| `unknown command '...'`                         | Use a command listed by `npx instant-mcp --help`. A command from newer documentation may not be in the version you have; check `npx instant-mcp --version`. |
+| `--max-document-bytes must be an integer from 1 to 67108864` | Give a whole number of bytes in that range.                                                                        |
+
+### The configuration file
+
+These follow `Invalid configuration in <file>:`, one per line, each starting with the field.
+
+| Message                                                    | Meaning and what to change                                                                                                                                                                              |
+| ---------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `file not found`                                           | The path given to `--config` does not exist. A relative path is resolved from the directory the command runs in, which under an MCP client is not yours: use an absolute path in the client.            |
+| `permission denied`, `path is a directory`                 | The path is not a readable file.                                                                                                                                                                        |
+| `unsupported file extension; use .yaml, .yml, or .json`    | Rename the file.                                                                                                                                                                                        |
+| `invalid YAML at line N, column N (...)`, `invalid JSON at line N, column N` | The file does not parse. Look at that position; in YAML the usual cause is indentation.                                                                                               |
+| `version: unsupported or missing version; expected 1`      | Add `version: 1` at the top.                                                                                                                                                                            |
+| `<field>: is required`                                     | Add the field. `credentials.env` is required whenever `credentials` is present, and `credentials.header` when `type` is `header`.                                                                       |
+| `unknown field '...'`                                      | The field is not part of the schema: a typo, wrong indentation, a secret written in the file (`credentials: unknown field 'token'`), or a field from a newer version than the one you run. Compare with the [field list](../configuration.md#fields). |
+| `api.openapi: must be a local file path, not a URL`        | Download the description and give the path of the file.                                                                                                                                                 |
+| `api.baseUrl: must be an absolute URL`, `must use http or https`, `must not contain a query`, `must not contain a fragment` | Write the base URL as scheme, host, optional port, and optional base path, for example `https://api.example.com/v1`. The same messages appear when `INSTANT_MCP_BASE_URL` is set to a bad value. |
+| `operations: must allow at least one operation`            | List at least one operationId.                                                                                                                                                                          |
+| `operations.<id>.allowWrite: must be true or false`        | Write `true` or `false`, without quotes.                                                                                                                                                                |
+| `credentials.env: environment variable NAME is not set`    | The variable is missing or empty in the environment of the process. In a client, set it in the server's `env`: [Add an API key or token](add-credentials.md#2-pass-the-variable-from-your-client).      |
+| `INSTANT_MCP_HTTP_TIMEOUT_MS: must be a positive integer` (also `INSTANT_MCP_HTTP_MAX_RESPONSE_BYTES`) | An override variable is set to something that is not a whole number. Fix or unset it.                                                                           |
+
+### The API description
+
+These follow `cannot load the OpenAPI document:`.
+
+| Message                                             | Meaning and what to change                                                                                                                       |
+| --------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `OpenAPI document not found: <path>`                | `api.openapi` points at a file that does not exist. A relative path is resolved from the configuration file's directory.                         |
+| `OpenAPI document is N bytes; the limit is N`       | The description is larger than the limit (5 MiB by default). Raise `api.maxDocumentBytes`, or pass `--max-document-bytes`.                       |
+| `invalid JSON: ...`, `invalid YAML: ...`            | The description does not parse. A `.json` file is read as JSON and anything else as YAML. Download it again; a saved error page is a common cause. |
+| `missing "openapi" version field`                   | The file is not an OpenAPI 3.0 or 3.1 description. For a Swagger 2.0 file the message adds `(Swagger 2.0 is not supported)`; convert it to OpenAPI 3 first. |
+
+### The allowlist
+
+These follow `Cannot build the tool catalog:`.
+
+| Message                                                                                     | Meaning and what to change                                                                                                                                                                                                 |
+| ------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `allowlisted operationId "..." is not in the API description (or was skipped while loading it)` | The name under `operations` matches no operation. Check spelling and case against the description: [list the operationIds](choose-operations.md#1-list-the-operationids-in-the-description). If a `warning:` line above names the operation, the description itself has a problem there. |
+| `allowlisted operationIds "...", "..." all map to tool name "..."; allowlist only one of them` | Two operationIds differ only in characters that tool names cannot contain. Keep one.                                                                                                                                     |
+| `operationId "..." appears more than once in the API description`                           | The description is invalid for that operation. Fix the description, or leave the operation out.                                                                                                                             |
+
+### Not errors
+
+- `warning: GET /health skipped: no operationId`, and other `warning:` lines, do not stop
+  anything. They name parts of the description that were left out.
+- `Not exposed (1): deletePet: write operation; set allowWrite: true to expose it` in the output
+  of `validate` means the allowlist names a write that has not been opted in. See
+  [Allow a write operation safely](allow-a-write.md).
+
+## Tool errors
+
+A tool error reaches the agent as the text of the tool result, so the agent can read it and often
+correct itself. The server log has a line for each one, with the code in `errorCode`; see
+[Read the logs](read-the-logs.md).
+
+### Unknown tool
+
+```text
+MCP error -32602: unknown tool "alerts_query"
+```
+
+The agent asked for a tool the server does not have. Either the operation is not in the allowlist,
+or it is a write without `allowWrite: true`, or the agent invented the name. No request was made.
+If the agent should have the tool, add the operation
+([Choose which operations to expose](choose-operations.md)) and restart the client. If not, there
+is nothing to fix: this is the allowlist working.
+
+A client can also hold a tool list from before you edited the configuration. Restart or reload it.
+
+### Invalid arguments
+
+```text
+Error (invalid-arguments): invalid arguments: unknown argument "zone"
+Error (invalid-arguments): invalid arguments: /path/latitude must be number
+Error (invalid-arguments): invalid arguments: arguments must have required property 'path'
+```
+
+The arguments do not match the operation's schema, and no request was made. The message says
+which argument and which rule. Arguments are grouped by where they go, so `/path/latitude` is the
+path parameter `latitude`, `/query/limit` is a query parameter, and `/body/...` is inside the
+request body; `must have required property 'path'` means a required path parameter is missing.
+
+Agents usually fix this on the next attempt, using the message. If it keeps happening, the
+description is probably stricter than the API really is, or its parameter descriptions are too thin
+for the agent to guess the format. Call the tool by hand
+([Check a configuration](check-a-configuration.md#3-run-a-tool-call-by-hand)) with the arguments
+you expect to work; if those are refused too, correct the description file.
+
+A path value containing `/`, `\`, or `..` is always refused, whatever the schema says.
+
+### An HTTP status that is not 2xx
+
+```text
+HTTP 404 Not Found
+Content-Type: application/json
+
+{"error":"no such pet"}
+```
+
+The request was made and the API refused it. The body is the API's own explanation.
+
+| Status       | Usual cause                                                                                                                                                      |
+| ------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 401, 403     | The credential is missing, wrong, expired, or not allowed to do this. See [Add an API key or token](add-credentials.md). Check `type` and `header` too.          |
+| 404          | On every call: `api.baseUrl` is missing its base path (such as `/v1`) or has the wrong one. On some calls: the thing asked for does not exist.                   |
+| 400, 422     | The API rejected arguments that the description allowed.                                                                                                         |
+| 429          | The API's rate limit. Requests are not retried.                                                                                                                  |
+
+### Other codes
+
+| Message                                                                                                                              | Meaning and what to change                                                                                                                                                 |
+| ------------------------------------------------------------------------------------------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `Error (blocked-destination): the upstream address is private, loopback, link-local, or reserved; set http.allowPrivateNetwork to allow it` | The base URL resolves to an address that is not on the public internet. If that is intended, see [Use an API on your own network](private-network.md).               |
+| `Error (network): the request failed (ECONNREFUSED)`                                                                                 | Nothing is listening at the base URL's host and port. Other codes in the brackets: `ENOTFOUND` is a host name that does not resolve; `ECONNRESET` is a dropped connection. |
+| `Error (timeout): no complete response within 30000 ms`                                                                              | The API did not finish answering in time. Raise `http.timeoutMs` (or `INSTANT_MCP_HTTP_TIMEOUT_MS`) if the operation is slow by nature.                                    |
+| `Error (redirect-refused): the upstream redirected outside the configured origin and base path`                                      | The API answered with a redirect to another host or path. Set `api.baseUrl` to the address the API redirects to, for example `https` instead of `http`, or with `www`.     |
+| `Error (too-many-redirects): more than 5 redirects`                                                                                  | A redirect loop at the API.                                                                                                                                                |
+| `Error (credential-unavailable): the upstream credential is not available (environment variable NAME is unset or empty)`             | The variable was there at startup and is not there now. Restart the server with it set.                                                                                    |
+| `Error (request-rejected): operation "..." is a write and allowWrite is not enabled for it`                                          | The write check that runs on every call refused the operation. Opt in with `allowWrite: true` if the agent should have it.                                                 |
+
+A result ending in `[response truncated: only the first N bytes are shown]` is not an error: the
+body was longer than `http.maxResponseBytes`. Raise the limit, or have the agent ask for less (a
+smaller page, fewer fields).
+
+## Check it worked
+
+- For a startup error: `npx instant-mcp validate --config <file>` exits with status 0 and lists
+  the tools you expect.
+- For a tool error: the same call made by hand
+  ([Check a configuration](check-a-configuration.md#3-run-a-tool-call-by-hand)) returns a result
+  that starts with a 2xx status, and its log line says `"outcome":"ok"`.
+
+## Related
+
+- [Configuration reference](../configuration.md)
+- [Read the logs](read-the-logs.md)

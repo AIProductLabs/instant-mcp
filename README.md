@@ -71,7 +71,9 @@ Then add the server to your MCP client, with the absolute path to the file:
 
 Ask the agent for the forecast at 39.7456, -97.0892. [Getting started](docs/getting-started.md)
 walks through the same example in detail, covers APIs that need a key, and has an offline example
-that runs entirely on your machine.
+that runs entirely on your machine. Once it runs, the [how-to guides](docs/how-to/README.md) cover
+single tasks: choosing operations, adding a key, allowing a write, fixing errors, and reading the
+logs.
 
 ## What keeps it safe
 
@@ -107,7 +109,7 @@ Until 1.0 the configuration schema may still change.
 ## Links
 
 - Documentation: [getting started](docs/getting-started.md),
-  [configuration reference](docs/configuration.md), [architecture](docs/architecture.md),
+  [how-to guides](docs/how-to/README.md), [configuration reference](docs/configuration.md), [architecture](docs/architecture.md),
   [roadmap](docs/roadmap.md)
 - [Changelog](CHANGELOG.md)
 - [Contributing](CONTRIBUTING.md)
