@@ -1,0 +1,387 @@
+import { fileURLToPath } from "node:url";
+import { beforeAll, describe, expect, it } from "vitest";
+import {
+  BODY_ARGUMENT,
+  CatalogError,
+  MAX_TOOL_DESCRIPTION_LENGTH,
+  buildToolCatalog,
+  type CatalogTool,
+  type ToolCatalog,
+} from "../src/catalog/index.js";
+import type { OperationPolicy } from "../src/config/index.js";
+import {
+  OpenApiFileSource,
+  normalizeOpenApiDocument,
+  type ApiDescription,
+  type NormalizedOperation,
+} from "../src/openapi/index.js";
+import type { Json } from "../src/openapi/refs.js";
+import type { PolicyProvider } from "../src/policy/index.js";
+
+let petstore: ApiDescription;
+beforeAll(async () => {
+  petstore = await new OpenApiFileSource(
+    fileURLToPath(new URL("./openapi/fixtures/petstore.yaml", import.meta.url)),
+  ).load();
+});
+
+function allow(
+  entries: Record<string, boolean>,
+): ReadonlyMap<string, OperationPolicy> {
+  return new Map(
+    Object.entries(entries).map(([id, allowWrite]) => [id, { allowWrite }]),
+  );
+}
+
+function describeDoc(paths: Record<string, Json>): ApiDescription {
+  return normalizeOpenApiDocument({
+    openapi: "3.1.0",
+    info: { title: "Test", version: "1" },
+    paths,
+  });
+}
+
+function catalogError(build: () => unknown): CatalogError {
+  try {
+    build();
+  } catch (error) {
+    expect(error).toBeInstanceOf(CatalogError);
+    return error as CatalogError;
+  }
+  throw new Error("expected a CatalogError");
+}
+
+function mustGet(catalog: ToolCatalog, name: string): CatalogTool {
+  const tool = catalog.get(name);
+  if (tool === undefined) throw new Error(`expected tool ${name}`);
+  return tool;
+}
+
+const names = (catalog: ToolCatalog) => catalog.tools.map((t) => t.name);
+
+describe("buildToolCatalog: allowlist", () => {
+  it("exposes only allowlisted operations", () => {
+    const catalog = buildToolCatalog({
+      description: petstore,
+      operations: allow({ showPetById: false, listPets: false }),
+    });
+    expect(names(catalog)).toEqual(["listPets", "showPetById"]);
+    expect(catalog.get("petExists")).toBeUndefined();
+    expect(catalog.get("createPet")).toBeUndefined();
+    expect(catalog.get("listPets")?.operation.operationId).toBe("listPets");
+    expect(catalog.excluded).toEqual([]);
+  });
+
+  it("rejects allowlisted operationIds that are not in the description", () => {
+    const error = catalogError(() =>
+      buildToolCatalog({
+        description: petstore,
+        operations: allow({ listPets: false, nope: false, alsoNope: true }),
+      }),
+    );
+    expect(error.issues).toHaveLength(2);
+    expect(error.issues[0]).toContain('"alsoNope"');
+    expect(error.issues[1]).toContain('"nope"');
+  });
+
+  it("sanitizes untrusted operationIds quoted in errors", () => {
+    const error = catalogError(() =>
+      buildToolCatalog({
+        description: petstore,
+        operations: allow({ "evil\u202Eid\u0007": false }),
+      }),
+    );
+    expect(error.message).not.toContain("\u202E");
+    expect(error.message).not.toContain("\u0007");
+  });
+
+  it("does not trust a custom policy to enforce the allowlist", () => {
+    const allowAll: PolicyProvider = { evaluate: () => ({ allowed: true }) };
+    const catalog = buildToolCatalog({
+      description: petstore,
+      operations: allow({ listPets: false }),
+      policy: allowAll,
+    });
+    expect(names(catalog)).toEqual(["listPets"]);
+  });
+});
+
+describe("buildToolCatalog: write policy", () => {
+  it("excludes write operations by default", () => {
+    const catalog = buildToolCatalog({
+      description: petstore,
+      operations: allow({
+        listPets: false,
+        createPet: false,
+        deletePet: false,
+      }),
+    });
+    expect(names(catalog)).toEqual(["listPets"]);
+    expect(catalog.get("createPet")).toBeUndefined();
+    expect(catalog.excluded).toEqual([
+      { operationId: "createPet", reason: "write-not-allowed" },
+      { operationId: "deletePet", reason: "write-not-allowed" },
+    ]);
+  });
+
+  it("includes a write operation only when allowWrite is set for it", () => {
+    const catalog = buildToolCatalog({
+      description: petstore,
+      operations: allow({ createPet: true, deletePet: false }),
+    });
+    expect(names(catalog)).toEqual(["createPet"]);
+    expect(catalog.excluded).toEqual([
+      { operationId: "deletePet", reason: "write-not-allowed" },
+    ]);
+  });
+
+  it("lets a stricter policy remove allowlisted tools", () => {
+    const denyAll: PolicyProvider = {
+      evaluate: () => ({ allowed: false, reason: "not-allowlisted" }),
+    };
+    const catalog = buildToolCatalog({
+      description: petstore,
+      operations: allow({ listPets: false }),
+      policy: denyAll,
+    });
+    expect(catalog.tools).toEqual([]);
+  });
+});
+
+describe("buildToolCatalog: tool definitions", () => {
+  const all = () =>
+    buildToolCatalog({
+      description: petstore,
+      operations: allow(
+        Object.fromEntries(
+          petstore.operations.map((o) => [o.operationId, true]),
+        ),
+      ),
+    });
+
+  it("builds an input schema from path, query, and header parameters and the body", () => {
+    const catalog = all();
+    expect(catalog.get("listPets")?.inputSchema).toEqual({
+      type: "object",
+      properties: {
+        limit: {
+          type: "integer",
+          format: "int32",
+          maximum: 100,
+          description: "How many items to return at one time (max 100)",
+        },
+      },
+      additionalProperties: false,
+    });
+
+    const del = mustGet(catalog, "deletePet");
+    expect(Object.keys(del.inputSchema.properties)).toEqual([
+      "petId",
+      "X-Request-Id",
+    ]);
+    expect(del.inputSchema.required).toEqual(["petId"]);
+    expect(del.bindings).toEqual([
+      { argument: "petId", in: "path", name: "petId" },
+      { argument: "X-Request-Id", in: "header", name: "X-Request-Id" },
+    ]);
+
+    const update = mustGet(catalog, "updatePet");
+    expect(update.inputSchema.required).toEqual(["petId", BODY_ARGUMENT]);
+    expect(update.inputSchema.properties[BODY_ARGUMENT]).toEqual(
+      update.operation.requestBody?.schema,
+    );
+    expect(update.bindings.at(-1)).toEqual({ argument: "body", in: "body" });
+
+    const patch = mustGet(catalog, "patchPhotos");
+    expect(patch.inputSchema.required).toEqual(["petId"]);
+    expect(patch.inputSchema.properties[BODY_ARGUMENT]).toMatchObject({
+      type: "array",
+    });
+  });
+
+  it("never adds a URL, host, or origin argument", () => {
+    for (const tool of all().tools) {
+      for (const argument of Object.keys(tool.inputSchema.properties)) {
+        expect(argument.toLowerCase()).not.toMatch(
+          /^(url|uri|host|origin|baseurl|server)$/,
+        );
+      }
+    }
+  });
+
+  it("derives read-only and destructive hints from the method", () => {
+    const hints = (name: string) => {
+      const { readOnlyHint, destructiveHint, idempotentHint } = mustGet(
+        all(),
+        name,
+      ).annotations;
+      return { readOnlyHint, destructiveHint, idempotentHint };
+    };
+    expect(hints("listPets")).toEqual({
+      readOnlyHint: true,
+      destructiveHint: false,
+      idempotentHint: true,
+    });
+    expect(hints("createPet")).toEqual({
+      readOnlyHint: false,
+      destructiveHint: false,
+      idempotentHint: false,
+    });
+    expect(hints("deletePet")).toEqual({
+      readOnlyHint: false,
+      destructiveHint: true,
+      idempotentHint: true,
+    });
+    expect(hints("patchPhotos")).toEqual({
+      readOnlyHint: false,
+      destructiveHint: true,
+      idempotentHint: false,
+    });
+  });
+
+  it("uses the summary as title and falls back to method and path", () => {
+    const catalog = all();
+    const list = mustGet(catalog, "listPets");
+    expect(list.title).toBe("List all pets");
+    expect(list.description).toBe("List all pets");
+    const update = mustGet(catalog, "updatePet");
+    expect(update.title).toBeUndefined();
+    expect(update.description).toBe("PUT /pets/{petId}");
+  });
+
+  it("returns sorted, frozen tools", () => {
+    const catalog = all();
+    expect(names(catalog)).toEqual([...names(catalog)].sort());
+    expect(Object.isFrozen(catalog.tools)).toBe(true);
+    expect(
+      Object.isFrozen(mustGet(catalog, "listPets").inputSchema.properties),
+    ).toBe(true);
+  });
+});
+
+describe("buildToolCatalog: argument naming and metadata", () => {
+  it("qualifies parameter names that clash across locations", () => {
+    const description = describeDoc({
+      "/items/{id}": {
+        post: {
+          operationId: "update",
+          parameters: [
+            {
+              name: "id",
+              in: "path",
+              required: true,
+              schema: { type: "string" },
+            },
+            { name: "id", in: "query", schema: { type: "string" } },
+            { name: "body", in: "query", schema: { type: "string" } },
+          ],
+          requestBody: {
+            content: { "application/json": { schema: { type: "object" } } },
+          },
+        },
+      },
+    });
+    const tool = mustGet(
+      buildToolCatalog({
+        description,
+        operations: allow({ update: true }),
+      }),
+      "update",
+    );
+    expect(tool.bindings).toEqual([
+      { argument: "path.id", in: "path", name: "id" },
+      { argument: "query.id", in: "query", name: "id" },
+      { argument: "query.body", in: "query", name: "body" },
+      { argument: "body", in: "body" },
+    ]);
+    expect(tool.inputSchema.required).toEqual(["path.id"]);
+  });
+
+  it("fails when qualified names still clash", () => {
+    const description = describeDoc({
+      "/items/{id}": {
+        get: {
+          operationId: "get",
+          parameters: [
+            {
+              name: "id",
+              in: "path",
+              required: true,
+              schema: { type: "string" },
+            },
+            { name: "id", in: "query", schema: { type: "string" } },
+            { name: "query.id", in: "header", schema: { type: "string" } },
+          ],
+        },
+      },
+    });
+    const error = catalogError(() =>
+      buildToolCatalog({ description, operations: allow({ get: false }) }),
+    );
+    expect(error.issues[0]).toContain('"query.id"');
+  });
+
+  it("keeps a __proto__ parameter as an ordinary property", () => {
+    const description = describeDoc({
+      "/a": {
+        get: {
+          operationId: "a",
+          parameters: [
+            { name: "__proto__", in: "query", schema: { type: "string" } },
+          ],
+        },
+      },
+    });
+    const tool = mustGet(
+      buildToolCatalog({
+        description,
+        operations: allow({ a: false }),
+      }),
+      "a",
+    );
+    const properties = tool.inputSchema.properties;
+    expect(Object.getPrototypeOf(properties)).toBe(Object.prototype);
+    expect(Object.hasOwn(properties, "__proto__")).toBe(true);
+    expect(
+      JSON.parse(JSON.stringify(tool.inputSchema)).properties,
+    ).toHaveProperty(["__proto__"]);
+  });
+
+  it("bounds and sanitizes descriptions", () => {
+    const description = describeDoc({
+      "/a": {
+        get: {
+          operationId: "a",
+          summary: "Short",
+          description: "x".repeat(5000),
+          deprecated: true,
+        },
+      },
+    });
+    const tool = mustGet(
+      buildToolCatalog({
+        description,
+        operations: allow({ a: false }),
+      }),
+      "a",
+    );
+    expect(tool.description.startsWith("Deprecated.\n\nShort\n\nxxx")).toBe(
+      true,
+    );
+    expect(Array.from(tool.description).length).toBeLessThanOrEqual(
+      MAX_TOOL_DESCRIPTION_LENGTH,
+    );
+  });
+
+  it("does not let tool schemas alias the operation's schemas", () => {
+    const catalog = buildToolCatalog({
+      description: petstore,
+      operations: allow({ listPets: false }),
+    });
+    const tool = mustGet(catalog, "listPets");
+    const operation: NormalizedOperation = tool.operation;
+    expect(tool.inputSchema.properties["limit"]).not.toBe(
+      operation.parameters[0]?.schema,
+    );
+  });
+});
