@@ -128,7 +128,9 @@ jobs:
           VERSION: ${{ needs.verify.outputs.version }}
           DIST_TAG: ${{ needs.verify.outputs.dist_tag }}
         run: |
-          npm publish "release/instant-mcp-$VERSION.tgz" \
+          # The leading "./" matters: npm reads "release/<name>" as the GitHub
+          # repository shorthand "<owner>/<repo>", not as a file path.
+          npm publish "./release/instant-mcp-$VERSION.tgz" \
             --provenance --access public --tag "$DIST_TAG"
 
   github-release:
