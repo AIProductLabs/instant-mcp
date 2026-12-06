@@ -42,7 +42,7 @@ const defaultIo: CliIo = {
 
 const HELP = `Usage: instant-mcp <command> [options]
 
-Turn configured APIs into tools that MCP-compatible agents can discover and call.
+Turn an API you already have into a small, safe set of tools for an AI agent.
 
 Commands:
   serve            Run the MCP server over stdio for a configuration
