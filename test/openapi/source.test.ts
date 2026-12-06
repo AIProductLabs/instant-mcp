@@ -1,0 +1,207 @@
+import { mkdtemp, mkdir, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { describe, expect, it } from "vitest";
+import {
+  OpenApiFileSource,
+  OpenApiLoadError,
+  type ApiDescriptionSource,
+} from "../../src/openapi/index.js";
+
+const fixture = (name: string) =>
+  fileURLToPath(new URL(`./fixtures/${name}`, import.meta.url));
+
+async function tempFile(
+  name: string,
+  content: string | Buffer,
+): Promise<string> {
+  const dir = await mkdtemp(join(tmpdir(), "instant-mcp-openapi-"));
+  const path = join(dir, name);
+  await writeFile(path, content);
+  return path;
+}
+
+async function loadError(
+  source: ApiDescriptionSource,
+): Promise<OpenApiLoadError> {
+  const error = await source.load().then(
+    () => undefined,
+    (e: unknown) => e,
+  );
+  expect(error).toBeInstanceOf(OpenApiLoadError);
+  return error as OpenApiLoadError;
+}
+
+describe("OpenApiFileSource", () => {
+  it.each(["petstore.yaml", "petstore.json"])(
+    "normalizes the petstore sample (%s)",
+    async (name) => {
+      const api = await new OpenApiFileSource(fixture(name)).load();
+
+      expect(api.title).toBe("Petstore");
+      expect(api.version).toBe("1.0.0");
+      expect(
+        api.operations.map((op) => [
+          op.operationId,
+          op.method,
+          op.pathTemplate,
+          op.isWrite,
+        ]),
+      ).toEqual([
+        ["listPets", "GET", "/pets", false],
+        ["createPet", "POST", "/pets", true],
+        ["showPetById", "GET", "/pets/{petId}", false],
+        ["updatePet", "PUT", "/pets/{petId}", true],
+        ["deletePet", "DELETE", "/pets/{petId}", true],
+        ["petOptions", "OPTIONS", "/pets/{petId}", false],
+        ["petExists", "HEAD", "/pets/{petId}", false],
+        ["patchPhotos", "PATCH", "/pets/{petId}/photos", true],
+      ]);
+      expect(api.warnings).toEqual([
+        {
+          code: "missing-operation-id",
+          message: "GET /health skipped: no operationId",
+          operation: "GET /health",
+        },
+      ]);
+    },
+  );
+
+  it("produces self-contained parameter and body schemas", async () => {
+    const api = await new OpenApiFileSource(fixture("petstore.yaml")).load();
+    const byId = new Map(api.operations.map((op) => [op.operationId, op]));
+
+    expect(byId.get("listPets")?.parameters).toEqual([
+      {
+        name: "limit",
+        in: "query",
+        required: false,
+        description: "How many items to return at one time (max 100)",
+        schema: { type: "integer", format: "int32", maximum: 100 },
+      },
+    ]);
+    expect(byId.get("showPetById")?.parameters).toEqual([
+      {
+        name: "petId",
+        in: "path",
+        required: true,
+        description: "The id of the pet",
+        schema: { type: "string" },
+      },
+    ]);
+    expect(
+      byId.get("deletePet")?.parameters.map((p) => `${p.in}:${p.name}`),
+    ).toEqual(["path:petId", "header:X-Request-Id"]);
+
+    const newPet = {
+      type: "object",
+      required: ["name"],
+      properties: {
+        name: { type: "string" },
+        tag: { type: ["string", "null"] },
+      },
+    };
+    expect(byId.get("createPet")?.requestBody).toEqual({
+      required: true,
+      contentType: "application/json",
+      schema: newPet,
+    });
+    expect(byId.get("updatePet")?.requestBody?.schema).toEqual({
+      allOf: [
+        newPet,
+        {
+          type: "object",
+          required: ["id"],
+          properties: { id: { type: "integer", format: "int64" } },
+        },
+      ],
+    });
+    expect(byId.get("patchPhotos")?.requestBody).toEqual({
+      required: false,
+      contentType: "application/json",
+      schema: {
+        type: "array",
+        items: {
+          type: "object",
+          properties: { url: { type: "string", format: "uri" } },
+        },
+      },
+    });
+    expect(JSON.stringify(api.operations)).not.toContain("$ref");
+  });
+
+  it("rejects a missing file", async () => {
+    expect(
+      (await loadError(new OpenApiFileSource("/nonexistent/openapi.yaml")))
+        .code,
+    ).toBe("file-not-found");
+  });
+
+  it("rejects a directory", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "instant-mcp-openapi-"));
+    await mkdir(join(dir, "spec.yaml"));
+    expect(
+      (await loadError(new OpenApiFileSource(join(dir, "spec.yaml")))).code,
+    ).toBe("not-a-file");
+  });
+
+  it("rejects documents over the size limit", async () => {
+    const path = await tempFile(
+      "big.json",
+      JSON.stringify({ openapi: "3.1.0", padding: "x".repeat(2048) }),
+    );
+    const error = await loadError(
+      new OpenApiFileSource(path, { maxBytes: 1024 }),
+    );
+    expect(error.code).toBe("too-large");
+  });
+
+  it("accepts documents at the size limit", async () => {
+    const doc = JSON.stringify({
+      openapi: "3.1.0",
+      info: { title: "t", version: "1" },
+    });
+    const path = await tempFile("ok.json", doc);
+    const api = await new OpenApiFileSource(path, {
+      maxBytes: Buffer.byteLength(doc),
+    }).load();
+    expect(api.operations).toEqual([]);
+  });
+
+  it("rejects invalid UTF-8", async () => {
+    const path = await tempFile(
+      "bad.yaml",
+      Buffer.from([0x6f, 0x3a, 0x20, 0xff, 0xfe]),
+    );
+    expect((await loadError(new OpenApiFileSource(path))).code).toBe(
+      "parse-error",
+    );
+  });
+
+  it.each([
+    ["bad.json", "{ not json"],
+    ["dupe.yaml", "openapi: 3.0.0\nopenapi: 3.1.0\n"],
+    ["multi.yaml", "openapi: 3.0.0\n---\nopenapi: 3.1.0\n"],
+    ["tag.yaml", "openapi: !!js/function x\n"],
+    ["merge.yaml", "a: &a { x: 1 }\nb:\n  <<: *a\n"],
+  ])("rejects unparseable or unsafe input (%s)", async (name, content) => {
+    const path = await tempFile(name, content);
+    expect((await loadError(new OpenApiFileSource(path))).code).toMatch(
+      /parse-error|unsupported-version|invalid-document/,
+    );
+  });
+
+  it("rejects YAML alias bombs", async () => {
+    const lines = ["a0: &a0 [x, x, x, x, x, x, x, x, x, x]"];
+    for (let i = 1; i < 12; i++) {
+      lines.push(
+        `a${i}: &a${i} [${Array.from({ length: 10 }, () => `*a${i - 1}`).join(", ")}]`,
+      );
+    }
+    const path = await tempFile("bomb.yaml", lines.join("\n") + "\n");
+    expect((await loadError(new OpenApiFileSource(path))).code).toBe(
+      "parse-error",
+    );
+  });
+});

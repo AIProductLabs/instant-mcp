@@ -1,0 +1,125 @@
+import { open, stat } from "node:fs/promises";
+import { extname } from "node:path";
+import { parseDocument } from "yaml";
+import { OpenApiLoadError } from "./types.js";
+import type { Json } from "./refs.js";
+
+export const DEFAULT_MAX_DOCUMENT_BYTES = 5 * 1024 * 1024;
+const MAX_YAML_ALIASES = 100;
+
+/** Read a local file, refusing anything that is not a regular file or is over `maxBytes`. */
+export async function readBoundedFile(
+  path: string,
+  maxBytes: number,
+): Promise<string> {
+  let handle;
+  try {
+    // Check before opening: opening a FIFO or device for reading can block.
+    if (!(await stat(path)).isFile()) {
+      throw new OpenApiLoadError(
+        "not-a-file",
+        `OpenAPI document is not a regular file: ${path}`,
+      );
+    }
+    handle = await open(path, "r");
+  } catch (error) {
+    if (error instanceof OpenApiLoadError) throw error;
+    const code = (error as NodeJS.ErrnoException).code;
+    if (code === "ENOENT")
+      throw new OpenApiLoadError(
+        "file-not-found",
+        `OpenAPI document not found: ${path}`,
+      );
+    throw new OpenApiLoadError(
+      "file-not-found",
+      `cannot open OpenAPI document ${path}: ${code ?? "error"}`,
+    );
+  }
+  try {
+    const stats = await handle.stat();
+    if (!stats.isFile())
+      throw new OpenApiLoadError(
+        "not-a-file",
+        `OpenAPI document is not a regular file: ${path}`,
+      );
+    if (stats.size > maxBytes) {
+      throw new OpenApiLoadError(
+        "too-large",
+        `OpenAPI document is ${stats.size} bytes; the limit is ${maxBytes}`,
+      );
+    }
+    // Read at most maxBytes + 1 so a file that grows after stat is still caught.
+    const buffer = Buffer.alloc(maxBytes + 1);
+    let total = 0;
+    for (;;) {
+      const { bytesRead } = await handle.read(
+        buffer,
+        total,
+        buffer.length - total,
+        total,
+      );
+      if (bytesRead === 0) break;
+      total += bytesRead;
+      if (total > maxBytes) {
+        throw new OpenApiLoadError(
+          "too-large",
+          `OpenAPI document exceeds the ${maxBytes}-byte limit`,
+        );
+      }
+    }
+    return new TextDecoder("utf-8", { fatal: true }).decode(
+      buffer.subarray(0, total),
+    );
+  } catch (error) {
+    if (error instanceof OpenApiLoadError) throw error;
+    if (error instanceof TypeError)
+      throw new OpenApiLoadError(
+        "parse-error",
+        "OpenAPI document is not valid UTF-8",
+      );
+    throw error;
+  } finally {
+    await handle.close();
+  }
+}
+
+export type DocumentFormat = "json" | "yaml";
+
+/** `.json` files parse as JSON; everything else as YAML (a superset of JSON). */
+export function formatForPath(path: string): DocumentFormat {
+  return extname(path).toLowerCase() === ".json" ? "json" : "yaml";
+}
+
+export function parseDocumentText(text: string, format: DocumentFormat): Json {
+  if (format === "json") {
+    try {
+      return JSON.parse(text) as Json;
+    } catch (error) {
+      throw new OpenApiLoadError(
+        "parse-error",
+        `invalid JSON: ${(error as Error).message}`,
+      );
+    }
+  }
+  const doc = parseDocument(text, {
+    uniqueKeys: true,
+    merge: false,
+    strict: true,
+    prettyErrors: false,
+    stringKeys: true,
+  });
+  const problem = doc.errors[0] ?? doc.warnings[0];
+  if (problem)
+    throw new OpenApiLoadError(
+      "parse-error",
+      `invalid YAML: ${problem.message.split("\n")[0]}`,
+    );
+  try {
+    return doc.toJS({ maxAliasCount: MAX_YAML_ALIASES }) as Json;
+  } catch (error) {
+    throw new OpenApiLoadError(
+      "parse-error",
+      `invalid YAML: ${(error as Error).message.split("\n")[0]}`,
+    );
+  }
+}
