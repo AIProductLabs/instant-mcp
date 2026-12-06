@@ -22,16 +22,40 @@ import { fileURLToPath } from "node:url";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 const WINDOWS = process.platform === "win32";
+// PACK_SMOKE_SHELL=1 forces the shell path elsewhere, to exercise the quoting.
+const USE_SHELL = WINDOWS || process.env.PACK_SMOKE_SHELL === "1";
 const pkg = JSON.parse(readFileSync(join(ROOT, "package.json"), "utf8"));
+
+/**
+ * Quotes one word for cmd.exe so that spaces and shell metacharacters in a
+ * path do not split it. A double quote cannot appear in a Windows path and is
+ * not needed by any argument here, so it is refused instead of escaped.
+ */
+function quoteForShell(word) {
+  if (word.includes('"')) {
+    throw new Error(
+      `cannot pass an argument containing a double quote: ${word}`,
+    );
+  }
+  return `"${word}"`;
+}
 
 /** Runs a command and returns its stdout. A non-zero exit throws. */
 function runCommand(command, args, cwd) {
-  return execFileSync(command, args, {
+  const options = {
     cwd,
     encoding: "utf8",
     stdio: ["ignore", "pipe", "inherit"],
-    // npm and the installed bin are .cmd shims on Windows.
-    shell: WINDOWS,
+  };
+  if (!USE_SHELL) {
+    return execFileSync(command, args, options);
+  }
+  // npm and the installed bin are .cmd shims on Windows, which need a shell.
+  // Node joins the command and arguments with spaces and does not quote them,
+  // so every word is quoted here.
+  return execFileSync(quoteForShell(command), args.map(quoteForShell), {
+    ...options,
+    shell: true,
   });
 }
 
