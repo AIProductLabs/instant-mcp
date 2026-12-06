@@ -23,6 +23,10 @@ The runtime is intended to remain portable across transports and deployment mode
 
 See [architecture decisions](docs/architecture.md) and [product direction](docs/product-direction.md).
 
+## Contributing
+
+See [CONTRIBUTING.md](CONTRIBUTING.md) for how feature specs are organized.
+
 ## License
 
 Instant MCP is licensed under the Apache License, Version 2.0. See [LICENSE](LICENSE).

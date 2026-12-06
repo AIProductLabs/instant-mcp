@@ -2,3 +2,8 @@ node_modules/
 dist/
 coverage/
 *.log
+
+# Spec Kit: Claude-specific wrappers are generated locally by `specify init`
+# and are not committed. `.specify/` and `specs/` are tracked.
+.claude/skills/speckit-*/
+.claude/commands/speckit*
