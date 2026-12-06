@@ -73,7 +73,10 @@ hostile documents and assert the error code or warning.
 - **FR-002**: The loader MUST reject files that are not regular files, exceed the byte limit (default
   5 MiB), or are not valid UTF-8.
 - **FR-003**: Only same-document `$ref`s of the form `#/...` MUST be resolved. Pointer lookup MUST use
-  own properties only. Any other `$ref` MUST NOT be fetched or read.
+  own properties only. Any other `$ref` MUST NOT be fetched or read. A Path Item with a `$ref`
+  MUST keep the fields next to it: operations and other fields from the referenced Path Item are
+  merged with the local ones. A field defined in both places MUST keep the local definition and add
+  an `unsupported-construct` warning naming it.
 - **FR-004**: Each operation MUST normalize to `NormalizedOperation`: `operationId`, upper-case
   `method`, `pathTemplate`, sanitized `summary`/`description`, path/query/header parameters with
   self-contained JSON Schemas, an optional `application/json` request body schema, and `isWrite`
@@ -102,7 +105,8 @@ hostile documents and assert the error code or warning.
   operations per document MUST be bounded (default 5,000).
 - **FR-013**: Keys such as `__proto__` from the document MUST NOT change object prototypes in the
   output.
-- **FR-014**: OpenAPI 3.0 `nullable: true` MUST become a JSON Schema type union with `"null"`, and
+- **FR-014**: OpenAPI 3.0 `nullable: true` MUST become a JSON Schema type union with `"null"` and
+  MUST NOT change `enum` (with or without an explicit `type`), and
   3.0 boolean `exclusiveMinimum`/`exclusiveMaximum` MUST become numeric JSON Schema bounds.
   Boolean `additionalProperties` is accepted in both versions.
   3.0 `$ref` siblings are ignored; 3.1 `$ref` siblings are kept alongside an `allOf`.

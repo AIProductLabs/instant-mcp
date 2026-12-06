@@ -416,6 +416,92 @@ describe("normalizeOpenApiDocument: $ref handling", () => {
     expect(api.warnings[0]?.code).toBe("unsupported-construct");
   });
 
+  it("keeps operations defined next to a path item $ref", () => {
+    const api = normalizeOpenApiDocument(
+      doc(
+        {
+          "/a": { $ref: "#/components/pathItems/A", get: op("getA") },
+        },
+        { components: { pathItems: { A: { post: op("postA") } } } },
+      ),
+    );
+    expect(api.operations.map((o) => `${o.method} ${o.operationId}`)).toEqual([
+      "GET getA",
+      "POST postA",
+    ]);
+    expect(api.warnings).toEqual([]);
+  });
+
+  it("merges path item $ref chains and path-level parameters", () => {
+    const api = normalizeOpenApiDocument(
+      doc(
+        {
+          "/a/{id}": {
+            $ref: "#/components/pathItems/A",
+            parameters: [pathParam("id")],
+            delete: op("deleteA"),
+          },
+        },
+        {
+          components: {
+            pathItems: {
+              A: { $ref: "#/components/pathItems/B", put: op("putA") },
+              B: { get: op("getA") },
+            },
+          },
+        },
+      ),
+    );
+    expect(api.operations.map((o) => o.operationId)).toEqual([
+      "getA",
+      "putA",
+      "deleteA",
+    ]);
+    for (const operation of api.operations)
+      expect(operation.parameters.map((p) => p.name)).toEqual(["id"]);
+    expect(api.warnings).toEqual([]);
+  });
+
+  it("warns on operations defined both next to a path item $ref and in its target", () => {
+    const api = normalizeOpenApiDocument(
+      doc(
+        {
+          "/a": { $ref: "#/components/pathItems/A", get: op("localGet") },
+        },
+        {
+          components: {
+            pathItems: { A: { get: op("refGet"), post: op("postA") } },
+          },
+        },
+      ),
+    );
+    expect(api.operations.map((o) => o.operationId)).toEqual([
+      "localGet",
+      "postA",
+    ]);
+    expect(api.warnings).toHaveLength(1);
+    expect(api.warnings[0]?.code).toBe("unsupported-construct");
+    expect(api.warnings[0]?.message).toMatch(/"get" is defined both/);
+  });
+
+  it("refuses a circular path item $ref chain", () => {
+    const api = normalizeOpenApiDocument(
+      doc(
+        { "/a": { $ref: "#/components/pathItems/A" }, "/b": { get: op("b") } },
+        {
+          components: {
+            pathItems: {
+              A: { $ref: "#/components/pathItems/B", get: op("x") },
+              B: { $ref: "#/components/pathItems/A" },
+            },
+          },
+        },
+      ),
+    );
+    expect(api.operations.map((o) => o.operationId)).toEqual(["b"]);
+    expect(api.warnings[0]?.message).toMatch(/circular/);
+  });
+
   it("resolves JSON Pointer escapes", () => {
     const api = normalizeOpenApiDocument(
       doc(
@@ -620,8 +706,39 @@ describe("normalizeOpenApiDocument: $ref handling", () => {
     );
     expect(api.operations[0]?.parameters[0]?.schema).toEqual({
       type: ["string", "null"],
-      enum: ["a", null],
+      enum: ["a"],
     });
+  });
+
+  it.each<[string, Json, Json]>([
+    [
+      "typed enum without null",
+      { type: "string", enum: ["a"], nullable: true },
+      { type: ["string", "null"], enum: ["a"] },
+    ],
+    [
+      "untyped enum without null",
+      { enum: ["a"], nullable: true },
+      { enum: ["a"] },
+    ],
+    [
+      "enum that already lists null",
+      { type: "string", enum: ["a", null], nullable: true },
+      { type: ["string", "null"], enum: ["a", null] },
+    ],
+  ])("keeps enum unchanged for 3.0 nullable: %s", (_, schema, expected) => {
+    const api = normalizeOpenApiDocument(
+      doc(
+        {
+          "/a": {
+            get: op("a", { parameters: [{ name: "q", in: "query", schema }] }),
+          },
+        },
+        {},
+        "3.0.3",
+      ),
+    );
+    expect(api.operations[0]?.parameters[0]?.schema).toEqual(expected);
   });
 
   it("does not let __proto__ keys change object prototypes", () => {

@@ -124,6 +124,48 @@ export function derefObject(root: Json, value: Json): Json {
   return current;
 }
 
+export interface ResolvedPathItem {
+  readonly pathItem: JsonObject;
+  /** Fields defined both next to a `$ref` and in its target; the local one is kept. */
+  readonly overlaps: readonly string[];
+}
+
+/**
+ * Resolve a Path Item that may carry a local `$ref`. Unlike a Reference
+ * Object, a Path Item keeps the fields next to `$ref`: they are merged with
+ * the referenced Path Item. The OpenAPI spec leaves overlapping fields
+ * undefined; the local field wins and its name is reported in `overlaps`.
+ */
+export function resolvePathItem(root: Json, value: Json): ResolvedPathItem {
+  const overlaps = new Set<string>();
+  const seen = new Set<string>();
+  const resolve = (current: Json, hops: number): JsonObject => {
+    if (!isObject(current))
+      throw new UnsupportedConstructError("path item must be an object");
+    const ref = current["$ref"];
+    if (ref === undefined) return current;
+    if (typeof ref !== "string")
+      throw new UnsupportedConstructError('path item "$ref" must be a string');
+    if (seen.has(ref) || hops >= MAX_REFERENCE_HOPS) {
+      throw new UnsupportedConstructError(
+        `circular "$ref" chain at ${quote(ref)}`,
+      );
+    }
+    seen.add(ref);
+    const target = resolve(resolvePointer(root, ref), hops + 1);
+    const merged: JsonObject = {};
+    for (const [key, item] of Object.entries(target)) define(merged, key, item);
+    for (const [key, item] of Object.entries(current)) {
+      if (key === "$ref") continue;
+      if (Object.hasOwn(target, key)) overlaps.add(key);
+      define(merged, key, item);
+    }
+    return merged;
+  };
+  const pathItem = resolve(value, 0);
+  return { pathItem, overlaps: [...overlaps] };
+}
+
 // Keywords whose values are a single subschema.
 const SCHEMA_KEYWORDS = new Set([
   "items",
@@ -355,15 +397,14 @@ export function inlineSchema(
       if (typeof type === "string") {
         define(out, "type", [type, "null"]);
       } else if (type === undefined) {
-        // Untyped schema already accepts null.
+        // Untyped schema already accepts null unless its enum says otherwise.
       } else {
         throw new UnsupportedConstructError(
           `"nullable" with non-string "type" is not supported`,
         );
       }
-      if (Array.isArray(out["enum"]) && !out["enum"].includes(null)) {
-        define(out, "enum", [...out["enum"], null]);
-      }
+      // `nullable` widens only the type; an `enum` stays as written, so a
+      // schema whose enum omits null still rejects null (OpenAPI 3.0.3).
     }
     return out;
   };
