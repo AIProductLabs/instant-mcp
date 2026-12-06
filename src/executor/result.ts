@@ -41,6 +41,22 @@ export function redact(text: string, secrets: readonly string[]): string {
 }
 
 /**
+ * Redact secrets from a URL path for logging. A path whose percent-decoded
+ * form still reveals a secret is replaced whole, so an upstream redirect
+ * cannot smuggle the credential into the log by encoding it.
+ */
+export function redactPath(path: string, secrets: readonly string[]): string {
+  const out = redact(path, secrets);
+  let decoded: string;
+  try {
+    decoded = decodeURIComponent(out);
+  } catch {
+    return out;
+  }
+  return redact(decoded, secrets) === decoded ? out : REDACTED;
+}
+
+/**
  * Map an upstream response to a tool result: status line, content type, and
  * the body as text (binary bodies are summarized, not returned). Non-2xx
  * responses are tool errors. Response headers other than Content-Type are

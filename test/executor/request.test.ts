@@ -158,3 +158,16 @@ describe("buildRequest: headers and body", () => {
     expect(new TextDecoder().decode(req.body)).toBe('{"name":"x"}');
   });
 });
+
+describe("buildRequest: header parameter named __proto__", () => {
+  it("is sent as an own header", () => {
+    const op = operation({ parameters: [param("__proto__", "header")] });
+    const { headers } = buildRequest(
+      BASE,
+      op,
+      JSON.parse('{"header":{"__proto__":"v"}}') as ToolArguments,
+    );
+    expect(Object.hasOwn(headers, "__proto__")).toBe(true);
+    expect(headers["__proto__"]).toBe("v");
+  });
+});

@@ -374,6 +374,37 @@ describe("ApiExecutor: credentials and logging", () => {
     },
   );
 
+  it.each([
+    ["followed", "ok", (p: string) => p],
+    ["rejected", "too-many-redirects", (p: string) => p],
+    ["percent-encoded", "ok", (p: string) => p.replace(/s/g, "%73")],
+  ] as const)(
+    "redacts the credential from a %s redirect path in the log",
+    async (_name, outcome, encode) => {
+      const s = await server((req, res) => {
+        if (req.url?.startsWith("/items/1") === true) {
+          res.writeHead(302, { location: encode(`/items/${SECRET}`) });
+          res.end();
+        } else if (outcome === "ok") res.end("done");
+        else {
+          res.writeHead(302, { location: encode(`/items/${SECRET}`) });
+          res.end();
+        }
+      });
+      const logs: ExecutionLogEntry[] = [];
+      await executor(s.origin, {
+        credentials: { type: "bearer", env: "TOKEN" },
+        credentialProvider: new EnvCredentialProvider({ TOKEN: SECRET }),
+        logger: { log: (e) => logs.push(e) },
+        maxRedirects: 2,
+      }).execute(getItem, { path: { id: "1" } });
+      expect(logs).toHaveLength(1);
+      expect(logs[0]?.path).toBeDefined();
+      expect(logs[0]?.path).toContain("[REDACTED]");
+      expect(decodeURIComponent(JSON.stringify(logs))).not.toContain(SECRET);
+    },
+  );
+
   it("sends a bearer token", async () => {
     const s = await server((_req, res) => res.end());
     await executor(s.origin, {

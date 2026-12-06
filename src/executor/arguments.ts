@@ -9,6 +9,7 @@ import type {
   ParameterLocation,
 } from "../openapi/index.js";
 import { sanitizeLine } from "../openapi/sanitize.js";
+import { setOwn } from "./own.js";
 
 /**
  * Tool arguments are grouped by where they go in the request, so a query
@@ -41,12 +42,15 @@ export function buildInputSchema(
     const groupProps: Record<string, JsonSchema> = {};
     const groupRequired: string[] = [];
     for (const p of params) {
-      groupProps[p.name] =
+      setOwn(
+        groupProps,
+        p.name,
         p.description !== undefined &&
-        typeof p.schema === "object" &&
-        p.schema["description"] === undefined
+          typeof p.schema === "object" &&
+          p.schema["description"] === undefined
           ? { ...p.schema, description: p.description }
-          : p.schema;
+          : p.schema,
+      );
       if (p.required) groupRequired.push(p.name);
     }
     properties[group] = {
@@ -195,7 +199,8 @@ export class ArgumentValidator {
     }
     // An omitted arguments object means "no arguments".
     const value = args ?? {};
-    if (validate(value)) return { ok: true, args: value as ToolArguments };
+    if (validate(escapeProtoArgs(value)))
+      return { ok: true, args: value as ToolArguments };
     return { ok: false, message: describeErrors(validate.errors ?? []) };
   }
 
@@ -205,7 +210,9 @@ export class ArgumentValidator {
     let entry = this.compiled.get(operation);
     if (entry === undefined) {
       try {
-        entry = this.ajv.compile(buildInputSchema(operation));
+        entry = this.ajv.compile(
+          escapeProtoSchema(buildInputSchema(operation)),
+        );
       } catch (error) {
         entry = error instanceof Error ? error : new Error(String(error));
       }
@@ -213,6 +220,67 @@ export class ArgumentValidator {
     }
     return entry;
   }
+}
+
+/*
+ * Ajv silently drops a schema property named "__proto__", so a parameter with
+ * that (legal) name would always be reported as unknown. For validation only,
+ * the name is swapped for a sentinel that no parameter can have (the
+ * normalizer rejects names with control characters); sanitizeLine strips the
+ * control character again in error messages.
+ */
+const PROTO = "__proto__";
+const PROTO_SENTINEL = "\u0001__proto__";
+
+function renameProto(
+  value: Readonly<Record<string, unknown>>,
+): Record<string, unknown> {
+  return Object.fromEntries(
+    Object.entries(value).map(([k, v]) => [
+      k === PROTO ? PROTO_SENTINEL : k,
+      v,
+    ]),
+  );
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function escapeProtoSchema(
+  schema: ReturnType<typeof buildInputSchema>,
+): ReturnType<typeof buildInputSchema> {
+  const properties = schema["properties"];
+  if (!isRecord(properties)) return schema;
+  const groups: Record<string, unknown> = { ...properties };
+  for (const group of GROUPS) {
+    const g = properties[group];
+    if (!isRecord(g) || !isRecord(g["properties"])) continue;
+    if (!Object.hasOwn(g["properties"], PROTO)) continue;
+    groups[group] = {
+      ...g,
+      properties: renameProto(g["properties"]),
+      ...(Array.isArray(g["required"]) && {
+        required: g["required"].map((n: unknown) =>
+          n === PROTO ? PROTO_SENTINEL : n,
+        ),
+      }),
+    };
+  }
+  return { ...schema, properties: groups };
+}
+
+function escapeProtoArgs(value: unknown): unknown {
+  if (!isRecord(value)) return value;
+  let out: Record<string, unknown> | undefined;
+  for (const group of GROUPS) {
+    const g = value[group];
+    if (isRecord(g) && Object.hasOwn(g, PROTO)) {
+      out ??= { ...value };
+      out[group] = renameProto(g);
+    }
+  }
+  return out ?? value;
 }
 
 function describeErrors(errors: readonly ErrorObject[]): string {

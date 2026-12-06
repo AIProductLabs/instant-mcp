@@ -13,6 +13,7 @@ import {
 } from "./request.js";
 import {
   errorResult,
+  redactPath,
   responseResult,
   type ExecutorErrorCode,
 } from "./result.js";
@@ -24,6 +25,7 @@ import {
   type HttpClient,
   type HttpResponse,
 } from "./types.js";
+import { setOwn } from "./own.js";
 
 export const DEFAULT_MAX_REDIRECTS = 5;
 
@@ -76,6 +78,9 @@ export class ApiExecutor {
     args: unknown,
   ): Promise<CallToolResult> {
     const started = Date.now();
+    // Credential strings to redact from anything the upstream sends back,
+    // including redirect paths that reach the log.
+    const secrets: string[] = [];
     const log = (
       entry: Omit<ExecutionLogEntry, "operationId" | "durationMs">,
     ) =>
@@ -83,6 +88,9 @@ export class ApiExecutor {
         operationId: operation.operationId,
         durationMs: Date.now() - started,
         ...entry,
+        ...(entry.path !== undefined && {
+          path: redactPath(entry.path, secrets),
+        }),
       });
     const reject = (
       code: ExecutorErrorCode,
@@ -120,8 +128,6 @@ export class ApiExecutor {
     if (prepared.body !== undefined)
       headers["content-type"] = "application/json";
 
-    // Credential strings to redact from anything the upstream sends back.
-    const secrets: string[] = [];
     if (this.options.credentials !== undefined) {
       const credential = await this.credentialProvider.resolve(
         this.options.credentials,
@@ -133,7 +139,7 @@ export class ApiExecutor {
         );
       }
       // The configured credential wins over a header parameter of the same name.
-      headers[credential.header] = credential.value;
+      setOwn(headers, credential.header, credential.value);
       secrets.push(credential.value);
       // A bearer token can be echoed without its scheme prefix.
       const scheme = /^bearer\s+/i.exec(credential.value);

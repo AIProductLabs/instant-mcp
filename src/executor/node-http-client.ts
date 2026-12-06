@@ -9,6 +9,7 @@ import {
   type HttpRequest,
   type HttpResponse,
 } from "./types.js";
+import { setOwn } from "./own.js";
 
 export interface NodeHttpClientOptions {
   /** Allow private, loopback, link-local, and metadata addresses. Default false. */
@@ -182,7 +183,7 @@ function flattenHeaders(
   const out: Record<string, string> = {};
   for (const [name, value] of Object.entries(headers)) {
     if (value === undefined) continue;
-    out[name] = Array.isArray(value) ? value.join(", ") : value;
+    setOwn(out, name, Array.isArray(value) ? value.join(", ") : value);
   }
   return out;
 }

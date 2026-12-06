@@ -5,6 +5,7 @@ import type {
 } from "../openapi/index.js";
 import { quote } from "../openapi/sanitize.js";
 import type { ToolArguments } from "./arguments.js";
+import { setOwn } from "./own.js";
 
 /** A tool argument that cannot be turned into a safe request. */
 export class ArgumentError extends Error {
@@ -221,7 +222,7 @@ export function buildRequest(
   for (const p of byLocation("header")) {
     const value = valueOf(p);
     if (value === undefined || value === null) continue;
-    headers[p.name.toLowerCase()] = serializeHeader(p, value);
+    setOwn(headers, p.name.toLowerCase(), serializeHeader(p, value));
   }
 
   const url = new URL(`${base.origin}${path}${search ? `?${search}` : ""}`);

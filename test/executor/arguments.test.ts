@@ -180,3 +180,25 @@ describe("read-only properties in request bodies", () => {
     ).toEqual(["id", "name", "owner"]);
   });
 });
+
+describe("parameter named __proto__", () => {
+  it("is an own schema property and validates", () => {
+    const op = operation({
+      parameters: [param("__proto__", "query", { required: true })],
+    });
+    const query = (
+      buildInputSchema(op).properties as Record<
+        string,
+        { properties: Record<string, unknown> }
+      >
+    )["query"];
+    expect(Object.hasOwn(query?.properties ?? {}, "__proto__")).toBe(true);
+    const validator = new ArgumentValidator();
+    expect(
+      validator.check(op, JSON.parse('{"query":{"__proto__":"x"}}')).ok,
+    ).toBe(true);
+    const missing = validator.check(op, { query: {} });
+    expect(missing.ok).toBe(false);
+    if (!missing.ok) expect(missing.message).toContain("'__proto__'");
+  });
+});
