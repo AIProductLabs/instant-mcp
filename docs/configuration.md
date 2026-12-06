@@ -50,6 +50,13 @@ http:
 
 Fields not listed above are rejected. Because of that, a secret placed inline (for example `credentials.value` or `token`) causes an error instead of being ignored.
 
+### How the allowlist becomes tools
+
+- Each allowlisted operationId must exist in the OpenAPI document. An operationId that is missing (or that was skipped while loading the document) stops startup with an error that names it.
+- An allowlisted operation becomes one MCP tool named after its operationId. Its arguments are the operation's path, query, and header parameters, plus `body` for a JSON request body. When two parameters in different locations share a name, both are renamed `<in>.<name>` (for example `path.id` and `query.id`). There is never an argument for the upstream URL or host.
+- Write operations (any method other than GET, HEAD, or OPTIONS) are left out unless their entry sets `allowWrite: true`. The same check runs again on every call, so a write cannot be invoked by naming it directly.
+- Tool annotations such as `readOnlyHint` and `destructiveHint` come from the HTTP method. They are hints for clients and do not grant or deny anything.
+
 ## Environment-variable overrides
 
 These variables replace the matching value in the file. The result is then validated the same way as the file. Empty variables are ignored.

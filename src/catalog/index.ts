@@ -1,3 +1,322 @@
-// Placeholder for the catalog boundary (see docs/architecture.md).
-// Implemented in later MVP sub-issues.
-export {};
+// Tool catalog boundary (see docs/architecture.md). Turns normalized API
+// operations plus the validated operation allowlist into MCP tool
+// definitions. Only allowlisted operations that policy allows become tools;
+// policy is checked again at invocation (see src/policy).
+import type { OperationPolicy } from "../config/index.js";
+import type {
+  ApiDescription,
+  HttpMethod,
+  JsonSchema,
+  NormalizedOperation,
+  NormalizedParameter,
+  ParameterLocation,
+} from "../openapi/index.js";
+import {
+  MAX_DESCRIPTION_LENGTH,
+  MAX_SUMMARY_LENGTH,
+  quote,
+  sanitizeLine,
+  sanitizeText,
+} from "../openapi/sanitize.js";
+import {
+  AllowlistPolicyProvider,
+  type PolicyDenialReason,
+  type PolicyProvider,
+} from "../policy/index.js";
+
+/** MCP tool names: 1-128 of A-Z a-z 0-9 _ - . (case-sensitive). */
+export const TOOL_NAME_PATTERN = /^[A-Za-z0-9_.-]{1,128}$/;
+/** Upper bound on a generated tool description, in characters. */
+export const MAX_TOOL_DESCRIPTION_LENGTH = MAX_DESCRIPTION_LENGTH;
+/** Argument that carries the JSON request body, when an operation has one. */
+export const BODY_ARGUMENT = "body";
+
+/** JSON Schema object for a tool's arguments, as MCP `tools/list` reports it. */
+export interface ToolInputSchema {
+  readonly type: "object";
+  readonly properties: { readonly [argument: string]: JsonSchema };
+  readonly required?: readonly string[];
+  readonly additionalProperties: false;
+}
+
+/** MCP tool annotations. Descriptive hints only; never used to enforce anything. */
+export interface ToolAnnotations {
+  readonly title?: string;
+  readonly readOnlyHint: boolean;
+  readonly destructiveHint: boolean;
+  readonly idempotentHint: boolean;
+  readonly openWorldHint: boolean;
+}
+
+/** Where one tool argument goes in the upstream request. */
+export type ArgumentBinding =
+  | {
+      readonly argument: string;
+      readonly in: ParameterLocation;
+      /** Parameter name as written in the API description. */
+      readonly name: string;
+    }
+  | { readonly argument: string; readonly in: "body" };
+
+export interface CatalogTool {
+  /** MCP tool name; equal to the operationId. */
+  readonly name: string;
+  readonly title?: string;
+  readonly description: string;
+  readonly inputSchema: ToolInputSchema;
+  readonly annotations: ToolAnnotations;
+  /** The operation this tool invokes. */
+  readonly operation: NormalizedOperation;
+  /** How each argument maps onto the request, in a stable order. */
+  readonly bindings: readonly ArgumentBinding[];
+}
+
+/** An allowlisted operation that policy kept out of the catalog. */
+export interface ExcludedOperation {
+  readonly operationId: string;
+  readonly reason: PolicyDenialReason;
+}
+
+export interface ToolCatalog {
+  /** Sorted by name. */
+  readonly tools: readonly CatalogTool[];
+  /** Allowlisted operations policy denied (for example writes without `allowWrite`). */
+  readonly excluded: readonly ExcludedOperation[];
+  get(name: string): CatalogTool | undefined;
+}
+
+/** The catalog cannot be built from this description and configuration. */
+export class CatalogError extends Error {
+  override readonly name = "CatalogError";
+  constructor(readonly issues: readonly string[]) {
+    super(
+      `Cannot build the tool catalog:\n${issues.map((i) => `  - ${i}`).join("\n")}`,
+    );
+  }
+}
+
+export interface BuildToolCatalogOptions {
+  readonly description: ApiDescription;
+  /** The validated allowlist (`RuntimeConfig.operations`). */
+  readonly operations: ReadonlyMap<string, OperationPolicy>;
+  /** Defaults to an `AllowlistPolicyProvider` over `operations`. */
+  readonly policy?: PolicyProvider;
+}
+
+/**
+ * Build the tool catalog. Throws `CatalogError` when an allowlisted
+ * operationId is not in the description or an allowlisted operation cannot be
+ * turned into a tool.
+ */
+export function buildToolCatalog(
+  options: BuildToolCatalogOptions,
+): ToolCatalog {
+  const { description, operations } = options;
+  const policy = options.policy ?? new AllowlistPolicyProvider(operations);
+  const issues: string[] = [];
+
+  const byId = new Map<string, NormalizedOperation>();
+  for (const operation of description.operations) {
+    if (byId.has(operation.operationId)) {
+      if (operations.has(operation.operationId))
+        issues.push(
+          `operationId ${quote(operation.operationId)} appears more than once in the API description`,
+        );
+      continue;
+    }
+    byId.set(operation.operationId, operation);
+  }
+
+  const missing = [...operations.keys()].filter((id) => !byId.has(id)).sort();
+  for (const id of missing) {
+    issues.push(
+      `allowlisted operationId ${quote(id)} is not in the API description (or was skipped while loading it)`,
+    );
+  }
+
+  const tools: CatalogTool[] = [];
+  const excluded: ExcludedOperation[] = [];
+  for (const id of [...operations.keys()].sort()) {
+    const operation = byId.get(id);
+    if (operation === undefined) continue;
+    const decision = policy.evaluate(operation);
+    if (!decision.allowed) {
+      excluded.push({ operationId: id, reason: decision.reason });
+      continue;
+    }
+    const tool = buildTool(operation, issues);
+    if (tool !== undefined) tools.push(tool);
+  }
+
+  if (issues.length > 0) throw new CatalogError(issues);
+
+  const index = new Map(tools.map((t) => [t.name, t]));
+  return Object.freeze({
+    tools: Object.freeze(tools),
+    excluded: Object.freeze(excluded),
+    get: (name: string) => index.get(name),
+  });
+}
+
+function buildTool(
+  operation: NormalizedOperation,
+  issues: string[],
+): CatalogTool | undefined {
+  const name = operation.operationId;
+  if (!TOOL_NAME_PATTERN.test(name)) {
+    issues.push(`operationId ${quote(name)} is not a valid MCP tool name`);
+    return undefined;
+  }
+  const bindings = bindArguments(operation, issues);
+  if (bindings === undefined) return undefined;
+
+  const title = sanitizeLine(operation.summary, MAX_SUMMARY_LENGTH);
+  return Object.freeze({
+    name,
+    ...(title === undefined ? {} : { title }),
+    description: toolDescription(operation, title),
+    inputSchema: inputSchema(operation, bindings),
+    annotations: annotations(operation.method, operation.isWrite, title),
+    operation,
+    bindings: Object.freeze(bindings),
+  });
+}
+
+/**
+ * Parameters keep their own name as the argument name. When two locations
+ * share a name (or a parameter is called `body` and there is a request body),
+ * each clashing parameter is qualified as `<in>.<name>`.
+ */
+function bindArguments(
+  operation: NormalizedOperation,
+  issues: string[],
+): ArgumentBinding[] | undefined {
+  const counts = new Map<string, number>();
+  const bump = (n: string) => counts.set(n, (counts.get(n) ?? 0) + 1);
+  for (const p of operation.parameters) bump(p.name);
+  if (operation.requestBody !== undefined) bump(BODY_ARGUMENT);
+
+  const bindings: ArgumentBinding[] = operation.parameters.map((p) => ({
+    argument: (counts.get(p.name) ?? 0) > 1 ? `${p.in}.${p.name}` : p.name,
+    in: p.in,
+    name: p.name,
+  }));
+  if (operation.requestBody !== undefined)
+    bindings.push({ argument: BODY_ARGUMENT, in: "body" });
+
+  const seen = new Set<string>();
+  for (const b of bindings) {
+    if (seen.has(b.argument)) {
+      issues.push(
+        `operation ${quote(operation.operationId)} has more than one argument named ${quote(b.argument)}`,
+      );
+      return undefined;
+    }
+    seen.add(b.argument);
+  }
+  return bindings;
+}
+
+function inputSchema(
+  operation: NormalizedOperation,
+  bindings: readonly ArgumentBinding[],
+): ToolInputSchema {
+  const entries: [string, JsonSchema][] = [];
+  const required: string[] = [];
+  operation.parameters.forEach((parameter, i) => {
+    const argument = bindings[i]?.argument ?? parameter.name;
+    entries.push([argument, parameterSchema(parameter)]);
+    if (parameter.required || parameter.in === "path") required.push(argument);
+  });
+  const body = operation.requestBody;
+  if (body !== undefined) {
+    entries.push([
+      BODY_ARGUMENT,
+      withMeta(body.schema, body.description, undefined),
+    ]);
+    if (body.required) required.push(BODY_ARGUMENT);
+  }
+  // Object.fromEntries defines own data properties, so a parameter named
+  // `__proto__` stays an ordinary property.
+  return deepFreeze({
+    type: "object",
+    properties: Object.fromEntries(entries),
+    ...(required.length > 0 ? { required } : {}),
+    additionalProperties: false,
+  });
+}
+
+function parameterSchema(parameter: NormalizedParameter): JsonSchema {
+  return withMeta(
+    parameter.schema,
+    parameter.description,
+    parameter.deprecated,
+  );
+}
+
+/** Copy a schema, adding a description and deprecation flag the schema lacks. */
+function withMeta(
+  schema: JsonSchema,
+  description: string | undefined,
+  deprecated: boolean | undefined,
+): JsonSchema {
+  if (schema === false) return false;
+  const copy: Record<string, unknown> =
+    schema === true ? {} : structuredClone(schema as Record<string, unknown>);
+  const text = sanitizeText(description, MAX_DESCRIPTION_LENGTH);
+  if (text !== undefined && !Object.hasOwn(copy, "description"))
+    copy["description"] = text;
+  if (deprecated === true) copy["deprecated"] = true;
+  return copy;
+}
+
+function toolDescription(
+  operation: NormalizedOperation,
+  summary: string | undefined,
+): string {
+  const detail = sanitizeText(operation.description, MAX_DESCRIPTION_LENGTH);
+  const parts: string[] = [];
+  if (operation.deprecated === true) parts.push("Deprecated.");
+  if (summary !== undefined) parts.push(summary);
+  if (detail !== undefined && detail !== summary) parts.push(detail);
+  if (summary === undefined && detail === undefined)
+    parts.push(`${operation.method} ${operation.pathTemplate}`);
+  return (
+    sanitizeText(parts.join("\n\n"), MAX_TOOL_DESCRIPTION_LENGTH) ??
+    `${operation.method} ${operation.pathTemplate}`
+  );
+}
+
+const DESTRUCTIVE_METHODS: ReadonlySet<HttpMethod> = new Set<HttpMethod>([
+  "PUT",
+  "PATCH",
+  "DELETE",
+]);
+const IDEMPOTENT_WRITE_METHODS: ReadonlySet<HttpMethod> = new Set<HttpMethod>([
+  "PUT",
+  "DELETE",
+]);
+
+/** Hints derived from the HTTP method. Policy, not these, decides what runs. */
+function annotations(
+  method: HttpMethod,
+  isWrite: boolean,
+  title: string | undefined,
+): ToolAnnotations {
+  return Object.freeze({
+    ...(title === undefined ? {} : { title }),
+    readOnlyHint: !isWrite,
+    destructiveHint: isWrite && DESTRUCTIVE_METHODS.has(method),
+    idempotentHint: !isWrite || IDEMPOTENT_WRITE_METHODS.has(method),
+    openWorldHint: true,
+  });
+}
+
+function deepFreeze<T>(value: T): T {
+  if (typeof value === "object" && value !== null && !Object.isFrozen(value)) {
+    Object.freeze(value);
+    for (const key of Reflect.ownKeys(value))
+      deepFreeze((value as Record<PropertyKey, unknown>)[key]);
+  }
+  return value;
+}
