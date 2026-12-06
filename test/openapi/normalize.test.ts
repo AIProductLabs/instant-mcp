@@ -1,0 +1,676 @@
+import { describe, expect, it } from "vitest";
+import {
+  OpenApiLoadError,
+  normalizeOpenApiDocument,
+} from "../../src/openapi/index.js";
+import type { Json } from "../../src/openapi/refs.js";
+
+function doc(
+  paths: Record<string, Json>,
+  extra: Record<string, Json> = {},
+  openapi = "3.1.0",
+): Json {
+  return { openapi, info: { title: "Test", version: "1" }, paths, ...extra };
+}
+
+function loadError(document: Json): OpenApiLoadError {
+  try {
+    normalizeOpenApiDocument(document);
+  } catch (error) {
+    expect(error).toBeInstanceOf(OpenApiLoadError);
+    return error as OpenApiLoadError;
+  }
+  throw new Error("expected an OpenApiLoadError");
+}
+
+const op = (operationId: string, more: Record<string, Json> = {}): Json => ({
+  operationId,
+  ...more,
+});
+const pathParam = (name: string): Json => ({
+  name,
+  in: "path",
+  required: true,
+  schema: { type: "string" },
+});
+
+describe("normalizeOpenApiDocument: document validation", () => {
+  it.each<[string, Json, string]>([
+    ["non-object", [], "invalid-document"],
+    [
+      "missing version",
+      { info: { title: "t", version: "1" } },
+      "unsupported-version",
+    ],
+    [
+      "swagger 2",
+      { swagger: "2.0", info: { title: "t", version: "1" } },
+      "unsupported-version",
+    ],
+    [
+      "openapi 3.2",
+      { openapi: "3.2.0", info: { title: "t", version: "1" } },
+      "unsupported-version",
+    ],
+    [
+      "openapi 4",
+      { openapi: "4.0.0", info: { title: "t", version: "1" } },
+      "unsupported-version",
+    ],
+    ["missing info", { openapi: "3.1.0" }, "invalid-document"],
+    [
+      "empty title",
+      { openapi: "3.1.0", info: { title: " ", version: "1" } },
+      "invalid-document",
+    ],
+    [
+      "paths not object",
+      { openapi: "3.1.0", info: { title: "t", version: "1" }, paths: [] },
+      "invalid-document",
+    ],
+    ["relative path", doc({ pets: {} }), "invalid-document"],
+  ])("rejects %s", (_name, document, code) => {
+    expect(loadError(document).code).toBe(code);
+  });
+
+  it("bounds the number of operations", () => {
+    const paths: Record<string, Json> = {};
+    for (let i = 0; i < 4; i++) paths[`/p${i}`] = { get: op(`op${i}`) };
+    expect(() =>
+      normalizeOpenApiDocument(doc(paths), { maxOperations: 3 }),
+    ).toThrow(/more than 3 operations/);
+    expect(
+      normalizeOpenApiDocument(doc(paths), { maxOperations: 4 }).operations,
+    ).toHaveLength(4);
+  });
+});
+
+describe("normalizeOpenApiDocument: operations", () => {
+  it("flags only GET, HEAD, and OPTIONS as reads", () => {
+    const methods = [
+      "get",
+      "put",
+      "post",
+      "delete",
+      "options",
+      "head",
+      "patch",
+      "trace",
+    ];
+    const item = Object.fromEntries(methods.map((m) => [m, op(m)]));
+    const api = normalizeOpenApiDocument(doc({ "/x": item }));
+    expect(
+      Object.fromEntries(api.operations.map((o) => [o.method, o.isWrite])),
+    ).toEqual({
+      GET: false,
+      HEAD: false,
+      OPTIONS: false,
+      PUT: true,
+      POST: true,
+      DELETE: true,
+      PATCH: true,
+      TRACE: true,
+    });
+  });
+
+  it("ignores non-method path item keys", () => {
+    const api = normalizeOpenApiDocument(
+      doc({ "/x": { summary: "s", get: op("a"), "x-ext": op("b") } }),
+    );
+    expect(api.operations.map((o) => o.operationId)).toEqual(["a"]);
+    expect(api.operations[0]?.summary).toBe("s");
+  });
+
+  it("skips operations with invalid operationIds", () => {
+    const api = normalizeOpenApiDocument(
+      doc({
+        "/a": { get: op("has space") },
+        "/b": { get: op("x".repeat(129)) },
+        "/c": { get: { operationId: 7 } },
+      }),
+    );
+    expect(api.operations).toEqual([]);
+    expect(api.warnings.map((w) => w.code)).toEqual(
+      Array(3).fill("invalid-operation-id"),
+    );
+  });
+
+  it("skips every operation sharing a duplicate operationId", () => {
+    const api = normalizeOpenApiDocument(
+      doc({
+        "/a": { get: op("same"), post: op("other") },
+        "/b": { get: op("same") },
+      }),
+    );
+    expect(api.operations.map((o) => o.operationId)).toEqual(["other"]);
+    expect(
+      api.warnings.filter((w) => w.code === "duplicate-operation-id"),
+    ).toHaveLength(2);
+  });
+
+  it("lets operation parameters override path-level ones by name and location", () => {
+    const api = normalizeOpenApiDocument(
+      doc({
+        "/x": {
+          parameters: [
+            { name: "q", in: "query", schema: { type: "string" } },
+            { name: "keep", in: "query", schema: { type: "string" } },
+          ],
+          get: op("a", {
+            parameters: [
+              {
+                name: "q",
+                in: "query",
+                required: true,
+                schema: { type: "integer" },
+              },
+            ],
+          }),
+        },
+      }),
+    );
+    expect(api.operations[0]?.parameters).toEqual([
+      { name: "q", in: "query", required: true, schema: { type: "integer" } },
+      {
+        name: "keep",
+        in: "query",
+        required: false,
+        schema: { type: "string" },
+      },
+    ]);
+  });
+
+  it.each<[string, Json, string]>([
+    [
+      "undeclared template variable",
+      { "/a/{id}": { get: op("a") } },
+      "invalid-operation",
+    ],
+    [
+      "path param not in template",
+      { "/a": { get: op("a", { parameters: [pathParam("id")] }) } },
+      "invalid-operation",
+    ],
+    [
+      "optional path param",
+      {
+        "/a/{id}": {
+          get: op("a", {
+            parameters: [{ name: "id", in: "path", schema: {} }],
+          }),
+        },
+      },
+      "invalid-operation",
+    ],
+    [
+      "cookie param",
+      {
+        "/a": {
+          get: op("a", {
+            parameters: [{ name: "c", in: "cookie", schema: {} }],
+          }),
+        },
+      },
+      "unsupported-construct",
+    ],
+    [
+      "content param",
+      {
+        "/a": {
+          get: op("a", {
+            parameters: [
+              { name: "c", in: "query", content: { "application/json": {} } },
+            ],
+          }),
+        },
+      },
+      "unsupported-construct",
+    ],
+    [
+      "param without schema",
+      { "/a": { get: op("a", { parameters: [{ name: "c", in: "query" }] }) } },
+      "invalid-operation",
+    ],
+    [
+      "invalid header name",
+      {
+        "/a": {
+          get: op("a", {
+            parameters: [{ name: "Bad Header", in: "header", schema: {} }],
+          }),
+        },
+      },
+      "invalid-operation",
+    ],
+    [
+      "control char in param name",
+      {
+        "/a": {
+          get: op("a", {
+            parameters: [{ name: "a\u0000b", in: "query", schema: {} }],
+          }),
+        },
+      },
+      "invalid-operation",
+    ],
+    [
+      "bidi char in param name",
+      {
+        "/a": {
+          get: op("a", {
+            parameters: [{ name: "a\u202Eb", in: "query", schema: {} }],
+          }),
+        },
+      },
+      "invalid-operation",
+    ],
+    [
+      "duplicate param",
+      {
+        "/a": {
+          get: op("a", {
+            parameters: [
+              { name: "q", in: "query", schema: {} },
+              { name: "q", in: "query", schema: {} },
+            ],
+          }),
+        },
+      },
+      "invalid-operation",
+    ],
+    [
+      "required non-JSON body",
+      {
+        "/a": {
+          post: op("a", {
+            requestBody: {
+              required: true,
+              content: { "text/plain": { schema: {} } },
+            },
+          }),
+        },
+      },
+      "unsupported-construct",
+    ],
+    [
+      "query string in path",
+      { "/a?x=1": { get: op("a") } },
+      "invalid-operation",
+    ],
+    [
+      "dot-dot segment",
+      { "/a/../admin": { get: op("a") } },
+      "invalid-operation",
+    ],
+    ["whitespace in path", { "/a b": { get: op("a") } }, "invalid-operation"],
+  ])("skips an operation with %s", (_name, paths, code) => {
+    const api = normalizeOpenApiDocument(doc(paths as Record<string, Json>));
+    expect(api.operations).toEqual([]);
+    expect(api.warnings).toHaveLength(1);
+    expect(api.warnings[0]?.code).toBe(code);
+  });
+
+  it("ignores an optional non-JSON request body with a warning", () => {
+    const api = normalizeOpenApiDocument(
+      doc({
+        "/a": {
+          post: op("a", {
+            requestBody: { content: { "multipart/form-data": { schema: {} } } },
+          }),
+        },
+      }),
+    );
+    expect(api.operations[0]?.requestBody).toBeUndefined();
+    expect(api.warnings.map((w) => w.code)).toEqual(["ignored-request-body"]);
+  });
+
+  it("drops reserved header parameters so tool arguments cannot set them", () => {
+    const headers = [
+      "Host",
+      "authorization",
+      "Content-Type",
+      "Cookie",
+      "X-Forwarded-For",
+      "Proxy-Foo",
+      "Transfer-Encoding",
+    ];
+    const api = normalizeOpenApiDocument(
+      doc({
+        "/a": {
+          get: op("a", {
+            parameters: [...headers, "X-Trace"].map((name) => ({
+              name,
+              in: "header",
+              schema: { type: "string" },
+            })),
+          }),
+        },
+      }),
+    );
+    expect(api.operations[0]?.parameters.map((p) => p.name)).toEqual([
+      "X-Trace",
+    ]);
+    expect(api.warnings.map((w) => w.code)).toEqual(
+      Array(headers.length).fill("ignored-parameter"),
+    );
+  });
+});
+
+describe("normalizeOpenApiDocument: $ref handling", () => {
+  it.each([
+    "https://evil.example/schema.json",
+    "other.yaml#/components/schemas/X",
+    "#anchor",
+    "file:///etc/passwd",
+  ])("refuses non-local $ref %s", (ref) => {
+    const api = normalizeOpenApiDocument(
+      doc({
+        "/a": {
+          get: op("a", {
+            parameters: [{ name: "q", in: "query", schema: { $ref: ref } }],
+          }),
+        },
+      }),
+    );
+    expect(api.operations).toEqual([]);
+    expect(api.warnings[0]?.code).toBe("unsupported-construct");
+  });
+
+  it("refuses a $ref that walks the prototype chain", () => {
+    const api = normalizeOpenApiDocument(
+      doc(
+        {
+          "/a": {
+            get: op("a", {
+              parameters: [
+                {
+                  name: "q",
+                  in: "query",
+                  schema: { $ref: "#/components/constructor" },
+                },
+              ],
+            }),
+          },
+        },
+        { components: {} },
+      ),
+    );
+    expect(api.operations).toEqual([]);
+    expect(api.warnings[0]?.message).toMatch(/does not resolve/);
+  });
+
+  it("refuses an unresolvable path item $ref", () => {
+    const api = normalizeOpenApiDocument(
+      doc({ "/a": { $ref: "#/nope" }, "/b": { get: op("b") } }),
+    );
+    expect(api.operations.map((o) => o.operationId)).toEqual(["b"]);
+    expect(api.warnings[0]?.code).toBe("unsupported-construct");
+  });
+
+  it("resolves JSON Pointer escapes", () => {
+    const api = normalizeOpenApiDocument(
+      doc(
+        {
+          "/a": {
+            get: op("a", {
+              parameters: [
+                {
+                  name: "q",
+                  in: "query",
+                  schema: { $ref: "#/components/schemas/a~1b~0c%20d" },
+                },
+              ],
+            }),
+          },
+        },
+        { components: { schemas: { "a/b~c d": { type: "boolean" } } } },
+      ),
+    );
+    expect(api.operations[0]?.parameters[0]?.schema).toEqual({
+      type: "boolean",
+    });
+  });
+
+  it("rejects recursive schemas", () => {
+    const api = normalizeOpenApiDocument(
+      doc(
+        {
+          "/a": {
+            post: op("a", {
+              requestBody: {
+                content: {
+                  "application/json": {
+                    schema: { $ref: "#/components/schemas/Node" },
+                  },
+                },
+              },
+            }),
+          },
+        },
+        {
+          components: {
+            schemas: {
+              Node: {
+                type: "object",
+                properties: { next: { $ref: "#/components/schemas/Node" } },
+              },
+            },
+          },
+        },
+      ),
+    );
+    expect(api.operations).toEqual([]);
+    expect(api.warnings[0]?.message).toMatch(/recursive schema/);
+  });
+
+  it("rejects circular reference-object chains", () => {
+    const api = normalizeOpenApiDocument(
+      doc(
+        {
+          "/a": {
+            get: op("a", {
+              parameters: [{ $ref: "#/components/parameters/A" }],
+            }),
+          },
+        },
+        {
+          components: {
+            parameters: {
+              A: { $ref: "#/components/parameters/B" },
+              B: { $ref: "#/components/parameters/A" },
+            },
+          },
+        },
+      ),
+    );
+    expect(api.warnings[0]?.message).toMatch(/circular/);
+  });
+
+  it("bounds exponential schema expansion", () => {
+    const schemas: Record<string, Json> = { S0: { type: "string" } };
+    for (let i = 1; i <= 20; i++) {
+      schemas[`S${i}`] = {
+        type: "object",
+        properties: {
+          a: { $ref: `#/components/schemas/S${i - 1}` },
+          b: { $ref: `#/components/schemas/S${i - 1}` },
+        },
+      };
+    }
+    const api = normalizeOpenApiDocument(
+      doc(
+        {
+          "/a": {
+            post: op("a", {
+              requestBody: {
+                content: {
+                  "application/json": {
+                    schema: { $ref: "#/components/schemas/S20" },
+                  },
+                },
+              },
+            }),
+          },
+        },
+        { components: { schemas } },
+      ),
+    );
+    expect(api.operations).toEqual([]);
+    expect(api.warnings[0]?.message).toMatch(/more than 10000 nodes/);
+  });
+
+  it("bounds schema depth", () => {
+    let schema: Json = { type: "string" };
+    for (let i = 0; i < 100; i++) schema = { type: "array", items: schema };
+    const api = normalizeOpenApiDocument(
+      doc({
+        "/a": {
+          get: op("a", { parameters: [{ name: "q", in: "query", schema }] }),
+        },
+      }),
+    );
+    expect(api.warnings[0]?.message).toMatch(/nesting exceeds/);
+  });
+
+  it.each(["$id", "$dynamicRef", "$anchor"])(
+    "rejects schemas using %s",
+    (keyword) => {
+      const api = normalizeOpenApiDocument(
+        doc({
+          "/a": {
+            get: op("a", {
+              parameters: [
+                { name: "q", in: "query", schema: { [keyword]: "x" } },
+              ],
+            }),
+          },
+        }),
+      );
+      expect(api.warnings[0]?.code).toBe("unsupported-construct");
+    },
+  );
+
+  it("treats $ref-shaped data inside enum and example as data", () => {
+    const schema = {
+      type: "object",
+      enum: [{ $ref: "#/nope" }],
+      example: { $ref: "#/nope" },
+    };
+    const api = normalizeOpenApiDocument(
+      doc({
+        "/a": {
+          get: op("a", { parameters: [{ name: "q", in: "query", schema }] }),
+        },
+      }),
+    );
+    expect(api.operations[0]?.parameters[0]?.schema).toEqual(schema);
+  });
+
+  it("keeps $ref siblings in 3.1 and drops them in 3.0", () => {
+    const components = { components: { schemas: { S: { type: "string" } } } };
+    const paths = (): Record<string, Json> => ({
+      "/a": {
+        get: op("a", {
+          parameters: [
+            {
+              name: "q",
+              in: "query",
+              schema: { $ref: "#/components/schemas/S", maxLength: 3 },
+            },
+          ],
+        }),
+      },
+    });
+    expect(
+      normalizeOpenApiDocument(doc(paths(), components)).operations[0]
+        ?.parameters[0]?.schema,
+    ).toEqual({
+      maxLength: 3,
+      allOf: [{ type: "string" }],
+    });
+    expect(
+      normalizeOpenApiDocument(doc(paths(), components, "3.0.3")).operations[0]
+        ?.parameters[0]?.schema,
+    ).toEqual({
+      type: "string",
+    });
+  });
+
+  it("converts 3.0 nullable to a JSON Schema type union", () => {
+    const schema = { type: "string", enum: ["a"], nullable: true };
+    const api = normalizeOpenApiDocument(
+      doc(
+        {
+          "/a": {
+            get: op("a", { parameters: [{ name: "q", in: "query", schema }] }),
+          },
+        },
+        {},
+        "3.0.0",
+      ),
+    );
+    expect(api.operations[0]?.parameters[0]?.schema).toEqual({
+      type: ["string", "null"],
+      enum: ["a", null],
+    });
+  });
+
+  it("does not let __proto__ keys change object prototypes", () => {
+    const document = JSON.parse(
+      JSON.stringify(
+        doc({
+          "/a": {
+            get: op("a", {
+              parameters: [
+                { name: "q", in: "query", schema: { properties: {} } },
+              ],
+            }),
+          },
+        }),
+      ).replace(
+        '"properties":{}',
+        '"properties":{"__proto__":{"type":"string"}}',
+      ),
+    ) as Json;
+    const schema = normalizeOpenApiDocument(document).operations[0]
+      ?.parameters[0]?.schema as { properties: object };
+    expect(Object.getPrototypeOf(schema.properties)).toBe(Object.prototype);
+    expect(Object.hasOwn(schema.properties, "__proto__")).toBe(true);
+    expect(({} as Record<string, unknown>)["type"]).toBeUndefined();
+  });
+});
+
+describe("normalizeOpenApiDocument: metadata sanitization", () => {
+  it("strips control and bidi characters and bounds length", () => {
+    const api = normalizeOpenApiDocument(
+      doc({
+        "/a": {
+          get: op("a", {
+            summary: "List\u0007 pets\u202E evil\nsecond line",
+            description: `ok\u0000\r\n\r\n\r\n\r\nmore\u200B${"x".repeat(5000)}`,
+          }),
+        },
+      }),
+    );
+    const operation = api.operations[0];
+    expect(operation?.summary).toBe("List pets evil second line");
+    expect(operation?.description?.startsWith("ok\n\nmore")).toBe(true);
+    expect(Array.from(operation?.description ?? "")).toHaveLength(4096);
+    expect(operation?.description?.endsWith("\u2026")).toBe(true);
+  });
+
+  it("drops blank and non-string descriptions", () => {
+    const api = normalizeOpenApiDocument(
+      doc({ "/a": { get: op("a", { summary: " \u200B ", description: 42 }) } }),
+    );
+    expect(api.operations[0]).not.toHaveProperty("summary");
+    expect(api.operations[0]).not.toHaveProperty("description");
+  });
+
+  it("sanitizes untrusted text echoed into warnings", () => {
+    const api = normalizeOpenApiDocument(
+      doc({ "/a": { get: op("bad\u202Eid") } }),
+    );
+    expect(api.warnings[0]?.message).not.toMatch(/\u202E/);
+  });
+});

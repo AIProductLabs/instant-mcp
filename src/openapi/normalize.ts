@@ -1,0 +1,515 @@
+import {
+  DEFAULT_RESOLVE_LIMITS,
+  UnsupportedConstructError,
+  derefObject,
+  inlineSchema,
+  isObject,
+  type Json,
+  type JsonObject,
+  type ResolveLimits,
+} from "./refs.js";
+import {
+  hasUnsafeNameChars,
+  MAX_DESCRIPTION_LENGTH,
+  MAX_SUMMARY_LENGTH,
+  quote,
+  sanitizeLine,
+  sanitizeText,
+} from "./sanitize.js";
+import {
+  OpenApiLoadError,
+  READ_METHODS,
+  type ApiDescription,
+  type HttpMethod,
+  type LoadWarning,
+  type NormalizedOperation,
+  type NormalizedParameter,
+  type NormalizedRequestBody,
+  type ParameterLocation,
+} from "./types.js";
+
+const METHODS: readonly HttpMethod[] = [
+  "GET",
+  "PUT",
+  "POST",
+  "DELETE",
+  "OPTIONS",
+  "HEAD",
+  "PATCH",
+  "TRACE",
+];
+
+/** operationIds become MCP tool names: 1-128 of A-Z a-z 0-9 _ - . */
+const OPERATION_ID_PATTERN = /^[A-Za-z0-9_.-]{1,128}$/;
+const HEADER_TOKEN_PATTERN = /^[!#$%&'*+.^_`|~0-9A-Za-z-]{1,128}$/;
+const PATH_TEMPLATE_PARAM = /\{([^{}]*)\}/g;
+/** RFC 3986 path characters plus template braces; no query, fragment, or whitespace. */
+const PATH_TEMPLATE_CHARS = /^\/[A-Za-z0-9\-._~!$&'()*+,;=:@%/{}]*$/;
+
+/**
+ * Header parameters the runtime owns. OpenAPI already says Accept,
+ * Content-Type, and Authorization header parameters are ignored; the rest
+ * would let a tool argument affect routing, framing, or credentials.
+ */
+const RESERVED_HEADERS = new Set([
+  "accept",
+  "authorization",
+  "connection",
+  "content-length",
+  "content-type",
+  "cookie",
+  "expect",
+  "forwarded",
+  "host",
+  "keep-alive",
+  "proxy-authorization",
+  "te",
+  "trailer",
+  "transfer-encoding",
+  "upgrade",
+]);
+
+function isReservedHeader(name: string): boolean {
+  const lower = name.toLowerCase();
+  return (
+    RESERVED_HEADERS.has(lower) ||
+    lower.startsWith("proxy-") ||
+    lower.startsWith("x-forwarded-")
+  );
+}
+
+export interface NormalizeOptions {
+  readonly limits?: Partial<ResolveLimits>;
+  /** Upper bound on operations in one document. */
+  readonly maxOperations?: number;
+}
+
+export const DEFAULT_MAX_OPERATIONS = 5_000;
+
+class OperationSkip extends Error {
+  constructor(
+    readonly code: LoadWarning["code"],
+    message: string,
+  ) {
+    super(message);
+  }
+}
+
+function requireObject(value: Json | undefined, where: string): JsonObject {
+  if (!isObject(value))
+    throw new OpenApiLoadError(
+      "invalid-document",
+      `${where} must be an object`,
+    );
+  return value;
+}
+
+/**
+ * Validate an already-parsed OpenAPI 3.0/3.1 document and normalize every
+ * operation. Document-level problems throw {@link OpenApiLoadError};
+ * operation-level problems skip that operation and add a warning.
+ */
+export function normalizeOpenApiDocument(
+  document: Json,
+  options: NormalizeOptions = {},
+): ApiDescription {
+  const limits: ResolveLimits = {
+    ...DEFAULT_RESOLVE_LIMITS,
+    ...options.limits,
+  };
+  const maxOperations = options.maxOperations ?? DEFAULT_MAX_OPERATIONS;
+
+  const root = requireObject(document, "OpenAPI document");
+  const version = root["openapi"];
+  if (typeof version !== "string") {
+    const hint =
+      typeof root["swagger"] === "string"
+        ? " (Swagger 2.0 is not supported)"
+        : "";
+    throw new OpenApiLoadError(
+      "unsupported-version",
+      `missing "openapi" version field${hint}`,
+    );
+  }
+  const versionMatch = /^3\.([01])\.\d+$/.exec(version);
+  if (!versionMatch) {
+    throw new OpenApiLoadError(
+      "unsupported-version",
+      `OpenAPI version ${quote(version)} is not supported; use 3.0.x or 3.1.x`,
+    );
+  }
+  const openapi30 = versionMatch[1] === "0";
+
+  const info = requireObject(root["info"], '"info"');
+  const title = sanitizeLine(info["title"], MAX_SUMMARY_LENGTH);
+  const apiVersion = sanitizeLine(info["version"], MAX_SUMMARY_LENGTH);
+  if (title === undefined)
+    throw new OpenApiLoadError(
+      "invalid-document",
+      '"info.title" must be a non-empty string',
+    );
+  if (apiVersion === undefined) {
+    throw new OpenApiLoadError(
+      "invalid-document",
+      '"info.version" must be a non-empty string',
+    );
+  }
+
+  const paths =
+    root["paths"] === undefined ? {} : requireObject(root["paths"], '"paths"');
+
+  const warnings: LoadWarning[] = [];
+  const operations: NormalizedOperation[] = [];
+  let seen = 0;
+
+  for (const [pathTemplate, rawPathItem] of Object.entries(paths)) {
+    if (!pathTemplate.startsWith("/")) {
+      throw new OpenApiLoadError(
+        "invalid-document",
+        `path ${quote(pathTemplate)} must start with "/"`,
+      );
+    }
+    let pathItem: JsonObject;
+    try {
+      const resolved = derefObject(root, rawPathItem);
+      if (!isObject(resolved))
+        throw new UnsupportedConstructError("path item must be an object");
+      pathItem = resolved;
+    } catch (error) {
+      if (!(error instanceof UnsupportedConstructError)) throw error;
+      warnings.push({
+        code: "unsupported-construct",
+        message: `path ${quote(pathTemplate)} skipped: ${error.message}`,
+      });
+      continue;
+    }
+
+    for (const method of METHODS) {
+      const rawOperation = pathItem[method.toLowerCase()];
+      if (rawOperation === undefined) continue;
+      if (++seen > maxOperations) {
+        throw new OpenApiLoadError(
+          "limit-exceeded",
+          `document has more than ${maxOperations} operations`,
+        );
+      }
+      const label = `${method} ${sanitizeLine(pathTemplate, 200) ?? ""}`;
+      try {
+        operations.push(
+          normalizeOperation({
+            root,
+            openapi30,
+            limits,
+            method,
+            pathTemplate,
+            pathItem,
+            rawOperation,
+            warnings,
+            label,
+          }),
+        );
+      } catch (error) {
+        if (error instanceof OperationSkip) {
+          warnings.push({
+            code: error.code,
+            message: `${label} skipped: ${error.message}`,
+            operation: label,
+          });
+        } else if (error instanceof UnsupportedConstructError) {
+          warnings.push({
+            code: "unsupported-construct",
+            message: `${label} skipped: ${error.message}`,
+            operation: label,
+          });
+        } else {
+          throw error;
+        }
+      }
+    }
+  }
+
+  // operationIds must be unique. Drop every operation sharing one so the
+  // result does not depend on document order.
+  const counts = new Map<string, number>();
+  for (const op of operations)
+    counts.set(op.operationId, (counts.get(op.operationId) ?? 0) + 1);
+  const unique = operations.filter((op) => {
+    if (counts.get(op.operationId) === 1) return true;
+    const label = `${op.method} ${sanitizeLine(op.pathTemplate, 200) ?? ""}`;
+    warnings.push({
+      code: "duplicate-operation-id",
+      message: `${label} skipped: operationId ${quote(op.operationId)} is used by more than one operation`,
+      operation: label,
+    });
+    return false;
+  });
+
+  unique.sort((a, b) =>
+    a.pathTemplate === b.pathTemplate
+      ? METHODS.indexOf(a.method) - METHODS.indexOf(b.method)
+      : a.pathTemplate < b.pathTemplate
+        ? -1
+        : 1,
+  );
+
+  return { title, version: apiVersion, operations: unique, warnings };
+}
+
+interface OperationContext {
+  readonly root: JsonObject;
+  readonly openapi30: boolean;
+  readonly limits: ResolveLimits;
+  readonly method: HttpMethod;
+  readonly pathTemplate: string;
+  readonly pathItem: JsonObject;
+  readonly rawOperation: Json;
+  readonly warnings: LoadWarning[];
+  readonly label: string;
+}
+
+function normalizeOperation(ctx: OperationContext): NormalizedOperation {
+  const { root, method, pathTemplate, pathItem } = ctx;
+  const operation = ctx.rawOperation;
+  if (!isObject(operation))
+    throw new OperationSkip("invalid-operation", "operation must be an object");
+
+  const operationId = operation["operationId"];
+  if (operationId === undefined) {
+    throw new OperationSkip("missing-operation-id", "no operationId");
+  }
+  if (
+    typeof operationId !== "string" ||
+    !OPERATION_ID_PATTERN.test(operationId)
+  ) {
+    throw new OperationSkip(
+      "invalid-operation-id",
+      `operationId ${quote(operationId)} must be 1-128 characters of A-Z, a-z, 0-9, "_", "-", "."`,
+    );
+  }
+
+  // Path-level parameters apply unless the operation redefines the same name + location.
+  const merged = new Map<string, JsonObject>();
+  for (const list of [pathItem["parameters"], operation["parameters"]]) {
+    if (list === undefined) continue;
+    if (!Array.isArray(list))
+      throw new OperationSkip(
+        "invalid-operation",
+        '"parameters" must be an array',
+      );
+    const local = new Set<string>();
+    for (const raw of list) {
+      const param = derefObject(root, raw);
+      if (
+        !isObject(param) ||
+        typeof param["name"] !== "string" ||
+        typeof param["in"] !== "string"
+      ) {
+        throw new OperationSkip(
+          "invalid-operation",
+          'each parameter needs string "name" and "in"',
+        );
+      }
+      const key = `${param["in"]}:${param["in"] === "header" ? param["name"].toLowerCase() : param["name"]}`;
+      if (local.has(key)) {
+        throw new OperationSkip(
+          "invalid-operation",
+          `parameter ${quote(param["name"])} is defined twice`,
+        );
+      }
+      local.add(key);
+      merged.set(key, param);
+    }
+  }
+
+  const parameters: NormalizedParameter[] = [];
+  for (const param of merged.values()) {
+    const normalized = normalizeParameter(ctx, param);
+    if (normalized) parameters.push(normalized);
+  }
+
+  // Every {name} in the template needs a path parameter, and vice versa.
+  const templateNames = [...pathTemplate.matchAll(PATH_TEMPLATE_PARAM)].map(
+    (m) => m[1] ?? "",
+  );
+  const pathParamNames = new Set(
+    parameters.filter((p) => p.in === "path").map((p) => p.name),
+  );
+  for (const name of templateNames) {
+    if (!pathParamNames.has(name)) {
+      throw new OperationSkip(
+        "invalid-operation",
+        `path template variable ${quote(name)} has no path parameter`,
+      );
+    }
+  }
+  for (const name of pathParamNames) {
+    if (!templateNames.includes(name)) {
+      throw new OperationSkip(
+        "invalid-operation",
+        `path parameter ${quote(name)} is not in the path template`,
+      );
+    }
+  }
+
+  if (!PATH_TEMPLATE_CHARS.test(pathTemplate)) {
+    throw new OperationSkip(
+      "invalid-operation",
+      "path template has characters outside an RFC 3986 path",
+    );
+  }
+  if (
+    pathTemplate
+      .split("/")
+      .some((segment) => segment === "." || segment === "..")
+  ) {
+    throw new OperationSkip(
+      "invalid-operation",
+      'path template has a "." or ".." segment',
+    );
+  }
+
+  const requestBody = normalizeRequestBody(ctx, operation["requestBody"]);
+
+  const summary = sanitizeLine(
+    operation["summary"] ?? pathItem["summary"],
+    MAX_SUMMARY_LENGTH,
+  );
+  const description = sanitizeText(
+    operation["description"] ?? pathItem["description"],
+    MAX_DESCRIPTION_LENGTH,
+  );
+
+  return {
+    operationId,
+    method,
+    pathTemplate,
+    ...(summary !== undefined && { summary }),
+    ...(description !== undefined && { description }),
+    ...(operation["deprecated"] === true && { deprecated: true }),
+    parameters,
+    ...(requestBody !== undefined && { requestBody }),
+    isWrite: !READ_METHODS.has(method),
+  };
+}
+
+function normalizeParameter(
+  ctx: OperationContext,
+  param: JsonObject,
+): NormalizedParameter | undefined {
+  const name = param["name"] as string;
+  const location = param["in"] as string;
+
+  if (location === "cookie") {
+    throw new UnsupportedConstructError(
+      `cookie parameter ${quote(name)} is not supported`,
+    );
+  }
+  if (location !== "path" && location !== "query" && location !== "header") {
+    throw new OperationSkip(
+      "invalid-operation",
+      `parameter ${quote(name)} has unknown location ${quote(location)}`,
+    );
+  }
+  if (name.length === 0 || name.length > 128 || hasUnsafeNameChars(name)) {
+    throw new OperationSkip(
+      "invalid-operation",
+      `parameter name ${quote(name)} is empty, too long, or has control characters`,
+    );
+  }
+  if (location === "header") {
+    if (!HEADER_TOKEN_PATTERN.test(name)) {
+      throw new OperationSkip(
+        "invalid-operation",
+        `header parameter ${quote(name)} is not a valid header name`,
+      );
+    }
+    if (isReservedHeader(name)) {
+      ctx.warnings.push({
+        code: "ignored-parameter",
+        message: `${ctx.label}: header parameter ${quote(name)} is reserved and was ignored`,
+        operation: ctx.label,
+      });
+      return undefined;
+    }
+  }
+  if (param["content"] !== undefined) {
+    throw new UnsupportedConstructError(
+      `parameter ${quote(name)} uses "content"; only "schema" is supported`,
+    );
+  }
+  if (param["schema"] === undefined) {
+    throw new OperationSkip(
+      "invalid-operation",
+      `parameter ${quote(name)} has no "schema"`,
+    );
+  }
+  if (location === "path" && param["required"] !== true) {
+    throw new OperationSkip(
+      "invalid-operation",
+      `path parameter ${quote(name)} must be required`,
+    );
+  }
+
+  const schema = inlineSchema(param["schema"], ctx);
+  const description = sanitizeText(
+    param["description"],
+    MAX_DESCRIPTION_LENGTH,
+  );
+  return {
+    name,
+    in: location satisfies ParameterLocation,
+    required: param["required"] === true,
+    ...(description !== undefined && { description }),
+    ...(param["deprecated"] === true && { deprecated: true }),
+    schema,
+  };
+}
+
+const JSON_MEDIA_TYPE = /^application\/json\s*(;.*)?$/i;
+
+function normalizeRequestBody(
+  ctx: OperationContext,
+  raw: Json | undefined,
+): NormalizedRequestBody | undefined {
+  if (raw === undefined) return undefined;
+  const body = derefObject(ctx.root, raw);
+  if (!isObject(body) || !isObject(body["content"])) {
+    throw new OperationSkip(
+      "invalid-operation",
+      'requestBody needs a "content" object',
+    );
+  }
+  const required = body["required"] === true;
+  const jsonKey = Object.keys(body["content"]).find((type) =>
+    JSON_MEDIA_TYPE.test(type),
+  );
+  if (jsonKey === undefined) {
+    if (required) {
+      throw new UnsupportedConstructError(
+        "required requestBody has no application/json media type",
+      );
+    }
+    ctx.warnings.push({
+      code: "ignored-request-body",
+      message: `${ctx.label}: optional requestBody has no application/json media type and was ignored`,
+      operation: ctx.label,
+    });
+    return undefined;
+  }
+  const media = derefObject(ctx.root, body["content"][jsonKey] as Json);
+  if (!isObject(media))
+    throw new OperationSkip(
+      "invalid-operation",
+      "requestBody media type must be an object",
+    );
+  // A JSON body with no schema accepts any JSON value.
+  const schema =
+    media["schema"] === undefined ? {} : inlineSchema(media["schema"], ctx);
+  const description = sanitizeText(body["description"], MAX_DESCRIPTION_LENGTH);
+  return {
+    required,
+    contentType: "application/json",
+    ...(description !== undefined && { description }),
+    schema,
+  };
+}
