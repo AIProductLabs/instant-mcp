@@ -10,11 +10,20 @@ import type {
 
 /** Reads the credential from an environment variable on every call. */
 export class EnvCredentialProvider implements CredentialProvider {
-  constructor(private readonly env: NodeJS.ProcessEnv = process.env) {}
+  constructor(
+    private readonly env: Readonly<
+      Record<string, string | undefined>
+    > = process.env,
+  ) {}
 
   resolve(ref: CredentialsRef): Promise<ResolvedCredential | undefined> {
-    const value = this.env[ref.env];
-    if (value === undefined || value === "") return Promise.resolve(undefined);
+    // Own keys only, matching the config loader's check, so an injected plain
+    // object never yields inherited members such as `toString`.
+    const value = Object.hasOwn(this.env, ref.env)
+      ? this.env[ref.env]
+      : undefined;
+    if (typeof value !== "string" || value === "")
+      return Promise.resolve(undefined);
     return Promise.resolve(
       ref.type === "bearer"
         ? { header: "authorization", value: `Bearer ${value}` }
