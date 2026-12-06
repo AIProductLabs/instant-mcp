@@ -11,6 +11,7 @@ import {
   type ToolCatalog,
 } from "../src/catalog/index.js";
 import type { OperationPolicy } from "../src/config/index.js";
+import { ArgumentValidator, buildInputSchema } from "../src/executor/index.js";
 import {
   OpenApiFileSource,
   normalizeOpenApiDocument,
@@ -461,5 +462,107 @@ describe("buildToolCatalog: argument naming and metadata", () => {
     expect(tool.inputSchema.properties["limit"]).not.toBe(
       operation.parameters[0]?.schema,
     );
+  });
+});
+
+describe("request body schema", () => {
+  // One schema shared by the request and the response: the server generates
+  // `id` and `createdAt`, so they are `readOnly` and required only in responses.
+  const widget: Json = {
+    type: "object",
+    required: ["id", "name", "owner"],
+    properties: {
+      id: { type: "string", readOnly: true },
+      name: { type: "string" },
+      owner: {
+        type: "object",
+        required: ["createdAt", "email"],
+        properties: {
+          createdAt: { type: "string", readOnly: true },
+          email: { type: "string" },
+        },
+      },
+    },
+  };
+  const description = describeDoc({
+    "/widgets": {
+      post: {
+        operationId: "createWidget",
+        requestBody: {
+          required: true,
+          description: "The widget to create",
+          content: { "application/json": { schema: widget } },
+        },
+        responses: {
+          "201": {
+            description: "Created",
+            content: { "application/json": { schema: widget } },
+          },
+        },
+      },
+    },
+  });
+  const tool = mustGet(
+    buildToolCatalog({
+      description,
+      operations: allow({ createWidget: true }),
+    }),
+    "createWidget",
+  );
+  const advertised = tool.inputSchema.properties[BODY_ARGUMENT] as {
+    required?: string[];
+    properties: { owner: { required?: string[] } };
+  };
+
+  it("does not advertise read-only properties as required", () => {
+    expect(advertised.required).toEqual(["name", "owner"]);
+    expect(advertised.properties.owner.required).toEqual(["email"]);
+    expect(advertised.properties).toHaveProperty("id");
+  });
+
+  it("accepts a call that follows the advertised schema", () => {
+    const validator = new ArgumentValidator();
+    expect(
+      validator.check(tool.operation, {
+        body: { name: "x", owner: { email: "a@b.c" } },
+      }).ok,
+    ).toBe(true);
+    expect(validator.check(tool.operation, { body: { name: "x" } }).ok).toBe(
+      false,
+    );
+  });
+
+  it("leaves the operation's schema unchanged", () => {
+    expect(
+      (tool.operation.requestBody?.schema as { required: string[] }).required,
+    ).toEqual(["id", "name", "owner"]);
+  });
+
+  it("advertises the schema the executor validates against", () => {
+    const catalogs = [
+      buildToolCatalog({
+        description,
+        operations: allow({ createWidget: true }),
+      }),
+      buildToolCatalog({
+        description: petstore,
+        operations: new Map(
+          petstore.operations.map((o) => [o.operationId, { allowWrite: true }]),
+        ),
+      }),
+    ];
+    let bodies = 0;
+    for (const catalog of catalogs) {
+      for (const t of catalog.tools) {
+        if (t.operation.requestBody === undefined) continue;
+        bodies += 1;
+        expect(t.inputSchema.properties[BODY_ARGUMENT]).toEqual(
+          (buildInputSchema(t.operation).properties as Record<string, unknown>)[
+            "body"
+          ],
+        );
+      }
+    }
+    expect(bodies).toBeGreaterThan(1);
   });
 });

@@ -76,7 +76,8 @@ directly.
   `METHOD /path`. The summary, when present, is also the tool title.
 - **FR-005**: `inputSchema` MUST be a JSON Schema object with `additionalProperties: false`, one
   property per path/query/header parameter, and `body` for the JSON request body. Schemas are copied,
-  not shared with the operation. No URL, host, or origin argument is ever added.
+  not shared with the operation. No URL, host, or origin argument is ever added. The `body` schema is
+  the request view the executor validates against: a `readOnly` property is not required.
 - **FR-006**: Each tool MUST carry `bindings` mapping every argument to its parameter location and
   name (or the body) for the executor.
 - **FR-007**: Annotations MUST be derived from the method: `readOnlyHint` for reads,
