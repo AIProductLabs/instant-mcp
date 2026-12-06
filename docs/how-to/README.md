@@ -1,0 +1,62 @@
+# How-to guides
+
+Short guides for one task each. They assume Instant MCP already runs for you; if it does not, start
+with [Getting started](../getting-started.md). Every field is described in the
+[configuration reference](../configuration.md).
+
+| I want to                                           | Guide                                                    |
+| --------------------------------------------------- | -------------------------------------------------------- |
+| Pick the operations an agent may use                | [Choose which operations to expose](choose-operations.md) |
+| Call an API that needs a key or token               | [Add an API key or token](add-credentials.md)            |
+| Let the agent create, change, or delete something   | [Allow a write operation safely](allow-a-write.md)       |
+| Review a configuration before an agent uses it      | [Check a configuration](check-a-configuration.md)        |
+| Reach an API on my machine or my company's network  | [Use an API on your own network](private-network.md)     |
+| Understand an error message                         | [Fix common errors](fix-common-errors.md)                |
+| See what the agent called                           | [Read the logs](read-the-logs.md)                        |
+
+## Before you start
+
+The guides use two setups. Each guide says which one it needs.
+
+**Weather.** The public US National Weather Service API, which needs no key. In an empty directory,
+download its description:
+
+```sh
+curl -o openapi.json https://api.weather.gov/openapi.json
+```
+
+Save this next to it as `instant-mcp.yaml`:
+
+```yaml
+version: 1
+
+api:
+  openapi: ./openapi.json
+  baseUrl: https://api.weather.gov
+
+operations:
+  point: # GET /points/{latitude},{longitude}
+  gridpoint_forecast: # GET /gridpoints/{wfo}/{x},{y}/forecast
+  alerts_active_area: # GET /alerts/active/area/{area}
+```
+
+**Pet store.** A small API that runs on your own machine and checks a bearer token. It is in the
+repository, not in the npm package:
+
+```sh
+git clone --depth 1 https://github.com/AIProductLabs/instant-mcp.git
+PETSTORE_TOKEN=example-token node instant-mcp/examples/petstore/mock-api.mjs
+```
+
+Leave it running and use a second terminal for the guide. Run the guide's commands from the
+directory that contains the `instant-mcp` clone, not from inside it: inside the checkout,
+`npx instant-mcp` resolves to the unbuilt local project instead of the published package.
+
+On Windows PowerShell, set a variable on its own line first (`$env:PETSTORE_TOKEN = "example-token"`)
+instead of writing it in front of the command.
+
+## Versions
+
+The commands in these guides were run against `instant-mcp` 0.1.0 from npm, and the output shown is
+what that version printed. `npx instant-mcp` runs the latest release; `npx instant-mcp --version`
+prints which one you have.

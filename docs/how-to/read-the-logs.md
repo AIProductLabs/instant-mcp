@@ -1,0 +1,113 @@
+# Read the logs
+
+**Goal:** find the server's log and tell from it what the agent called and what happened.
+
+`serve` uses stdout for the MCP protocol, so everything else goes to stderr: warnings from loading
+the description, one start line, and then one JSON line per tool call.
+
+```text
+instant-mcp serve: serving 3 tool(s) over stdio
+{"event":"tool-call","operationId":"alerts_active_area","durationMs":237,"method":"GET","path":"/alerts/active/area/KS","status":200,"outcome":"ok","responseBytes":219,"truncated":false}
+```
+
+## Steps
+
+### 1. Find where your client puts server logs
+
+The client starts the server, so the client decides where stderr goes. These are the usual places;
+they change between client versions, so check the client's documentation if you do not find them.
+
+| Client         | Where to look                                                                                                                                         |
+| -------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Claude Desktop | A file per server: `~/Library/Logs/Claude/mcp-server-<name>.log` on macOS, `%APPDATA%\Claude\logs\mcp-server-<name>.log` on Windows.                  |
+| Claude Code    | Start it with `claude --debug`. `/mcp` shows whether each server is connected.                                                                        |
+| Cursor         | The Output panel (View, Output), with the MCP entry selected in its drop-down.                                                                        |
+| VS Code        | Run "MCP: List Servers" from the Command Palette, pick the server, then "Show Output".                                                                |
+
+`<name>` is the name you gave the server in the client's configuration.
+
+### 2. Or write the log to a file yourself
+
+This works with any client on macOS and Linux. Have the client start a shell that appends stderr to
+a file of your choice:
+
+```json
+{
+  "mcpServers": {
+    "weather": {
+      "command": "sh",
+      "args": [
+        "-c",
+        "npx -y instant-mcp serve --config /path/to/instant-mcp.yaml 2>>/path/to/instant-mcp.log"
+      ]
+    }
+  }
+}
+```
+
+Then follow it with `tail -f /path/to/instant-mcp.log`.
+
+### 3. Read a line
+
+| Field           | Meaning                                                                                                             |
+| --------------- | ------------------------------------------------------------------------------------------------------------------- |
+| `event`         | Always `tool-call`.                                                                                                 |
+| `operationId`   | The operation that was called.                                                                                      |
+| `tool`          | Present instead of `operationId` when the name is not one of the server's tools.                                    |
+| `method`        | The operation's HTTP method.                                                                                        |
+| `path`          | The request path, with path arguments filled in and without the query string. Absent if no request was sent.        |
+| `status`        | The HTTP status of the response. Absent if there was no response.                                                   |
+| `outcome`       | `ok`, `http-error`, `rejected`, or `failed`. See below.                                                             |
+| `errorCode`     | With `rejected` and `failed`: the same code the agent sees in `Error (<code>)`.                                     |
+| `durationMs`    | Time for the whole call, in milliseconds.                                                                           |
+| `responseBytes` | Size of the response body that was read.                                                                            |
+| `truncated`     | `true` when the body was longer than `http.maxResponseBytes` and was cut off.                                       |
+
+| `outcome`    | What happened                                                                                                   |
+| ------------ | --------------------------------------------------------------------------------------------------------------- |
+| `ok`         | The API answered with a 2xx status.                                                                             |
+| `http-error` | The API answered with another status. The agent received it as a tool error.                                    |
+| `rejected`   | The call was refused before any request: an unknown tool (`unknown-tool`) or bad arguments (`invalid-arguments`). |
+| `failed`     | A request could not be made or completed: `timeout`, `network`, `blocked-destination`, and similar.             |
+
+Each `errorCode` is explained in [Fix common errors](fix-common-errors.md#tool-errors).
+
+Examples:
+
+```text
+{"event":"tool-call","operationId":"showPetById","durationMs":9,"method":"GET","path":"/v1/pets/9","status":404,"outcome":"http-error","responseBytes":23,"truncated":false}
+{"event":"tool-call","operationId":"alerts_active_area","method":"GET","outcome":"rejected","errorCode":"invalid-arguments","durationMs":0}
+{"event":"tool-call","tool":"alerts_query","outcome":"rejected","errorCode":"unknown-tool","durationMs":0}
+{"event":"tool-call","operationId":"listPets","durationMs":1024,"method":"GET","path":"/v1/pets","outcome":"failed","errorCode":"timeout"}
+```
+
+### What is never logged
+
+Credentials, request headers, query strings, argument values other than those in the path, request
+bodies, and response bodies. The log shows that a call happened and how it ended, not the data that
+was exchanged. Path arguments do appear, because they are part of `path`.
+
+## Check it worked
+
+With the [weather setup](README.md#before-you-start), make one call by hand and keep only stderr:
+
+```sh
+(
+  echo '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"by-hand","version":"0"}}}'
+  echo '{"jsonrpc":"2.0","method":"notifications/initialized"}'
+  echo '{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"alerts_active_area","arguments":{"area":"KS"}}}'
+  sleep 5
+) | npx instant-mcp serve --config instant-mcp.yaml >/dev/null
+```
+
+It prints the start line and one `tool-call` line with `"outcome":"ok"`. In your client, ask the
+agent something that uses a tool, then look for the same line in the place from step 1.
+
+If the log has the start line but no `tool-call` line, the agent did not call a tool. If the log
+is empty or missing, the client did not start the server; a startup error would be the first thing
+in it.
+
+## Related
+
+- [Getting started, step 4](../getting-started.md#4-run-the-server)
+- [Fix common errors](fix-common-errors.md)

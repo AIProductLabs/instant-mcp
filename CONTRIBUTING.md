@@ -19,6 +19,20 @@ not committed. To generate them locally, run
 `specify init --here --force --non-interactive --integration claude`; it keeps the existing
 constitution.
 
+## Documentation
+
+- [`docs/getting-started.md`](docs/getting-started.md) is the tutorial: one path from install to a
+  working agent.
+- [`docs/configuration.md`](docs/configuration.md) is the reference: every field and rule.
+- [`docs/how-to/`](docs/how-to/README.md) has one short guide per task. Each has a goal, the steps,
+  and a "Check it worked" section.
+
+A pull request that adds a user-facing feature (a command, a transport, a credential type) adds or
+updates a how-to guide for it in the same pull request, and lists it in `docs/how-to/README.md`. Run
+the guide's commands before you open the pull request and say in the description which version or
+build you ran them against. New startup and tool error messages go in
+[`docs/how-to/fix-common-errors.md`](docs/how-to/fix-common-errors.md).
+
 ## Checks
 
 ```sh
