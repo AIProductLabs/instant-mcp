@@ -71,11 +71,33 @@ To release:
 1. Open the release pull request (titled `chore(main): release X.Y.Z`). Check the version and read
    the changelog section; edit the section in the pull request if an entry is unclear.
 2. Merge it. Release Please tags the merge commit as `vX.Y.Z`.
-3. Approve the `publish` job when the Release workflow asks (Actions, the run, "Review deployments").
+3. The Release workflow runs `verify` and then waits. Nothing is published until a required
+   reviewer of the `npm` environment approves the `publish` job (Actions, the run, "Review
+   deployments").
 4. The workflow ends by running `npx instant-mcp@X.Y.Z --version`.
 
 A published version cannot be replaced. If a release is wrong, fix it and release the next patch
 version.
+
+### Protections
+
+Three repository settings keep a release from happening by accident or without a person. They are
+settings, not files, so only a repository admin can change them (Settings, under Rules and
+Environments).
+
+| Protection | What it enforces |
+| --- | --- |
+| `main` ruleset | Changes reach `main` only through a pull request, and the pull request cannot be merged until the CI job `check` has passed. Direct pushes, force pushes and deleting the branch are rejected. Nobody is on the bypass list. |
+| `release tags` ruleset | Only repository and organization admins, and the Release App, can create, move or delete a `v*` tag. A `v*` tag pushed by anyone else is rejected, so it cannot start the Release workflow. |
+| `npm` environment | The `publish` job waits until a required reviewer approves it, and the environment can be used only by a run started from a `v*` tag. A workflow run on a branch cannot publish. |
+
+In addition, [`.github/CODEOWNERS`](.github/CODEOWNERS) requests a review from a maintainer on any
+pull request that changes `.github/workflows/`, `scripts/release-check.mjs` or `CODEOWNERS` itself.
+The `main` ruleset does not require that review before merging.
+
+To check the settings: `gh api repos/AIProductLabs/instant-mcp/rulesets` lists both rulesets with
+`"enforcement": "active"`, and `gh api repos/AIProductLabs/instant-mcp/environments/npm` lists a
+`required_reviewers` rule and a `branch_policy` rule.
 
 ### How commits become a version
 
@@ -114,8 +136,8 @@ stable version; `npx instant-mcp@next` runs the pre-release.
 ### If a release run fails
 
 - **Before `publish`:** nothing was published. Fix the problem in a pull request. If the fix
-  changes the tagged commit, delete the tag (`git push origin :vX.Y.Z`), then tag the new merge
-  commit.
+  changes the tagged commit, an admin deletes the tag (`git push origin :vX.Y.Z`) and tags the new
+  merge commit.
 - **In `publish`:** nothing was published. After fixing the npm access problem, re-run the failed
   jobs from the run's page.
 - **After `publish`:** the version is on npm. Re-running is safe: `publish` is skipped because the
@@ -148,6 +170,14 @@ because the repository then stores no npm credential.
   must not be restricted to IP addresses, because GitHub-hosted runners do not have fixed
   addresses. Set an expiry and replace the secret before it expires.
 
-**Approval before publishing (optional).** The `publish` job runs in the `npm` environment. To
-require a person to approve each publish, add required reviewers to that environment in the
-repository's Settings, under Environments.
+**Rulesets and the `npm` environment.** These are the settings described under
+[Protections](#protections). To set them up again in the repository's Settings:
+
+- _`main` ruleset_ (Rules, Rulesets; target: the default branch; enforcement: active). Rules:
+  restrict deletions, block force pushes, require a pull request before merging, and require the
+  status check `check`. Leave the bypass list empty.
+- _`release tags` ruleset_ (target: tags matching `v*`; enforcement: active). Rules: restrict
+  creations, restrict updates and restrict deletions. Bypass list: the repository admin role,
+  organization admins and the Release App.
+- _`npm` environment_ (Environments). Add at least one required reviewer. Under deployment
+  branches and tags, choose selected branches and tags and add the tag rule `v*` only.
