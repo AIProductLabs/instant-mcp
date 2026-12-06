@@ -24,3 +24,5 @@ jobs:
       - run: npm run build
       - name: Smoke test built CLI
         run: node dist/cli/main.js --help
+      - name: Smoke test the packed tarball
+        run: npm run smoke:pack
