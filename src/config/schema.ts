@@ -1,0 +1,200 @@
+import { z } from "zod";
+
+/** The only configuration schema version this runtime understands. */
+export const CONFIG_VERSION = 1;
+
+export const DEFAULT_TIMEOUT_MS = 30_000;
+export const MAX_TIMEOUT_MS = 300_000;
+export const DEFAULT_MAX_RESPONSE_BYTES = 5 * 1024 * 1024;
+export const MAX_RESPONSE_BYTES_LIMIT = 100 * 1024 * 1024;
+
+const ENV_VAR_NAME = /^[A-Za-z_][A-Za-z0-9_]*$/;
+// RFC 9110 token characters.
+const HEADER_NAME = /^[!#$%&'*+.^_`|~0-9A-Za-z-]+$/;
+// Headers the HTTP client owns; a credential must not replace them.
+const RESERVED_HEADERS = new Set([
+  "host",
+  "content-length",
+  "transfer-encoding",
+  "connection",
+  "upgrade",
+  "te",
+  "trailer",
+  "keep-alive",
+  "proxy-authorization",
+  "cookie",
+]);
+const URL_SCHEME = /^[A-Za-z][A-Za-z0-9+.-]*:\/\//;
+
+// Custom messages below never echo the offending value: a misplaced secret
+// must not reach an error message or a log.
+
+const openapiPath = z
+  .string({ error: "must be a string path to a local OpenAPI document" })
+  .min(1, { error: "must not be empty" })
+  .refine((v) => !URL_SCHEME.test(v), {
+    error: "must be a local file path, not a URL",
+  });
+
+/** Validates an upstream origin and returns it normalized (no trailing slash). */
+const baseUrl = z
+  .string({ error: "must be an http(s) URL string" })
+  .transform((value, ctx) => {
+    let url: URL;
+    try {
+      url = new URL(value);
+    } catch {
+      ctx.addIssue({ code: "custom", message: "must be an absolute URL" });
+      return z.NEVER;
+    }
+    if (url.protocol !== "http:" && url.protocol !== "https:") {
+      ctx.addIssue({ code: "custom", message: "must use http or https" });
+      return z.NEVER;
+    }
+    if (url.username !== "" || url.password !== "") {
+      ctx.addIssue({
+        code: "custom",
+        message:
+          "must not contain credentials; use the credentials section instead",
+      });
+      return z.NEVER;
+    }
+    if (url.search !== "" || value.includes("?")) {
+      ctx.addIssue({ code: "custom", message: "must not contain a query" });
+      return z.NEVER;
+    }
+    if (url.hash !== "" || value.includes("#")) {
+      ctx.addIssue({ code: "custom", message: "must not contain a fragment" });
+      return z.NEVER;
+    }
+    const path = url.pathname.replace(/\/+$/, "");
+    return `${url.origin}${path}`;
+  });
+
+const operationPolicy = z
+  .strictObject({
+    allowWrite: z
+      .boolean({ error: "must be true or false" })
+      .optional()
+      .default(false),
+  })
+  .nullable()
+  .transform((v) => ({ allowWrite: v?.allowWrite ?? false }));
+
+const operations = z
+  .record(
+    z.string().min(1, { error: "operationId must not be empty" }),
+    operationPolicy,
+    {
+      error: "must be a mapping of operationId to options",
+    },
+  )
+  .refine((v) => Object.keys(v).length > 0, {
+    error: "must allow at least one operation",
+  })
+  .transform(
+    (v) => new Map(Object.entries(v)) as ReadonlyMap<string, OperationPolicy>,
+  );
+
+const envVarName = z
+  .string({ error: "must be an environment variable name" })
+  .regex(ENV_VAR_NAME, {
+    error: "must be a valid environment variable name (letters, digits, _)",
+  });
+
+const headerName = z
+  .string({ error: "must be an HTTP header name" })
+  .regex(HEADER_NAME, { error: "must be a valid HTTP header name" })
+  .refine((v) => !RESERVED_HEADERS.has(v.toLowerCase()), {
+    error: "must not be a header managed by the HTTP client",
+  });
+
+const credentials = z.discriminatedUnion(
+  "type",
+  [
+    z.strictObject({ type: z.literal("bearer"), env: envVarName }),
+    z.strictObject({
+      type: z.literal("header"),
+      env: envVarName,
+      header: headerName,
+    }),
+  ],
+  { error: "type must be 'bearer' or 'header'" },
+);
+
+const positiveInt = (max: number, label: string) =>
+  z
+    .number({ error: "must be a number" })
+    .int({ error: "must be an integer" })
+    .positive({ error: "must be greater than 0" })
+    .max(max, { error: `must be at most ${max} ${label}` });
+
+const http = z
+  .strictObject({
+    timeoutMs: positiveInt(MAX_TIMEOUT_MS, "milliseconds")
+      .optional()
+      .default(DEFAULT_TIMEOUT_MS),
+    maxResponseBytes: positiveInt(MAX_RESPONSE_BYTES_LIMIT, "bytes")
+      .optional()
+      .default(DEFAULT_MAX_RESPONSE_BYTES),
+    allowPrivateNetwork: z
+      .boolean({ error: "must be true or false" })
+      .optional()
+      .default(false),
+  })
+  .optional()
+  .transform(
+    (v) =>
+      v ?? {
+        timeoutMs: DEFAULT_TIMEOUT_MS,
+        maxResponseBytes: DEFAULT_MAX_RESPONSE_BYTES,
+        allowPrivateNetwork: false,
+      },
+  );
+
+/** Zod schema for a version 1 configuration document (before path resolution). */
+export const configDocumentSchema = z.strictObject({
+  version: z.literal(CONFIG_VERSION, {
+    error: `unsupported or missing version; expected ${CONFIG_VERSION}`,
+  }),
+  api: z.strictObject(
+    { openapi: openapiPath, baseUrl },
+    { error: "must be a mapping with openapi and baseUrl" },
+  ),
+  operations,
+  credentials: credentials.optional(),
+  http,
+});
+
+export interface OperationPolicy {
+  /** True only when the operator opted this operation in to non-safe methods. */
+  readonly allowWrite: boolean;
+}
+
+export type CredentialsRef =
+  | { readonly type: "bearer"; readonly env: string }
+  | { readonly type: "header"; readonly env: string; readonly header: string };
+
+export interface HttpSettings {
+  readonly timeoutMs: number;
+  readonly maxResponseBytes: number;
+  readonly allowPrivateNetwork: boolean;
+}
+
+/** A validated, fully resolved runtime configuration. Contains no secret values. */
+export interface RuntimeConfig {
+  readonly version: typeof CONFIG_VERSION;
+  /** Absolute path of the configuration file this was loaded from. */
+  readonly source: string;
+  readonly api: {
+    /** Absolute path to the local OpenAPI document. */
+    readonly openapi: string;
+    /** Normalized upstream origin plus optional base path, without trailing slash. */
+    readonly baseUrl: string;
+  };
+  /** Allowlist keyed by operationId. Operations not present are not exposed. */
+  readonly operations: ReadonlyMap<string, OperationPolicy>;
+  /** Reference to where the upstream credential comes from; never the value. */
+  readonly credentials?: CredentialsRef;
+  readonly http: HttpSettings;
+}

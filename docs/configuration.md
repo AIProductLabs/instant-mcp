@@ -1,0 +1,63 @@
+# Runtime configuration (version 1)
+
+Instant MCP reads one configuration file in YAML (`.yaml`, `.yml`) or JSON (`.json`). The file is validated in full before anything runs. Validation reports every problem at once, each with the path to the field (for example `api.baseUrl` or `operations["pets.create"].allowWrite`). Error messages name fields and rules only. They never repeat configuration values, so a secret pasted in the wrong place does not end up in the output or in logs.
+
+## Example
+
+```yaml
+version: 1
+
+api:
+  # Local OpenAPI document. A relative path is resolved from this file's directory.
+  openapi: ./petstore.yaml
+  # The only upstream destination. http or https, optional port and base path.
+  baseUrl: https://api.example.com/v1
+
+# Allowlist keyed by operationId. Operations not listed here are never exposed.
+operations:
+  listPets: # read access only (allowWrite defaults to false)
+  getPet: {}
+  createPet:
+    allowWrite: true # explicit opt-in for a non-safe operation
+
+# Optional. A reference to the secret, never the secret itself.
+credentials:
+  type: bearer # sends "Authorization: Bearer <value>"
+  env: PETSTORE_TOKEN
+
+# Optional. Defaults shown.
+http:
+  timeoutMs: 30000
+  maxResponseBytes: 5242880
+  allowPrivateNetwork: false
+```
+
+## Fields
+
+| Field                      | Required | Rules                                                                                                                                                                                                                       |
+| -------------------------- | -------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `version`                  | yes      | Must be `1`.                                                                                                                                                                                                                |
+| `api.openapi`              | yes      | Path to a local OpenAPI document. URLs are rejected. Relative paths resolve from the directory of the configuration file.                                                                                                   |
+| `api.baseUrl`              | yes      | Absolute `http` or `https` URL: scheme, host, optional port, optional base path. No user info, query, or fragment. A trailing slash is removed.                                                                              |
+| `operations`               | yes      | Mapping of operationId to options; at least one entry. An empty entry (`listPets:`) or `{}` means read access only.                                                                                                         |
+| `operations.<id>.allowWrite` | no     | `true` lets the operation use non-safe methods. Default `false`.                                                                                                                                                            |
+| `credentials.type`         | no       | `bearer` (sends `Authorization: Bearer <value>`) or `header` (sends the value in `credentials.header`).                                                                                                                     |
+| `credentials.env`          | with `credentials` | Name of the environment variable holding the secret. The variable must be set and non-empty when the configuration loads. Its value is read again when a request is made and never stored in the loaded configuration. |
+| `credentials.header`       | with `type: header` | Header name, for example `X-API-Key`. Headers the HTTP client manages (`Host`, `Content-Length`, `Connection`, `Cookie`, and similar) are rejected.                                                       |
+| `http.timeoutMs`           | no       | Integer from 1 to 300000. Default 30000.                                                                                                                                                                                    |
+| `http.maxResponseBytes`    | no       | Integer from 1 to 104857600 (100 MiB). Default 5242880 (5 MiB).                                                                                                                                                             |
+| `http.allowPrivateNetwork` | no       | Default `false`. Set `true` only for a legitimate private API. It allows upstream addresses that are private, loopback, or link-local.                                                                                      |
+
+Fields not listed above are rejected. Because of that, a secret placed inline (for example `credentials.value` or `token`) causes an error instead of being ignored.
+
+## Environment-variable overrides
+
+These variables replace the matching value in the file. The result is then validated the same way as the file. Empty variables are ignored.
+
+| Variable                              | Overrides               |
+| ------------------------------------- | ----------------------- |
+| `INSTANT_MCP_BASE_URL`                | `api.baseUrl`           |
+| `INSTANT_MCP_HTTP_TIMEOUT_MS`         | `http.timeoutMs`        |
+| `INSTANT_MCP_HTTP_MAX_RESPONSE_BYTES` | `http.maxResponseBytes` |
+
+The operation allowlist, `allowWrite`, credentials, and `allowPrivateNetwork` cannot be overridden from the environment. They change what an agent can reach, so they have to be set in the reviewed configuration file.

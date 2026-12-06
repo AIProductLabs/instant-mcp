@@ -1,3 +1,20 @@
-// Placeholder for the config boundary (see docs/architecture.md).
-// Implemented in later MVP sub-issues.
-export {};
+// Configuration boundary (see docs/architecture.md and docs/configuration.md).
+export { ConfigError, type ConfigIssue } from "./errors.js";
+export {
+  ENV_OVERRIDES,
+  LocalFileConfigProvider,
+  loadConfigFile,
+  parseConfig,
+  type ConfigProvider,
+  type LocalFileConfigProviderOptions,
+  type ParseConfigOptions,
+} from "./loader.js";
+export {
+  CONFIG_VERSION,
+  DEFAULT_MAX_RESPONSE_BYTES,
+  DEFAULT_TIMEOUT_MS,
+  type CredentialsRef,
+  type HttpSettings,
+  type OperationPolicy,
+  type RuntimeConfig,
+} from "./schema.js";
