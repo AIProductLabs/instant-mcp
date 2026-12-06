@@ -115,8 +115,7 @@ export function parseConfig(
 
   const parsed = result.data;
   if (parsed.credentials) {
-    const value = env[parsed.credentials.env];
-    if (value === undefined || value === "") {
+    if (readEnv(env, parsed.credentials.env) === undefined) {
       throw new ConfigError(source, [
         {
           path: "credentials.env",
@@ -191,8 +190,8 @@ function applyEnvOverrides(raw: unknown, env: Env, issues: ConfigIssue[]) {
   if (!isPlainObject(raw)) return raw;
   let doc: Record<string, unknown> = raw;
   for (const [name, spec] of Object.entries(ENV_OVERRIDES)) {
-    const value = env[name];
-    if (value === undefined || value === "") continue;
+    const value = readEnv(env, name);
+    if (value === undefined) continue;
     let parsed: unknown = value;
     if (spec.kind === "integer") {
       if (!/^\d+$/.test(value)) {
@@ -204,6 +203,14 @@ function applyEnvOverrides(raw: unknown, env: Env, issues: ConfigIssue[]) {
     doc = setIn(doc, spec.path, parsed);
   }
   return doc;
+}
+
+// Plain `env[name]` would return inherited members such as `toString`, so
+// only an own, non-empty string value counts as set.
+function readEnv(env: Env, name: string): string | undefined {
+  if (!Object.hasOwn(env, name)) return undefined;
+  const value: unknown = env[name];
+  return typeof value === "string" && value !== "" ? value : undefined;
 }
 
 function setIn(

@@ -333,6 +333,31 @@ describe("parseConfig: environment", () => {
     expect(paths(err)).toEqual(["credentials.env"]);
   });
 
+  it.each(["toString", "constructor", "hasOwnProperty"])(
+    "treats an inherited %s property as an unset credential env var",
+    (name) => {
+      for (const env of [{}, process.env]) {
+        const err = errorOf(() =>
+          parseConfig(base({ credentials: { type: "bearer", env: name } }), {
+            source: SOURCE,
+            env,
+          }),
+        );
+        expect(paths(err)).toEqual(["credentials.env"]);
+      }
+    },
+  );
+
+  it("ignores a non-string credential env value from an injected env", () => {
+    const err = errorOf(() =>
+      parseConfig(base({ credentials: { type: "bearer", env: "PET_TOKEN" } }), {
+        source: SOURCE,
+        env: { PET_TOKEN: 42 } as unknown as Record<string, string>,
+      }),
+    );
+    expect(paths(err)).toEqual(["credentials.env"]);
+  });
+
   it("applies documented overrides before validation", () => {
     const cfg = parseConfig(base(), {
       source: SOURCE,
