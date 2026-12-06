@@ -52,7 +52,20 @@ export function sanitizeLine(
   return sanitizeText(value.replace(/\s+/g, " "), maxLength);
 }
 
-/** Quote an untrusted value for use inside a warning or error message. */
+/**
+ * Quote an untrusted value for use inside a warning or error message. Never
+ * calls the value's own coercion methods, so reporting bad input cannot fail.
+ */
 export function quote(value: unknown): string {
-  return JSON.stringify(sanitizeLine(String(value), 120) ?? "");
+  let text: string;
+  if (typeof value === "string") text = value;
+  else if (
+    value === null ||
+    typeof value === "number" ||
+    typeof value === "boolean" ||
+    typeof value === "undefined"
+  )
+    text = `${value}`;
+  else text = Array.isArray(value) ? "<array>" : `<${typeof value}>`;
+  return JSON.stringify(sanitizeLine(text, 120) ?? "");
 }

@@ -841,3 +841,18 @@ describe("normalizeOpenApiDocument: review fixes", () => {
     expect(api.warnings[0]?.code).toBe("unsupported-construct");
   });
 });
+
+describe("normalizeOpenApiDocument: warning formatting", () => {
+  it.each<[string, Json]>([
+    ["object without coercion methods", { toString: null, valueOf: null }],
+    ["array", [{ toString: null }]],
+    ["number", 42],
+    ["null", null],
+  ])("reports a %s operationId as a warning", (_, operationId) => {
+    const api = normalizeOpenApiDocument(
+      doc({ "/a": { get: { operationId } }, "/b": { get: op("b") } }),
+    );
+    expect(api.operations.map((o) => o.operationId)).toEqual(["b"]);
+    expect(api.warnings[0]?.code).toBe("invalid-operation-id");
+  });
+});
