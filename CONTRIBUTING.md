@@ -1,5 +1,10 @@
 # Contributing
 
+## Security
+
+Do not report a suspected vulnerability in a public issue or pull request. Report it privately as
+described in the [security policy](SECURITY.md).
+
 ## Specs
 
 Feature work is spec-led with [Spec Kit](https://github.com/github/spec-kit).
