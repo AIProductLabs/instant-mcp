@@ -1,9 +1,31 @@
 import { parseArgs } from "node:util";
+import { CatalogError } from "../catalog/index.js";
+import {
+  ConfigError,
+  LocalFileConfigProvider,
+  type RuntimeConfig,
+} from "../config/index.js";
+import type { ExecutionLogEntry, ExecutionLogger } from "../executor/index.js";
+import { OpenApiLoadError } from "../openapi/index.js";
+import { createRuntime, type Runtime } from "../runtime/index.js";
+import {
+  createMcpServer,
+  StdioTransportAdapter,
+  type TransportAdapter,
+} from "../transport/index.js";
 import { readVersion } from "./version.js";
 
 export interface CliIo {
   stdout: (text: string) => void;
   stderr: (text: string) => void;
+}
+
+/** Process-level dependencies, injectable for tests. */
+export interface CliDeps {
+  readonly env?: Readonly<Record<string, string | undefined>>;
+  readonly cwd?: string;
+  /** Default: stdio on the current process. */
+  readonly transport?: () => TransportAdapter;
 }
 
 const defaultIo: CliIo = {
@@ -16,23 +38,45 @@ const HELP = `Usage: instant-mcp <command> [options]
 Turn configured APIs into tools that MCP-compatible agents can discover and call.
 
 Commands:
-  serve            Run the MCP server for a configuration (not yet implemented)
+  serve            Run the MCP server over stdio for a configuration
+  validate         Check a configuration and list the tools it exposes
 
 Options:
   -h, --help       Show help
   -v, --version    Show version
 `;
 
-const SERVE_HELP = `Usage: instant-mcp serve [options]
+const SERVE_HELP = `Usage: instant-mcp serve --config <path>
 
-Run the MCP server over stdio for a configuration.
+Run the MCP server over stdio for a configuration. stdout carries the MCP
+protocol; logs go to stderr.
 
 Options:
-  -h, --help       Show help
+  -c, --config <path>  Configuration file (YAML or JSON)
+  -h, --help           Show help
 `;
 
-/** Runs the CLI with the given arguments (excluding node and script path) and returns an exit code. */
-export function run(argv: readonly string[], io: CliIo = defaultIo): number {
+const VALIDATE_HELP = `Usage: instant-mcp validate --config <path>
+
+Load a configuration and its OpenAPI document, then list the tools it exposes.
+Exits non-zero if anything is invalid.
+
+Options:
+  -c, --config <path>  Configuration file (YAML or JSON)
+  -h, --help           Show help
+`;
+
+const COMMAND_HELP: Readonly<Record<string, string>> = {
+  serve: SERVE_HELP,
+  validate: VALIDATE_HELP,
+};
+
+/** Runs the CLI with the given arguments (excluding node and script path) and resolves to an exit code. */
+export async function run(
+  argv: readonly string[],
+  io: CliIo = defaultIo,
+  deps: CliDeps = {},
+): Promise<number> {
   let parsed;
   try {
     parsed = parseArgs({
@@ -42,6 +86,7 @@ export function run(argv: readonly string[], io: CliIo = defaultIo): number {
       options: {
         help: { type: "boolean", short: "h" },
         version: { type: "boolean", short: "v" },
+        config: { type: "string", short: "c" },
       },
     });
   } catch (err) {
@@ -66,22 +111,129 @@ export function run(argv: readonly string[], io: CliIo = defaultIo): number {
     return 2;
   }
 
-  switch (command) {
-    case "serve":
-      if (values.help) {
-        io.stdout(SERVE_HELP);
-        return 0;
-      }
-      if (rest.length > 0) {
-        io.stderr(
-          `instant-mcp serve: unexpected argument '${rest[0]}'\n\n${SERVE_HELP}`,
-        );
-        return 2;
-      }
-      io.stderr("instant-mcp serve: not implemented yet\n");
-      return 1;
-    default:
-      io.stderr(`instant-mcp: unknown command '${command}'\n\n${HELP}`);
-      return 2;
+  const help = COMMAND_HELP[command];
+  if (help === undefined || !Object.hasOwn(COMMAND_HELP, command)) {
+    io.stderr(`instant-mcp: unknown command '${command}'\n\n${HELP}`);
+    return 2;
   }
+  if (values.help) {
+    io.stdout(help);
+    return 0;
+  }
+  if (rest.length > 0) {
+    io.stderr(
+      `instant-mcp ${command}: unexpected argument '${rest[0]}'\n\n${help}`,
+    );
+    return 2;
+  }
+  if (values.config === undefined || values.config === "") {
+    io.stderr(`instant-mcp ${command}: --config is required\n\n${help}`);
+    return 2;
+  }
+
+  const logger = stderrLogger(io);
+  const loaded = await load(command, values.config, io, deps, logger);
+  if (loaded === undefined) return 1;
+
+  return command === "serve" ? serve(loaded, io, deps) : validate(loaded, io);
+}
+
+interface Loaded {
+  readonly config: RuntimeConfig;
+  readonly runtime: Runtime;
+}
+
+/** Load config, the API description, and the catalog; report failures on stderr. */
+async function load(
+  command: string,
+  path: string,
+  io: CliIo,
+  deps: CliDeps,
+  logger: ExecutionLogger,
+): Promise<Loaded | undefined> {
+  try {
+    const config = await new LocalFileConfigProvider({
+      path,
+      ...(deps.env !== undefined && { env: deps.env }),
+      ...(deps.cwd !== undefined && { cwd: deps.cwd }),
+    }).load();
+    const runtime = await createRuntime({ config, logger });
+    for (const warning of runtime.description.warnings) {
+      const where =
+        warning.operation === undefined ||
+        warning.message.includes(warning.operation)
+          ? ""
+          : ` (${warning.operation})`;
+      io.stderr(
+        `instant-mcp ${command}: warning: ${warning.message}${where}\n`,
+      );
+    }
+    return { config, runtime };
+  } catch (error) {
+    if (error instanceof ConfigError || error instanceof CatalogError) {
+      io.stderr(`instant-mcp ${command}: ${error.message}\n`);
+      return undefined;
+    }
+    if (error instanceof OpenApiLoadError) {
+      io.stderr(
+        `instant-mcp ${command}: cannot load the OpenAPI document: ${error.message}\n`,
+      );
+      return undefined;
+    }
+    throw error;
+  }
+}
+
+function validate({ config, runtime }: Loaded, io: CliIo): number {
+  const { description } = runtime;
+  const lines = [
+    `Configuration: ${config.source}`,
+    `API: ${description.title} ${description.version}`,
+    `Upstream: ${config.api.baseUrl}`,
+    "",
+    `Tools (${runtime.tools.length}):`,
+  ];
+  const width = Math.max(0, ...runtime.tools.map((t) => t.name.length));
+  for (const tool of runtime.tools) {
+    const { method, pathTemplate, isWrite } = tool.operation;
+    lines.push(
+      `  ${tool.name.padEnd(width)}  ${isWrite ? "write" : "read "}  ${method} ${pathTemplate}`,
+    );
+  }
+  const excluded = runtime.catalog.excluded;
+  if (excluded.length > 0) {
+    lines.push("", `Not exposed (${excluded.length}):`);
+    for (const e of excluded) {
+      lines.push(
+        e.reason === "write-not-allowed"
+          ? `  ${e.operationId}: write operation; set allowWrite: true to expose it`
+          : `  ${e.operationId}: ${e.reason}`,
+      );
+    }
+  }
+  io.stdout(`${lines.join("\n")}\n`);
+  return 0;
+}
+
+async function serve(
+  { runtime }: Loaded,
+  io: CliIo,
+  deps: CliDeps,
+): Promise<number> {
+  const server = createMcpServer(runtime, { version: readVersion() });
+  const adapter = (deps.transport ?? (() => new StdioTransportAdapter()))();
+  io.stderr(
+    `instant-mcp serve: serving ${runtime.tools.length} tool(s) over stdio\n`,
+  );
+  await adapter.serve(server);
+  return 0;
+}
+
+/** One JSON line per tool call on stderr. Entries never carry secrets or bodies. */
+function stderrLogger(io: CliIo): ExecutionLogger {
+  return {
+    log(entry: ExecutionLogEntry) {
+      io.stderr(`${JSON.stringify({ event: "tool-call", ...entry })}\n`);
+    },
+  };
 }

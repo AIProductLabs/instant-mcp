@@ -1,0 +1,200 @@
+import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
+import {
+  buildToolCatalog,
+  type ArgumentBinding,
+  type CatalogTool,
+  type ToolCatalog,
+} from "../catalog/index.js";
+import type { RuntimeConfig } from "../config/index.js";
+import { ApiExecutor, errorResult } from "../executor/index.js";
+import { setOwn } from "../executor/own.js";
+import type {
+  ExecutionLogger,
+  HttpClient,
+  CredentialProvider,
+} from "../executor/index.js";
+import {
+  OpenApiFileSource,
+  type ApiDescription,
+  type ApiDescriptionSource,
+  type NormalizedOperation,
+} from "../openapi/index.js";
+import { quote } from "../openapi/sanitize.js";
+import {
+  AllowlistPolicyProvider,
+  PolicyDeniedError,
+  authorizeInvocation,
+  type PolicyProvider,
+} from "../policy/index.js";
+
+/** Runs one operation upstream. {@link ApiExecutor} is the default. */
+export interface OperationExecutor {
+  execute(
+    operation: NormalizedOperation,
+    args: unknown,
+  ): Promise<CallToolResult>;
+}
+
+export interface RuntimeOptions {
+  readonly config: RuntimeConfig;
+  /** Default: {@link OpenApiFileSource} on `config.api.openapi`. */
+  readonly source?: ApiDescriptionSource;
+  /** Default: {@link AllowlistPolicyProvider} on `config.operations`. */
+  readonly policy?: PolicyProvider;
+  /** Default: an {@link ApiExecutor} built from `config` and the options below. */
+  readonly executor?: OperationExecutor;
+  /** Passed to the default executor. */
+  readonly logger?: ExecutionLogger;
+  /** Passed to the default executor. */
+  readonly httpClient?: HttpClient;
+  /** Passed to the default executor. */
+  readonly credentialProvider?: CredentialProvider;
+}
+
+/** Raised by {@link Runtime.callTool} for a name that is not in the catalog. */
+export class UnknownToolError extends Error {
+  override readonly name = "UnknownToolError";
+  constructor(readonly toolName: string) {
+    super(`unknown tool ${quote(toolName)}`);
+  }
+}
+
+/**
+ * The transport-independent core: the tool catalog plus the invocation path
+ * (policy check, argument mapping, executor). Transports only translate
+ * protocol messages to {@link Runtime.callTool} and {@link Runtime.tools}.
+ */
+export class Runtime {
+  readonly #catalog: ToolCatalog;
+  readonly #policy: PolicyProvider;
+  readonly #executor: OperationExecutor;
+
+  constructor(
+    readonly description: ApiDescription,
+    catalog: ToolCatalog,
+    policy: PolicyProvider,
+    executor: OperationExecutor,
+  ) {
+    this.#catalog = catalog;
+    this.#policy = policy;
+    this.#executor = executor;
+  }
+
+  get catalog(): ToolCatalog {
+    return this.#catalog;
+  }
+
+  get tools(): readonly CatalogTool[] {
+    return this.#catalog.tools;
+  }
+
+  /**
+   * Invoke a tool. Throws {@link UnknownToolError} for a name that is not
+   * in the catalog. Policy is evaluated again on every call, so a tool that
+   * policy no longer allows is refused even though it was listed.
+   */
+  async callTool(name: string, args: unknown): Promise<CallToolResult> {
+    const tool = this.#catalog.get(name);
+    if (tool === undefined) throw new UnknownToolError(name);
+
+    try {
+      authorizeInvocation(this.#policy, tool.operation);
+    } catch (error) {
+      if (error instanceof PolicyDeniedError)
+        return errorResult("request-rejected", error.message);
+      throw error;
+    }
+
+    const grouped = groupArguments(tool.bindings, args);
+    if (!grouped.ok) return errorResult("invalid-arguments", grouped.message);
+    return this.#executor.execute(tool.operation, grouped.args);
+  }
+}
+
+/**
+ * Load the API description, build the catalog, and wire the executor.
+ * Throws `OpenApiLoadError` or `CatalogError` when that fails.
+ */
+export async function createRuntime(options: RuntimeOptions): Promise<Runtime> {
+  const { config } = options;
+  const source = options.source ?? new OpenApiFileSource(config.api.openapi);
+  const description = await source.load();
+  const policy =
+    options.policy ?? new AllowlistPolicyProvider(config.operations);
+  const catalog = buildToolCatalog({
+    description,
+    operations: config.operations,
+    policy,
+  });
+  const executor =
+    options.executor ??
+    new ApiExecutor({
+      baseUrl: config.api.baseUrl,
+      http: config.http,
+      ...(config.credentials !== undefined && {
+        credentials: config.credentials,
+      }),
+      ...(options.httpClient !== undefined && {
+        httpClient: options.httpClient,
+      }),
+      ...(options.credentialProvider !== undefined && {
+        credentialProvider: options.credentialProvider,
+      }),
+      ...(options.logger !== undefined && { logger: options.logger }),
+    });
+  return new Runtime(description, catalog, policy, executor);
+}
+
+type Grouped =
+  | { readonly ok: true; readonly args: Record<string, unknown> }
+  | { readonly ok: false; readonly message: string };
+
+/**
+ * Map the flat tool arguments the catalog advertises (`petId`,
+ * `query.id`, `body`) onto the grouped form the executor validates
+ * (`{ path: { petId }, query: { id }, body }`). Unknown argument names are
+ * rejected here, because the grouping would otherwise drop them silently.
+ * Values are not checked here; the executor validates them.
+ */
+export function groupArguments(
+  bindings: readonly ArgumentBinding[],
+  args: unknown,
+): Grouped {
+  if (args === undefined || args === null) return { ok: true, args: {} };
+  if (typeof args !== "object" || Array.isArray(args))
+    return {
+      ok: false,
+      message: "invalid arguments: arguments must be an object",
+    };
+
+  const byArgument = new Map(bindings.map((b) => [b.argument, b]));
+  const unknown: string[] = [];
+  const out: Record<string, unknown> = {};
+  for (const [key, value] of Object.entries(args as Record<string, unknown>)) {
+    const binding = byArgument.get(key);
+    if (binding === undefined) {
+      unknown.push(key);
+      continue;
+    }
+    if (binding.in === "body") {
+      out["body"] = value;
+      continue;
+    }
+    let group = out[binding.in] as Record<string, unknown> | undefined;
+    if (group === undefined) {
+      group = {};
+      out[binding.in] = group;
+    }
+    setOwn(group, binding.name, value);
+  }
+  if (unknown.length > 0) {
+    return {
+      ok: false,
+      message: `invalid arguments: unknown argument${unknown.length > 1 ? "s" : ""} ${unknown
+        .slice(0, 5)
+        .map((k) => quote(k))
+        .join(", ")}`,
+    };
+  }
+  return { ok: true, args: out };
+}

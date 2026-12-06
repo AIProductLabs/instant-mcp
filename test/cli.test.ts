@@ -1,6 +1,13 @@
-import { describe, expect, it } from "vitest";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
+import type { Server } from "@modelcontextprotocol/sdk/server/index.js";
+import { afterEach, describe, expect, it } from "vitest";
 import { run, type CliIo } from "../src/cli/run.js";
 import { readVersion } from "../src/cli/version.js";
+import type { TransportAdapter } from "../src/transport/index.js";
+
+const PETSTORE = resolve(__dirname, "openapi/fixtures/petstore.yaml");
 
 function capture(): CliIo & { out: string; err: string } {
   const io = {
@@ -16,29 +23,152 @@ function capture(): CliIo & { out: string; err: string } {
   return io;
 }
 
+const dirs: string[] = [];
+function writeConfig(body: string): string {
+  const dir = mkdtempSync(join(tmpdir(), "instant-mcp-cli-"));
+  dirs.push(dir);
+  const path = join(dir, "config.yaml");
+  writeFileSync(path, body);
+  return path;
+}
+
+const VALID = `
+version: 1
+api:
+  openapi: ${JSON.stringify(PETSTORE)}
+  baseUrl: https://api.example.com/v1
+operations:
+  listPets:
+  showPetById: {}
+  deletePet: {}
+`;
+
+afterEach(() => {
+  for (const dir of dirs.splice(0))
+    rmSync(dir, { recursive: true, force: true });
+});
+
 describe("cli", () => {
-  it("prints help", () => {
+  it("prints help", async () => {
     const io = capture();
-    expect(run(["--help"], io)).toBe(0);
+    expect(await run(["--help"], io)).toBe(0);
     expect(io.out).toContain("Usage: instant-mcp");
     expect(io.out).toContain("serve");
+    expect(io.out).toContain("validate");
   });
 
-  it("prints the package version", () => {
+  it("prints the package version", async () => {
     const io = capture();
-    expect(run(["--version"], io)).toBe(0);
+    expect(await run(["--version"], io)).toBe(0);
     expect(io.out.trim()).toBe(readVersion());
   });
 
-  it("reports serve as not implemented", () => {
+  it("prints command help", async () => {
     const io = capture();
-    expect(run(["serve"], io)).toBe(1);
-    expect(io.err).toContain("not implemented");
+    expect(await run(["serve", "--help"], io)).toBe(0);
+    expect(io.out).toContain("--config");
   });
 
-  it("rejects unknown commands", () => {
+  it.each(["serve", "validate"])("requires --config for %s", async (cmd) => {
     const io = capture();
-    expect(run(["bogus"], io)).toBe(2);
+    expect(await run([cmd], io)).toBe(2);
+    expect(io.err).toContain("--config is required");
+  });
+
+  it("rejects unknown commands", async () => {
+    const io = capture();
+    expect(await run(["bogus"], io)).toBe(2);
     expect(io.err).toContain("unknown command 'bogus'");
+    expect(await run(["toString"], io)).toBe(2);
+  });
+
+  it("rejects stray positional arguments", async () => {
+    const io = capture();
+    expect(await run(["validate", "extra", "--config", "x.yaml"], io)).toBe(2);
+    expect(io.err).toContain("unexpected argument 'extra'");
+  });
+
+  describe("validate", () => {
+    it("lists exposed tools and excluded writes", async () => {
+      const io = capture();
+      expect(await run(["validate", "--config", writeConfig(VALID)], io)).toBe(
+        0,
+      );
+      expect(io.out).toContain("API: Petstore 1.0.0");
+      expect(io.out).toContain("Tools (2):");
+      expect(io.out).toMatch(/listPets\s+read\s+GET \/pets\n/);
+      expect(io.out).toMatch(/showPetById\s+read\s+GET \/pets\/\{petId\}/);
+      expect(io.out).toContain("deletePet: write operation");
+      expect(io.out).not.toMatch(/createPet/);
+    });
+
+    it("fails on an invalid configuration", async () => {
+      const io = capture();
+      const path = writeConfig("version: 2\n");
+      expect(await run(["validate", "-c", path], io)).toBe(1);
+      expect(io.err).toContain("Invalid configuration");
+      expect(io.out).toBe("");
+    });
+
+    it("fails on a missing configuration file", async () => {
+      const io = capture();
+      expect(
+        await run(["validate", "--config", "/nonexistent/instant.yaml"], io),
+      ).toBe(1);
+      expect(io.err).toContain("instant-mcp validate:");
+    });
+
+    it("fails when an allowlisted operation is not in the description", async () => {
+      const io = capture();
+      const path = writeConfig(VALID.replace("listPets:", "noSuchOp:"));
+      expect(await run(["validate", "--config", path], io)).toBe(1);
+      expect(io.err).toContain("noSuchOp");
+    });
+
+    it("fails when the OpenAPI document cannot be loaded", async () => {
+      const io = capture();
+      const path = writeConfig(VALID.replace(PETSTORE, "/nonexistent.yaml"));
+      expect(await run(["validate", "--config", path], io)).toBe(1);
+      expect(io.err).toContain("cannot load the OpenAPI document");
+    });
+  });
+
+  describe("serve", () => {
+    it("loads the configuration and hands the server to the transport", async () => {
+      const io = capture();
+      let served: Server | undefined;
+      const transport: TransportAdapter = {
+        serve: (server) => {
+          served = server;
+          return Promise.resolve();
+        },
+        close: () => Promise.resolve(),
+      };
+      const code = await run(["serve", "--config", writeConfig(VALID)], io, {
+        transport: () => transport,
+      });
+      expect(code).toBe(0);
+      expect(served).toBeDefined();
+      expect(io.out).toBe("");
+      expect(io.err).toContain("serving 2 tool(s)");
+    });
+
+    it("does not start a transport when configuration is invalid", async () => {
+      const io = capture();
+      let started = false;
+      const code = await run(
+        ["serve", "--config", writeConfig("version: 1\n")],
+        io,
+        {
+          transport: () => {
+            started = true;
+            throw new Error("must not be called");
+          },
+        },
+      );
+      expect(code).toBe(1);
+      expect(started).toBe(false);
+      expect(io.out).toBe("");
+    });
   });
 });
