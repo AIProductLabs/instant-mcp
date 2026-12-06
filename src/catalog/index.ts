@@ -11,6 +11,7 @@ import type {
   NormalizedParameter,
   ParameterLocation,
 } from "../openapi/index.js";
+import { requestSchema } from "../openapi/request-schema.js";
 import {
   MAX_DESCRIPTION_LENGTH,
   MAX_SUMMARY_LENGTH,
@@ -269,9 +270,11 @@ function inputSchema(
   });
   const body = operation.requestBody;
   if (body !== undefined) {
+    // The request-context view, which is what the executor validates against:
+    // a `readOnly` property is required only in responses.
     entries.push([
       BODY_ARGUMENT,
-      withMeta(body.schema, body.description, undefined),
+      withMeta(requestSchema(body.schema), body.description, undefined),
     ]);
     if (body.required) required.push(BODY_ARGUMENT);
   }
