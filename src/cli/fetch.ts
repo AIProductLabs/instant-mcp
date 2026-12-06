@@ -2,7 +2,7 @@
 // downloaded. Both validate the download with the loader `validate` uses
 // before anything is written.
 import { randomBytes } from "node:crypto";
-import { readFile, rename, rm, stat, writeFile } from "node:fs/promises";
+import { chmod, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
 import { basename, dirname, extname, join, resolve } from "node:path";
 import {
   ConfigError,
@@ -424,14 +424,31 @@ async function exists(path: string): Promise<boolean> {
   }
 }
 
-/** Write the new content to a temporary file next to the target; returns its path. */
+/**
+ * Write the new content to a temporary file next to the target; returns its
+ * path. When the target exists, the temporary file gets its permission bits,
+ * so renaming it into place does not make a private file readable by others.
+ */
 async function stageFile(path: string, bytes: Uint8Array): Promise<string> {
   const temp = join(
     dirname(path),
     `.${basename(path)}.${randomBytes(6).toString("hex")}.tmp`,
   );
+  let mode: number | undefined;
   try {
-    await writeFile(temp, bytes, { flag: "wx" });
+    mode = (await stat(path)).mode & 0o7777;
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+  }
+  try {
+    if (mode === undefined) {
+      await writeFile(temp, bytes, { flag: "wx" });
+    } else {
+      // Owner-only until the target's bits are applied: the content is never
+      // more readable than the file it replaces. chmod ignores the umask.
+      await writeFile(temp, bytes, { flag: "wx", mode: 0o600 });
+      await chmod(temp, mode);
+    }
   } catch (error) {
     await rm(temp, { force: true });
     throw error;

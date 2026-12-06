@@ -123,6 +123,7 @@ Downloads `api.source.url` again and compares it with the local file.
 - If it changed, it prints the operationIds that were added, removed, or changed method or path, and lists the allowlisted operations among the removed and changed ones. Other changes (parameters, schemas, descriptions) change the hash but are not listed; compare the files to see them.
 - Nothing is written without `--write`. With `--write`, the new document replaces the local file and `api.source.sha256` is set in the configuration file. In a YAML configuration, comments and layout are kept. A JSON configuration is rewritten with two-space indentation.
 - If the new document does not load, nothing is written.
+- A file that is replaced keeps its permission bits. The same holds for `fetch --force`.
 - `refresh` does not change the allowlist. If an allowlisted operation was removed, `validate` fails until you remove or replace the entry.
 - `refresh` does not read the upstream credential, so `credentials.env` does not have to be set.
 

@@ -8,6 +8,7 @@ import {
   readdirSync,
   readFileSync,
   rmSync,
+  statSync,
   writeFileSync,
 } from "node:fs";
 import type { ServerResponse } from "node:http";
@@ -598,6 +599,44 @@ describe("refresh", () => {
       expect(readFileSync(config, "utf8")).toBe(before);
       expect(readdirSync(documents)).toEqual(["openapi.json"]);
       expect(await run(["validate", "--config", config], capture())).toBe(0);
+    },
+  );
+
+  it.skipIf(process.platform === "win32")(
+    "keeps the permissions of the files it replaces",
+    async () => {
+      const mode = (path: string) => statSync(path).mode & 0o777;
+      const { url, state } = await serveDocument(V1);
+      const { config, openapi } = writeProject({
+        document: V1,
+        url,
+        sha256: sha256(V1),
+      });
+      chmodSync(config, 0o600);
+      chmodSync(openapi, 0o640);
+      state.body = V2;
+      expect(
+        await run(
+          ["refresh", "-c", config, "--allow-private-network", "--write"],
+          capture(),
+        ),
+      ).toBe(0);
+      expect(readFileSync(openapi, "utf8")).toBe(V2);
+      expect(readFileSync(config, "utf8")).toContain(sha256(V2));
+      expect(mode(config)).toBe(0o600);
+      expect(mode(openapi)).toBe(0o640);
+
+      // fetch --force replaces a file the same way.
+      state.body = V1;
+      chmodSync(openapi, 0o600);
+      expect(
+        await run(
+          ["fetch", url, "-o", openapi, "--allow-private-network", "--force"],
+          capture(),
+        ),
+      ).toBe(0);
+      expect(readFileSync(openapi, "utf8")).toBe(V1);
+      expect(mode(openapi)).toBe(0o600);
     },
   );
 
