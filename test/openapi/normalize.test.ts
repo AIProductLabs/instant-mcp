@@ -674,3 +674,170 @@ describe("normalizeOpenApiDocument: metadata sanitization", () => {
     expect(api.warnings[0]?.message).not.toMatch(/\u202E/);
   });
 });
+
+const querySchema = (schema: Json, openapi = "3.1.0") =>
+  normalizeOpenApiDocument(
+    doc(
+      {
+        "/a": {
+          get: op("a", { parameters: [{ name: "q", in: "query", schema }] }),
+        },
+      },
+      {},
+      openapi,
+    ),
+  );
+
+describe("normalizeOpenApiDocument: review fixes", () => {
+  it.each(["3.0.3", "3.1.0"])(
+    "keeps boolean additionalProperties in %s",
+    (openapi) => {
+      const schema = { type: "object", additionalProperties: false };
+      const api = querySchema(schema, openapi);
+      expect(api.warnings).toEqual([]);
+      expect(api.operations[0]?.parameters[0]?.schema).toEqual(schema);
+    },
+  );
+
+  it("still rejects standalone boolean schemas in 3.0", () => {
+    const api = querySchema({ type: "array", items: true }, "3.0.3");
+    expect(api.warnings[0]?.message).toMatch(/boolean schemas/);
+  });
+
+  it("converts 3.0 boolean exclusive bounds to JSON Schema bounds", () => {
+    const api = querySchema(
+      {
+        type: "number",
+        minimum: 0,
+        exclusiveMinimum: true,
+        maximum: 10,
+        exclusiveMaximum: false,
+      },
+      "3.0.3",
+    );
+    expect(api.operations[0]?.parameters[0]?.schema).toEqual({
+      type: "number",
+      exclusiveMinimum: 0,
+      maximum: 10,
+    });
+  });
+
+  it("keeps numeric exclusive bounds in 3.1", () => {
+    const schema = { type: "number", exclusiveMinimum: 0 };
+    expect(querySchema(schema).operations[0]?.parameters[0]?.schema).toEqual(
+      schema,
+    );
+  });
+
+  it("charges copied enum data to the per-schema node budget", () => {
+    const api = querySchema({
+      type: "string",
+      enum: Array.from({ length: 20_000 }, (_, i) => `v${i}`),
+    });
+    expect(api.operations).toEqual([]);
+    expect(api.warnings[0]?.message).toMatch(/more than 10000 nodes/);
+  });
+
+  it("bounds total schema expansion across the document", () => {
+    const enumValues = Array.from({ length: 900 }, (_, i) => i);
+    // Each operation stays under the per-schema limit; together they do not.
+    const parameters = [{ $ref: "#/components/parameters/P" }];
+    const paths: Record<string, Json> = {};
+    for (let i = 0; i < 2000; i++)
+      paths[`/p${i}`] = { get: op(`op${i}`, { parameters }) };
+    const error = loadError(
+      doc(paths, {
+        components: {
+          parameters: {
+            P: {
+              name: "q",
+              in: "query",
+              schema: { type: "integer", enum: enumValues },
+            },
+          },
+        },
+      }),
+    );
+    expect(error.code).toBe("limit-exceeded");
+  });
+
+  it("sanitizes schema titles and descriptions at every level", () => {
+    const api = querySchema({
+      type: "object",
+      title: "T‮itle\nx",
+      description: "d\u0007esc",
+      $comment: "​",
+      properties: { a: { type: "string", description: "in‮ner" } },
+      default: { description: "lit‮eral" },
+    });
+    expect(api.operations[0]?.parameters[0]?.schema).toEqual({
+      type: "object",
+      title: "Title x",
+      description: "desc",
+      properties: { a: { type: "string", description: "inner" } },
+      default: { description: "lit‮eral" },
+    });
+  });
+
+  it("skips operations whose schema property names have control characters", () => {
+    const api = querySchema({
+      type: "object",
+      properties: { "a‮b": { type: "string" } },
+    });
+    expect(api.operations).toEqual([]);
+    expect(api.warnings[0]?.code).toBe("unsupported-construct");
+  });
+
+  it("ignores specification extensions in the Paths Object", () => {
+    const api = normalizeOpenApiDocument(
+      doc({ "x-owner": "team", "/a": { get: op("a") } }),
+    );
+    expect(api.operations.map((o) => o.operationId)).toEqual(["a"]);
+  });
+
+  it("counts duplicate operationIds on operations skipped for other reasons", () => {
+    const api = normalizeOpenApiDocument(
+      doc({
+        "/a": {
+          get: op("same"),
+          post: op("same", {
+            parameters: [{ name: "c", in: "cookie", schema: {} }],
+          }),
+        },
+      }),
+    );
+    expect(api.operations).toEqual([]);
+    expect(api.warnings.map((w) => w.code).sort()).toEqual([
+      "duplicate-operation-id",
+      "unsupported-construct",
+    ]);
+  });
+
+  it.each<[string, Json]>([
+    ["allOf", {}],
+    ["anyOf", "x"],
+    ["properties", []],
+  ])("skips the operation when %s is malformed", (keyword, value) => {
+    const api = normalizeOpenApiDocument(
+      doc(
+        {
+          "/a": {
+            get: op("a", {
+              parameters: [
+                {
+                  name: "q",
+                  in: "query",
+                  schema: { $ref: "#/components/schemas/S", [keyword]: value },
+                },
+              ],
+            }),
+          },
+          "/b": { get: op("b") },
+        },
+        { components: { schemas: { S: { type: "string" } } } },
+      ),
+    );
+    expect(api.operations.map((o) => o.operationId)).toEqual(["b"]);
+    expect(api.warnings[0]?.code).toBe("unsupported-construct");
+  });
+});

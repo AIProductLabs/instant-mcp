@@ -4,9 +4,11 @@ import {
   derefObject,
   inlineSchema,
   isObject,
+  SchemaBudgetError,
   type Json,
   type JsonObject,
   type ResolveLimits,
+  type SchemaBudget,
 } from "./refs.js";
 import {
   hasUnsafeNameChars,
@@ -160,9 +162,15 @@ export function normalizeOpenApiDocument(
 
   const warnings: LoadWarning[] = [];
   const operations: NormalizedOperation[] = [];
+  // Every operationId written in the document, including operations that are
+  // later skipped, so duplicate handling does not depend on other problems.
+  const idCounts = new Map<string, number>();
+  const budget: SchemaBudget = { used: 0 };
   let seen = 0;
 
   for (const [pathTemplate, rawPathItem] of Object.entries(paths)) {
+    // Specification extensions are allowed in the Paths Object.
+    if (pathTemplate.startsWith("x-")) continue;
     if (!pathTemplate.startsWith("/")) {
       throw new OpenApiLoadError(
         "invalid-document",
@@ -193,6 +201,13 @@ export function normalizeOpenApiDocument(
           `document has more than ${maxOperations} operations`,
         );
       }
+      if (
+        isObject(rawOperation) &&
+        typeof rawOperation["operationId"] === "string"
+      ) {
+        const id = rawOperation["operationId"];
+        idCounts.set(id, (idCounts.get(id) ?? 0) + 1);
+      }
       const label = `${method} ${sanitizeLine(pathTemplate, 200) ?? ""}`;
       try {
         operations.push(
@@ -200,6 +215,7 @@ export function normalizeOpenApiDocument(
             root,
             openapi30,
             limits,
+            budget,
             method,
             pathTemplate,
             pathItem,
@@ -209,7 +225,9 @@ export function normalizeOpenApiDocument(
           }),
         );
       } catch (error) {
-        if (error instanceof OperationSkip) {
+        if (error instanceof SchemaBudgetError) {
+          throw new OpenApiLoadError("limit-exceeded", error.message);
+        } else if (error instanceof OperationSkip) {
           warnings.push({
             code: error.code,
             message: `${label} skipped: ${error.message}`,
@@ -230,11 +248,8 @@ export function normalizeOpenApiDocument(
 
   // operationIds must be unique. Drop every operation sharing one so the
   // result does not depend on document order.
-  const counts = new Map<string, number>();
-  for (const op of operations)
-    counts.set(op.operationId, (counts.get(op.operationId) ?? 0) + 1);
   const unique = operations.filter((op) => {
-    if (counts.get(op.operationId) === 1) return true;
+    if (idCounts.get(op.operationId) === 1) return true;
     const label = `${op.method} ${sanitizeLine(op.pathTemplate, 200) ?? ""}`;
     warnings.push({
       code: "duplicate-operation-id",
@@ -259,6 +274,7 @@ interface OperationContext {
   readonly root: JsonObject;
   readonly openapi30: boolean;
   readonly limits: ResolveLimits;
+  readonly budget: SchemaBudget;
   readonly method: HttpMethod;
   readonly pathTemplate: string;
   readonly pathItem: JsonObject;

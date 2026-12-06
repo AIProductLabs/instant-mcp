@@ -54,8 +54,9 @@ hostile documents and assert the error code or warning.
 ### Edge Cases
 
 - Swagger 2.0, OpenAPI 3.2+, and missing `openapi` fields are rejected (`unsupported-version`).
-- Two operations with the same operationId: both are skipped (`duplicate-operation-id`), so the
-  result never depends on document order.
+- Two operations with the same operationId: both are skipped (`duplicate-operation-id`), even when
+  one is also skipped for another reason, so the result never depends on document order.
+- Specification extensions (`x-*`) in the Paths Object are ignored.
 - Path parameters missing from the template (or template variables with no parameter) skip the
   operation.
 - Optional request bodies with no `application/json` media type are dropped with a warning; required
@@ -93,13 +94,17 @@ hostile documents and assert the error code or warning.
 - **FR-010**: Path templates MUST contain only RFC 3986 path characters plus `{}` and no `.` or `..`
   segments.
 - **FR-011**: Text that becomes tool metadata MUST be stripped of C0/C1 control, bidi, and zero-width
-  characters and truncated (summary 256, description 4096 characters). Parameter names with such
-  characters MUST skip the operation. Untrusted values quoted in warnings MUST be sanitized.
-- **FR-012**: Schema inlining MUST be bounded (default 10,000 nodes and depth 64 per schema), and the
-  number of operations per document MUST be bounded (default 5,000).
+  characters and truncated (summary 256, description 4096 characters), including schema `title`,
+  `description`, and `$comment` at every level (literal `enum`/`default`/`example` data is left
+  as-is). Parameter and schema property names with such characters MUST skip the operation. Untrusted values quoted in warnings MUST be sanitized.
+- **FR-012**: Schema inlining MUST be bounded (default 10,000 nodes and depth 64 per schema,
+  1,000,000 nodes per document), counting copied data such as `enum` values, and the number of
+  operations per document MUST be bounded (default 5,000).
 - **FR-013**: Keys such as `__proto__` from the document MUST NOT change object prototypes in the
   output.
-- **FR-014**: OpenAPI 3.0 `nullable: true` MUST become a JSON Schema type union with `"null"`.
+- **FR-014**: OpenAPI 3.0 `nullable: true` MUST become a JSON Schema type union with `"null"`, and
+  3.0 boolean `exclusiveMinimum`/`exclusiveMaximum` MUST become numeric JSON Schema bounds.
+  Boolean `additionalProperties` is accepted in both versions.
   3.0 `$ref` siblings are ignored; 3.1 `$ref` siblings are kept alongside an `allOf`.
 - **FR-015**: The loader MUST sit behind `ApiDescriptionSource { load(): Promise<ApiDescription> }`
   with one implementation, `OpenApiFileSource`.

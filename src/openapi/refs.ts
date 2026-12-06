@@ -3,7 +3,14 @@
 // never reads another file or fetches a URL.
 
 import type { JsonSchema } from "./types.js";
-import { quote } from "./sanitize.js";
+import {
+  hasUnsafeNameChars,
+  MAX_DESCRIPTION_LENGTH,
+  MAX_SUMMARY_LENGTH,
+  quote,
+  sanitizeLine,
+  sanitizeText,
+} from "./sanitize.js";
 
 /** An operation uses a construct the MVP does not support; the operation is skipped. */
 export class UnsupportedConstructError extends Error {
@@ -33,14 +40,20 @@ function define(
 }
 
 export interface ResolveLimits {
-  /** Maximum schema nodes emitted for one inlined schema. */
+  /**
+   * Maximum nodes emitted for one inlined schema, counting both subschemas
+   * and copied data (enum, default, example, ...).
+   */
   readonly maxSchemaNodes: number;
+  /** Maximum nodes emitted across every schema inlined from one document. */
+  readonly maxTotalSchemaNodes: number;
   /** Maximum nesting depth while inlining. */
   readonly maxDepth: number;
 }
 
 export const DEFAULT_RESOLVE_LIMITS: ResolveLimits = {
   maxSchemaNodes: 10_000,
+  maxTotalSchemaNodes: 1_000_000,
   maxDepth: 64,
 };
 
@@ -150,30 +163,41 @@ const UNSUPPORTED_KEYWORDS = [
   "$recursiveRef",
 ];
 
-export interface SchemaInlineOptions {
-  readonly root: Json;
-  /** OpenAPI 3.0 schemas use `nullable` and ignore siblings of `$ref`. */
-  readonly openapi30: boolean;
-  readonly limits: ResolveLimits;
+/** Thrown when the document-wide schema budget is spent; the whole document is rejected. */
+export class SchemaBudgetError extends Error {
+  override readonly name = "SchemaBudgetError";
 }
 
-/** Deep copy of plain JSON data (enum, default, example, ...). */
-function copyData(value: Json, depth: number, limits: ResolveLimits): Json {
-  if (depth > limits.maxDepth) {
-    throw new UnsupportedConstructError(
-      `schema nesting exceeds ${limits.maxDepth} levels`,
-    );
-  }
-  if (Array.isArray(value))
-    return value.map((item) => copyData(item, depth + 1, limits));
-  if (isObject(value)) {
-    const out: JsonObject = {};
-    for (const [key, item] of Object.entries(value))
-      define(out, key, copyData(item, depth + 1, limits));
-    return out;
-  }
-  return value;
+/** Nodes emitted so far across every schema inlined from one document. */
+export interface SchemaBudget {
+  used: number;
 }
+
+export interface SchemaInlineOptions {
+  readonly root: Json;
+  /**
+   * OpenAPI 3.0 schemas use `nullable` and boolean exclusive bounds, ignore
+   * siblings of `$ref`, and allow booleans only for `additionalProperties`.
+   */
+  readonly openapi30: boolean;
+  readonly limits: ResolveLimits;
+  /** Shared across one document so many small schemas cannot add up unbounded. */
+  readonly budget: SchemaBudget;
+}
+
+// Free-text schema annotations that end up in tool metadata.
+const TEXT_ANNOTATIONS: ReadonlyMap<string, (value: unknown) => unknown> =
+  new Map([
+    ["title", (value: unknown) => sanitizeLine(value, MAX_SUMMARY_LENGTH)],
+    [
+      "description",
+      (value: unknown) => sanitizeText(value, MAX_DESCRIPTION_LENGTH),
+    ],
+    [
+      "$comment",
+      (value: unknown) => sanitizeText(value, MAX_DESCRIPTION_LENGTH),
+    ],
+  ]);
 
 /**
  * Produce a self-contained JSON Schema: every local `$ref` is inlined,
@@ -183,14 +207,20 @@ export function inlineSchema(
   schema: Json,
   options: SchemaInlineOptions,
 ): JsonSchema {
-  const { root, openapi30, limits } = options;
+  const { root, openapi30, limits, budget } = options;
   let nodes = 0;
   const refStack: string[] = [];
 
-  const visit = (value: Json, depth: number): JsonSchema => {
+  // Every emitted node, schema or copied data, is charged to both budgets.
+  const charge = (depth: number): void => {
     if (++nodes > limits.maxSchemaNodes) {
       throw new UnsupportedConstructError(
         `schema expands to more than ${limits.maxSchemaNodes} nodes`,
+      );
+    }
+    if (++budget.used > limits.maxTotalSchemaNodes) {
+      throw new SchemaBudgetError(
+        `schemas expand to more than ${limits.maxTotalSchemaNodes} nodes in total`,
       );
     }
     if (depth > limits.maxDepth) {
@@ -198,6 +228,24 @@ export function inlineSchema(
         `schema nesting exceeds ${limits.maxDepth} levels`,
       );
     }
+  };
+
+  /** Deep copy of plain JSON data (enum, default, example, ...). */
+  const copyData = (value: Json, depth: number): Json => {
+    charge(depth);
+    if (Array.isArray(value))
+      return value.map((item) => copyData(item, depth + 1));
+    if (isObject(value)) {
+      const out: JsonObject = {};
+      for (const [key, item] of Object.entries(value))
+        define(out, key, copyData(item, depth + 1));
+      return out;
+    }
+    return value;
+  };
+
+  const visit = (value: Json, depth: number): JsonSchema => {
+    charge(depth);
     if (typeof value === "boolean") {
       if (openapi30)
         throw new UnsupportedConstructError(
@@ -241,23 +289,64 @@ export function inlineSchema(
 
     const out: Record<string, unknown> = {};
     for (const [key, item] of Object.entries(value)) {
-      if (SCHEMA_KEYWORDS.has(key)) {
+      if (key === "additionalProperties" && typeof item === "boolean") {
+        // Valid in both 3.0 and 3.1, unlike standalone boolean schemas.
+        define(out, key, item);
+      } else if (SCHEMA_KEYWORDS.has(key)) {
         define(out, key, visit(item, depth + 1));
-      } else if (SCHEMA_ARRAY_KEYWORDS.has(key) && Array.isArray(item)) {
+      } else if (SCHEMA_ARRAY_KEYWORDS.has(key)) {
+        if (!Array.isArray(item)) {
+          throw new UnsupportedConstructError(
+            `schema keyword "${key}" must be an array`,
+          );
+        }
         define(
           out,
           key,
           item.map((sub) => visit(sub, depth + 1)),
         );
-      } else if (SCHEMA_MAP_KEYWORDS.has(key) && isObject(item)) {
+      } else if (SCHEMA_MAP_KEYWORDS.has(key)) {
+        if (!isObject(item)) {
+          throw new UnsupportedConstructError(
+            `schema keyword "${key}" must be an object`,
+          );
+        }
         const map: Record<string, unknown> = {};
-        for (const [name, sub] of Object.entries(item))
+        for (const [name, sub] of Object.entries(item)) {
+          if (key === "properties" && hasUnsafeNameChars(name)) {
+            throw new UnsupportedConstructError(
+              `property name ${quote(name)} has control characters`,
+            );
+          }
           define(map, name, visit(sub, depth + 1));
+        }
         define(out, key, map);
-      } else if (key === "nullable" && openapi30) {
+      } else if (TEXT_ANNOTATIONS.has(key)) {
+        const text = TEXT_ANNOTATIONS.get(key)?.(item);
+        if (text !== undefined) define(out, key, text);
+      } else if (
+        openapi30 &&
+        (key === "nullable" ||
+          ((key === "exclusiveMinimum" || key === "exclusiveMaximum") &&
+            typeof item === "boolean"))
+      ) {
         // Converted below.
       } else {
-        define(out, key, copyData(item, depth + 1, limits));
+        define(out, key, copyData(item, depth + 1));
+      }
+    }
+
+    if (openapi30) {
+      // 3.0 exclusive bounds are boolean modifiers of minimum/maximum;
+      // JSON Schema uses the bound itself as the exclusive value.
+      for (const [flag, bound] of [
+        ["exclusiveMinimum", "minimum"],
+        ["exclusiveMaximum", "maximum"],
+      ] as const) {
+        if (value[flag] === true && typeof out[bound] === "number") {
+          define(out, flag, out[bound]);
+          Reflect.deleteProperty(out, bound);
+        }
       }
     }
 
