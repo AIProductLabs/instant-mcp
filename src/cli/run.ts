@@ -5,7 +5,11 @@ import {
   LocalFileConfigProvider,
   type RuntimeConfig,
 } from "../config/index.js";
-import type { ExecutionLogEntry, ExecutionLogger } from "../executor/index.js";
+import {
+  EnvCredentialProvider,
+  type ExecutionLogEntry,
+  type ExecutionLogger,
+} from "../executor/index.js";
 import { OpenApiLoadError } from "../openapi/index.js";
 import { createRuntime, type Runtime } from "../runtime/index.js";
 import {
@@ -157,7 +161,15 @@ async function load(
       ...(deps.env !== undefined && { env: deps.env }),
       ...(deps.cwd !== undefined && { cwd: deps.cwd }),
     }).load();
-    const runtime = await createRuntime({ config, logger });
+    // Credentials resolve from the same environment the configuration was
+    // checked against, so an injected env is never mixed with process.env.
+    const runtime = await createRuntime({
+      config,
+      logger,
+      ...(deps.env !== undefined && {
+        credentialProvider: new EnvCredentialProvider(deps.env),
+      }),
+    });
     for (const warning of runtime.description.warnings) {
       const where =
         warning.operation === undefined ||

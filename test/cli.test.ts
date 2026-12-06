@@ -1,11 +1,14 @@
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
+import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import type { Server } from "@modelcontextprotocol/sdk/server/index.js";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { run, type CliIo } from "../src/cli/run.js";
 import { readVersion } from "../src/cli/version.js";
 import type { TransportAdapter } from "../src/transport/index.js";
+import { startServer } from "./executor/helpers.js";
 
 const PETSTORE = resolve(__dirname, "openapi/fixtures/petstore.yaml");
 
@@ -151,6 +154,62 @@ describe("cli", () => {
       expect(served).toBeDefined();
       expect(io.out).toBe("");
       expect(io.err).toContain("serving 2 tool(s)");
+    });
+
+    it("resolves credentials from the injected environment", async () => {
+      const upstream = await startServer((_req, res) => {
+        res.setHeader("content-type", "application/json");
+        res.end("{}");
+      });
+      const name = "CLI_TEST_INJECTED_TOKEN";
+      vi.stubEnv(name, "host-token");
+      try {
+        const path = writeConfig(
+          [
+            "version: 1",
+            "api:",
+            `  openapi: ${JSON.stringify(PETSTORE)}`,
+            `  baseUrl: ${upstream.origin}/v1`,
+            "operations:",
+            "  showPetById: {}",
+            "credentials:",
+            "  type: bearer",
+            `  env: ${name}`,
+            "http:",
+            "  allowPrivateNetwork: true",
+            "",
+          ].join("\n"),
+        );
+        const client = new Client({ name: "test", version: "0" });
+        const transport: TransportAdapter = {
+          serve: async (server) => {
+            const [clientSide, serverSide] =
+              InMemoryTransport.createLinkedPair();
+            await server.connect(serverSide);
+            await client.connect(clientSide);
+            const result = await client.callTool({
+              name: "showPetById",
+              arguments: { petId: "1" },
+            });
+            expect(result.isError).not.toBe(true);
+            await client.close();
+          },
+          close: () => Promise.resolve(),
+        };
+        const io = capture();
+        const code = await run(["serve", "--config", path], io, {
+          env: { [name]: "injected-token" },
+          transport: () => transport,
+        });
+        expect(code).toBe(0);
+        expect(upstream.requests).toHaveLength(1);
+        expect(upstream.requests[0]?.headers.authorization).toBe(
+          "Bearer injected-token",
+        );
+      } finally {
+        vi.unstubAllEnvs();
+        await upstream.close();
+      }
     });
 
     it("does not start a transport when configuration is invalid", async () => {

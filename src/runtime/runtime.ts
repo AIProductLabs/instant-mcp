@@ -6,10 +6,12 @@ import {
   type ToolCatalog,
 } from "../catalog/index.js";
 import type { RuntimeConfig } from "../config/index.js";
-import { ApiExecutor, errorResult } from "../executor/index.js";
+import { ApiExecutor, errorResult, noopLogger } from "../executor/index.js";
 import { setOwn } from "../executor/own.js";
 import type {
+  ExecutionLogEntry,
   ExecutionLogger,
+  ExecutorErrorCode,
   HttpClient,
   CredentialProvider,
 } from "../executor/index.js";
@@ -19,7 +21,7 @@ import {
   type ApiDescriptionSource,
   type NormalizedOperation,
 } from "../openapi/index.js";
-import { quote } from "../openapi/sanitize.js";
+import { quote, sanitizeLine } from "../openapi/sanitize.js";
 import {
   AllowlistPolicyProvider,
   PolicyDeniedError,
@@ -43,7 +45,10 @@ export interface RuntimeOptions {
   readonly policy?: PolicyProvider;
   /** Default: an {@link ApiExecutor} built from `config` and the options below. */
   readonly executor?: OperationExecutor;
-  /** Passed to the default executor. */
+  /**
+   * Receives one entry per call. The default executor logs the calls it runs;
+   * the runtime logs the calls it rejects before reaching the executor.
+   */
   readonly logger?: ExecutionLogger;
   /** Passed to the default executor. */
   readonly httpClient?: HttpClient;
@@ -68,16 +73,19 @@ export class Runtime {
   readonly #catalog: ToolCatalog;
   readonly #policy: PolicyProvider;
   readonly #executor: OperationExecutor;
+  readonly #logger: ExecutionLogger;
 
   constructor(
     readonly description: ApiDescription,
     catalog: ToolCatalog,
     policy: PolicyProvider,
     executor: OperationExecutor,
+    logger: ExecutionLogger = noopLogger,
   ) {
     this.#catalog = catalog;
     this.#policy = policy;
     this.#executor = executor;
+    this.#logger = logger;
   }
 
   get catalog(): ToolCatalog {
@@ -94,19 +102,44 @@ export class Runtime {
    * policy no longer allows is refused even though it was listed.
    */
   async callTool(name: string, args: unknown): Promise<CallToolResult> {
+    const started = Date.now();
+    // Calls rejected here never reach the executor, which logs the rest, so
+    // each call still yields exactly one entry. Argument values are not logged.
+    const log = (entry: Omit<ExecutionLogEntry, "durationMs">) =>
+      this.#logger.log({ ...entry, durationMs: Date.now() - started });
+
     const tool = this.#catalog.get(name);
-    if (tool === undefined) throw new UnknownToolError(name);
+    if (tool === undefined) {
+      log({
+        tool: sanitizeLine(name, 120) ?? "",
+        outcome: "rejected",
+        errorCode: "unknown-tool",
+      });
+      throw new UnknownToolError(name);
+    }
+
+    const { operationId, method } = tool.operation;
+    const reject = (code: ExecutorErrorCode, message: string) => {
+      log({
+        operationId,
+        method,
+        // Same outcome mapping as the executor's own rejections.
+        outcome: code === "invalid-arguments" ? "rejected" : "failed",
+        errorCode: code,
+      });
+      return errorResult(code, message);
+    };
 
     try {
       authorizeInvocation(this.#policy, tool.operation);
     } catch (error) {
       if (error instanceof PolicyDeniedError)
-        return errorResult("request-rejected", error.message);
+        return reject("request-rejected", error.message);
       throw error;
     }
 
     const grouped = groupArguments(tool.bindings, args);
-    if (!grouped.ok) return errorResult("invalid-arguments", grouped.message);
+    if (!grouped.ok) return reject("invalid-arguments", grouped.message);
     return this.#executor.execute(tool.operation, grouped.args);
   }
 }
@@ -142,7 +175,7 @@ export async function createRuntime(options: RuntimeOptions): Promise<Runtime> {
       }),
       ...(options.logger !== undefined && { logger: options.logger }),
     });
-  return new Runtime(description, catalog, policy, executor);
+  return new Runtime(description, catalog, policy, executor, options.logger);
 }
 
 type Grouped =

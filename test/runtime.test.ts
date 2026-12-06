@@ -2,6 +2,7 @@ import { resolve } from "node:path";
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import { describe, expect, it } from "vitest";
 import type { RuntimeConfig } from "../src/config/index.js";
+import type { ExecutionLogEntry } from "../src/executor/index.js";
 import type { NormalizedOperation } from "../src/openapi/index.js";
 import type { PolicyProvider } from "../src/policy/index.js";
 import {
@@ -140,6 +141,71 @@ describe("runtime", () => {
     expect(result.isError).toBe(true);
     expect(textOf(result)).toContain("not allowed by configuration");
     expect(executor.calls).toEqual([]);
+  });
+
+  it("logs calls it rejects before the executor, without argument values", async () => {
+    let allow = true;
+    const policy: PolicyProvider = {
+      evaluate: () =>
+        allow
+          ? { allowed: true }
+          : { allowed: false, reason: "not-allowlisted" },
+    };
+    const logs: ExecutionLogEntry[] = [];
+    const executor = new RecordingExecutor();
+    const runtime = await createRuntime({
+      config: config({ showPetById: { allowWrite: false } }),
+      policy,
+      executor,
+      logger: { log: (entry) => logs.push(entry) },
+    });
+
+    await runtime.callTool("showPetById", {
+      petId: "1",
+      secretArg: "do-not-log",
+    });
+    await expect(runtime.callTool("nope\nx", {})).rejects.toBeInstanceOf(
+      UnknownToolError,
+    );
+    allow = false;
+    await runtime.callTool("showPetById", { petId: "1" });
+
+    expect(executor.calls).toEqual([]);
+    expect(logs).toEqual([
+      {
+        operationId: "showPetById",
+        method: "GET",
+        outcome: "rejected",
+        errorCode: "invalid-arguments",
+        durationMs: expect.any(Number),
+      },
+      {
+        tool: "nope x",
+        outcome: "rejected",
+        errorCode: "unknown-tool",
+        durationMs: expect.any(Number),
+      },
+      {
+        operationId: "showPetById",
+        method: "GET",
+        outcome: "failed",
+        errorCode: "request-rejected",
+        durationMs: expect.any(Number),
+      },
+    ]);
+    expect(JSON.stringify(logs)).not.toContain("do-not-log");
+    expect(JSON.stringify(logs)).not.toContain("secretArg");
+  });
+
+  it("does not log calls it hands to the executor", async () => {
+    const logs: ExecutionLogEntry[] = [];
+    const runtime = await createRuntime({
+      config: config({ listPets: { allowWrite: false } }),
+      executor: new RecordingExecutor(),
+      logger: { log: (entry) => logs.push(entry) },
+    });
+    await runtime.callTool("listPets", {});
+    expect(logs).toEqual([]);
   });
 
   it("keeps __proto__ parameters as own properties", () => {
