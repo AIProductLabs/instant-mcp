@@ -111,6 +111,5 @@ Until 1.0 the configuration schema may still change.
   [roadmap](docs/roadmap.md)
 - [Changelog](CHANGELOG.md)
 - [Contributing](CONTRIBUTING.md)
-- Security policy: not published yet; it is tracked in
-  [#43](https://github.com/AIProductLabs/instant-mcp/issues/43)
+- [Security policy](SECURITY.md)
 - License: [Apache License 2.0](LICENSE)
