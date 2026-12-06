@@ -13,11 +13,33 @@ The project is designed to run locally beside an agent and in operator-managed e
 - **Safe by configuration:** make exposed operations explicit; keep write access and result caching opt-in.
 - **Reusable by design:** keep runtime capabilities behind small interfaces so operators can adapt configuration, credentials, caching, and telemetry to their environment.
 
+## Quick start
+
+Instant MCP is on npm as [`instant-mcp`](https://www.npmjs.com/package/instant-mcp). With Node.js 22.12 or later, there is nothing to build:
+
+```sh
+npx instant-mcp --help
+npx instant-mcp validate --config /path/to/instant-mcp.yaml
+```
+
+An MCP client starts the server with the same package:
+
+```json
+{
+  "mcpServers": {
+    "my-api": {
+      "command": "npx",
+      "args": ["-y", "instant-mcp", "serve", "--config", "/path/to/instant-mcp.yaml"]
+    }
+  }
+}
+```
+
+**Start here:** [Getting started](docs/getting-started.md) takes you from an empty machine to an agent calling the US National Weather Service API, and has an offline example that runs entirely on your machine.
+
 ## Project status
 
-Early, unreleased. The local runtime works from a checkout: `instant-mcp validate` and `instant-mcp serve` load a [configuration file](docs/configuration.md) and a local OpenAPI 3.0 or 3.1 document, and serve the allowlisted operations as MCP tools over stdio. Instant MCP is not published to npm yet, and the configuration schema may still change. Streamable HTTP, the container image, and the other CLI commands are planned; see [the roadmap](docs/roadmap.md).
-
-**Start here:** [Getting started](docs/getting-started.md) takes you from a clean checkout to an agent calling the US National Weather Service API, and has an offline example that runs entirely on your machine.
+Early. `instant-mcp validate` and `instant-mcp serve` load a [configuration file](docs/configuration.md) and a local OpenAPI 3.0 or 3.1 document, and serve the allowlisted operations as MCP tools over stdio. Releases are listed in the [changelog](CHANGELOG.md); until 1.0 the configuration schema may still change. Streamable HTTP, the container image, and the other CLI commands are planned; see [the roadmap](docs/roadmap.md).
 
 ## Architecture
 
@@ -27,7 +49,7 @@ See [architecture decisions](docs/architecture.md) and [product direction](docs/
 
 ## Contributing
 
-See [CONTRIBUTING.md](CONTRIBUTING.md) for how feature specs are organized.
+See [CONTRIBUTING.md](CONTRIBUTING.md) for how feature specs are organized and how releases are made. To run from a checkout, see [Build from source](docs/getting-started.md#build-from-source).
 
 ## License
 

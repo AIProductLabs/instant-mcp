@@ -1,0 +1,23 @@
+# Changelog
+
+All notable changes to Instant MCP are recorded here. The format follows
+[Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow
+[Semantic Versioning](https://semver.org/spec/v2.0.0.html). Until 1.0, a minor version may change
+the configuration schema.
+
+## [0.1.0] - Unreleased
+
+First release published to npm. Run it with `npx instant-mcp`.
+
+### Added
+
+- `instant-mcp validate`: load a configuration file and a local OpenAPI 3.0 or 3.1 document, and
+  print the tools an agent will see.
+- `instant-mcp serve`: serve the allowlisted operations as MCP tools over stdio.
+- Configuration file (`version: 1`) with an explicit operation allowlist, `allowWrite` opt-in for
+  writes, bearer or header credentials read from environment variables, and HTTP limits.
+- Upstream requests pinned to `api.baseUrl`, with private, loopback, link-local, and
+  cloud-metadata addresses refused unless `http.allowPrivateNetwork` is set.
+- Getting-started guide with a National Weather Service example and an offline pet store example.
+
+[0.1.0]: https://github.com/AIProductLabs/instant-mcp/releases/tag/v0.1.0

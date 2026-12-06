@@ -1,6 +1,6 @@
 # Getting started
 
-This guide takes you from a clean checkout to an agent calling a real API through Instant MCP.
+This guide takes you from a machine with Node.js to an agent calling a real API through Instant MCP.
 The worked example uses the public US National Weather Service (NWS) API, which needs no account
 or key. An [offline example](#offline-example-pet-store) that runs entirely on your machine follows
 it.
@@ -9,20 +9,30 @@ Instant MCP reads a configuration file and an OpenAPI document, then serves the 
 allowlist as MCP tools over stdio. The full configuration reference is in
 [configuration.md](configuration.md).
 
-## 1. Install and build
+## 1. Install
 
-You need Node.js 22.12 or later and git. The commands are the same on macOS, Linux, and Windows.
+You need Node.js 22.12 or later. Instant MCP is published to npm as
+[`instant-mcp`](https://www.npmjs.com/package/instant-mcp), so there is nothing to build: `npx`
+downloads it on first use. The commands are the same on macOS, Linux, and Windows.
 
 ```sh
-git clone https://github.com/AIProductLabs/instant-mcp.git
-cd instant-mcp
-npm ci
-npm run build
-node dist/cli/main.js --help
+npx instant-mcp --version
+npx instant-mcp --help
 ```
 
-The CLI is `dist/cli/main.js`. Instant MCP is not published to npm yet, so the examples below run
-it with `node`. If you want an `instant-mcp` command on your `PATH`, run `npm link` in the checkout.
+The examples below use `npx instant-mcp`. To put an `instant-mcp` command on your `PATH` instead,
+run `npm install -g instant-mcp` and leave out `npx`.
+
+The example configurations used in this guide are in the repository, not in the npm package. Fetch
+them with git (or download the repository as a ZIP from GitHub):
+
+```sh
+git clone --depth 1 https://github.com/AIProductLabs/instant-mcp.git
+```
+
+Run the commands in this guide from the directory that contains the `instant-mcp` clone, not from
+inside it. Inside the checkout, `npx instant-mcp` resolves to the unbuilt local project instead of
+the published package. (To run from source, see [Build from source](#build-from-source).)
 
 ## 2. The minimum configuration
 
@@ -65,7 +75,7 @@ For an API key in a custom header, use `type: header` and `header: X-API-Key`.
 ## 3. Check the configuration
 
 ```sh
-node dist/cli/main.js validate --config examples/nws/instant-mcp.yaml
+npx instant-mcp validate --config instant-mcp/examples/nws/instant-mcp.yaml
 ```
 
 ```text
@@ -87,7 +97,7 @@ credential variable that is not set) is printed to stderr and the exit code is 1
 ## 4. Run the server
 
 ```sh
-node dist/cli/main.js serve --config examples/nws/instant-mcp.yaml
+npx instant-mcp serve --config instant-mcp/examples/nws/instant-mcp.yaml
 ```
 
 `serve` speaks MCP on stdin and stdout, so you normally do not run it yourself: your MCP client
@@ -98,8 +108,8 @@ request headers, or bodies. The server exits when the client closes the connecti
 ## 5. Connect an MCP client
 
 Any MCP client that can start a local stdio server works. The client needs a command, its
-arguments, and any environment variables. Use **absolute paths**: clients start the server from a
-working directory you do not control. (Paths inside the configuration file are resolved from the
+arguments, and any environment variables. Use an **absolute path** for the configuration: clients
+start the server from a working directory you do not control. (Paths inside the configuration file are resolved from the
 file's own directory, so they can stay relative.)
 
 Most clients, including Claude Desktop and Cursor, use this JSON shape (Claude Desktop reads it from
@@ -109,9 +119,10 @@ Most clients, including Claude Desktop and Cursor, use this JSON shape (Claude D
 {
   "mcpServers": {
     "weather": {
-      "command": "node",
+      "command": "npx",
       "args": [
-        "/path/to/instant-mcp/dist/cli/main.js",
+        "-y",
+        "instant-mcp",
         "serve",
         "--config",
         "/path/to/instant-mcp/examples/nws/instant-mcp.yaml"
@@ -121,9 +132,13 @@ Most clients, including Claude Desktop and Cursor, use this JSON shape (Claude D
 }
 ```
 
-On Windows, write paths with forward slashes (`C:/Users/you/instant-mcp/dist/cli/main.js`) or
-escape the backslashes (`C:\\Users\\you\\...`). If the client cannot find `node`, put the full path
-to the Node.js executable in `command`.
+`-y` lets `npx` download the package without asking, which a client cannot answer. `npx` runs the
+latest release; to stay on a version you have reviewed, write `instant-mcp@0.1.0` in place of
+`instant-mcp`.
+
+On Windows, write paths with forward slashes (`C:/Users/you/instant-mcp/examples/nws/instant-mcp.yaml`)
+or escape the backslashes (`C:\\Users\\you\\...`). If the client cannot find `npx`, put the full path
+to it in `command` (on Windows, `npx.cmd`).
 
 For an API with credentials, pass the variable the configuration names through `env`. Most clients
 do not forward your whole shell environment to the servers they start:
@@ -135,7 +150,7 @@ do not forward your whole shell environment to the servers they start:
 With Claude Code, the same server is one command:
 
 ```sh
-claude mcp add weather -- node /path/to/instant-mcp/dist/cli/main.js serve --config /path/to/instant-mcp/examples/nws/instant-mcp.yaml
+claude mcp add weather -- npx -y instant-mcp serve --config /path/to/instant-mcp/examples/nws/instant-mcp.yaml
 ```
 
 (Add `-e MY_API_TOKEN=...` before `--` for an API with credentials.)
@@ -172,7 +187,7 @@ taken from the environment. The automated test `test/examples.test.ts` runs this
 In one terminal, start the mock API (it listens on `127.0.0.1:4010`):
 
 ```sh
-PETSTORE_TOKEN=example-token node examples/petstore/mock-api.mjs
+PETSTORE_TOKEN=example-token node instant-mcp/examples/petstore/mock-api.mjs
 ```
 
 On Windows PowerShell, set the variable first: `$env:PETSTORE_TOKEN = "example-token"`.
@@ -180,7 +195,7 @@ On Windows PowerShell, set the variable first: `$env:PETSTORE_TOKEN = "example-t
 Check the configuration, with the same variable set:
 
 ```sh
-PETSTORE_TOKEN=example-token node dist/cli/main.js validate --config examples/petstore/instant-mcp.yaml
+PETSTORE_TOKEN=example-token npx instant-mcp validate --config instant-mcp/examples/petstore/instant-mcp.yaml
 ```
 
 It lists `listPets` and `showPetById`. (It also warns that `GET /health` is skipped because it
@@ -192,9 +207,10 @@ server to your client as in step 5, passing the token through `env`:
 {
   "mcpServers": {
     "petstore": {
-      "command": "node",
+      "command": "npx",
       "args": [
-        "/path/to/instant-mcp/dist/cli/main.js",
+        "-y",
+        "instant-mcp",
         "serve",
         "--config",
         "/path/to/instant-mcp/examples/petstore/instant-mcp.yaml"
@@ -232,6 +248,24 @@ The mock API listens on loopback, which Instant MCP refuses by default. The exam
   if the upstream echoes it, and is never logged. The allowlist, `allowWrite`, credentials, and
   `allowPrivateNetwork` cannot be overridden from the environment, so they always come from the
   file you reviewed.
+
+## Build from source
+
+Contributors, and anyone who wants to run an unreleased commit, can build the CLI from a checkout.
+This needs git as well as Node.js 22.12 or later.
+
+```sh
+git clone https://github.com/AIProductLabs/instant-mcp.git
+cd instant-mcp
+npm ci
+npm run build
+node dist/cli/main.js --help
+```
+
+The built CLI is `dist/cli/main.js`. Wherever this guide says `npx instant-mcp`, use
+`node /path/to/instant-mcp/dist/cli/main.js`; in a client configuration, set `"command": "node"`
+and make that path the first argument. `npm link` in the checkout puts the built `instant-mcp` on
+your `PATH`.
 
 ## Next steps
 
