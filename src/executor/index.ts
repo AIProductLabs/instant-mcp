@@ -1,3 +1,48 @@
-// Placeholder for the executor boundary (see docs/architecture.md).
-// Implemented in later MVP sub-issues.
-export {};
+// Executor boundary (see docs/architecture.md): validates tool arguments and
+// runs one operation as one bounded request to the configured upstream origin.
+export {
+  ApiExecutor,
+  DEFAULT_MAX_REDIRECTS,
+  type ApiExecutorOptions,
+} from "./executor.js";
+export {
+  ArgumentValidator,
+  buildInputSchema,
+  type ArgumentCheck,
+  type ToolArguments,
+} from "./arguments.js";
+export { isBlockedAddress } from "./address.js";
+export {
+  createStreamLogger,
+  EnvCredentialProvider,
+  NoopCacheProvider,
+  noopLogger,
+} from "./defaults.js";
+export {
+  NodeHttpClient,
+  type NodeHttpClientOptions,
+} from "./node-http-client.js";
+export {
+  ArgumentError,
+  buildRequest,
+  OriginPinError,
+  type PreparedRequest,
+} from "./request.js";
+export {
+  errorResult,
+  responseResult,
+  type ExecutorErrorCode,
+} from "./result.js";
+export {
+  HttpClientError,
+  type CachedResult,
+  type CacheProvider,
+  type CredentialProvider,
+  type ExecutionLogEntry,
+  type ExecutionLogger,
+  type HttpClient,
+  type HttpClientErrorCode,
+  type HttpRequest,
+  type HttpResponse,
+  type ResolvedCredential,
+} from "./types.js";

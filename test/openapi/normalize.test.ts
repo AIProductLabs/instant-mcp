@@ -170,11 +170,20 @@ describe("normalizeOpenApiDocument: operations", () => {
       }),
     );
     expect(api.operations[0]?.parameters).toEqual([
-      { name: "q", in: "query", required: true, schema: { type: "integer" } },
+      {
+        name: "q",
+        in: "query",
+        required: true,
+        style: "form",
+        explode: true,
+        schema: { type: "integer" },
+      },
       {
         name: "keep",
         in: "query",
         required: false,
+        style: "form",
+        explode: true,
         schema: { type: "string" },
       },
     ]);
@@ -854,5 +863,91 @@ describe("normalizeOpenApiDocument: warning formatting", () => {
     );
     expect(api.operations.map((o) => o.operationId)).toEqual(["b"]);
     expect(api.warnings[0]?.code).toBe("invalid-operation-id");
+  });
+});
+
+describe("normalizeOpenApiDocument: parameter style and explode", () => {
+  const withParams = (parameters: Json[]): Json =>
+    doc({ "/items/{id}": { get: op("getItem", { parameters }) } });
+  const idParam: Json = { ...(pathParam("id") as object) };
+
+  it("fills in the OpenAPI defaults per location", () => {
+    const api = normalizeOpenApiDocument(
+      withParams([
+        idParam,
+        { name: "tags", in: "query", schema: { type: "array" } },
+        { name: "X-Trace", in: "header", schema: { type: "string" } },
+      ]),
+    );
+    expect(
+      api.operations[0]?.parameters.map((p) => [p.name, p.style, p.explode]),
+    ).toEqual([
+      ["id", "simple", false],
+      ["tags", "form", true],
+      ["X-Trace", "simple", false],
+    ]);
+  });
+
+  it("keeps an explicit explode setting", () => {
+    const api = normalizeOpenApiDocument(
+      withParams([
+        { ...(idParam as object), explode: true },
+        {
+          name: "tags",
+          in: "query",
+          style: "form",
+          explode: false,
+          schema: { type: "array" },
+        },
+      ]),
+    );
+    expect(
+      api.operations[0]?.parameters.map((p) => [p.name, p.style, p.explode]),
+    ).toEqual([
+      ["id", "simple", true],
+      ["tags", "form", false],
+    ]);
+  });
+
+  it.each(["deepObject", "spaceDelimited", "pipeDelimited", "made-up"])(
+    "drops an optional query parameter with style %s and warns",
+    (style) => {
+      const api = normalizeOpenApiDocument(
+        withParams([
+          idParam,
+          { name: "filter", in: "query", style, schema: { type: "object" } },
+        ]),
+      );
+      expect(api.operations[0]?.parameters.map((p) => p.name)).toEqual(["id"]);
+      expect(api.warnings).toEqual([
+        expect.objectContaining({
+          code: "unsupported-parameter-style",
+          operation: "GET /items/{id}",
+        }),
+      ]);
+    },
+  );
+
+  it("skips the operation when a required parameter has an unsupported style", () => {
+    const api = normalizeOpenApiDocument(
+      withParams([{ ...(idParam as object), style: "matrix" }]),
+    );
+    expect(api.operations).toEqual([]);
+    expect(api.warnings).toEqual([
+      expect.objectContaining({ code: "unsupported-parameter-style" }),
+    ]);
+  });
+
+  it.each([
+    ["style", 5],
+    ["explode", "yes"],
+  ])("skips the operation when %s has the wrong type", (key, value) => {
+    const api = normalizeOpenApiDocument(
+      withParams([{ ...(idParam as object), [key]: value }]),
+    );
+    expect(api.operations).toEqual([]);
+    expect(api.warnings).toEqual([
+      expect.objectContaining({ code: "invalid-operation" }),
+    ]);
   });
 });

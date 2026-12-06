@@ -28,6 +28,7 @@ import {
   type NormalizedParameter,
   type NormalizedRequestBody,
   type ParameterLocation,
+  type ParameterStyle,
 } from "./types.js";
 
 const METHODS: readonly HttpMethod[] = [
@@ -466,6 +467,10 @@ function normalizeParameter(
     );
   }
 
+  const required = param["required"] === true;
+  const serialization = parameterSerialization(ctx, param, location, required);
+  if (serialization === undefined) return undefined;
+
   const schema = inlineSchema(param["schema"], ctx);
   const description = sanitizeText(
     param["description"],
@@ -474,11 +479,61 @@ function normalizeParameter(
   return {
     name,
     in: location satisfies ParameterLocation,
-    required: param["required"] === true,
+    required,
     ...(description !== undefined && { description }),
     ...(param["deprecated"] === true && { deprecated: true }),
+    ...serialization,
     schema,
   };
+}
+
+/** The one style per location the executor can serialize. */
+const SUPPORTED_STYLE: Readonly<Record<ParameterLocation, ParameterStyle>> = {
+  path: "simple",
+  query: "form",
+  header: "simple",
+};
+
+/**
+ * Resolve `style` and `explode` with the OpenAPI defaults. A style the
+ * executor cannot serialize drops an optional parameter, or skips the
+ * operation when the parameter is required, rather than guessing a format.
+ */
+function parameterSerialization(
+  ctx: OperationContext,
+  param: JsonObject,
+  location: ParameterLocation,
+  required: boolean,
+): { style: ParameterStyle; explode: boolean } | undefined {
+  const name = param["name"] as string;
+  const rawStyle = param["style"];
+  const rawExplode = param["explode"];
+  if (rawStyle !== undefined && typeof rawStyle !== "string") {
+    throw new OperationSkip(
+      "invalid-operation",
+      `parameter ${quote(name)} has a non-string "style"`,
+    );
+  }
+  if (rawExplode !== undefined && typeof rawExplode !== "boolean") {
+    throw new OperationSkip(
+      "invalid-operation",
+      `parameter ${quote(name)} has a non-boolean "explode"`,
+    );
+  }
+  const supported = SUPPORTED_STYLE[location];
+  const style = rawStyle ?? supported;
+  if (style !== supported) {
+    const message = `${location} parameter ${quote(name)} uses style ${quote(style)}; only ${quote(supported)} is supported`;
+    if (required)
+      throw new OperationSkip("unsupported-parameter-style", message);
+    ctx.warnings.push({
+      code: "unsupported-parameter-style",
+      message: `${ctx.label}: ${message}, so the optional parameter was ignored`,
+      operation: ctx.label,
+    });
+    return undefined;
+  }
+  return { style, explode: rawExplode ?? style === "form" };
 }
 
 const JSON_MEDIA_TYPE = /^application\/json\s*(;.*)?$/i;

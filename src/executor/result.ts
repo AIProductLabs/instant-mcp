@@ -1,0 +1,65 @@
+import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
+import { sanitizeLine } from "../openapi/sanitize.js";
+import type { HttpResponse } from "./types.js";
+
+const TEXT_TYPE =
+  /^(text\/[^;]+|application\/(json|[^;]*\+json|xml|[^;]*\+xml|javascript|x-www-form-urlencoded|yaml|x-yaml|problem\+json))\s*(;|$)/i;
+
+export type ExecutorErrorCode =
+  | "invalid-arguments"
+  | "credential-unavailable"
+  | "request-rejected"
+  | "redirect-refused"
+  | "too-many-redirects"
+  | "blocked-destination"
+  | "timeout"
+  | "network"
+  | "invalid-response";
+
+/** A tool error result. `message` must never contain secrets. */
+export function errorResult(
+  code: ExecutorErrorCode,
+  message: string,
+): CallToolResult {
+  return {
+    isError: true,
+    content: [{ type: "text", text: `Error (${code}): ${message}` }],
+  };
+}
+
+/**
+ * Map an upstream response to a tool result: status line, content type, and
+ * the body as text (binary bodies are summarized, not returned). Non-2xx
+ * responses are tool errors. Response headers other than Content-Type are
+ * not returned.
+ */
+export function responseResult(
+  response: HttpResponse,
+  maxResponseBytes: number,
+): CallToolResult {
+  const status = `HTTP ${response.status}${
+    response.statusText
+      ? ` ${sanitizeLine(response.statusText, 100) ?? ""}`
+      : ""
+  }`;
+  const contentType = sanitizeLine(response.headers["content-type"], 200);
+  const lines = [status];
+  if (contentType !== undefined) lines.push(`Content-Type: ${contentType}`);
+
+  let body: string;
+  if (response.body.byteLength === 0) {
+    body = "(empty body)";
+  } else if (contentType === undefined || TEXT_TYPE.test(contentType)) {
+    body = new TextDecoder("utf-8", { fatal: false }).decode(response.body);
+  } else {
+    body = `(binary body of ${response.body.byteLength} bytes omitted)`;
+  }
+  if (response.truncated) {
+    body += `\n\n[response truncated: only the first ${maxResponseBytes} bytes are shown]`;
+  }
+  const ok = response.status >= 200 && response.status < 300;
+  return {
+    ...(!ok && { isError: true }),
+    content: [{ type: "text", text: `${lines.join("\n")}\n\n${body}` }],
+  };
+}
