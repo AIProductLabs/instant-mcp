@@ -14,6 +14,7 @@ export type ExecutorErrorCode =
   | "blocked-destination"
   | "timeout"
   | "network"
+  | "cancelled"
   | "invalid-response";
 
 /** A tool error result. `message` must never contain secrets. */

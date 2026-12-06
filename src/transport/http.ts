@@ -120,13 +120,15 @@ export class HttpTransportAdapter {
 
     const bound = server.address() as AddressInfo;
     const boundHost = bound.family === "IPv6" ? `[${address}]` : address;
-    this.#allowedHosts = new Set([
-      "localhost",
-      "127.0.0.1",
-      "[::1]",
-      boundHost.toLowerCase(),
-      host.toLowerCase(),
-    ]);
+    // Stored the way `URL` writes a host name, which is how the Host and
+    // Origin headers are compared: `[::ffff:127.0.0.1]` becomes
+    // `[::ffff:7f00:1]`, and `LOCALHOST` becomes `localhost`.
+    this.#allowedHosts = new Set(
+      ["localhost", "127.0.0.1", "[::1]", boundHost, host].flatMap((name) => {
+        const hostname = urlHostname(name);
+        return hostname === undefined ? [] : [hostname];
+      }),
+    );
     return `http://${boundHost}:${bound.port}${MCP_PATH}`;
   }
 
@@ -203,8 +205,27 @@ export class HttpTransportAdapter {
     if (req.method !== "POST")
       return fail(res, 405, "method not allowed", { allow: "POST" });
 
+    // The deadline runs from here, so it also covers a body that arrives
+    // slowly. Once the request is over (answered, timed out, or the client
+    // has gone), nothing below may start a tool call, and closing the MCP
+    // server aborts a call that is already running, along with its upstream
+    // request.
+    const whenOver: (() => void)[] = [];
+    let over = false;
+    const timer = setTimeout(() => {
+      over = true;
+      if (res.headersSent) res.destroy();
+      else fail(res, 504, "request timed out", { connection: "close" });
+    }, this.#options.requestTimeoutMs ?? DEFAULT_REQUEST_TIMEOUT_MS);
+    res.once("close", () => {
+      over = true;
+      clearTimeout(timer);
+      for (const fn of whenOver) fn();
+    });
+
     const max = this.#options.maxRequestBytes ?? DEFAULT_MAX_REQUEST_BYTES;
     const body = await readBody(req, max);
+    if (over) return;
     if (body === undefined) {
       return fail(res, 413, `request body is larger than ${max} bytes`, {
         connection: "close",
@@ -221,26 +242,18 @@ export class HttpTransportAdapter {
     const transport = new StreamableHTTPServerTransport({
       enableJsonResponse: true,
     });
-    const timer = setTimeout(() => {
-      if (res.headersSent) res.destroy();
-      else fail(res, 504, "request timed out");
-    }, this.#options.requestTimeoutMs ?? DEFAULT_REQUEST_TIMEOUT_MS);
-    res.once("close", () => {
-      clearTimeout(timer);
-      void server.close().catch(() => undefined);
-    });
+    const closeServer = () => void server.close().catch(() => undefined);
     await server.connect(transport as Transport);
+    if (over) return closeServer();
+    whenOver.push(closeServer);
     await transport.handleRequest(req, res, message);
   }
 
   #hostAllowed(header: string | undefined): boolean {
     if (header === undefined || !/^[A-Za-z0-9.\-:[\]]+$/.test(header))
       return false;
-    try {
-      return this.#allowedHosts.has(new URL(`http://${header}`).hostname);
-    } catch {
-      return false;
-    }
+    const hostname = urlHostname(header);
+    return hostname !== undefined && this.#allowedHosts.has(hostname);
   }
 
   #originAllowed(header: string): boolean {
@@ -253,6 +266,19 @@ export class HttpTransportAdapter {
     } catch {
       return false;
     }
+  }
+}
+
+/**
+ * The host name of a `host` or `host:port` value, normalized as `URL` does.
+ * A bare IPv6 address is accepted without its brackets.
+ */
+function urlHostname(host: string): string | undefined {
+  const bare = host.replace(/^\[(.*)\]$/, "$1");
+  try {
+    return new URL(`http://${isIP(bare) === 6 ? `[${bare}]` : host}`).hostname;
+  } catch {
+    return undefined;
   }
 }
 
@@ -296,6 +322,8 @@ function readBody(
     });
     req.once("end", () => resolve(Buffer.concat(chunks)));
     req.once("error", reject);
+    // The client went away before the body was complete.
+    req.once("close", () => resolve(undefined));
   });
 }
 

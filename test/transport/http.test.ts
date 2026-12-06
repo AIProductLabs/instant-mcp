@@ -17,7 +17,8 @@ import {
   isLoopbackAddress,
   type HttpTransportOptions,
 } from "../../src/transport/index.js";
-import { httpSettings } from "../executor/helpers.js";
+import type { ExecutionLogEntry } from "../../src/executor/index.js";
+import { httpSettings, startServer } from "../executor/helpers.js";
 
 const PETSTORE = resolve(__dirname, "../openapi/fixtures/petstore.yaml");
 const VERSION = "9.9.9-test";
@@ -37,13 +38,16 @@ const config: RuntimeConfig = {
 /** Request ids seen by the executor, which is where log lines are written. */
 let seenRequestIds: (string | undefined)[] = [];
 let release: (() => void) | undefined;
+/** The cancellation signal the executor was given for each call. */
+let seenSignals: (AbortSignal | undefined)[] = [];
 
 async function runtime(): Promise<Runtime> {
   return createRuntime({
     config,
     executor: {
-      async execute(operation, args): Promise<CallToolResult> {
+      async execute(operation, args, options): Promise<CallToolResult> {
         seenRequestIds.push(currentRequestId());
+        seenSignals.push(options?.signal);
         const petId = (args as { path?: { petId?: string } }).path?.petId;
         // "slow" waits until the test releases it; "never" does not answer.
         if (petId === "slow") await new Promise<void>((r) => (release = r));
@@ -77,6 +81,7 @@ afterEach(async () => {
   release?.();
   release = undefined;
   seenRequestIds = [];
+  seenSignals = [];
   await Promise.all(open.splice(0).map((a) => a.close()));
 });
 
@@ -229,6 +234,24 @@ describe("HttpTransportAdapter: loopback-only rule", () => {
     }
   });
 
+  it("accepts requests to the URL it reports, however the host was written", async () => {
+    // `URL` rewrites these host names; the Host check must agree with it.
+    for (const host of [
+      "::ffff:127.0.0.1",
+      "[::ffff:127.0.0.1]",
+      "LOCALHOST",
+    ]) {
+      const { url, origin } = await start({ host });
+      expect((await fetch(`${origin}/healthz`)).status, host).toBe(200);
+      const res = await fetch(url, {
+        method: "POST",
+        headers: { ...HEADERS, origin },
+        body: callBody("1"),
+      });
+      expect(res.status, host).toBe(200);
+    }
+  });
+
   it("classifies loopback addresses", () => {
     for (const a of ["127.0.0.1", "127.255.0.9", "::1", "[::1]", "0:0::1"])
       expect(isLoopbackAddress(a), a).toBe(true);
@@ -352,6 +375,89 @@ describe("HttpTransportAdapter: limits", () => {
   });
 });
 
+describe("HttpTransportAdapter: request deadline", () => {
+  /** POST a call whose body is sent in two parts, `gapMs` apart. */
+  function slowUpload(url: string, gapMs: number): Promise<number> {
+    const body = callBody("1");
+    return new Promise((done, reject) => {
+      const req = http.request(
+        url,
+        {
+          method: "POST",
+          agent: false,
+          headers: { ...HEADERS, "content-length": Buffer.byteLength(body) },
+        },
+        (res) => {
+          res.resume();
+          done(res.statusCode ?? 0);
+        },
+      );
+      // The server closes the connection once it has answered.
+      req.on("error", () => undefined);
+      req.on("close", () => reject(new Error("closed without a response")));
+      req.write(body.slice(0, 10));
+      setTimeout(() => req.end(body.slice(10)), gapMs);
+    });
+  }
+
+  it("counts the time a slow body takes, and runs no tool after it", async () => {
+    const { url } = await start({ requestTimeoutMs: 150 });
+    expect(await slowUpload(url, 600)).toBe(504);
+    // The rest of the body has arrived by now; the call must not have run.
+    await new Promise((r) => setTimeout(r, 700));
+    expect(seenRequestIds).toEqual([]);
+  });
+
+  it("still answers a body that arrives within the deadline", async () => {
+    const { url } = await start({ requestTimeoutMs: 2_000 });
+    expect(await slowUpload(url, 100)).toBe(200);
+    expect(seenRequestIds).toHaveLength(1);
+  });
+
+  it("runs no tool when the client leaves before the body is complete", async () => {
+    const { url, origin } = await start();
+    const req = http.request(url, {
+      method: "POST",
+      agent: false,
+      headers: { ...HEADERS, "content-length": 500 },
+    });
+    req.on("error", () => undefined);
+    req.write(callBody("1").slice(0, 10));
+    await new Promise((r) => setTimeout(r, 50));
+    req.destroy();
+    await new Promise((r) => setTimeout(r, 100));
+    expect(seenRequestIds).toEqual([]);
+    expect((await fetch(`${origin}/healthz`)).status).toBe(200);
+  });
+
+  it("cancels the tool call when the deadline passes", async () => {
+    const { url } = await start({ requestTimeoutMs: 100 });
+    const res = await fetch(url, {
+      method: "POST",
+      headers: HEADERS,
+      body: callBody("never"),
+    });
+    expect(res.status).toBe(504);
+    await expect.poll(() => seenSignals[0]?.aborted).toBe(true);
+  });
+
+  it("cancels the tool call when the client disconnects", async () => {
+    const { url } = await start();
+    const gone = new AbortController();
+    const response = fetch(url, {
+      method: "POST",
+      headers: HEADERS,
+      body: callBody("never"),
+      signal: gone.signal,
+    }).catch(() => undefined);
+    await expect.poll(() => seenSignals.length).toBe(1);
+    expect(seenSignals[0]?.aborted).toBe(false);
+    gone.abort();
+    await response;
+    await expect.poll(() => seenSignals[0]?.aborted).toBe(true);
+  });
+});
+
 describe("HttpTransportAdapter: shutdown", () => {
   async function inFlight(url: string, petId: string) {
     const response = fetch(url, {
@@ -377,6 +483,50 @@ describe("HttpTransportAdapter: shutdown", () => {
       result: { content: [{ type: "text", text: "showPetById ok" }] },
     });
     expect(await closing).toBe(0);
+    expect(seenSignals[0]?.aborted).toBe(false);
+  });
+
+  it("leaves no upstream request running after the grace period", async () => {
+    let upstreamClosed = false;
+    const upstream = await startServer((_req, _res, raw) => {
+      /* never respond */
+      raw.socket.once("close", () => (upstreamClosed = true));
+    });
+    try {
+      const logs: ExecutionLogEntry[] = [];
+      const rt = await createRuntime({
+        config: {
+          ...config,
+          api: { openapi: PETSTORE, baseUrl: `${upstream.origin}/v1` },
+          http: httpSettings({ timeoutMs: 60_000 }),
+        },
+        logger: { log: (entry) => logs.push(entry) },
+      });
+      const adapter = new HttpTransportAdapter({
+        createServer: () => createMcpServer(rt, { version: VERSION }),
+        info: { version: VERSION, toolCount: rt.tools.length },
+        port: 0,
+        shutdownGraceMs: 100,
+      });
+      open.push(adapter);
+      const url = await adapter.listen();
+      const response = fetch(url, {
+        method: "POST",
+        headers: HEADERS,
+        body: callBody("1"),
+      }).catch(() => undefined);
+      await expect.poll(() => upstream.requests.length).toBe(1);
+
+      expect(await adapter.close()).toBe(1);
+      await response;
+      // Not after the 60 s upstream timeout: straight away.
+      await expect.poll(() => upstreamClosed, { timeout: 2_000 }).toBe(true);
+      await expect
+        .poll(() => logs, { timeout: 2_000 })
+        .toMatchObject([{ outcome: "failed", errorCode: "cancelled" }]);
+    } finally {
+      await upstream.close();
+    }
   });
 
   it("cuts off a request that outlasts the grace period", async () => {
@@ -387,5 +537,8 @@ describe("HttpTransportAdapter: shutdown", () => {
     );
     expect(await adapter.close()).toBe(1);
     expect(await response).toBe("cut off");
+    // The call is cancelled too, so its upstream request does not keep the
+    // process alive after shutdown.
+    await expect.poll(() => seenSignals[0]?.aborted).toBe(true);
   });
 });

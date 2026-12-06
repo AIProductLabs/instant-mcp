@@ -38,6 +38,7 @@ export {
   type CachedResult,
   type CacheProvider,
   type CredentialProvider,
+  type ExecuteOptions,
   type ExecutionLogEntry,
   type ExecutionLogger,
   type HttpClient,

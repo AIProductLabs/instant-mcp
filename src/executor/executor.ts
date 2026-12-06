@@ -20,6 +20,7 @@ import {
 import {
   HttpClientError,
   type CredentialProvider,
+  type ExecuteOptions,
   type ExecutionLogEntry,
   type ExecutionLogger,
   type HttpClient,
@@ -76,7 +77,9 @@ export class ApiExecutor {
   async execute(
     operation: NormalizedOperation,
     args: unknown,
+    options: ExecuteOptions = {},
   ): Promise<CallToolResult> {
+    const { signal } = options;
     const started = Date.now();
     // Credential strings to redact from anything the upstream sends back,
     // including redirect paths that reach the log.
@@ -153,6 +156,10 @@ export class ApiExecutor {
     let body = prepared.body;
     let response: HttpResponse;
     for (let redirects = 0; ; redirects++) {
+      // Checked before every request, so a cancelled call sends nothing more.
+      if (signal?.aborted) {
+        return reject("cancelled", "the request was cancelled", url.pathname);
+      }
       const remainingMs = deadline - Date.now();
       if (remainingMs <= 0) {
         return reject(
@@ -169,6 +176,7 @@ export class ApiExecutor {
           ...(body !== undefined && { body }),
           timeoutMs: remainingMs,
           maxResponseBytes: this.options.http.maxResponseBytes,
+          ...(signal !== undefined && { signal }),
         });
       } catch (error) {
         if (error instanceof HttpClientError) {

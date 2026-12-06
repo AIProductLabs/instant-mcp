@@ -135,7 +135,7 @@ There is no option that turns this off. Inbound authentication is tracked in [#3
 
 - **`Host` and `Origin`.** A web page on another site can make a browser send requests to `127.0.0.1` (DNS rebinding). Every request, including `/healthz`, must carry a `Host` header naming `localhost`, `127.0.0.1`, `[::1]`, or the address the server listens on, with any port. If an `Origin` header is present it must name one of those hosts too. Anything else is answered `403`.
 - **Body size.** A request body larger than 4 MiB is answered `413`.
-- **Time.** A request that has no response after `http.timeoutMs` plus 5 seconds is answered `504`. A client that takes more than 30 seconds to send its request is disconnected.
+- **Time.** A request that has no response after `http.timeoutMs` plus 5 seconds is answered `504`. The time is counted from the arrival of the request, so it includes the time its body takes to arrive. A tool call that is running at that point is cancelled, and so is one whose client disconnects. A client that takes more than 30 seconds to send its request is disconnected.
 
 ### Logs
 
@@ -143,7 +143,7 @@ Logs go to stderr, as over stdio: one JSON line per tool call, with the same fie
 
 ### Shutdown
 
-On `SIGTERM` or `SIGINT` the server stops accepting connections and lets requests in flight finish. Requests still running after 10 seconds are closed. The process then exits 0.
+On `SIGTERM` or `SIGINT` the server stops accepting connections and lets requests in flight finish. Requests still running after 10 seconds are closed and their upstream requests are cancelled, so nothing keeps the process running. The process then exits 0.
 
 ## Downloading and pinning a description
 

@@ -53,6 +53,16 @@ No deviations.
   Request time: `http.timeoutMs` plus 5 seconds, so the upstream timeout fires first and the agent
   gets a tool error rather than a 504. Receiving a request: 30 seconds (15 for the headers). These
   are constants; they become settings if someone needs them.
+- **Cancellation.** A request that is over (answered 504, client gone, or cut off at shutdown)
+  closes its MCP server, and the SDK then aborts the `signal` it gave the `tools/call` handler.
+  The handler passes that signal to `Runtime.callTool`, the executor, and `HttpClient.send`, which
+  drops the upstream request and reports `cancelled`. Without this an upstream request outlives
+  the shutdown grace period and keeps the process alive until its own timeout. The same path
+  serves a `notifications/cancelled` from a stdio client.
+- **The deadline starts before the body is read,** so a slow upload counts against it, and no
+  MCP server is created for a request that is already over.
+- **Allowed hosts are stored as `URL` writes them,** because that is how the `Host` and `Origin`
+  headers are parsed: `[::ffff:127.0.0.1]` is `[::ffff:7f00:1]` there.
 - **Request id.** A UUID per HTTP request, returned as `X-Request-Id` and kept in an
   `AsyncLocalStorage` for the duration of the request. The CLI's stderr logger adds it to the
   record. The runtime, executor, and `ExecutionLogEntry` are unchanged, and stdio records have no
