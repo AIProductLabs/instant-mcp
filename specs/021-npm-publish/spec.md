@@ -32,7 +32,7 @@ runs the installed binary. The real `npx` path can only be checked after the fir
 ### User Story 2 - Release from a tag (Priority: P1)
 
 A maintainer pushes `vX.Y.Z`; the workflow checks, builds, and publishes with provenance, using
-OIDC and no stored token.
+an npm token held as a repository secret.
 
 **Acceptance Scenarios**:
 
@@ -53,15 +53,17 @@ section for contributors.
 - **FR-002**: CI MUST run the packed-tarball smoke test on every pull request.
 - **FR-003**: The release workflow MUST run on `v*` tags, verify the tag against `package.json`,
   run lint, typecheck, tests, build, and the smoke test, and publish with `--provenance` through
-  npm trusted publishing. The repository MUST NOT store an npm token.
+  an npm token read from the `NPM_TOKEN` repository secret. The token MUST NOT appear in any
+  file. (The issue asked for trusted publishing with no stored token; the maintainer chose a
+  token.)
 - **FR-004**: `CHANGELOG.md` MUST have the `0.1.0` entry and `CONTRIBUTING.md` MUST document the
   release steps.
 - **FR-005**: No runtime behavior changes.
 
 ## Needs the maintainer
 
-- Choose the npm account or organization that owns `instant-mcp`, and configure the trusted
-  publisher (repository `AIProductLabs/instant-mcp`, workflow `release.yml`) on npmjs.com.
+- Choose the npm account or organization that owns `instant-mcp`, and add an npm access token as
+  the `NPM_TOKEN` repository secret.
 - Confirm the unscoped name `instant-mcp`.
 - Set the release date in `CHANGELOG.md` and push the `v0.1.0` tag.
 

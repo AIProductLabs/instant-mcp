@@ -1,9 +1,8 @@
 name: Release
 
-# Publishes to npm when a version tag is pushed. Authentication is npm trusted
-# publishing (OIDC): there is no npm token in this repository. The trusted
-# publisher on npmjs.com must name this repository and this file (release.yml).
-# See "Releasing" in CONTRIBUTING.md.
+# Publishes to npm when a version tag is pushed. Authentication is an npm
+# access token in the NPM_TOKEN repository secret. See "Releasing" in
+# CONTRIBUTING.md.
 
 on:
   push:
@@ -21,7 +20,7 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: read
-      id-token: write # OIDC token for npm trusted publishing and provenance
+      id-token: write # OIDC token for the npm provenance attestation
     steps:
       - uses: actions/checkout@v4
 
@@ -41,10 +40,6 @@ jobs:
           registry-url: https://registry.npmjs.org
           cache: npm
 
-      # Trusted publishing needs npm 11.5.1 or later.
-      - name: Update npm
-        run: npm install -g npm@^11.5.1
-
       - run: npm ci
       - run: npm run lint
       - run: npm run typecheck
@@ -53,6 +48,8 @@ jobs:
       - name: Smoke test the packed tarball
         run: npm run smoke:pack
 
-      # `prepack` rebuilds dist. Provenance is attached automatically with
-      # trusted publishing; the flag makes the publish fail if it cannot be.
+      # `prepack` rebuilds dist. setup-node's registry-url writes an .npmrc
+      # that reads the token from NODE_AUTH_TOKEN.
       - run: npm publish --provenance --access public
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}

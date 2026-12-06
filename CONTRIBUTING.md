@@ -32,9 +32,9 @@ directory, and runs the installed `instant-mcp` (`--help`, `--version`, and `val
 ## Releasing
 
 Releases are published to npm by [`.github/workflows/release.yml`](.github/workflows/release.yml)
-when a version tag is pushed. The workflow authenticates with
-[npm trusted publishing](https://docs.npmjs.com/trusted-publishers) (OIDC), so the repository
-stores no npm token, and the package is published with a provenance attestation.
+when a version tag is pushed. The workflow authenticates with an npm access token stored in the
+`NPM_TOKEN` repository secret, and publishes with a
+[provenance attestation](https://docs.npmjs.com/generating-provenance-statements).
 
 To release version `X.Y.Z`:
 
@@ -60,17 +60,13 @@ version.
 
 ### One-time setup (maintainer)
 
-The trusted publisher is configured on npmjs.com, in the settings of the `instant-mcp` package, by
-an owner of the package:
+The workflow needs an npm access token in the `NPM_TOKEN` repository secret (GitHub: Settings,
+Secrets and variables, Actions).
 
-- Publisher: GitHub Actions
-- Organization or user: `AIProductLabs`
-- Repository: `instant-mcp`
-- Workflow filename: `release.yml`
-- Environment: leave empty
-
-At the time of writing, npm lets you add a trusted publisher only to a package that already
-exists, so the name has to be published once by hand before the workflow can publish. Check the
-[npm documentation](https://docs.npmjs.com/trusted-publishers) for the current procedure. If the
-first version is published by hand, it has no provenance attestation; the first version published
-by the workflow does.
+- Create a granular access token on npmjs.com with read and write access to packages, owned by
+  the account or organization that owns `instant-mcp`. Publishing from CI needs a token that is
+  allowed to bypass two-factor authentication.
+- Set an expiry and replace the secret before the token expires. A publish with an expired or
+  missing token fails at the last step, after the checks have passed.
+- The first publication creates the package, so the token must be allowed to create packages for
+  that account or organization, not only to update one named package.

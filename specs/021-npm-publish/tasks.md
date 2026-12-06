@@ -22,4 +22,4 @@
 
 - [x] T007 `npm run lint`, `npm run typecheck`, `npm test`, `npm run build`,
   `npm run smoke:pack` pass
-- [ ] T008 Maintainer: npm ownership, trusted publisher, changelog date, `v0.1.0` tag
+- [ ] T008 Maintainer: npm ownership, `NPM_TOKEN` secret, changelog date, `v0.1.0` tag
