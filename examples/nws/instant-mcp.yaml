@@ -1,0 +1,17 @@
+# Instant MCP example: the US National Weather Service API (api.weather.gov).
+# No account or API key is needed. See docs/getting-started.md.
+version: 1
+
+api:
+  # The published OpenAPI document, committed unaltered (see README.md).
+  openapi: ./openapi.json
+  baseUrl: https://api.weather.gov
+
+# 3 of the 69 operations in the document. Everything else stays invisible.
+operations:
+  point: # GET /points/{latitude},{longitude}: grid office and x/y for a location
+  gridpoint_forecast: # GET /gridpoints/{wfo}/{x},{y}/forecast
+  alerts_active_area: # GET /alerts/active/area/{area}: active alerts for a state
+
+# No credentials section: NWS needs no key. It asks for an identifying
+# User-Agent, and instant-mcp sends "instant-mcp/<version>" on every request.

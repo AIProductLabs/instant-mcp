@@ -15,7 +15,9 @@ The project is designed to run locally beside an agent and in operator-managed e
 
 ## Project status
 
-This repository is being established. Runtime behavior, configuration schema, and supported API formats are not yet released. See [the roadmap](docs/roadmap.md) for the proposed sequence.
+Early, unreleased. The local runtime works from a checkout: `instant-mcp validate` and `instant-mcp serve` load a [configuration file](docs/configuration.md) and a local OpenAPI 3.0 or 3.1 document, and serve the allowlisted operations as MCP tools over stdio. Instant MCP is not published to npm yet, and the configuration schema may still change. Streamable HTTP, the container image, and the other CLI commands are planned; see [the roadmap](docs/roadmap.md).
+
+**Start here:** [Getting started](docs/getting-started.md) takes you from a clean checkout to an agent calling the US National Weather Service API, and has an offline example that runs entirely on your machine.
 
 ## Architecture
 
