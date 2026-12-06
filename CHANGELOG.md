@@ -16,6 +16,15 @@ the configuration schema.
 - `instant-mcp refresh --config <file>`: download `api.source.url` again and list the operations
   that were added, removed, or changed method or path. It writes only with `--write`.
 
+## [0.1.1-rc.0] - 2026-12-06
+
+Pre-release that exercises the new release pipeline. The runtime is the same as 0.1.0.
+
+### Changed
+
+- Releases are published by the Release workflow with npm trusted publishing and a provenance
+  attestation, and each release has a GitHub Release with the package tarball attached.
+
 ## [0.1.0] - 2026-12-06
 
 First release published to npm. Run it with `npx instant-mcp`.
@@ -35,4 +44,5 @@ First release published to npm. Run it with `npx instant-mcp`.
   for large descriptions.
 - Getting-started guide with a National Weather Service example and an offline pet store example.
 
+[0.1.1-rc.0]: https://github.com/AIProductLabs/instant-mcp/releases/tag/v0.1.1-rc.0
 [0.1.0]: https://github.com/AIProductLabs/instant-mcp/releases/tag/v0.1.0

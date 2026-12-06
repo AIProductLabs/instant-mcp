@@ -1,6 +1,6 @@
 {
   "name": "instant-mcp",
-  "version": "0.1.0",
+  "version": "0.1.1-rc.0",
   "description": "Turn configured APIs into tools that MCP-compatible agents can discover and call.",
   "license": "Apache-2.0",
   "type": "module",
