@@ -1,0 +1,594 @@
+// OAuth access-token validation against a local authorization server:
+// discovery, every accepted and refused token, and key refresh.
+import { afterEach, describe, expect, it } from "vitest";
+import {
+  InboundAuthError,
+  OAuthTokenAuth,
+  type AuthDecision,
+  type OAuthTokenAuthOptions,
+} from "../../src/transport/index.js";
+import { startServer } from "../executor/helpers.js";
+import {
+  hmacToken,
+  startAuthServer,
+  TEST_AUDIENCE,
+  unsignedToken,
+  type TestAuthServer,
+  type TestAuthServerOptions,
+} from "../helpers/auth-server.js";
+
+const METADATA_URL =
+  "https://mcp.example.test/.well-known/oauth-protected-resource/mcp";
+
+const servers: { close(): Promise<void> }[] = [];
+afterEach(async () => {
+  for (const server of servers.splice(0)) await server.close();
+});
+
+async function authServer(
+  options?: TestAuthServerOptions,
+): Promise<TestAuthServer> {
+  const server = await startAuthServer(options);
+  servers.push(server);
+  return server;
+}
+
+async function started(
+  auth: TestAuthServer,
+  options: Partial<OAuthTokenAuthOptions> = {},
+): Promise<OAuthTokenAuth> {
+  const check = new OAuthTokenAuth({
+    issuer: auth.issuer,
+    audience: TEST_AUDIENCE,
+    allowPrivateNetwork: true,
+    ...options,
+  });
+  await check.start();
+  return check;
+}
+
+const bearer = (token: string) => `Bearer ${token}`;
+
+function refused(decision: AuthDecision) {
+  if (decision.ok) throw new Error("the token was accepted");
+  return decision;
+}
+
+async function startError(options: OAuthTokenAuthOptions): Promise<string> {
+  try {
+    await new OAuthTokenAuth(options).start();
+  } catch (error) {
+    expect(error).toBeInstanceOf(InboundAuthError);
+    return (error as Error).message;
+  }
+  throw new Error("start() did not fail");
+}
+
+describe("OAuthTokenAuth: accepted tokens", () => {
+  it("accepts a token for this audience and reports its subject", async () => {
+    const auth = await authServer();
+    const check = await started(auth);
+    const token = await auth.sign();
+    expect(await check.authenticate(bearer(token))).toEqual({
+      ok: true,
+      subject: "user-123",
+      token,
+    });
+    // One download of the keys serves every later token.
+    await check.authenticate(bearer(await auth.sign({ sub: "user-456" })));
+    expect(auth.jwksRequests()).toBe(1);
+  });
+
+  it("accepts RSA signatures, and an audience given as a list", async () => {
+    const auth = await authServer({ alg: "RS256" });
+    const check = await started(auth);
+    const token = await auth.sign({
+      aud: [TEST_AUDIENCE, `${auth.issuer}/userinfo`],
+    });
+    expect((await check.authenticate(bearer(token))).ok).toBe(true);
+  });
+
+  it("accepts a token without a subject, and one without a key id", async () => {
+    const auth = await authServer();
+    const check = await started(auth);
+    const token = await auth.sign({ sub: null }, { kid: null });
+    expect(await check.authenticate(bearer(token))).toEqual({
+      ok: true,
+      token,
+    });
+  });
+
+  it("reads scopes from `scope` and from `scp`", async () => {
+    const auth = await authServer();
+    const check = await started(auth, {
+      requiredScopes: ["mcp:tools", "mcp:read"],
+    });
+    for (const claims of [
+      { scope: "openid mcp:read mcp:tools" },
+      { scope: null, scp: ["mcp:tools", "mcp:read"] },
+      { scope: null, scp: "mcp:tools mcp:read" },
+    ]) {
+      const decision = await check.authenticate(
+        bearer(await auth.sign(claims)),
+      );
+      expect(decision.ok).toBe(true);
+    }
+  });
+});
+
+describe("OAuthTokenAuth: refused tokens", () => {
+  it("answers 401 with a pointer to the metadata when there is no token", async () => {
+    const auth = await authServer();
+    const check = await started(auth);
+    for (const header of [undefined, ""]) {
+      expect(await check.authenticate(header)).toEqual({
+        ok: false,
+        status: 401,
+        challenge: `Bearer resource_metadata="${METADATA_URL}"`,
+      });
+    }
+    const scoped = await started(auth, { requiredScopes: ["mcp:tools", "b"] });
+    expect(refused(await scoped.authenticate(undefined)).challenge).toBe(
+      `Bearer scope="mcp:tools b", resource_metadata="${METADATA_URL}"`,
+    );
+  });
+
+  it.each([
+    ["another scheme", async () => "Basic dXNlcjpwYXNz", "not a bearer token"],
+    ["not a JWT", async () => "Bearer not-a-jwt", "the token is not valid"],
+    [
+      "an expired token",
+      (a: TestAuthServer) => a.sign({}, { expiresIn: -120 }).then(bearer),
+      "the token has expired",
+    ],
+    [
+      "a token without an expiry",
+      (a: TestAuthServer) => a.sign({}, { expiresIn: null }).then(bearer),
+      "the token is not valid",
+    ],
+    [
+      "a token that is not valid yet",
+      (a: TestAuthServer) =>
+        a.sign({ nbf: Math.floor(Date.now() / 1000) + 600 }).then(bearer),
+      "the token is not valid yet",
+    ],
+    [
+      "another issuer",
+      (a: TestAuthServer) =>
+        a.sign({ iss: "https://other.example.test" }).then(bearer),
+      "the token is from another issuer",
+    ],
+    [
+      "the issuer with a trailing slash added",
+      (a: TestAuthServer) => a.sign({ iss: `${a.issuer}/` }).then(bearer),
+      "the token is from another issuer",
+    ],
+    [
+      "another audience",
+      (a: TestAuthServer) =>
+        a.sign({ aud: "https://other.example.test/mcp" }).then(bearer),
+      "the token was not issued for this server",
+    ],
+    [
+      "no audience",
+      (a: TestAuthServer) => a.sign({ aud: null }).then(bearer),
+      "the token was not issued for this server",
+    ],
+    [
+      "a signature from another key with the same key id",
+      async (a: TestAuthServer) =>
+        bearer(await a.sign({}, { key: await a.foreignKey(a.currentKey.kid) })),
+      "the token's signature is not valid",
+    ],
+    [
+      "a key the issuer does not publish",
+      async (a: TestAuthServer) =>
+        bearer(await a.sign({}, { key: await a.foreignKey("unknown") })),
+      "the token was not signed with a key of the issuer",
+    ],
+    [
+      "alg none",
+      async (a: TestAuthServer) =>
+        bearer(
+          unsignedToken({ iss: a.issuer, aud: TEST_AUDIENCE, sub: "user-123" }),
+        ),
+      "the token's signing algorithm is not accepted",
+    ],
+    [
+      "HMAC with the public key as the secret",
+      async (a: TestAuthServer) => bearer(await hmacToken(a, {})),
+      "the token's signing algorithm is not accepted",
+    ],
+    [
+      "a payload changed after signing",
+      async (a: TestAuthServer) => {
+        const [header, , signature] = (await a.sign()).split(".");
+        const payload = Buffer.from(
+          JSON.stringify({
+            iss: a.issuer,
+            aud: TEST_AUDIENCE,
+            sub: "admin",
+            exp: Math.floor(Date.now() / 1000) + 300,
+          }),
+        ).toString("base64url");
+        return bearer(`${header}.${payload}.${signature}`);
+      },
+      "the token's signature is not valid",
+    ],
+  ])("refuses %s with 401", async (_name, make, description) => {
+    const auth = await authServer();
+    const check = await started(auth);
+    const header = await make(auth);
+    const decision = refused(await check.authenticate(header));
+    expect(decision.status).toBe(401);
+    expect(decision.challenge).toBe(
+      `Bearer error="invalid_token", error_description="${
+        description === "not a bearer token"
+          ? "the Authorization header is not a bearer token"
+          : description
+      }", resource_metadata="${METADATA_URL}"`,
+    );
+    // Nothing of the token is repeated.
+    expect(decision.challenge).not.toContain(header.split(" ")[1]);
+  });
+
+  it("refuses a token without a required scope with 403, naming the scopes", async () => {
+    const auth = await authServer();
+    const check = await started(auth, {
+      requiredScopes: ["mcp:tools", "mcp:admin"],
+    });
+    for (const claims of [
+      { scope: "mcp:tools" },
+      { scope: null },
+      { scope: "mcp:tools mcp:administrator" },
+    ]) {
+      expect(await check.authenticate(bearer(await auth.sign(claims)))).toEqual(
+        {
+          ok: false,
+          status: 403,
+          challenge:
+            'Bearer error="insufficient_scope", ' +
+            'error_description="the token does not carry a required scope", ' +
+            `scope="mcp:tools mcp:admin", resource_metadata="${METADATA_URL}"`,
+        },
+      );
+    }
+  });
+
+  it("checks the token before the scopes: a forged token is 401, not 403", async () => {
+    const auth = await authServer();
+    const check = await started(auth, { requiredScopes: ["mcp:admin"] });
+    const forged = await auth.sign(
+      { scope: "" },
+      { key: await auth.foreignKey(auth.currentKey.kid) },
+    );
+    expect(refused(await check.authenticate(bearer(forged))).status).toBe(401);
+  });
+
+  it("allows a small clock difference and no more", async () => {
+    const auth = await authServer();
+    const check = await started(auth);
+    const justExpired = await auth.sign({}, { expiresIn: -10 });
+    expect((await check.authenticate(bearer(justExpired))).ok).toBe(true);
+    const strict = await started(auth, { clockToleranceSeconds: 0 });
+    expect((await strict.authenticate(bearer(justExpired))).ok).toBe(false);
+  });
+});
+
+describe("OAuthTokenAuth: protected resource metadata", () => {
+  it("describes the resource, the issuer and the scopes", () => {
+    const check = new OAuthTokenAuth({
+      issuer: "https://auth.example.com/",
+      audience: "https://mcp.example.com/mcp",
+      requiredScopes: ["mcp:tools"],
+    });
+    expect(check.metadata).toEqual({
+      paths: [
+        "/.well-known/oauth-protected-resource",
+        "/.well-known/oauth-protected-resource/mcp",
+      ],
+      body: {
+        resource: "https://mcp.example.com/mcp",
+        authorization_servers: ["https://auth.example.com/"],
+        bearer_methods_supported: ["header"],
+        scopes_supported: ["mcp:tools"],
+      },
+    });
+    expect(check.metadataUrl).toBe(
+      "https://mcp.example.com/.well-known/oauth-protected-resource/mcp",
+    );
+  });
+
+  it("uses `resource` when the audience is not this server's URL", () => {
+    const check = new OAuthTokenAuth({
+      issuer: "https://auth.example.com",
+      audience: "api://instant-mcp",
+      resource: "https://mcp.example.com/",
+    });
+    expect(check.metadata.paths).toEqual([
+      "/.well-known/oauth-protected-resource",
+    ]);
+    expect(check.metadata.body).toEqual({
+      resource: "https://mcp.example.com/",
+      authorization_servers: ["https://auth.example.com"],
+      bearer_methods_supported: ["header"],
+    });
+    expect(check.metadataUrl).toBe(
+      "https://mcp.example.com/.well-known/oauth-protected-resource",
+    );
+  });
+
+  it.each([
+    [{ issuer: "http://auth.example.com" }, "issuer must use https"],
+    [{ issuer: "ftp://auth.example.com" }, "issuer must use https"],
+    [{ issuer: "https://u:p@auth.example.com" }, "must not contain"],
+    [{ issuer: "auth.example.com" }, "must be an absolute https URL"],
+    [{ audience: "http://mcp.example.com/mcp" }, "resource must use https"],
+    [{ audience: "api://instant-mcp" }, "resource must use https"],
+  ])("refuses %j", (options, message) => {
+    expect(
+      () =>
+        new OAuthTokenAuth({
+          issuer: "https://auth.example.com",
+          audience: "https://mcp.example.com/mcp",
+          ...options,
+        }),
+    ).toThrow(message);
+  });
+});
+
+describe("OAuthTokenAuth: discovery", () => {
+  it.each([
+    ["RFC 8414 metadata", {}],
+    ["OpenID Connect discovery", { metadata: "oidc" }],
+    ["an issuer with a trailing slash", { metadata: "oidc", suffix: "/" }],
+    ["an issuer with a path (RFC 8414)", { path: "/tenant1" }],
+    [
+      "an issuer with a path (OpenID Connect, inserted)",
+      { path: "/tenant1", metadata: "oidc-insert" },
+    ],
+    [
+      "an issuer with a path (OpenID Connect, appended)",
+      { path: "/tenant1", metadata: "oidc" },
+    ],
+  ] as const)("finds the keys through %s", async (_name, options) => {
+    const auth = await authServer(options);
+    const check = await started(auth);
+    expect((await check.authenticate(bearer(await auth.sign()))).ok).toBe(true);
+  });
+
+  it("stops when the metadata names another issuer, and says which", async () => {
+    const auth = await authServer({
+      override: { issuer: "https://auth.example.test/" },
+    });
+    const message = await startError({
+      issuer: auth.issuer,
+      audience: TEST_AUDIENCE,
+      allowPrivateNetwork: true,
+    });
+    expect(message).toContain('names the issuer "https://auth.example.test/"');
+    expect(message).toContain("server.auth.issuer must be that value exactly");
+    expect(auth.jwksRequests()).toBe(0);
+  });
+
+  it("stops when there is no metadata or no jwks_uri", async () => {
+    const empty = await startServer((_req, res) => {
+      res.statusCode = 404;
+      res.end();
+    });
+    servers.push(empty);
+    expect(
+      await startError({
+        issuer: empty.origin,
+        audience: TEST_AUDIENCE,
+        allowPrivateNetwork: true,
+      }),
+    ).toBe(
+      "cannot read the authorization server's metadata: " +
+        `${empty.origin}/.well-known/oauth-authorization-server: answered HTTP 404`,
+    );
+    expect(empty.requests.map((r) => r.url)).toEqual([
+      "/.well-known/oauth-authorization-server",
+      "/.well-known/openid-configuration",
+    ]);
+
+    const auth = await authServer({ override: { jwks_uri: undefined } });
+    expect(
+      await startError({
+        issuer: auth.issuer,
+        audience: TEST_AUDIENCE,
+        allowPrivateNetwork: true,
+      }),
+    ).toContain("has no jwks_uri");
+  });
+
+  it("refuses a private address unless it is allowed", async () => {
+    const auth = await authServer();
+    // https, so only the address rule can refuse it; nothing is sent.
+    const message = await startError({
+      issuer: auth.issuer.replace("http:", "https:"),
+      audience: TEST_AUDIENCE,
+    });
+    expect(message).toContain("private, loopback, link-local, or reserved");
+    expect(message).toContain("server.auth.allowPrivateNetwork");
+    expect(auth.server.requests).toHaveLength(0);
+  });
+
+  it("refuses keys served over plain http unless that is allowed", async () => {
+    // The metadata is reached (the client is injected), the keys are not.
+    const auth = await authServer();
+    const { NodeHttpClient } = await import("../../src/executor/index.js");
+    const loopback = new NodeHttpClient({ allowPrivateNetwork: true });
+    const message = await startError({
+      issuer: auth.issuer.replace("http:", "https:"),
+      audience: TEST_AUDIENCE,
+      httpClient: {
+        send: (request) =>
+          loopback.send({
+            ...request,
+            url: new URL(request.url.href.replace("https:", "http:")),
+          }),
+      },
+    });
+    expect(message).toContain("names the issuer");
+
+    const plain = await authServer({
+      override: { issuer: "https://issuer.example.test" },
+    });
+    const viaHttp = await startError({
+      issuer: "https://issuer.example.test",
+      audience: TEST_AUDIENCE,
+      httpClient: {
+        send: (request) =>
+          loopback.send({
+            ...request,
+            url: new URL(request.url.pathname, plain.origin),
+          }),
+      },
+    });
+    expect(viaHttp).toContain("the issuer's jwks_uri must use https");
+    expect(plain.jwksRequests()).toBe(0);
+  });
+
+  it("does not follow a redirect, and stops at the size limit", async () => {
+    const target = await startServer((_req, res) => res.end("{}"));
+    const redirecting = await startServer((_req, res) => {
+      res.statusCode = 302;
+      res.setHeader("location", `${target.origin}/elsewhere`);
+      res.end();
+    });
+    servers.push(redirecting, target);
+    expect(
+      await startError({
+        issuer: redirecting.origin,
+        audience: TEST_AUDIENCE,
+        allowPrivateNetwork: true,
+      }),
+    ).toContain("answered HTTP 302");
+    expect(target.requests).toHaveLength(0);
+
+    const huge = await startServer((_req, res) => {
+      res.setHeader("content-type", "application/json");
+      res.end(JSON.stringify({ padding: "x".repeat(600 * 1024) }));
+    });
+    servers.push(huge);
+    expect(
+      await startError({
+        issuer: huge.origin,
+        audience: TEST_AUDIENCE,
+        allowPrivateNetwork: true,
+      }),
+    ).toContain("is larger than 524288 bytes");
+  });
+
+  it("stops when the keys are not a key set", async () => {
+    const notKeys = await startServer((_req, res) => res.end('{"keys":"no"}'));
+    servers.push(notKeys);
+    const other = await authServer({
+      override: { jwks_uri: `${notKeys.origin}/jwks` },
+    });
+    expect(
+      await startError({
+        issuer: other.issuer,
+        audience: TEST_AUDIENCE,
+        allowPrivateNetwork: true,
+      }),
+    ).toBe(`server.auth: ${notKeys.origin}/jwks is not a JSON Web Key Set`);
+  });
+});
+
+describe("OAuthTokenAuth: key refresh", () => {
+  it("picks up a rotated key without a restart", async () => {
+    const auth = await authServer();
+    const check = await started(auth);
+    const before = await auth.sign();
+    expect((await check.authenticate(bearer(before))).ok).toBe(true);
+
+    await auth.rotate();
+    const after = await auth.sign({ sub: "after-rotation" });
+    expect(await check.authenticate(bearer(after))).toMatchObject({
+      ok: true,
+      subject: "after-rotation",
+    });
+    expect(auth.jwksRequests()).toBe(2);
+    // The old key is no longer published, so its tokens are refused.
+    expect((await check.authenticate(bearer(before))).ok).toBe(false);
+  });
+
+  it("downloads the keys at most once per interval for unknown key ids", async () => {
+    const auth = await authServer();
+    let now = Date.now();
+    const check = await started(auth, {
+      now: () => now,
+      minKeyRefreshMs: 60_000,
+    });
+    const forged = await Promise.all(
+      [1, 2, 3, 4, 5].map(async (n) =>
+        bearer(
+          await auth.sign({}, { key: await auth.foreignKey(`fake-${n}`) }),
+        ),
+      ),
+    );
+    // Concurrent requests share one download; later ones cause none.
+    const decisions = await Promise.all(
+      forged.map((header) => check.authenticate(header)),
+    );
+    for (const header of forged)
+      decisions.push(await check.authenticate(header));
+    expect(decisions.every((d) => !d.ok)).toBe(true);
+    expect(auth.jwksRequests()).toBe(2);
+
+    // A real rotation inside the interval waits for it to pass.
+    await auth.rotate();
+    const rotated = bearer(await auth.sign());
+    now += 59_000;
+    expect((await check.authenticate(rotated)).ok).toBe(false);
+    expect(auth.jwksRequests()).toBe(2);
+    now += 2_000;
+    expect((await check.authenticate(rotated)).ok).toBe(true);
+    expect(auth.jwksRequests()).toBe(3);
+  });
+
+  it("downloads old keys again, so a withdrawn key stops being accepted", async () => {
+    const auth = await authServer();
+    let now = Date.now();
+    const check = await started(auth, {
+      now: () => now,
+      maxKeyAgeMs: 10 * 60_000,
+      // Expiry is not what this test is about.
+      clockToleranceSeconds: 3_600,
+    });
+    const token = bearer(await auth.sign());
+    expect((await check.authenticate(token)).ok).toBe(true);
+    await auth.rotate();
+    now += 9 * 60_000;
+    expect((await check.authenticate(token)).ok).toBe(true);
+    expect(auth.jwksRequests()).toBe(1);
+    now += 2 * 60_000;
+    expect((await check.authenticate(token)).ok).toBe(false);
+    expect(auth.jwksRequests()).toBe(2);
+  });
+
+  it("keeps the keys it has when a download fails", async () => {
+    const auth = await authServer();
+    let now = Date.now();
+    const check = await started(auth, {
+      now: () => now,
+      clockToleranceSeconds: 3_600,
+    });
+    const token = bearer(await auth.sign());
+    await auth.close();
+    now += 20 * 60_000;
+    expect((await check.authenticate(token)).ok).toBe(true);
+  });
+
+  it("does not download anything for a request without a token", async () => {
+    const auth = await authServer();
+    let now = Date.now();
+    const check = await started(auth, { now: () => now });
+    now += 60 * 60_000;
+    await check.authenticate(undefined);
+    await check.authenticate("Basic abc");
+    expect(auth.jwksRequests()).toBe(1);
+  });
+});

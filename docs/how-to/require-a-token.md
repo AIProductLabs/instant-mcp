@@ -11,8 +11,8 @@ through the tools. With `server.auth`, every request to `/mcp` must carry
 **A shared token identifies the deployment, not a person.** Everyone who holds it can call every
 tool the configuration exposes, and the log does not say who called. Use it for your own clients
 and for a server with one operator. If different people need different access, run one server per
-group with its own token and its own upstream credential. Per-user sign-in (OAuth) is tracked in
-[#34](https://github.com/AIProductLabs/instant-mcp/issues/34).
+group with its own token and its own upstream credential. To have each person sign in, see
+[Let people sign in with OAuth](sign-in-with-oauth.md).
 
 ## Steps
 
@@ -142,7 +142,7 @@ new StreamableHTTPClientTransport(new URL("https://mcp.example.com/mcp"), {
 ```
 
 A client that can only sign in with OAuth, and cannot send a header you choose, cannot use a
-shared token; that is [#34](https://github.com/AIProductLabs/instant-mcp/issues/34).
+shared token. For those, see [Let people sign in with OAuth](sign-in-with-oauth.md).
 
 ## Check that it worked
 

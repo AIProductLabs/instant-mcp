@@ -5,8 +5,8 @@ import { isIP, type AddressInfo } from "node:net";
 import type { Server } from "@modelcontextprotocol/sdk/server/index.js";
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
 import type { Transport } from "@modelcontextprotocol/sdk/shared/transport.js";
-import type { BearerTokenAuth } from "./auth.js";
-import { withRequestId } from "./request-context.js";
+import type { InboundAuthenticator } from "./auth.js";
+import { setRequestCaller, withRequestId } from "./request-context.js";
 
 export const DEFAULT_HTTP_HOST = "127.0.0.1";
 export const DEFAULT_HTTP_PORT = 3000;
@@ -37,10 +37,11 @@ export interface HttpTransportOptions {
    */
   readonly host?: string;
   /**
-   * Inbound authentication for `/mcp`. Without it every caller is accepted,
-   * and the server only binds to a loopback address.
+   * Inbound authentication for `/mcp`: a shared token or OAuth. Without it
+   * every caller is accepted, and the server only binds to a loopback
+   * address.
    */
-  readonly auth?: BearerTokenAuth;
+  readonly auth?: InboundAuthenticator;
   /** Default 3000. 0 picks a free port. */
   readonly port?: number;
   readonly maxRequestBytes?: number;
@@ -80,8 +81,8 @@ export function isLoopbackAddress(address: string): boolean {
 }
 
 /**
- * Serves MCP over Streamable HTTP on `POST /mcp`, plus `GET /healthz`.
- * Everything else is 404. Requests are answered with plain JSON; the server
+ * Serves MCP over Streamable HTTP on `POST /mcp`, plus `GET /healthz` and,
+ * with OAuth, the protected resource metadata. Everything else is 404. Requests are answered with plain JSON; the server
  * opens no streams and keeps no sessions, so it works behind a load balancer.
  */
 export class HttpTransportAdapter {
@@ -221,18 +222,32 @@ export class HttpTransportAdapter {
       const { version, toolCount } = this.#options.info;
       return sendJson(res, 200, { status: "ok", version, tools: toolCount });
     }
+    const auth = this.#options.auth;
+    // Open, like /healthz: it tells a client where to sign in, and holds
+    // nothing that is not already in the 401 challenge.
+    if (path !== undefined && auth?.metadata?.paths.includes(path)) {
+      if (req.method !== "GET" && req.method !== "HEAD")
+        return fail(res, 405, "method not allowed", { allow: "GET, HEAD" });
+      return sendJson(res, 200, auth.metadata.body, {
+        "cache-control": "public, max-age=300",
+        // Clients that run in a browser read it from another origin.
+        "access-control-allow-origin": "*",
+      });
+    }
     if (path !== MCP_PATH) return fail(res, 404, "not found");
     // Before anything else on /mcp, and before the body is read. Only the
     // Authorization header counts: a token in the query string is ignored.
-    const auth = this.#options.auth;
     if (auth !== undefined) {
-      const outcome = auth.check(req.headers.authorization);
-      if (outcome !== "ok") {
-        return fail(res, 401, "unauthorized", {
-          "www-authenticate":
-            outcome === "missing" ? "Bearer" : 'Bearer error="invalid_token"',
-        });
+      const decision = await auth.authenticate(req.headers.authorization);
+      if (!decision.ok) {
+        return fail(
+          res,
+          decision.status,
+          decision.status === 403 ? "forbidden" : "unauthorized",
+          { "www-authenticate": decision.challenge },
+        );
       }
+      setRequestCaller(decision);
     }
     // Stateless: there is no stream to open (GET) or session to end (DELETE).
     if (req.method !== "POST")
