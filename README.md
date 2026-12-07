@@ -124,6 +124,7 @@ Until 1.0 the configuration schema may still change.
 | Bearer and header credentials                                            | Available                                                               |
 | `fetch` and `refresh`: download a description and pin it by hash         | Available                                                               |
 | `init`: create a configuration from an API URL                           | Available                                                               |
+| `install` and `uninstall`: add the server to Claude Desktop, Claude Code, Cursor, or VS Code | Available after 0.3.0                               |
 | `serve --api`: run from an API URL with no configuration file            | Available                                                               |
 | `serve --transport http`: Streamable HTTP on loopback, `/healthz`        | Available                                                               |
 | `server.auth`: bearer token for the HTTP transport, `token` command      | Available                                                               |
