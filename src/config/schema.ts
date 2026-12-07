@@ -32,6 +32,16 @@ const RESERVED_HEADERS = new Set([
 ]);
 const URL_SCHEME = /^[A-Za-z][A-Za-z0-9+.-]*:\/\//;
 
+/** True when `credentials.env` accepts this name. */
+export function isEnvVarName(value: string): boolean {
+  return ENV_VAR_NAME.test(value);
+}
+
+/** True when `credentials.header` accepts this name. */
+export function isCredentialHeaderName(value: string): boolean {
+  return HEADER_NAME.test(value) && !RESERVED_HEADERS.has(value.toLowerCase());
+}
+
 // Custom messages below never echo the offending value: a misplaced secret
 // must not reach an error message or a log.
 
@@ -125,20 +135,25 @@ const operationPolicy = z
   .nullable()
   .transform((v) => ({ allowWrite: v?.allowWrite ?? false }));
 
-const operations = z
-  .record(
-    z.string().min(1, { error: "operationId must not be empty" }),
-    operationPolicy,
-    {
-      error: "must be a mapping of operationId to options",
-    },
-  )
-  .refine((v) => Object.keys(v).length > 0, {
-    error: "must allow at least one operation",
-  })
-  .transform(
-    (v) => new Map(Object.entries(v)) as ReadonlyMap<string, OperationPolicy>,
-  );
+// `operations:` with every entry commented out parses as null. `init` writes
+// that when nothing is selected, and it means the same as an empty mapping.
+const operations = z.preprocess(
+  (v) => (v === null ? {} : v),
+  z
+    .record(
+      z.string().min(1, { error: "operationId must not be empty" }),
+      operationPolicy,
+      {
+        error: "must be a mapping of operationId to options",
+      },
+    )
+    .refine((v) => Object.keys(v).length > 0, {
+      error: "no operations selected; list at least one operationId",
+    })
+    .transform(
+      (v) => new Map(Object.entries(v)) as ReadonlyMap<string, OperationPolicy>,
+    ),
+);
 
 const envVarName = z
   .string({ error: "must be an environment variable name" })

@@ -36,6 +36,11 @@ the published package. (To run from source, see [Build from source](#build-from-
 
 ## 2. The minimum configuration
 
+For your own API you do not have to write this file by hand: `npx instant-mcp init <url>` finds the
+OpenAPI document, saves it, and writes a configuration with read operations only. See
+[Start from an API URL](how-to/start-from-an-api-url.md). This guide walks through a finished file
+so you know what each part does.
+
 A configuration needs four things: the version, a local OpenAPI document, the base URL that every
 request goes to, and an allowlist of operationIds. This is
 [`examples/nws/instant-mcp.yaml`](../examples/nws/instant-mcp.yaml):

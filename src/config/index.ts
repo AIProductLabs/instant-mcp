@@ -16,6 +16,8 @@ export {
   DEFAULT_MAX_RESPONSE_BYTES,
   MAX_DOCUMENT_BYTES_LIMIT,
   DEFAULT_TIMEOUT_MS,
+  isCredentialHeaderName,
+  isEnvVarName,
   MAX_PORT,
   SERVER_TRANSPORTS,
   type ApiSourcePin,

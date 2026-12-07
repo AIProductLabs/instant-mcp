@@ -384,7 +384,7 @@ function printWarnings(
 }
 
 /** The URL's file name when it has a known extension; otherwise by content. */
-function defaultFileName(rawUrl: string, bytes: Uint8Array): string {
+export function defaultFileName(rawUrl: string, bytes: Uint8Array): string {
   let name = "";
   try {
     name = basename(new URL(rawUrl).pathname);
@@ -404,17 +404,17 @@ function defaultFileName(rawUrl: string, bytes: Uint8Array): string {
  * The URL as `api.source.url` accepts it: normalized, and without a fragment
  * (a fragment is never sent to the server, and the configuration rejects it).
  */
-function pinUrl(rawUrl: string): string {
+export function pinUrl(rawUrl: string): string {
   const url = new URL(rawUrl);
   url.hash = "";
   return url.href;
 }
 
-function alreadyExists(path: string): string {
+export function alreadyExists(path: string): string {
   return `${path} already exists; pass --force to replace it, or choose another file with --out`;
 }
 
-async function exists(path: string): Promise<boolean> {
+export async function exists(path: string): Promise<boolean> {
   try {
     await stat(path);
     return true;
@@ -457,7 +457,10 @@ async function stageFile(path: string, bytes: Uint8Array): Promise<string> {
 }
 
 /** Write next to the target, then rename, so a reader never sees half a file. */
-async function replaceFile(path: string, bytes: Uint8Array): Promise<void> {
+export async function replaceFile(
+  path: string,
+  bytes: Uint8Array,
+): Promise<void> {
   const temp = await stageFile(path, bytes);
   try {
     await rename(temp, path);

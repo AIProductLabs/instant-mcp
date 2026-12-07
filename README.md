@@ -101,7 +101,7 @@ Until 1.0 the configuration schema may still change.
 | OpenAPI 3.0 and 3.1 descriptions, from a local JSON or YAML file     | Available                                                                            |
 | Bearer and header credentials                                        | Available                                                                            |
 | `fetch` and `refresh`: download a description and pin it by hash     | Next release ([#22](https://github.com/AIProductLabs/instant-mcp/issues/22))         |
-| `init`: create a configuration from an API URL                       | Planned ([#23](https://github.com/AIProductLabs/instant-mcp/issues/23))              |
+| `init`: create a configuration from an API URL                       | Next release ([#23](https://github.com/AIProductLabs/instant-mcp/issues/23))         |
 | `serve --transport http`: Streamable HTTP on loopback, `/healthz`    | Next release ([#32](https://github.com/AIProductLabs/instant-mcp/issues/32))         |
 | OAuth client credentials                                             | Planned ([#41](https://github.com/AIProductLabs/instant-mcp/issues/41))              |
 | Container image                                                      | Planned ([#36](https://github.com/AIProductLabs/instant-mcp/issues/36))              |

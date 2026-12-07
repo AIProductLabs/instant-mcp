@@ -4,9 +4,14 @@
 //   PETSTORE_TOKEN=example-token node examples/petstore/mock-api.mjs
 //
 // PORT changes the port (default 4010). Requires Node.js 22.12 or later.
+// The OpenAPI description is served without a token at /v1/openapi.yaml, so
+// "instant-mcp init http://127.0.0.1:4010/v1" can find it.
+import { readFileSync } from "node:fs";
 import http from "node:http";
 import process from "node:process";
 import { URL } from "node:url";
+
+const DESCRIPTION = readFileSync(new URL("./openapi.yaml", import.meta.url));
 
 const PETS = [
   { id: 1, name: "Rex", tag: "dog" },
@@ -20,6 +25,10 @@ function createMockApi(token) {
       res.writeHead(status, { "content-type": "application/json" });
       res.end(JSON.stringify(body));
     };
+    if (req.url === "/v1/openapi.yaml" && req.method === "GET") {
+      res.writeHead(200, { "content-type": "application/yaml" });
+      return res.end(DESCRIPTION);
+    }
     if (req.headers["authorization"] !== `Bearer ${token}`) {
       return send(401, { error: "missing or wrong bearer token" });
     }

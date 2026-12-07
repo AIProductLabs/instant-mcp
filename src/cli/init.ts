@@ -1,0 +1,588 @@
+// The `init` command: from an API URL or an OpenAPI document to a working
+// configuration (see specs/023-init-command). It downloads through the same
+// code as `fetch`, never selects a write operation, and never reads, asks
+// for, or writes a credential value.
+import { mkdir, rm, stat, writeFile } from "node:fs/promises";
+import { isAbsolute, join, relative, resolve, sep } from "node:path";
+import { parse as parseYaml } from "yaml";
+import { buildToolCatalog, CatalogError } from "../catalog/index.js";
+import {
+  ConfigError,
+  DEFAULT_MAX_DOCUMENT_BYTES,
+  DEFAULT_TIMEOUT_MS,
+  parseConfig,
+  type RuntimeConfig,
+} from "../config/index.js";
+import { DescriptionFetchError, downloadDescription } from "../fetch/index.js";
+import {
+  firstAbsoluteServer,
+  normalizeBaseUrl,
+  readSecuritySchemes,
+  renderConfig,
+  selectOperations,
+  tagCounts,
+  type CredentialPlan,
+} from "../init/index.js";
+import {
+  formatForPath,
+  normalizeOpenApiDocument,
+  OpenApiLoadError,
+  parseDocumentText,
+  readBoundedBytes,
+  sha256Hex,
+  type ApiDescription,
+} from "../openapi/index.js";
+import { decodeDocument } from "../openapi/parse.js";
+import type { Json } from "../openapi/refs.js";
+import { sanitizeLine } from "../openapi/sanitize.js";
+import {
+  alreadyExists,
+  defaultFileName,
+  exists,
+  pinUrl,
+  replaceFile,
+} from "./fetch.js";
+import type { CliDeps, CliIo } from "./run.js";
+import { summaryLines } from "./summary.js";
+
+export interface InitArgs {
+  /** A local file, the URL of an OpenAPI document, or an API base URL. */
+  readonly source: string;
+  /** Target directory. Default: the current directory. */
+  readonly out?: string;
+  readonly force: boolean;
+  readonly allowPrivateNetwork: boolean;
+  readonly maxDocumentBytes?: number;
+  /** Already normalized by {@link normalizeBaseUrl}. */
+  readonly baseUrl?: string;
+  readonly tokenEnv?: string;
+  readonly operations: readonly string[];
+  readonly tags: readonly string[];
+  readonly maxOperations: number;
+}
+
+export const CONFIG_FILE_NAME = "instant-mcp.yaml";
+
+/** Where a description is looked for under an API base URL, in order. */
+export const COMMON_DESCRIPTION_PATHS = [
+  "/openapi.json",
+  "/openapi.yaml",
+  "/swagger.json",
+  "/v3/api-docs",
+  "/api-docs",
+] as const;
+
+const URL_SCHEME = /^[A-Za-z][A-Za-z0-9+.-]*:\/\//;
+
+interface Located {
+  readonly bytes: Uint8Array;
+  readonly document: Json;
+  readonly description: ApiDescription;
+  /** Set when the document was downloaded. */
+  readonly download?: {
+    /** The URL that answered with the document, as `api.source.url` takes it. */
+    readonly url: string;
+    readonly fileName: string;
+    /** False when the argument was itself the document's URL. */
+    readonly probed: boolean;
+  };
+  /** Set when the document is a local file. */
+  readonly file?: string;
+}
+
+type Outcome<T> =
+  | { readonly ok: true; readonly value: T }
+  | { readonly ok: false; readonly message: string };
+
+function parse(bytes: Uint8Array, fileName: string) {
+  const document = parseDocumentText(
+    decodeDocument(bytes),
+    formatForPath(fileName),
+  );
+  return { document, description: normalizeOpenApiDocument(document) };
+}
+
+/** `origin + path`, for messages: a query string may carry a token. */
+function display(url: URL): string {
+  return `${url.origin}${url.pathname}`;
+}
+
+/** Download the document at the URL, or look for it at the common paths. */
+async function locateByUrl(
+  rawUrl: string,
+  args: InitArgs,
+): Promise<Outcome<Located>> {
+  let base: URL;
+  try {
+    base = new URL(rawUrl);
+  } catch {
+    return { ok: false, message: "the URL must be an absolute https URL" };
+  }
+  base.hash = "";
+  const basePath = base.pathname.replace(/\/+$/, "");
+
+  // The argument itself first, unless it is a bare origin; then the common
+  // paths under its path, then at the root of the origin.
+  const attempts: { url: string; probed: boolean }[] = [];
+  const add = (url: string, probed: boolean) => {
+    if (!attempts.some((a) => a.url === url)) attempts.push({ url, probed });
+  };
+  if (basePath !== "" || base.search !== "") add(base.href, false);
+  if (basePath !== "" && !/\.(json|ya?ml)$/i.test(basePath)) {
+    for (const path of COMMON_DESCRIPTION_PATHS)
+      add(`${base.origin}${basePath}${path}`, true);
+  }
+  for (const path of COMMON_DESCRIPTION_PATHS)
+    add(`${base.origin}${path}`, true);
+
+  const tried: string[] = [];
+  for (const attempt of attempts) {
+    const shown = display(new URL(attempt.url));
+    let bytes: Uint8Array;
+    try {
+      ({ bytes } = await downloadDescription(attempt.url, {
+        maxBytes: args.maxDocumentBytes ?? DEFAULT_MAX_DOCUMENT_BYTES,
+        timeoutMs: DEFAULT_TIMEOUT_MS,
+        allowPrivateNetwork: args.allowPrivateNetwork,
+      }));
+    } catch (error) {
+      if (!(error instanceof DescriptionFetchError)) throw error;
+      // These would fail the same way for every path on the origin.
+      if (
+        error.code === "invalid-url" ||
+        error.code === "insecure-url" ||
+        error.code === "blocked-destination" ||
+        error.code === "network" ||
+        error.code === "timeout"
+      )
+        return { ok: false, message: error.message };
+      tried.push(
+        `${shown}: ${error.code === "http-status" ? error.message.replace(`${shown} `, "") : error.message}`,
+      );
+      continue;
+    }
+    const fileName = defaultFileName(attempt.url, bytes);
+    try {
+      return {
+        ok: true,
+        value: {
+          bytes,
+          ...parse(bytes, fileName),
+          download: {
+            url: pinUrl(attempt.url),
+            fileName,
+            probed: attempt.probed,
+          },
+        },
+      };
+    } catch (error) {
+      if (!(error instanceof OpenApiLoadError)) throw error;
+      tried.push(
+        `${shown}: not an OpenAPI 3 document (${sanitizeLine(error.message, 120) ?? "does not load"})`,
+      );
+    }
+  }
+  return {
+    ok: false,
+    message: [
+      `no OpenAPI description found from ${display(base)}. Tried:`,
+      ...tried.map((line) => `  ${line}`),
+      "Pass the URL of the OpenAPI document, or a local file with --base-url:",
+      "  instant-mcp init https://example.com/path/to/openapi.json",
+      `  instant-mcp init ./openapi.yaml --base-url ${display(base)}`,
+    ].join("\n"),
+  };
+}
+
+async function locateFile(
+  path: string,
+  args: InitArgs,
+): Promise<Outcome<Located>> {
+  try {
+    const bytes = await readBoundedBytes(
+      path,
+      args.maxDocumentBytes ?? DEFAULT_MAX_DOCUMENT_BYTES,
+    );
+    return { ok: true, value: { bytes, ...parse(bytes, path), file: path } };
+  } catch (error) {
+    if (!(error instanceof OpenApiLoadError)) throw error;
+    return {
+      ok: false,
+      message: `cannot load the OpenAPI document: ${error.message}`,
+    };
+  }
+}
+
+/** `api.openapi` for a document at `file`, as seen from the configuration's directory. */
+function openapiReference(outDir: string, file: string): string {
+  const rel = relative(outDir, file);
+  // A path that climbs far out of the directory is easier to read absolute.
+  if (rel === "" || isAbsolute(rel) || rel.startsWith(join("..", "..", "..")))
+    return file;
+  const posix = rel.split(sep).join("/");
+  return posix.startsWith("../") ? posix : `./${posix}`;
+}
+
+function credentialPlan(
+  document: Json,
+  tokenEnv: string | undefined,
+): CredentialPlan {
+  const schemes = readSecuritySchemes(document);
+  const usable = schemes.find((s) => s.proposal !== undefined);
+  if (tokenEnv !== undefined) {
+    return usable?.proposal !== undefined
+      ? {
+          state: "written",
+          proposal: usable.proposal,
+          env: tokenEnv,
+          scheme: usable,
+        }
+      : // The operator says there is a token; a bearer token is the common case.
+        { state: "written", proposal: { type: "bearer" }, env: tokenEnv };
+  }
+  if (usable?.proposal !== undefined)
+    return { state: "commented", proposal: usable.proposal, scheme: usable };
+  return schemes.length > 0
+    ? { state: "unsupported", schemes }
+    : { state: "none" };
+}
+
+function describeCredentials(plan: CredentialPlan): string[] {
+  switch (plan.state) {
+    case "none":
+      return ["Credentials: none (the document declares no security scheme)"];
+    case "unsupported":
+      return [
+        `Credentials: none written. The document asks for ${plan.schemes
+          .map((s) => `${s.name} (${s.kind})`)
+          .join(", ")}, which init cannot set up`,
+      ];
+    case "commented":
+      return [
+        `Credentials: written as a comment. The document asks for ${plan.scheme.name} (${plan.scheme.kind});`,
+        "  run again with --token-env <NAME>, or edit the file, if your calls need it",
+      ];
+    case "written": {
+      const how =
+        plan.proposal.type === "bearer"
+          ? "bearer token"
+          : `${plan.proposal.header} header`;
+      return [
+        `Credentials: ${how} from the environment variable ${plan.env}` +
+          (plan.scheme === undefined
+            ? " (the document declares no scheme init can use; a bearer token was assumed)"
+            : ` (scheme ${plan.scheme.name})`),
+      ];
+    }
+  }
+}
+
+/** A short MCP server name from the API title. */
+function serverName(title: string): string {
+  const slug = title
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "")
+    .slice(0, 32)
+    .replace(/-+$/, "");
+  return slug === "" ? "api" : slug;
+}
+
+function shellQuote(value: string): string {
+  return /^[A-Za-z0-9_@%+=:,./-]+$/.test(value)
+    ? value
+    : `'${value.replaceAll("'", "'\\''")}'`;
+}
+
+function clientSetup(
+  name: string,
+  configPath: string,
+  env: string | undefined,
+): string[] {
+  const entry = {
+    mcpServers: {
+      [name]: {
+        command: "npx",
+        args: ["-y", "instant-mcp", "serve", "--config", configPath],
+        ...(env !== undefined && { env: { [env]: "<your token>" } }),
+      },
+    },
+  };
+  return [
+    "Client setup. Most MCP clients, including Claude Desktop and Cursor, take this entry:",
+    JSON.stringify(entry, null, 2),
+    "",
+    "Claude Code:",
+    `  claude mcp add ${name} ${
+      env === undefined ? "" : `-e ${env}="$${env}" `
+    }-- npx -y instant-mcp serve --config ${shellQuote(configPath)}`,
+  ];
+}
+
+/** What to print when nothing was selected, so the operator can choose. */
+function choices(description: ApiDescription): string[] {
+  const reads = description.operations.filter((op) => !op.isWrite);
+  if (reads.length === 0) return [];
+  const tags = tagCounts(reads);
+  const lines: string[] = [];
+  if (tags.length > 0) {
+    const width = Math.max(...tags.map((t) => t.tag.length));
+    lines.push("", "Tags (read operations):");
+    for (const t of tags) lines.push(`  ${t.tag.padEnd(width)}  ${t.count}`);
+    const untagged = reads.filter((op) => (op.tags ?? []).length === 0).length;
+    if (untagged > 0) lines.push(`  ${untagged} read operations have no tag`);
+  } else {
+    const width = Math.max(...reads.map((op) => op.operationId.length));
+    lines.push("", `Read operations (${reads.length}):`);
+    for (const op of reads)
+      lines.push(
+        `  ${op.operationId.padEnd(width)}  ${op.method} ${op.pathTemplate}`,
+      );
+  }
+  return lines;
+}
+
+/** `instant-mcp init <source>`. */
+export async function initCommand(
+  args: InitArgs,
+  io: CliIo,
+  deps: CliDeps,
+): Promise<number> {
+  const fail = (message: string) => {
+    io.stderr(`instant-mcp init: ${message}\n`);
+    return 1;
+  };
+  const cwd = deps.cwd ?? process.cwd();
+  const outDir = resolve(cwd, args.out ?? ".");
+  const configPath = join(outDir, CONFIG_FILE_NAME);
+  const isUrl = URL_SCHEME.test(args.source);
+
+  // Fail before any download when the result could not be written.
+  try {
+    if (!(await stat(outDir)).isDirectory())
+      return fail(`${outDir} is not a directory`);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+  }
+  if (!args.force && (await exists(configPath)))
+    return fail(
+      `${configPath} already exists; pass --force to replace it, or choose another directory with --out`,
+    );
+
+  const located = isUrl
+    ? await locateByUrl(args.source, args)
+    : await locateFile(resolve(cwd, args.source), args);
+  if (!located.ok) return fail(located.message);
+  const { bytes, document, description, download, file } = located.value;
+
+  // Base URL: the option, then the document, then the argument.
+  let baseUrl: string;
+  let baseUrlFrom: string;
+  const fromServers = firstAbsoluteServer(document);
+  if (args.baseUrl !== undefined) {
+    baseUrl = args.baseUrl;
+    baseUrlFrom = "--base-url";
+  } else if (fromServers !== undefined) {
+    baseUrl = fromServers;
+    baseUrlFrom = "the document's servers entry";
+  } else if (isUrl) {
+    const argument = new URL(args.source);
+    // An API base URL is used as given; a document URL only lends its origin.
+    const fallback = normalizeBaseUrl(
+      download?.probed === true
+        ? `${argument.origin}${argument.pathname}`
+        : argument.origin,
+    );
+    if (fallback === undefined)
+      return fail("cannot work out the base URL; pass --base-url <url>");
+    baseUrl = fallback;
+    baseUrlFrom = "the URL argument";
+  } else {
+    return fail(
+      "the document has no absolute servers entry, so the base URL is unknown; pass --base-url <url>",
+    );
+  }
+
+  const selection = selectOperations(description, {
+    operations: args.operations,
+    tags: args.tags,
+    maxOperations: args.maxOperations,
+  });
+  if (!selection.ok) return fail(selection.message);
+  const selected = new Set(selection.selected.map((op) => op.operationId));
+
+  const credentials = credentialPlan(document, args.tokenEnv);
+
+  const documentPath =
+    download !== undefined ? join(outDir, download.fileName) : (file ?? "");
+  if (download !== undefined && !args.force && (await exists(documentPath)))
+    return fail(alreadyExists(documentPath));
+
+  const text = renderConfig({
+    description,
+    selected,
+    openapi: openapiReference(outDir, documentPath),
+    ...(download !== undefined && {
+      source: { url: download.url, sha256: sha256Hex(bytes) },
+    }),
+    baseUrl,
+    ...(bytes.byteLength > DEFAULT_MAX_DOCUMENT_BYTES &&
+      args.maxDocumentBytes !== undefined && {
+        maxDocumentBytes: args.maxDocumentBytes,
+      }),
+    credentials,
+    allowPrivateNetwork: args.allowPrivateNetwork,
+  });
+
+  // Read the text back before writing it: the file must select exactly what
+  // was chosen here, with no write enabled, whatever the document contained.
+  let config: RuntimeConfig | undefined;
+  try {
+    config = parseConfig(parseYaml(text, { prettyErrors: false }), {
+      source: configPath,
+      env: {},
+      requireCredentialEnv: false,
+    });
+  } catch (error) {
+    if (!(error instanceof ConfigError) || selected.size > 0)
+      return fail(
+        `the configuration init produced does not load, so nothing was written: ${(error as Error).message}`,
+      );
+  }
+  if (config !== undefined) {
+    const keys = [...config.operations.keys()];
+    const same =
+      keys.length === selected.size && keys.every((key) => selected.has(key));
+    const anyWrite = [...config.operations.values()].some((p) => p.allowWrite);
+    if (!same || anyWrite || selected.size === 0)
+      return fail(
+        "the configuration init produced does not select what was chosen, so nothing was written; please report this",
+      );
+  }
+  let summary: string[] = [];
+  if (config !== undefined) {
+    try {
+      summary = summaryLines({
+        source: configPath,
+        description,
+        baseUrl: config.api.baseUrl,
+        catalog: buildToolCatalog({
+          description,
+          operations: config.operations,
+        }),
+      });
+    } catch (error) {
+      if (!(error instanceof CatalogError)) throw error;
+      return fail(`${error.message}\nNothing was written.`);
+    }
+  }
+
+  const codeOf = (error: unknown) =>
+    (error as NodeJS.ErrnoException).code ?? "error";
+  const write = (path: string, data: Uint8Array) =>
+    args.force
+      ? replaceFile(path, data)
+      : writeFile(path, data, { flag: "wx" });
+  try {
+    await mkdir(outDir, { recursive: true });
+  } catch (error) {
+    return fail(`cannot create ${outDir} (${codeOf(error)})`);
+  }
+  if (download !== undefined) {
+    try {
+      await write(documentPath, bytes);
+    } catch (error) {
+      return fail(
+        codeOf(error) === "EEXIST"
+          ? alreadyExists(documentPath)
+          : `cannot write ${documentPath} (${codeOf(error)})`,
+      );
+    }
+  }
+  try {
+    await write(configPath, Buffer.from(text, "utf8"));
+  } catch (error) {
+    // Without --force the document was created just now; do not leave it alone.
+    if (download !== undefined && !args.force)
+      await rm(documentPath, { force: true });
+    return fail(
+      codeOf(error) === "EEXIST"
+        ? `${configPath} already exists; pass --force to replace it`
+        : `cannot write ${configPath} (${codeOf(error)})`,
+    );
+  }
+
+  const count = description.warnings.length;
+  if (count > 0) {
+    io.stderr(
+      `instant-mcp init: the document loads with ${count} warning${count === 1 ? "" : "s"}; 'instant-mcp validate' lists them\n`,
+    );
+  }
+
+  const lines = [
+    download !== undefined
+      ? `Description: ${download.url} (saved to ${documentPath}, SHA-256 ${sha256Hex(bytes)})`
+      : `Description: ${documentPath}`,
+    `Base URL: ${baseUrl} (from ${baseUrlFrom})`,
+  ];
+  if (isUrl && new URL(baseUrl).origin !== new URL(args.source).origin)
+    lines.push(
+      "  This is a different origin from the URL you gave. Check it before adding a credential.",
+    );
+  lines.push(...describeCredentials(credentials), `Wrote: ${configPath}`);
+
+  const reads = description.operations.filter((op) => !op.isWrite).length;
+  if (selected.size === 0) {
+    lines.push(
+      "",
+      selection.how === "over-limit"
+        ? `No operations are selected: the document has ${reads} read operations, more than the limit of ${args.maxOperations} (--max-operations), and init does not pick a subset for you.`
+        : "No operations are selected: the document has no read operations, and init never selects a write.",
+      ...choices(description),
+    );
+    io.stdout(`${lines.join("\n")}\n`);
+    const again = `instant-mcp init ${shellQuote(args.source)}`;
+    return fail(
+      [
+        `no operations selected, so ${configPath} is not usable yet.`,
+        ...(reads > 0
+          ? [
+              "Select by operationId or by tag and write it again:",
+              `  ${again} --operations <id>,<id> --force`,
+              `  ${again} --tag <name> --force`,
+              `or remove the "# " in front of the operations you want in ${configPath}.`,
+            ]
+          : [
+              `Every operation is listed in ${configPath} as a comment; add the ones you want by hand.`,
+            ]),
+      ].join("\n"),
+    );
+  }
+
+  const unselected = description.operations.length - selected.size;
+  lines.push("", ...summary);
+  if (unselected > 0)
+    lines.push(
+      "",
+      `${unselected} other operation${unselected === 1 ? " is" : "s are"} listed in the file as comments.`,
+    );
+  if (selection.how === "explicit" && selected.size > args.maxOperations)
+    lines.push(
+      `Note: ${selected.size} tools is more than the usual limit of ${args.maxOperations}; every tool takes room in the agent's context.`,
+    );
+  if (credentials.state === "written")
+    lines.push(
+      "",
+      `Set ${credentials.env} in the environment before running validate or serve. Its value is never written to a file.`,
+    );
+  lines.push(
+    "",
+    ...clientSetup(
+      serverName(description.title),
+      configPath,
+      credentials.state === "written" ? credentials.env : undefined,
+    ),
+  );
+  io.stdout(`${lines.join("\n")}\n`);
+  return 0;
+}
