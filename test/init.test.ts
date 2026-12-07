@@ -266,6 +266,60 @@ describe("init from an API base URL", () => {
     expect(readdirSync(dir)).toEqual([]);
   });
 
+  it("keeps looking after a path that resets or never answers", async () => {
+    const body = document(PETS);
+    const server = await serve((req, res) => {
+      if (req.url === "/api") return void res.destroy();
+      if (req.url === "/api/openapi.json") return; // never answers
+      if (req.url !== "/api/openapi.yaml") return void res.writeHead(404).end();
+      res.writeHead(200).end(body);
+    });
+    const dir = tempDir();
+    const io = capture();
+    const code = await run(
+      ["init", `${server.origin}/api`, "--allow-private-network", "--out", dir],
+      io,
+      { env: {}, downloadTimeoutMs: 300 },
+    );
+    expect(io.err).toBe("");
+    expect(code).toBe(0);
+    expect(parsed(dir).api.source?.["url"]).toBe(
+      `${server.origin}/api/openapi.yaml`,
+    );
+  });
+
+  it("bounds the search when nothing answers", async () => {
+    const server = await serve(() => {});
+    const dir = tempDir();
+    const io = capture();
+    const started = Date.now();
+    const code = await run(
+      ["init", `${server.origin}/api`, "--allow-private-network", "--out", dir],
+      io,
+      { env: {}, downloadTimeoutMs: 100 },
+    );
+    expect(code).toBe(1);
+    expect(Date.now() - started).toBeLessThan(2_000);
+    expect(server.requests.length).toBe(2);
+    expect(io.err).toContain(`${server.origin}/api: no complete response`);
+    expect(io.err).toContain("not tried, the search ran out of time");
+    expect(readdirSync(dir)).toEqual([]);
+  });
+
+  it("lists a connection failure with what was tried", async () => {
+    const server = await serve((_req, res) => void res.destroy());
+    const dir = tempDir();
+    const { code, io } = await init([
+      server.origin,
+      "--allow-private-network",
+      "--out",
+      dir,
+    ]);
+    expect(code).toBe(1);
+    expect(io.err).toContain("no OpenAPI description found");
+    expect(server.requests.length).toBe(5);
+  });
+
   it("refuses a loopback address without --allow-private-network", async () => {
     const server = await serveFiles({ "/openapi.json": document(PETS) });
     const dir = tempDir();
@@ -395,6 +449,44 @@ describe("init: existing files", () => {
     expect(io.err).toContain("openapi.json already exists");
     expect(readFileSync(join(dir, "openapi.json"), "utf8")).toBe("mine\n");
     expect(existsSync(join(dir, "instant-mcp.yaml"))).toBe(false);
+  });
+});
+
+describe("init: the description and the configuration are different files", () => {
+  it("saves a download named instant-mcp.yaml under another name", async () => {
+    const body = document(PETS);
+    const server = await serveFiles({ "/instant-mcp.yaml": body });
+    for (const force of [[], ["--force"]]) {
+      const dir = tempDir();
+      const { code } = await init([
+        `${server.origin}/instant-mcp.yaml`,
+        "--allow-private-network",
+        "--out",
+        dir,
+        ...force,
+      ]);
+      expect(code).toBe(0);
+      expect(readFileSync(join(dir, "openapi.yaml"), "utf8")).toBe(body);
+      expect(parsed(dir).api.openapi).toBe("./openapi.yaml");
+      expect((await validate(dir)).code).toBe(0);
+    }
+  });
+
+  it("refuses a local document at the configuration's path", async () => {
+    const dir = tempDir();
+    const body = document(PETS);
+    writeFileSync(join(dir, "instant-mcp.yaml"), body);
+    const { code, io } = await init([
+      join(dir, "instant-mcp.yaml"),
+      "--out",
+      dir,
+      "--base-url",
+      "https://api.example.com",
+      "--force",
+    ]);
+    expect(code).toBe(1);
+    expect(io.err).toContain("cannot also be the OpenAPI document");
+    expect(config(dir)).toBe(body);
   });
 });
 
@@ -578,6 +670,16 @@ describe("init: credentials", () => {
       env: "API_KEY",
     });
   });
+
+  it.each(["NULL", "true", "FALSE", "no", "Y"])(
+    "keeps the variable name %s a string",
+    async (name) => {
+      const { dir, code } = await initWith(BEARER, ["--token-env", name]);
+      expect(code).toBe(0);
+      expect(parsed(dir).credentials).toEqual({ type: "bearer", env: name });
+      expect((await validate(dir, { [name]: "x" })).code).toBe(0);
+    },
+  );
 
   it("comments the section out when no variable is named", async () => {
     const { dir, code, io } = await initWith(BEARER);

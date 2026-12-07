@@ -48,6 +48,8 @@ export interface CliDeps {
   readonly transport?: () => TransportAdapter;
   /** Stops an HTTP `serve` when aborted, as SIGTERM and SIGINT do. */
   readonly signal?: AbortSignal;
+  /** Time limit for one description download by `init`. Default 30 seconds. */
+  readonly downloadTimeoutMs?: number;
 }
 
 const defaultIo: CliIo = {

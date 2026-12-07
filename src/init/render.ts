@@ -65,7 +65,12 @@ export function yamlString(value: string): string {
   );
 }
 
-function yamlKey(value: string): string {
+/**
+ * A key or value that must stay a string: plain when it is a simple
+ * identifier YAML does not read as null, a boolean, or a number; quoted
+ * otherwise.
+ */
+function yamlScalar(value: string): string {
   return PLAIN_KEY.test(value) && !RESERVED_WORDS.has(value.toLowerCase())
     ? value
     : yamlString(value);
@@ -79,7 +84,7 @@ function comment(value: string, maxLength = 160): string {
 function operationLine(op: NormalizedOperation, selected: boolean): string {
   const what = [`${op.method} ${comment(op.pathTemplate)}`];
   if (op.summary !== undefined) what.push(comment(op.summary, 100));
-  return `  ${selected ? "" : "# "}${yamlKey(op.operationId)}: # ${what.join(": ")}`;
+  return `  ${selected ? "" : "# "}${yamlScalar(op.operationId)}: # ${what.join(": ")}`;
 }
 
 function credentialLines(plan: CredentialPlan): string[] {
@@ -107,7 +112,7 @@ function credentialLines(plan: CredentialPlan): string[] {
           `  type: header # sends "${comment(plan.proposal.header)}: <value of ${env}>"`,
           `  header: ${yamlString(plan.proposal.header)}`,
         ]),
-    `  env: ${env}`,
+    `  env: ${yamlScalar(env)}`,
   ];
   if (plan.state === "written") {
     return [
@@ -145,7 +150,8 @@ export function renderConfig(input: RenderInput): string {
       '  # validate never download it; "instant-mcp refresh" does.',
       "  source:",
       `    url: ${yamlString(input.source.url)}`,
-      `    sha256: ${input.source.sha256}`,
+      // A hash with no letter but "e" would read as a number.
+      `    sha256: ${/[a-df]/.test(input.source.sha256) ? input.source.sha256 : yamlString(input.source.sha256)}`,
     );
   }
   lines.push(`  baseUrl: ${yamlString(input.baseUrl)}`);

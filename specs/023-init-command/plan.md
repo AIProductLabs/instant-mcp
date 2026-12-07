@@ -53,8 +53,14 @@ No deviations.
   `http://127.0.0.1:4010/v1` the origin alone would drop `/v1` and every call would miss, so a
   base URL argument is used as given; a document URL lends only its origin.
 - **Probing order.** The argument itself, then the common paths under its path, then at the root
-  of the origin. Errors that would repeat for every path (refused address, plain http, connection
-  failure, timeout) stop at once; a 404 or a body that is not OpenAPI 3 moves to the next path.
+  of the origin. Errors that would repeat for every path (plain http, a refused address of the
+  origin itself) stop at once. Anything else moves to the next path: a 404, a body that is not
+  OpenAPI 3, and also a connection failure or a timeout, since one route can reset or hang while
+  another answers. The whole search is bounded by two download time limits.
+- **The description never takes the configuration's path.** A download named `instant-mcp.yaml`
+  is saved as `openapi.yaml`, and a local document at `<out>/instant-mcp.yaml` is refused.
+- **Scalars that must stay strings** (operationIds, the credential variable name, the hash) are
+  quoted when YAML would read them as null, a boolean, or a number.
 - **Security schemes.** Those named in the top-level `security` come first. A scheme that only
   asks for a `User-Agent` header (NWS) is ignored, since instant-mcp sends its own. Basic, query,
   and cookie schemes get a note, not a guess. `--token-env` with no usable scheme writes a bearer

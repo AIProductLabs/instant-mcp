@@ -111,6 +111,7 @@ function display(url: URL): string {
 async function locateByUrl(
   rawUrl: string,
   args: InitArgs,
+  timeoutMs: number,
 ): Promise<Outcome<Located>> {
   let base: URL;
   try {
@@ -135,33 +136,46 @@ async function locateByUrl(
   for (const path of COMMON_DESCRIPTION_PATHS)
     add(`${base.origin}${path}`, true);
 
+  // One path can reset its connection or never answer while another works,
+  // so those failures move on to the next path. The whole search is bounded:
+  // a host that answers nothing costs two time limits, not one per path.
+  const deadline = Date.now() + 2 * timeoutMs;
   const tried: string[] = [];
   for (const attempt of attempts) {
     const shown = display(new URL(attempt.url));
+    const remainingMs = deadline - Date.now();
+    if (remainingMs <= 0) {
+      tried.push(`${shown}: not tried, the search ran out of time`);
+      continue;
+    }
     let bytes: Uint8Array;
     try {
       ({ bytes } = await downloadDescription(attempt.url, {
         maxBytes: args.maxDocumentBytes ?? DEFAULT_MAX_DOCUMENT_BYTES,
-        timeoutMs: DEFAULT_TIMEOUT_MS,
+        timeoutMs: Math.min(timeoutMs, remainingMs),
         allowPrivateNetwork: args.allowPrivateNetwork,
       }));
     } catch (error) {
       if (!(error instanceof DescriptionFetchError)) throw error;
-      // These would fail the same way for every path on the origin.
+      // These fail the same way for every path: the URL's scheme, and the
+      // address of the origin itself. (A refused address reached through one
+      // path's redirect is that path's failure only.)
       if (
         error.code === "invalid-url" ||
         error.code === "insecure-url" ||
-        error.code === "blocked-destination" ||
-        error.code === "network" ||
-        error.code === "timeout"
+        (error.code === "blocked-destination" &&
+          error.message.startsWith(`${base.origin}/`))
       )
         return { ok: false, message: error.message };
       tried.push(
-        `${shown}: ${error.code === "http-status" ? error.message.replace(`${shown} `, "") : error.message}`,
+        `${shown}: ${error.message.startsWith(`${shown} `) ? error.message.slice(shown.length + 1) : error.message.replace(`: ${shown}`, "")}`,
       );
       continue;
     }
-    const fileName = defaultFileName(attempt.url, bytes);
+    // The description must not land on the configuration's own path.
+    const named = defaultFileName(attempt.url, bytes);
+    const fileName =
+      named.toLowerCase() === CONFIG_FILE_NAME ? "openapi.yaml" : named;
     try {
       return {
         ok: true,
@@ -211,6 +225,11 @@ async function locateFile(
       message: `cannot load the OpenAPI document: ${error.message}`,
     };
   }
+}
+
+/** True when both paths name the same file, also on a file system that ignores case. */
+function samePath(a: string, b: string): boolean {
+  return a === b || a.toLowerCase() === b.toLowerCase();
 }
 
 /** `api.openapi` for a document at `file`, as seen from the configuration's directory. */
@@ -357,6 +376,12 @@ export async function initCommand(
   const configPath = join(outDir, CONFIG_FILE_NAME);
   const isUrl = URL_SCHEME.test(args.source);
 
+  // A local document at the configuration's path would be replaced by it.
+  if (!isUrl && samePath(resolve(cwd, args.source), configPath))
+    return fail(
+      `${configPath} is where the configuration is written, so it cannot also be the OpenAPI document; rename the document or choose another directory with --out`,
+    );
+
   // Fail before any download when the result could not be written.
   try {
     if (!(await stat(outDir)).isDirectory())
@@ -370,7 +395,11 @@ export async function initCommand(
     );
 
   const located = isUrl
-    ? await locateByUrl(args.source, args)
+    ? await locateByUrl(
+        args.source,
+        args,
+        deps.downloadTimeoutMs ?? DEFAULT_TIMEOUT_MS,
+      )
     : await locateFile(resolve(cwd, args.source), args);
   if (!located.ok) return fail(located.message);
   const { bytes, document, description, download, file } = located.value;
