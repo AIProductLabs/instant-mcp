@@ -2,6 +2,8 @@
 
 This roadmap covers the public open-source utility. It is a sequence of validation steps, not a commitment to support every target at once.
 
+Each item is marked **Shipped** (in a release; the [changelog](../CHANGELOG.md) says which), **Planned** (has an issue), or **Not built**. The README's [status table](../README.md#what-works-today-and-what-is-planned) is the short version.
+
 ## 0. Repository foundation
 
 - Publish the project under the AI Product Labs GitHub organization.
@@ -11,26 +13,32 @@ This roadmap covers the public open-source utility. It is a sequence of validati
 
 ## 1. Local runtime
 
-- TypeScript CLI with `init`, `inspect`, `validate`, `test`, and `serve` commands
-- Local configuration file and environment-variable loading
-- OpenAPI import from a local file
-- Operation selection and generated tool schemas
-- MCP stdio transport
-- Argument validation and bounded upstream HTTP execution
-- Per-operation policy with writes disabled until explicitly enabled
-- No-op cache default and an interface for cache providers
+- **Shipped:** TypeScript CLI with `validate`, `serve`, `init`, `fetch`, `refresh`, and `token` commands
+- **Shipped:** Local configuration file and environment-variable loading
+- **Shipped:** OpenAPI import from a local file, and `fetch`/`refresh` to download a description and pin it by hash
+- **Shipped:** `init`, which creates a configuration from an API URL
+- **Shipped:** Operation selection and generated tool schemas
+- **Shipped:** MCP stdio transport
+- **Shipped:** Argument validation and bounded upstream HTTP execution
+- **Shipped:** Per-operation policy with writes disabled until explicitly enabled
+- **Not built:** `inspect` and `test` commands. Earlier versions of this roadmap listed them; they do not exist. `validate` lists the tools a configuration exposes, and [Check a configuration](how-to/check-a-configuration.md) shows how to try a tool call by hand.
+- **Shipped:** No-op cache default and an internal interface for cache providers. Nothing is cached: no cache implementation exists and the configuration has no cache setting.
 
-The first release includes the execution MCP server. An agent-facing builder MCP remains optional; it should reuse the CLI's validation and policy paths.
+The first release includes the execution MCP server. An agent-facing builder MCP remains optional and is not built; it should reuse the CLI's validation and policy paths.
 
 ## 2. Portable self-hosted runtime
 
-- One OCI container image with the same runtime configuration model
-- Streamable HTTP transport and health endpoint
-- Mounted configuration, environment variables, and container secret guidance
-- Optional in-memory cache for development; documented cache adapter contract
-- Example Docker Compose deployment
+- **Shipped:** Streamable HTTP transport (`serve --transport http`) and the `/healthz` health endpoint
+- **Shipped:** Inbound authentication for the HTTP transport: a bearer token, or OAuth access tokens from your identity provider
+- **Planned:** One OCI container image with the same runtime configuration model ([#36](https://github.com/AIProductLabs/instant-mcp/issues/36))
+- **Planned:** OAuth client credentials for the upstream API ([#41](https://github.com/AIProductLabs/instant-mcp/issues/41))
+- **Not built:** Mounted configuration, environment variables, and container secret guidance
+- **Not built:** Optional in-memory cache for development; documented cache adapter contract
+- **Not built:** Example Docker Compose deployment
 
 ## 3. Self-hosting guidance
+
+Not built.
 
 - Generic container deployment guide
 - Provider-specific examples based on community and operator demand
@@ -39,9 +47,13 @@ The first release includes the execution MCP server. An agent-facing builder MCP
 
 ## 4. Additional API description formats
 
+Not built. OpenAPI 3.0 and 3.1 are the only supported formats.
+
 - Evaluate GraphQL introspection, Postman collections, and other structured API descriptions
 - Add a format when it can be validated, represented in the common configuration model, and maintained without weakening safety controls
 
 ## First milestone
 
 Prove one complete path: configure an OpenAPI file, expose selected tools over stdio, and call a reachable API through an MCP client. This establishes the core utility before adding additional formats or deployment adapters.
+
+**Shipped** in 0.1.0. [Getting started](getting-started.md) walks through that path.

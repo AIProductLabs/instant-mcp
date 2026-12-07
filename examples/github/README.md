@@ -19,9 +19,9 @@ This example is not affiliated with or endorsed by GitHub.
 - Follow [Getting started, step 1](../../docs/getting-started.md#1-install) to install Node.js and
   clone this repository. As in that guide, run the commands below from the directory that contains
   the `instant-mcp` clone.
-- You need `instant-mcp` 0.2.0 or later. Version 0.1.0 cannot load this configuration: it has no
+- You need `instant-mcp` 0.3.0 or later. Version 0.1.0 cannot load this configuration: it has no
   `api.maxDocumentBytes` or `api.source`, and no `fetch` command. Check with
-  `npx instant-mcp --version`. If npm does not have 0.2.0 yet,
+  `npx instant-mcp --version`. If npm does not have 0.3.0 yet,
   [build from source](../../docs/getting-started.md#build-from-source) and use
   `node instant-mcp/dist/cli/main.js` wherever this page says `npx instant-mcp`.
 - You need a GitHub account to create a token.

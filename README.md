@@ -75,6 +75,11 @@ that runs entirely on your machine. Once it runs, the [how-to guides](docs/how-t
 single tasks: choosing operations, adding a key, allowing a write, fixing errors, and reading the
 logs.
 
+For your own API, `npx instant-mcp init <api-url>` writes the configuration for you: see
+[Start from an API URL](docs/how-to/start-from-an-api-url.md). To serve a client that connects by
+URL instead of starting the server itself, run `serve --transport http`: see
+[Serving over HTTP](docs/configuration.md#serving-over-http).
+
 ## What keeps it safe
 
 - **Allowlist.** Only the operations listed in the configuration become tools. The rest of the API
@@ -94,19 +99,19 @@ The details are in the [safety notes](docs/getting-started.md#safety-notes).
 
 Until 1.0 the configuration schema may still change.
 
-| Feature                                                              | Status                                                                               |
-| -------------------------------------------------------------------- | ------------------------------------------------------------------------------------ |
-| `validate`: check a configuration and list the tools it exposes      | Available                                                                            |
-| `serve`: MCP server over stdio                                       | Available                                                                            |
-| OpenAPI 3.0 and 3.1 descriptions, from a local JSON or YAML file     | Available                                                                            |
-| Bearer and header credentials                                        | Available                                                                            |
-| `fetch` and `refresh`: download a description and pin it by hash     | Next release ([#22](https://github.com/AIProductLabs/instant-mcp/issues/22))         |
-| `init`: create a configuration from an API URL                       | Next release ([#23](https://github.com/AIProductLabs/instant-mcp/issues/23))         |
-| `serve --transport http`: Streamable HTTP on loopback, `/healthz`    | Next release ([#32](https://github.com/AIProductLabs/instant-mcp/issues/32))         |
-| `server.auth`: bearer token for the HTTP transport, `token` command  | Next release ([#33](https://github.com/AIProductLabs/instant-mcp/issues/33))         |
-| `server.auth.type: oauth`: people sign in through your identity provider | Next release ([#34](https://github.com/AIProductLabs/instant-mcp/issues/34)) |
-| OAuth client credentials                                             | Planned ([#41](https://github.com/AIProductLabs/instant-mcp/issues/41))              |
-| Container image                                                      | Planned ([#36](https://github.com/AIProductLabs/instant-mcp/issues/36))              |
+| Feature                                                                  | Status                                                                  |
+| ------------------------------------------------------------------------ | ----------------------------------------------------------------------- |
+| `validate`: check a configuration and list the tools it exposes          | Available                                                               |
+| `serve`: MCP server over stdio                                           | Available                                                               |
+| OpenAPI 3.0 and 3.1 descriptions, from a local JSON or YAML file         | Available                                                               |
+| Bearer and header credentials                                            | Available                                                               |
+| `fetch` and `refresh`: download a description and pin it by hash         | Available                                                               |
+| `init`: create a configuration from an API URL                           | Available                                                               |
+| `serve --transport http`: Streamable HTTP on loopback, `/healthz`        | Available                                                               |
+| `server.auth`: bearer token for the HTTP transport, `token` command      | Available                                                               |
+| `server.auth.type: oauth`: people sign in through your identity provider | Available                                                               |
+| OAuth client credentials                                                 | Planned ([#41](https://github.com/AIProductLabs/instant-mcp/issues/41)) |
+| Container image                                                          | Planned ([#36](https://github.com/AIProductLabs/instant-mcp/issues/36)) |
 
 ## Links
 
