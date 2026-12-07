@@ -250,12 +250,15 @@ function sourceOrigin(
  *
  * Swagger 2.0 says a document without `host` is served by the host it was
  * downloaded from, and one without `schemes` over the scheme it was
- * downloaded with. So a document that declares a `basePath` but no `host`
- * takes the host, and when it names no scheme the scheme, of `sourceUrl`.
+ * downloaded with. So a document with no `host` takes the host of
+ * `sourceUrl`, and with no `schemes` its scheme too, whenever what the
+ * document does declare (`basePath`, `schemes`) places the API somewhere
+ * other than the origin it was downloaded from.
  *
- * Undefined when the only schemes are not HTTP ones, and without a host
- * when there is no `basePath` or no source URL: the caller then decides
- * from what it was given.
+ * Undefined when the only schemes are not HTTP ones; when there is no host
+ * and no source URL; and when a document without a host declares nothing
+ * that differs from its source's origin. The caller then decides from what
+ * it was given.
  */
 export function serverUrl(
   root: JsonObject,
@@ -264,31 +267,29 @@ export function serverUrl(
   const basePath = root["basePath"];
   const path =
     typeof basePath === "string" && basePath.startsWith("/") ? basePath : "";
-  const declared = root["host"];
-  let host: string;
-  let inherited: string | undefined;
-  if (typeof declared === "string" && declared !== "") {
-    host = declared;
-  } else {
-    const source = sourceOrigin(sourceUrl);
-    if (declared !== undefined || path === "" || source === undefined)
-      return undefined;
-    host = source.host;
-    inherited = source.scheme;
-  }
   const schemes = Array.isArray(root["schemes"])
     ? root["schemes"].filter((s): s is string => typeof s === "string")
     : [];
-  const scheme =
+  const declaredScheme =
     schemes.length === 0
-      ? (inherited ?? "https")
+      ? undefined
       : schemes.includes("https")
         ? "https"
         : schemes.includes("http")
           ? "http"
-          : undefined;
-  if (scheme === undefined) return undefined;
-  return `${scheme}://${host}${path}`;
+          : null;
+  if (declaredScheme === null) return undefined;
+
+  const host = root["host"];
+  if (typeof host === "string" && host !== "")
+    return `${declaredScheme ?? "https"}://${host}${path}`;
+  // A host that is present but unusable is not replaced.
+  if (host !== undefined) return undefined;
+  const source = sourceOrigin(sourceUrl);
+  if (source === undefined) return undefined;
+  const scheme = declaredScheme ?? source.scheme;
+  if (path === "" && scheme === source.scheme) return undefined;
+  return `${scheme}://${source.host}${path}`;
 }
 
 const OAUTH_FLOWS: Readonly<Record<string, string>> = {

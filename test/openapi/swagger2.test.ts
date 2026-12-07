@@ -630,6 +630,28 @@ describe("Swagger 2.0: what init reads", () => {
       "https://docs.example.com/swagger.json",
       "https://api.example.com/v2",
     ],
+    // Declared schemes decide without a basePath too.
+    [
+      { schemes: ["http"] },
+      "https://example.com/swagger.json",
+      "http://example.com",
+    ],
+    [
+      { schemes: ["https"] },
+      "http://127.0.0.1:8080/swagger.json",
+      "https://127.0.0.1:8080",
+    ],
+    [
+      { schemes: ["http", "https"] },
+      "http://127.0.0.1:8080/swagger.json",
+      "https://127.0.0.1:8080",
+    ],
+    // The declared scheme is the one it was downloaded with: nothing differs.
+    [{ schemes: ["https"] }, "https://example.com/swagger.json", undefined],
+    [{ schemes: ["http", "https"] }, "https://example.com/a.json", undefined],
+    [{ schemes: ["ws"] }, "https://example.com/swagger.json", undefined],
+    [{ schemes: ["http"] }, undefined, undefined],
+    [{ host: "", schemes: ["http"] }, "https://example.com/a.json", undefined],
     // Nothing to preserve: the caller falls back to what it was given.
     [{}, "https://example.com/swagger.json", undefined],
     [

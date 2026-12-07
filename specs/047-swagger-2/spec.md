@@ -70,8 +70,8 @@ one is skipped.
 - **FR-008**: Operations without an operationId MUST stay skipped with `missing-operation-id`.
 - **FR-009**: `ApiDescription.format` MUST state the detected format, and `validate` MUST print it.
 - **FR-010**: For `init` and `serve --api`, `host`/`basePath`/`schemes` MUST give the proposed base
-  URL. A downloaded document that declares a `basePath` and no `host` MUST keep the `basePath`, on
-  the host it was downloaded from (and, with no `schemes`, the scheme it was downloaded with).
+  URL. A downloaded document with no `host` MUST keep its `basePath` and its `schemes`, on the host
+  it was downloaded from (and, with no `schemes`, the scheme it was downloaded with).
   `securityDefinitions` MUST give the credential hints: `apiKey` in a header as a header credential,
   `oauth2` as a bearer token, `basic` as a scheme that cannot be sent.
 
