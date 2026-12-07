@@ -1,0 +1,29 @@
+# Instant MCP example: the GitHub REST API (api.github.com) with a read-only
+# token. See README.md in this directory for the walkthrough.
+version: 1
+
+api:
+  # GitHub's published OpenAPI document. It is about 14.5 MB, so it is not
+  # committed: README.md downloads it to this path.
+  openapi: ./api.github.com.json
+  # Where it comes from and the hash it is pinned to. The URL names one commit
+  # of github/rest-api-description, so the download is always the same file.
+  # serve and validate never download it, and stop if the file does not match.
+  source:
+    url: https://raw.githubusercontent.com/github/rest-api-description/b92256ce46b5b43d8b43e016c9a8158167a23b0a/descriptions/api.github.com/api.github.com.json
+    sha256: b3bed8edc0032a53f48c0ee90aa4f99a5895bf1b2123193f17e7554aadf0d6ec
+  baseUrl: https://api.github.com
+  # The default limit is 5 MiB. This allows 20 MiB.
+  maxDocumentBytes: 20971520
+
+# 4 of the 1,288 operations in the document, all reads. Everything else,
+# including all 619 writes, stays invisible. Tool names replace "/" with "_".
+operations:
+  repos/get: # GET /repos/{owner}/{repo}
+  issues/list-for-repo: # GET /repos/{owner}/{repo}/issues
+  pulls/list: # GET /repos/{owner}/{repo}/pulls
+  search/issues-and-pull-requests: # GET /search/issues
+
+credentials:
+  type: bearer # sends "Authorization: Bearer <value of GITHUB_TOKEN>"
+  env: GITHUB_TOKEN # the variable's name; the token itself never goes in this file
