@@ -211,6 +211,11 @@ because the repository then stores no npm credential.
   must not be restricted to IP addresses, because GitHub-hosted runners do not have fixed
   addresses. Set an expiry and replace the secret before it expires.
 
+**Dependency graph.** The `dependency-review` job in CI reads the repository's dependency graph.
+Turn it on in Settings, Advanced Security, Dependency graph. While it is off, the job fails with
+`Forbidden` on every pull request. To make the job block a merge, add `dependency-review` to the
+required status checks of the `main` ruleset.
+
 **Rulesets and the `npm` environment.** These are the settings described under
 [Protections](#protections). To set them up again in the repository's Settings:
 
