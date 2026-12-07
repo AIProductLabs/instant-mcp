@@ -2,7 +2,7 @@
 // configuration (see specs/023-init-command). It downloads through the same
 // code as `fetch`, never selects a write operation, and never reads, asks
 // for, or writes a credential value.
-import { mkdir, rm, stat, writeFile } from "node:fs/promises";
+import { mkdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
 import { isAbsolute, join, relative, resolve, sep } from "node:path";
 import { parse as parseYaml } from "yaml";
 import { buildToolCatalog, CatalogError } from "../catalog/index.js";
@@ -41,6 +41,7 @@ import {
   exists,
   pinUrl,
   replaceFile,
+  stageFile,
 } from "./fetch.js";
 import type { CliDeps, CliIo } from "./run.js";
 import { summaryLines } from "./summary.js";
@@ -508,37 +509,85 @@ export async function initCommand(
 
   const codeOf = (error: unknown) =>
     (error as NodeJS.ErrnoException).code ?? "error";
-  const write = (path: string, data: Uint8Array) =>
-    args.force
-      ? replaceFile(path, data)
-      : writeFile(path, data, { flag: "wx" });
+  const configBytes = Buffer.from(text, "utf8");
   try {
     await mkdir(outDir, { recursive: true });
   } catch (error) {
     return fail(`cannot create ${outDir} (${codeOf(error)})`);
   }
-  if (download !== undefined) {
+  if (!args.force) {
+    // Nothing exists at either path, so there is nothing to put back.
+    if (download !== undefined) {
+      try {
+        await writeFile(documentPath, bytes, { flag: "wx" });
+      } catch (error) {
+        return fail(
+          codeOf(error) === "EEXIST"
+            ? alreadyExists(documentPath)
+            : `cannot write ${documentPath} (${codeOf(error)})`,
+        );
+      }
+    }
     try {
-      await write(documentPath, bytes);
+      await writeFile(configPath, configBytes, { flag: "wx" });
     } catch (error) {
+      // The document was created just now; do not leave it alone.
+      if (download !== undefined) await rm(documentPath, { force: true });
       return fail(
         codeOf(error) === "EEXIST"
-          ? alreadyExists(documentPath)
-          : `cannot write ${documentPath} (${codeOf(error)})`,
+          ? `${configPath} already exists; pass --force to replace it`
+          : `cannot write ${configPath} (${codeOf(error)})`,
       );
     }
-  }
-  try {
-    await write(configPath, Buffer.from(text, "utf8"));
-  } catch (error) {
-    // Without --force the document was created just now; do not leave it alone.
-    if (download !== undefined && !args.force)
-      await rm(documentPath, { force: true });
-    return fail(
-      codeOf(error) === "EEXIST"
-        ? `${configPath} already exists; pass --force to replace it`
-        : `cannot write ${configPath} (${codeOf(error)})`,
-    );
+  } else {
+    // As `refresh --write` does: stage both files before replacing either,
+    // so a destination that cannot be written is found while the existing
+    // document and the configuration that pins it still agree.
+    let previous: Uint8Array | undefined;
+    let stagedDocument: string | undefined;
+    let stagedConfig: string | undefined;
+    try {
+      if (download !== undefined) {
+        try {
+          previous = await readFile(documentPath);
+        } catch (error) {
+          if (codeOf(error) !== "ENOENT") throw error;
+        }
+        stagedDocument = await stageFile(documentPath, bytes);
+      }
+      stagedConfig = await stageFile(configPath, configBytes);
+      if (stagedDocument !== undefined)
+        await rename(stagedDocument, documentPath);
+    } catch (error) {
+      for (const staged of [stagedDocument, stagedConfig]) {
+        if (staged !== undefined) await rm(staged, { force: true });
+      }
+      return fail(
+        `cannot write the files in ${outDir} (${codeOf(error)}); nothing was changed`,
+      );
+    }
+    try {
+      await rename(stagedConfig, configPath);
+    } catch (error) {
+      await rm(stagedConfig, { force: true });
+      // The document is already replaced: put the previous one back, so it
+      // still matches the hash in the configuration that stays.
+      let restored = download === undefined;
+      if (download !== undefined) {
+        try {
+          if (previous !== undefined) await replaceFile(documentPath, previous);
+          else await rm(documentPath, { force: true });
+          restored = true;
+        } catch {
+          // Reported below.
+        }
+      }
+      return fail(
+        restored
+          ? `cannot replace ${configPath} (${codeOf(error)}); nothing was changed`
+          : `cannot replace ${configPath} (${codeOf(error)}), and the previous document could not be put back: ${documentPath} now holds the new one`,
+      );
+    }
   }
 
   const count = description.warnings.length;
@@ -570,7 +619,20 @@ export async function initCommand(
       ...choices(description),
     );
     io.stdout(`${lines.join("\n")}\n`);
-    const again = `instant-mcp init ${shellQuote(args.source)}`;
+    // The same command, with every option that decides where and how.
+    const again = [
+      "instant-mcp init",
+      shellQuote(args.source),
+      ...(args.out !== undefined ? ["--out", shellQuote(args.out)] : []),
+      ...(args.baseUrl !== undefined
+        ? ["--base-url", shellQuote(args.baseUrl)]
+        : []),
+      ...(args.tokenEnv !== undefined ? ["--token-env", args.tokenEnv] : []),
+      ...(args.allowPrivateNetwork ? ["--allow-private-network"] : []),
+      ...(args.maxDocumentBytes !== undefined
+        ? ["--max-document-bytes", String(args.maxDocumentBytes)]
+        : []),
+    ].join(" ");
     return fail(
       [
         `no operations selected, so ${configPath} is not usable yet.`,

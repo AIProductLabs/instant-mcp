@@ -429,7 +429,10 @@ export async function exists(path: string): Promise<boolean> {
  * path. When the target exists, the temporary file gets its permission bits,
  * so renaming it into place does not make a private file readable by others.
  */
-async function stageFile(path: string, bytes: Uint8Array): Promise<string> {
+export async function stageFile(
+  path: string,
+  bytes: Uint8Array,
+): Promise<string> {
   const temp = join(
     dirname(path),
     `.${basename(path)}.${randomBytes(6).toString("hex")}.tmp`,

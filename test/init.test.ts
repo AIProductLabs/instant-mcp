@@ -3,6 +3,7 @@
 import { createHash } from "node:crypto";
 import {
   existsSync,
+  mkdirSync,
   mkdtempSync,
   readdirSync,
   readFileSync,
@@ -239,6 +240,35 @@ describe("init from an API base URL", () => {
     expect(parsed(dir).api.baseUrl).toBe(`${server.origin}/api`);
     expect(parsed(dir).api.source?.["url"]).toBe(
       `${server.origin}/v3/api-docs`,
+    );
+  });
+
+  it("repeats the download options in the suggested command", async () => {
+    const server = await serveFiles({
+      "/openapi.json": document(
+        Array.from({ length: 3 }, (_, i) => ({
+          id: `r${i}`,
+          method: "get",
+          path: `/r${i}`,
+        })),
+      ),
+    });
+    const dir = tempDir();
+    const { code, io } = await init([
+      server.origin,
+      "--allow-private-network",
+      "--token-env",
+      "T",
+      "--max-document-bytes",
+      "100000",
+      "--max-operations",
+      "2",
+      "--out",
+      dir,
+    ]);
+    expect(code).toBe(1);
+    expect(io.err).toContain(
+      `instant-mcp init ${server.origin} --out ${dir} --token-env T --allow-private-network --max-document-bytes 100000 --operations <id>,<id> --force`,
     );
   });
 
@@ -490,6 +520,37 @@ describe("init: the description and the configuration are different files", () =
   });
 });
 
+describe("init --force: a failed replacement changes nothing", () => {
+  it.each([true, false])(
+    "keeps the previous description (existing: %s)",
+    async (existing) => {
+      const server = await serveFiles({ "/openapi.json": document(PETS) });
+      const dir = tempDir();
+      if (existing) writeFileSync(join(dir, "openapi.json"), "previous\n");
+      // A directory at the configuration's path cannot be replaced by a file.
+      mkdirSync(join(dir, "instant-mcp.yaml"));
+      writeFileSync(join(dir, "instant-mcp.yaml", "keep"), "");
+      const { code, io } = await init([
+        server.origin,
+        "--allow-private-network",
+        "--out",
+        dir,
+        "--force",
+      ]);
+      expect(code).toBe(1);
+      expect(io.out).toBe("");
+      expect(io.err).toContain("nothing was changed");
+      expect(readdirSync(dir).sort()).toEqual(
+        existing ? ["instant-mcp.yaml", "openapi.json"] : ["instant-mcp.yaml"],
+      );
+      if (existing)
+        expect(readFileSync(join(dir, "openapi.json"), "utf8")).toBe(
+          "previous\n",
+        );
+    },
+  );
+});
+
 describe("init: selection", () => {
   const many = (tags: boolean): Op[] =>
     Array.from({ length: 5 }, (_, i) => ({
@@ -568,6 +629,10 @@ describe("init: selection", () => {
     const { code, io } = await init(args);
     expect(code).toBe(1);
     expect(io.out).toContain("Tags (read operations):");
+    // The suggested command keeps the options that decide where and how.
+    expect(io.err).toContain(
+      `instant-mcp init ${join(dir, "api.json")} --out ${dir} --base-url https://api.example.com --tag <name> --force`,
+    );
     expect(io.out).toMatch(/^ {2}first {3}3$/m);
     expect(io.out).toMatch(/^ {2}second {2}2$/m);
 
