@@ -88,6 +88,36 @@ grep -rhE '^\s*-?\s*uses:' .github/workflows/ | grep -vE '@[0-9a-f]{40} # v[0-9]
 
 prints nothing.
 
+## Code scanning
+
+[`codeql.yml`](.github/workflows/codeql.yml) runs [CodeQL](https://codeql.github.com/) on every
+pull request, on every push to `main`, and every Monday. It analyzes two things with the
+`security-extended` query suite: the TypeScript and JavaScript sources, and the workflows in
+`.github/workflows/`. Nothing is built or installed, so the job runs no project code.
+
+Results are in the repository's Security tab, under Code scanning. A pull request that introduces a
+flagged pattern gets an annotation on the line, in the "Files changed" view. The weekly run exists
+because new queries arrive with CodeQL releases: code that has not changed can get a new alert.
+
+When an alert appears:
+
+- **It is real.** Fix it in the pull request that introduced it. For an alert on `main`, fix it in
+  a new pull request; if it is exploitable, follow the [security policy](SECURITY.md) and do not
+  describe it in a public issue.
+- **It is a false positive, or the flagged code is only used in tests.** Dismiss the alert in the
+  Security tab with the matching reason and a comment that says why the flagged path cannot be
+  reached or is safe. Do not dismiss without a comment: the comment is what the next person reads
+  when the same pattern is flagged again.
+- **Do not silence a query for the whole repository** to remove one alert. If a query is wrong for
+  this codebase in general, say so in a pull request that excludes it in `codeql.yml`.
+
+To list the open alerts on `main`:
+
+```sh
+gh api 'repos/AIProductLabs/instant-mcp/code-scanning/alerts?state=open&ref=refs/heads/main' \
+  --jq '.[] | [.number, .rule.id, .rule.security_severity_level, .most_recent_instance.location.path] | @tsv'
+```
+
 ## Releasing
 
 A release is made by merging a pull request. Two workflows do the work:
@@ -260,6 +290,14 @@ because the repository then stores no npm credential.
 Turn it on in Settings, Advanced Security, Dependency graph. While it is off, the job fails with
 `Forbidden` on every pull request. To make the job block a merge, add `dependency-review` to the
 required status checks of the `main` ruleset.
+
+**Code scanning merge protection.** The CodeQL workflow reports alerts but does not by itself
+stop a merge. To make a new high-severity alert block one, edit the `main` ruleset and add the rule
+"Require code scanning results": tool `CodeQL`, security alerts `High or higher`, alerts `Errors`.
+A pull request then cannot be merged while it introduces such an alert, or while its CodeQL
+analysis is missing. Do this once `main` has an analysis with no open high-severity alert,
+otherwise every pull request is blocked. Leave "Default setup" for CodeQL off in Settings, Advanced
+Security: it cannot run alongside the workflow.
 
 **Pull request title check.** The `pr-title` job reports on every pull request, but it blocks a
 merge only once it is a required status check of the `main` ruleset. An admin adds it with:
