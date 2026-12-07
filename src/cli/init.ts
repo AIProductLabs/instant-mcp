@@ -166,24 +166,31 @@ export async function locateByUrl(
   // One path can reset its connection or never answer while another works,
   // so those failures move on to the next path. The whole search is bounded:
   // a host that answers nothing costs two time limits, not one per path.
-  const deadline = Date.now() + 2 * timeoutMs;
+  let deadline = Date.now() + 2 * timeoutMs;
   const tried: string[] = [];
   for (const attempt of attempts) {
     const shown = display(new URL(attempt.url));
-    const remainingMs = deadline - Date.now();
+    const startedAt = Date.now();
+    const remainingMs = deadline - startedAt;
     if (remainingMs <= 0) {
       tried.push(`${shown}: not tried, the search ran out of time`);
       continue;
     }
+    const limitMs = Math.min(timeoutMs, remainingMs);
     let bytes: Uint8Array;
     try {
       ({ bytes } = await downloadDescription(attempt.url, {
         maxBytes: args.maxDocumentBytes ?? DEFAULT_MAX_DOCUMENT_BYTES,
-        timeoutMs: Math.min(timeoutMs, remainingMs),
+        timeoutMs: limitMs,
         allowPrivateNetwork: args.allowPrivateNetwork,
       }));
     } catch (error) {
       if (!(error instanceof DescriptionFetchError)) throw error;
+      // A path that timed out has used its whole time limit, whatever the
+      // clock says: a timer can fire a millisecond before Date.now() reaches
+      // the limit, and that sliver must not buy one more request.
+      if (error.code === "timeout")
+        deadline -= Math.max(0, startedAt + limitMs - Date.now());
       // These fail the same way for every path: the URL's scheme, and the
       // address of the origin itself. (A refused address reached through one
       // path's redirect is that path's failure only.)
