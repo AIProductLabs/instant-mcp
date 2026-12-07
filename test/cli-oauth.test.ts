@@ -48,7 +48,12 @@ afterEach(async () => {
     rmSync(dir, { recursive: true, force: true });
 });
 
-function writeConfig(issuer: string, baseUrl: string, more: string[] = []) {
+function writeConfig(
+  issuer: string,
+  baseUrl: string,
+  more: string[] = [],
+  scopes = "    requiredScopes: [mcp:tools]",
+) {
   const dir = mkdtempSync(join(tmpdir(), "instant-mcp-cli-oauth-"));
   dirs.push(dir);
   const path = join(dir, "config.yaml");
@@ -74,7 +79,7 @@ function writeConfig(issuer: string, baseUrl: string, more: string[] = []) {
       "    type: oauth",
       `    issuer: ${issuer}`,
       `    audience: ${TEST_AUDIENCE}`,
-      "    requiredScopes: [mcp:tools]",
+      scopes,
       "    allowPrivateNetwork: true",
       ...more,
       "",
@@ -84,7 +89,7 @@ function writeConfig(issuer: string, baseUrl: string, more: string[] = []) {
 }
 
 /** Start the authorization server, the upstream API, and `serve`. */
-async function serving(more: string[] = []) {
+async function serving(more: string[] = [], scopes?: string) {
   auth = await startAuthServer();
   upstream = await startServer((_req, res) => {
     res.setHeader("content-type", "application/json");
@@ -97,7 +102,7 @@ async function serving(more: string[] = []) {
     [
       "serve",
       "--config",
-      writeConfig(auth.issuer, `${upstream.origin}/v1`, more),
+      writeConfig(auth.issuer, `${upstream.origin}/v1`, more, scopes),
     ],
     io,
     { env: ENV, signal: stop.signal },
@@ -140,6 +145,8 @@ describe("serve --transport http: oauth", () => {
     expect(io.err).toContain(
       `callers of /mcp must send an access token from ${auth.issuer}\n`,
     );
+    // Scopes are required here, so the wider-than-it-looks warning is absent.
+    expect(io.err).not.toContain("every token");
     const token = await auth.sign({ sub: "auth0|alice" });
 
     const client = new Client({ name: "test", version: "0" });
@@ -182,6 +189,27 @@ describe("serve --transport http: oauth", () => {
     for (const part of token.split(".")) expect(io.err).not.toContain(part);
     expect(io.err).not.toContain(UPSTREAM_TOKEN);
     expect(io.out).toBe("");
+  });
+
+  it("says that every token for the audience is accepted when no scope is required", async () => {
+    const { io, url, auth, stop, exit } = await serving(
+      [],
+      "    requiredScopes: []",
+    );
+    await expect
+      .poll(() => io.err.includes("no requiredScopes"), { timeout: 5_000 })
+      .toBe(true);
+    expect(io.err).toContain(
+      `instant-mcp serve: no requiredScopes: every token ${auth.issuer} issues for ${TEST_AUDIENCE} is accepted; restrict who can sign in at the identity provider\n`,
+    );
+    // And it is: a token without any scope calls a tool.
+    const res = await post(
+      url,
+      await auth.sign({ sub: "auth0|anyone", scope: "" }),
+    );
+    expect(res.status).toBe(200);
+    stop.abort();
+    expect(await exit).toBe(0);
   });
 
   it("refuses every other caller with the right status and challenge", async () => {

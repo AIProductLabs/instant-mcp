@@ -496,6 +496,11 @@ export async function run(
           tokens: [],
           check,
           notice: `callers of /mcp must send an access token from ${settings.auth.issuer}`,
+          // Instant MCP does not check who the person is. Without a required
+          // scope the issuer and the audience are all that limit access.
+          ...(settings.auth.requiredScopes.length === 0 && {
+            warning: `no requiredScopes: every token ${settings.auth.issuer} issues for ${settings.auth.audience} is accepted; restrict who can sign in at the identity provider`,
+          }),
         };
       } else {
         const tokens = resolveBearerTokens(
@@ -554,6 +559,8 @@ interface InboundAuth {
   readonly check: InboundAuthenticator;
   /** Printed once the server listens. Never contains a secret. */
   readonly notice: string;
+  /** Printed after the notice when the check is wider than it may look. */
+  readonly warning?: string;
 }
 
 interface Loaded {
@@ -684,6 +691,8 @@ async function serveHttp(
     `instant-mcp serve: serving ${runtime.tools.length} tool(s) over http at ${url}\n`,
   );
   if (auth !== undefined) io.stderr(`instant-mcp serve: ${auth.notice}\n`);
+  if (auth?.warning !== undefined)
+    io.stderr(`instant-mcp serve: ${auth.warning}\n`);
 
   let closing: Promise<number> | undefined;
   const stop = () => {

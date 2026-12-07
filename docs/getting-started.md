@@ -306,7 +306,8 @@ The mock API listens on loopback, which Instant MCP refuses by default. The exam
   requests whose `Host` or `Origin` header names another site. With `server.auth`, every request
   to `/mcp` must carry the token in an `Authorization: Bearer` header. The token is shared: it
   identifies the deployment, not a person. With `server.auth.type: oauth`, each person signs in
-  through your identity provider instead; see
+  through your identity provider instead. Anyone the provider will give a token can then call
+  every tool, so restrict who can sign in there; see
   [Let people sign in with OAuth](how-to/sign-in-with-oauth.md).
 
 ## Build from source

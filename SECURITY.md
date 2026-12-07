@@ -62,10 +62,26 @@ A report is in scope when Instant MCP fails to enforce a limit it documents. Exa
 
 The limits are described in [docs/configuration.md](docs/configuration.md).
 
+## The operator's responsibilities
+
+Instant MCP enforces the limits above. These are decided by the person who deploys it:
+
+- **Which operations are allowlisted,** and which of them may write.
+- **Who holds the shared token,** with `server.auth.type: bearer`.
+- **Who can sign in,** with `server.auth.type: oauth`. Anyone your identity provider will give a
+  token for the configured audience can call every tool, with the deployment's upstream
+  credential. Instant MCP does not check who the person is. If the provider allows self sign-up
+  and lets clients register themselves, that is anyone on the internet. Restrict sign-in at the
+  provider before the server is reachable; see
+  [Decide who can sign in](docs/how-to/sign-in-with-oauth.md#3-decide-who-can-sign-in).
+
 ## Out of scope
 
 - Harm from an operation that the operator chose to allowlist. If the configuration allows a
   dangerous operation, an agent can call it.
+- With `server.auth.type: oauth`: a call made with a valid token that the identity provider
+  issued to someone the operator did not mean to admit. Who can get a token is configured at the
+  provider.
 - The behavior of the upstream API, including vulnerabilities in it and the data it returns.
 - A vulnerability in a dependency that cannot be reached through Instant MCP. Report it to that
   project.
