@@ -124,7 +124,7 @@ Until 1.0 the configuration schema may still change.
 | `init`: create a configuration from an API URL                           | Available                                                               |
 | `serve --transport http`: Streamable HTTP on loopback, `/healthz`        | Available                                                               |
 | `server.auth`: bearer token for the HTTP transport, `token` command      | Available                                                               |
-| `server.auth.type: oauth`: people sign in through your identity provider | Available                                                               |
+| `server.auth.type: oauth`: people sign in through your identity provider | Preview: not yet verified with real clients ([#88](https://github.com/AIProductLabs/instant-mcp/issues/88)) |
 | OAuth client credentials                                                 | Planned ([#41](https://github.com/AIProductLabs/instant-mcp/issues/41)) |
 | Container image                                                          | Planned ([#36](https://github.com/AIProductLabs/instant-mcp/issues/36)) |
 
