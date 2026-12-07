@@ -136,6 +136,10 @@ arguments, and any environment variables. Use an **absolute path** for the confi
 start the server from a working directory you do not control. (Paths inside the configuration file are resolved from the
 file's own directory, so they can stay relative.)
 
+In releases after 0.3.0, `instant-mcp install` writes the entry for you, for Claude Desktop, Claude
+Code, Cursor, and VS Code: see [Add the server to an MCP client](how-to/connect-a-client.md). The
+rest of this step does the same by hand.
+
 Most clients, including Claude Desktop and Cursor, use this JSON shape (Claude Desktop reads it from
 `claude_desktop_config.json`; check your client's documentation for the file location):
 

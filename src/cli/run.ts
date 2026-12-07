@@ -41,8 +41,15 @@ import {
   DEFAULT_MAX_SELECTED_OPERATIONS,
   normalizeBaseUrl,
 } from "../init/index.js";
+import { CLIENT_IDS, isClientId, isServerName } from "../install/index.js";
 import { fetchCommand, refreshCommand } from "./fetch.js";
 import { initCommand } from "./init.js";
+import {
+  installCommand,
+  listClients,
+  uninstallCommand,
+  type CommandRunner,
+} from "./install.js";
 import { summaryLines } from "./summary.js";
 import { readVersion } from "./version.js";
 
@@ -61,6 +68,14 @@ export interface CliDeps {
   readonly signal?: AbortSignal;
   /** Time limit for one description download by `init`. Default 30 seconds. */
   readonly downloadTimeoutMs?: number;
+  /** Operating system `install` finds client files for. Default: this one. */
+  readonly platform?: NodeJS.Platform;
+  /** The user's home directory, for `install`. Default: os.homedir(). */
+  readonly home?: string;
+  /** Runs a client's own command (`claude mcp add`) for `install`. */
+  readonly exec?: CommandRunner;
+  /** The time, for the name of a backup file. */
+  readonly now?: () => Date;
 }
 
 const defaultIo: CliIo = {
@@ -79,6 +94,9 @@ Commands:
   fetch            Download an OpenAPI document, check it, and print its SHA-256
   refresh          Download api.source.url again and show what changed
   token            Print a new random token for server.auth
+  install          Add a configuration to an MCP client (Claude Desktop,
+                   Claude Code, Cursor, VS Code)
+  uninstall        Remove it from an MCP client
 
 Options:
   -h, --help       Show help
@@ -213,6 +231,53 @@ Options:
   -h, --help                      Show help
 `;
 
+const INSTALL_HELP = `Usage: instant-mcp install <client> --config <path> [--name <name>]
+                           [--dry-run] [--copy-env] [--force]
+       instant-mcp install --list
+
+Add a server entry for a configuration to an MCP client, so the client starts
+"npx -y instant-mcp@<this version> serve --config <absolute path>".
+
+Clients: ${CLIENT_IDS.join(", ")}. For claude-desktop, cursor and
+vscode the entry is written to the client's own configuration file: only that
+entry changes, and the previous file is copied beside it first, as
+<file>.<time>.bak. A file that is not valid JSON is left alone. For
+claude-code, "claude mcp add" is run if the claude command is on PATH;
+otherwise the command is printed.
+
+A credential value is not copied. If the configuration names a credential
+variable, the entry gets that variable with an empty value, and the command
+says where to put it.
+
+Options:
+  -c, --config <path>             Configuration file (YAML or JSON)
+      --name <name>               Name of the server in the client (letters,
+                                  digits, - and _). Default: from the API's
+                                  title
+      --dry-run                   Print the entry and the file it would
+                                  change; write nothing
+      --copy-env                  Write the current value of the credential
+                                  variable into the client's configuration,
+                                  which is plain text
+      --force                     Replace an entry with the same name
+      --list                      List the clients and whether each was found
+  -h, --help                      Show help
+`;
+
+const UNINSTALL_HELP = `Usage: instant-mcp uninstall <client> --name <name> [--dry-run]
+
+Remove a server entry from an MCP client. Nothing else in the client's
+configuration file changes, and the previous file is copied beside it first,
+as <file>.<time>.bak. For claude-code, "claude mcp remove" is run.
+
+Clients: ${CLIENT_IDS.join(", ")}.
+
+Options:
+      --name <name>               Name of the server in the client
+      --dry-run                   Say what would be removed; write nothing
+  -h, --help                      Show help
+`;
+
 type OptionName =
   | "config"
   | "max-document-bytes"
@@ -227,7 +292,11 @@ type OptionName =
   | "token-env"
   | "operations"
   | "tag"
-  | "max-operations";
+  | "max-operations"
+  | "name"
+  | "dry-run"
+  | "copy-env"
+  | "list";
 
 interface CommandSpec {
   readonly help: string;
@@ -235,6 +304,8 @@ interface CommandSpec {
   readonly options: readonly OptionName[];
   /** Name of the single positional argument, when the command takes one. */
   readonly positional?: string;
+  /** The command checks --config and its positional argument itself. */
+  readonly checksOwnArguments?: boolean;
 }
 
 const COMMANDS: Readonly<Record<string, CommandSpec>> = {
@@ -268,6 +339,17 @@ const COMMANDS: Readonly<Record<string, CommandSpec>> = {
     options: ["config", "write", "allow-private-network", "max-document-bytes"],
   },
   token: { help: TOKEN_HELP, options: [] },
+  install: {
+    help: INSTALL_HELP,
+    options: ["config", "name", "dry-run", "copy-env", "force", "list"],
+    positional: "client",
+    checksOwnArguments: true,
+  },
+  uninstall: {
+    help: UNINSTALL_HELP,
+    options: ["name", "dry-run"],
+    positional: "client",
+  },
 };
 
 /** Runs the CLI with the given arguments (excluding node and script path) and resolves to an exit code. */
@@ -299,6 +381,10 @@ export async function run(
         operations: { type: "string", multiple: true },
         tag: { type: "string", multiple: true },
         "max-operations": { type: "string" },
+        name: { type: "string" },
+        "dry-run": { type: "boolean" },
+        "copy-env": { type: "boolean" },
+        list: { type: "boolean" },
       },
     });
   } catch (err) {
@@ -344,10 +430,15 @@ export async function run(
   const extra = rest[spec.positional === undefined ? 0 : 1];
   if (extra !== undefined) return usage(`unexpected argument '${extra}'`);
   const positional = rest[0];
-  if (spec.positional !== undefined && positional === undefined)
+  if (
+    spec.positional !== undefined &&
+    positional === undefined &&
+    !spec.checksOwnArguments
+  )
     return usage(`<${spec.positional}> is required`);
   if (
     spec.options.includes("config") &&
+    !spec.checksOwnArguments &&
     (values.config === undefined || values.config === "")
   )
     return usage("--config is required");
@@ -381,6 +472,45 @@ export async function run(
   if (command === "token") {
     io.stdout(`${generateToken()}\n`);
     return 0;
+  }
+
+  if (command === "install" || command === "uninstall") {
+    if (command === "install" && values.list) {
+      const other = Object.keys(values).find((name) => name !== "list");
+      if (other !== undefined || positional !== undefined)
+        return usage("--list takes no other option or argument");
+      return listClients(io, deps);
+    }
+    if (positional === undefined)
+      return usage(`<client> is required: one of ${CLIENT_IDS.join(", ")}`);
+    if (!isClientId(positional))
+      return usage(
+        `unknown client '${positional}'; the clients are ${CLIENT_IDS.join(", ")}`,
+      );
+    const name = values.name;
+    if (name !== undefined && !isServerName(name))
+      return usage(
+        "--name must be 1 to 64 letters, digits, - or _, and start with a letter or digit",
+      );
+    const dryRun = values["dry-run"] ?? false;
+    if (command === "uninstall") {
+      if (name === undefined) return usage("--name is required");
+      return uninstallCommand({ client: positional, name, dryRun }, io, deps);
+    }
+    if (values.config === undefined || values.config === "")
+      return usage("--config is required");
+    return installCommand(
+      {
+        client: positional,
+        config: values.config,
+        ...(name !== undefined && { name }),
+        dryRun,
+        copyEnv: values["copy-env"] ?? false,
+        force: values.force ?? false,
+      },
+      io,
+      deps,
+    );
   }
 
   const allowPrivateNetwork = values["allow-private-network"] ?? false;
