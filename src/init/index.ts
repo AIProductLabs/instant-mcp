@@ -1,0 +1,24 @@
+// What `instant-mcp init` works out from an OpenAPI document (see
+// specs/023-init-command): base URL, credentials, and a starter allowlist.
+// Nothing here touches the network, the file system, or the environment.
+export {
+  firstAbsoluteServer,
+  normalizeBaseUrl,
+  readSecuritySchemes,
+  type CredentialProposal,
+  type SecurityScheme,
+} from "./document.js";
+export {
+  renderConfig,
+  yamlString,
+  type CredentialPlan,
+  type RenderInput,
+} from "./render.js";
+export {
+  DEFAULT_MAX_SELECTED_OPERATIONS,
+  selectOperations,
+  tagCounts,
+  type SelectOptions,
+  type Selection,
+  type TagCount,
+} from "./select.js";
