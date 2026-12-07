@@ -233,6 +233,60 @@ describe("serve --transport http: bearer token", () => {
     expect(io.out).toBe("");
   });
 
+  it("answers a browser page on an origin listed in server.cors", async () => {
+    const page = "https://inspector.example.com";
+    const config = await upstreamConfig(
+      `${AUTH}\n  cors:\n    allowedOrigins:\n      - ${page}`,
+    );
+    const { io, url, stop, exit } = await serving(["--config", config], {
+      env: { ...ENV, SERVER_TOKEN },
+    });
+    expect(io.err).toContain(`browser pages on ${page} may call /mcp\n`);
+    expect(io.err).not.toContain("no server.auth");
+
+    const preflight = await fetch(url, {
+      method: "OPTIONS",
+      headers: { origin: page, "access-control-request-method": "POST" },
+    });
+    expect(preflight.status).toBe(204);
+    expect(preflight.headers.get("access-control-allow-origin")).toBe(page);
+
+    const challenge = await post(url, { origin: page });
+    expect(challenge.status).toBe(401);
+    expect(challenge.headers.get("access-control-expose-headers")).toContain(
+      "WWW-Authenticate",
+    );
+    const res = await post(url, {
+      origin: page,
+      authorization: `Bearer ${SERVER_TOKEN}`,
+    });
+    expect(res.status).toBe(200);
+    expect(res.headers.get("access-control-allow-origin")).toBe(page);
+
+    const other = await post(url, {
+      origin: "https://evil.test",
+      authorization: `Bearer ${SERVER_TOKEN}`,
+    });
+    expect(other.status).toBe(403);
+    expect(other.headers.get("access-control-allow-origin")).toBeNull();
+    expect(upstream?.requests).toHaveLength(1);
+
+    stop.abort();
+    expect(await exit).toBe(0);
+  });
+
+  it("says so when server.cors is set without server.auth", async () => {
+    const config = await upstreamConfig(
+      "server:\n  transport: http\n  port: 0\n  cors:\n    allowedOrigins: [https://inspector.example.com]",
+    );
+    const { io, stop, exit } = await serving(["--config", config]);
+    expect(io.err).toContain(
+      "no server.auth: any script on those pages can call every tool on this machine without a token",
+    );
+    stop.abort();
+    expect(await exit).toBe(0);
+  });
+
   it("accepts either of two tokens, and one when the other is unset", async () => {
     const config = await upstreamConfig(AUTH_TWO);
     const both = await serving(["--config", config], {

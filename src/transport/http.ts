@@ -14,6 +14,13 @@ export const MCP_PATH = "/mcp";
 export const HEALTH_PATH = "/healthz";
 /** Largest request body accepted on `POST /mcp`. */
 export const DEFAULT_MAX_REQUEST_BYTES = 4 * 1024 * 1024;
+/** Request headers a browser page may send to `/mcp`: those the SDK client sends. */
+export const CORS_ALLOWED_HEADERS =
+  "authorization, content-type, accept, mcp-protocol-version, mcp-session-id, last-event-id";
+/** Response headers a browser page may read, besides the ones every page may. */
+export const CORS_EXPOSED_HEADERS = "WWW-Authenticate, x-request-id";
+/** How long a browser may reuse the answer to a preflight, in seconds. */
+export const CORS_MAX_AGE_SECONDS = 600;
 /** Longest a request may take from arrival to its response. */
 export const DEFAULT_REQUEST_TIMEOUT_MS = 35_000;
 /** How long `close` waits for requests in flight before cutting them off. */
@@ -42,6 +49,13 @@ export interface HttpTransportOptions {
    * address.
    */
   readonly auth?: InboundAuthenticator;
+  /**
+   * Origins of web pages that may call `/mcp` from a browser, written as
+   * browsers send them in `Origin` (`https://app.example.com`) and matched
+   * exactly. For these the preflight is answered and responses carry CORS
+   * headers. Default: none, and no response from `/mcp` has CORS headers.
+   */
+  readonly corsOrigins?: readonly string[];
   /** Default 3000. 0 picks a free port. */
   readonly port?: number;
   readonly maxRequestBytes?: number;
@@ -82,11 +96,12 @@ export function isLoopbackAddress(address: string): boolean {
 
 /**
  * Serves MCP over Streamable HTTP on `POST /mcp`, plus `GET /healthz` and,
- * with OAuth, the protected resource metadata. Everything else is 404. Requests are answered with plain JSON; the server
- * opens no streams and keeps no sessions, so it works behind a load balancer.
+ * with OAuth, the protected resource metadata. Everything else is 404.
+ * Requests are answered with plain JSON; the server opens no streams and keeps no sessions, so it works behind a load balancer.
  */
 export class HttpTransportAdapter {
   readonly #options: HttpTransportOptions;
+  readonly #corsOrigins: ReadonlySet<string>;
   readonly #inFlight = new Set<http.ServerResponse>();
   #http: http.Server | undefined;
   #allowedHosts = new Set<string>();
@@ -97,6 +112,7 @@ export class HttpTransportAdapter {
 
   constructor(options: HttpTransportOptions) {
     this.#options = options;
+    this.#corsOrigins = new Set(options.corsOrigins ?? []);
   }
 
   /**
@@ -206,11 +222,22 @@ export class HttpTransportAdapter {
     // the server is reached by names it cannot know (a proxy, a DNS name),
     // so the check does not apply; there every caller of /mcp has to
     // present the token, which a page on another site does not have.
+    //
+    // An origin listed for CORS is one more accepted Origin. The Host check
+    // is not relaxed by it: a rebinding page still names itself in Host.
+    const origin = req.headers.origin;
+    const corsOrigin =
+      origin !== undefined && this.#corsOrigins.has(origin)
+        ? origin
+        : undefined;
     if (this.#loopback) {
       if (!this.#hostAllowed(req.headers.host))
         return fail(res, 403, "Host header is not allowed");
-      const origin = req.headers.origin;
-      if (origin !== undefined && !this.#originAllowed(origin))
+      if (
+        origin !== undefined &&
+        corsOrigin === undefined &&
+        !this.#originAllowed(origin)
+      )
         return fail(res, 403, "Origin header is not allowed");
     }
 
@@ -235,6 +262,29 @@ export class HttpTransportAdapter {
       });
     }
     if (path !== MCP_PATH) return fail(res, 404, "not found");
+    if (this.#corsOrigins.size > 0) {
+      // The response depends on Origin, whether or not this one is listed.
+      res.setHeader("vary", "Origin");
+      if (corsOrigin !== undefined) {
+        // The origin itself, never `*`, and never Allow-Credentials: the
+        // token travels in Authorization, which the page sets itself.
+        res.setHeader("access-control-allow-origin", corsOrigin);
+        // A preflight carries no Authorization header, so it is answered
+        // before authentication. It runs nothing.
+        if (req.method === "OPTIONS") {
+          res.writeHead(204, {
+            "access-control-allow-methods": "POST",
+            "access-control-allow-headers": CORS_ALLOWED_HEADERS,
+            "access-control-max-age": String(CORS_MAX_AGE_SECONDS),
+          });
+          res.end();
+          return;
+        }
+        // Set here so that 401 and 403 carry it and the page can read the
+        // challenge.
+        res.setHeader("access-control-expose-headers", CORS_EXPOSED_HEADERS);
+      }
+    }
     // Before anything else on /mcp, and before the body is read. Only the
     // Authorization header counts: a token in the query string is ignored.
     if (auth !== undefined) {

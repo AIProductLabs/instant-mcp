@@ -15,6 +15,7 @@ with [Getting started](../getting-started.md). Every field is described in the
 | Reach an API on my machine or my company's network  | [Use an API on your own network](private-network.md)     |
 | Let a client on another machine connect             | [Require a token over HTTP](require-a-token.md)          |
 | Let people sign in from Claude or ChatGPT           | [Let people sign in with OAuth](sign-in-with-oauth.md)   |
+| Connect a client that runs in a web page            | [Connect a client that runs in a browser](connect-from-a-browser.md) |
 | Understand an error message                         | [Fix common errors](fix-common-errors.md)                |
 | See what the agent called                           | [Read the logs](read-the-logs.md)                        |
 
