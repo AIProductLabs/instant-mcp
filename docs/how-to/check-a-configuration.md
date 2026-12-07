@@ -23,9 +23,10 @@ Configuration: /path/to/instant-mcp/examples/petstore/instant-mcp.yaml
 API: Petstore 1.0.0
 Upstream: http://127.0.0.1:4010/v1
 
-Tools (2):
-  listPets     read   GET /pets
-  showPetById  read   GET /pets/{petId}
+Tools (2):                               bytes  approx. tokens
+  listPets     read   GET /pets            397             100
+  showPetById  read   GET /pets/{petId}    390              98
+                                  total    787             198
 
 Not exposed (1):
   deletePet: write operation; set allowWrite: true to expose it
@@ -38,6 +39,7 @@ Not exposed (1):
 | `Configuration` | It is the file you meant to check.                                                                                                                                                                                         |
 | `Upstream`      | Every request goes to this address and nowhere else. Check the host, and that it is the environment you intend (test or production). `INSTANT_MCP_BASE_URL`, if set, has already been applied.                             |
 | `Tools`         | The complete list the agent will see. `read` is GET, HEAD, or OPTIONS. `write` is anything else, and appears only for an entry with `allowWrite: true`. Anything you did not expect here should come out of the allowlist. |
+| `bytes`, `approx. tokens`, `total` | What the tool costs the agent's context. See [What the tool list costs the agent](#what-the-tool-list-costs-the-agent). |
 | `Not exposed`   | Operations that are in the allowlist but are not served. Today the one reason is a write without `allowWrite: true`. Remove the entry, or opt in on purpose: [Allow a write operation safely](allow-a-write.md).           |
 | `warning:`      | Printed to stderr; they do not fail the check. They name parts of the description that were skipped, such as an operation with no `operationId`. A skipped operation cannot be allowlisted.                                |
 
@@ -49,6 +51,91 @@ npx instant-mcp validate --config instant-mcp.yaml && echo "configuration is val
 ```
 
 The messages are explained in [Fix common errors](fix-common-errors.md).
+
+#### What the tool list costs the agent
+
+Most MCP clients send the whole tool list to the model in every conversation, whether or not a tool
+is called. A few operations with many parameters can take more room than many small ones, so
+`validate` prints the size next to each tool.
+
+| Column           | What it is                                                                                                                                                                                                  |
+| ---------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `bytes`          | The size of the tool's entry in the `tools/list` result, exactly as `serve` sends it: name, title, description, argument schema, and annotations, as JSON in UTF-8.                                           |
+| `approx. tokens` | `bytes` divided by 4, rounded up. It is an estimate from a fixed ratio, not a count by a tokenizer: the real number depends on the model that reads the list. |
+| `total`          | The sum of each column. The `tools` array a client receives is the entries plus one byte for each comma and two for the brackets.                                                                           |
+
+Nothing is downloaded and no tokenizer is installed to work this out.
+
+When the total estimate is above 10000 tokens, `validate` prints a warning on stderr that names the
+three largest tools. The exit status stays 0:
+
+```text
+instant-mcp validate: warning: the tool list takes about 12480 tokens of the agent's context, more than 10000 (--max-tool-tokens). Largest: searchOrders (4210), listInvoices (3105), getCustomer (1874). Remove operations the agent does not need from the allowlist
+```
+
+Take out the operations the agent does not need, starting with the ones named. To use another
+limit, pass it: `--max-tool-tokens 4000`. `init` prints the same table, and the same sentence as a
+note when the operations it selected are above 10000 tokens.
+
+#### Get the result as JSON
+
+`--json` prints the same content as one JSON object on stdout, for a script:
+
+```sh
+PETSTORE_TOKEN=example-token npx instant-mcp validate --json --config instant-mcp/examples/petstore/instant-mcp.yaml
+```
+
+```json
+{
+  "configuration": "/path/to/instant-mcp/examples/petstore/instant-mcp.yaml",
+  "api": {
+    "title": "Petstore",
+    "version": "1.0.0"
+  },
+  "upstream": "http://127.0.0.1:4010/v1",
+  "tools": [
+    {
+      "name": "listPets",
+      "operationId": "listPets",
+      "access": "read",
+      "method": "GET",
+      "path": "/pets",
+      "bytes": 397,
+      "approxTokens": 100
+    },
+    {
+      "name": "showPetById",
+      "operationId": "showPetById",
+      "access": "read",
+      "method": "GET",
+      "path": "/pets/{petId}",
+      "bytes": 390,
+      "approxTokens": 98
+    }
+  ],
+  "toolList": {
+    "bytes": 787,
+    "approxTokens": 198,
+    "maxToolTokens": 10000,
+    "overLimit": false
+  },
+  "notExposed": [
+    {
+      "operationId": "deletePet",
+      "reason": "write-not-allowed"
+    }
+  ]
+}
+```
+
+`toolList.overLimit` is `true` when the estimate is above `maxToolTokens`. Warnings and errors still
+go to stderr as text. If the configuration is invalid, stdout is empty and the exit status is 1.
+
+For example, to fail a CI job when the list grows past a budget (with [jq](https://jqlang.org/)):
+
+```sh
+npx instant-mcp validate --json --max-tool-tokens 4000 --config instant-mcp.yaml | jq -e '.toolList.overLimit | not'
+```
 
 ### 3. Run a tool call by hand
 

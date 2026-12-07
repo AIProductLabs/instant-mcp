@@ -24,6 +24,8 @@ import { createRuntime, type Runtime } from "../runtime/index.js";
 import {
   BearerTokenAuth,
   createMcpServer,
+  DEFAULT_MAX_TOOL_TOKENS,
+  MAX_TOOL_TOKENS_LIMIT,
   currentRequestId,
   currentRequestToken,
   currentSubject,
@@ -34,6 +36,8 @@ import {
   OAuthTokenAuth,
   resolveBearerTokens,
   StdioTransportAdapter,
+  toolListSize,
+  toolListWarning,
   type InboundAuthenticator,
   type TransportAdapter,
 } from "../transport/index.js";
@@ -50,7 +54,7 @@ import {
   uninstallCommand,
   type CommandRunner,
 } from "./install.js";
-import { summaryLines } from "./summary.js";
+import { summaryJson, summaryLines } from "./summary.js";
 import { readVersion } from "./version.js";
 
 export interface CliIo {
@@ -130,13 +134,23 @@ Options:
   -h, --help                      Show help
 `;
 
-const VALIDATE_HELP = `Usage: instant-mcp validate --config <path> [--max-document-bytes <n>]
+const VALIDATE_HELP = `Usage: instant-mcp validate --config <path> [--json] [--max-tool-tokens <n>]
+                            [--max-document-bytes <n>]
 
 Load a configuration and its OpenAPI document, then list the tools it exposes.
 Exits non-zero if anything is invalid.
 
+Each tool is listed with the size of its entry in the tools/list result an MCP
+client receives, in bytes, and the approximate number of tokens that takes in
+the agent's context (bytes divided by 4, rounded up; an estimate, not a
+tokenizer). A total above --max-tool-tokens prints a warning on stderr; the
+exit status stays 0.
+
 Options:
   -c, --config <path>             Configuration file (YAML or JSON)
+      --json                      Print the result as JSON
+      --max-tool-tokens <n>       Warn when the tool list is estimated above
+                                  this many tokens (default ${DEFAULT_MAX_TOOL_TOKENS})
       --max-document-bytes <n>    Largest OpenAPI document to load, in bytes
                                   (overrides api.maxDocumentBytes; at most
                                   ${MAX_DOCUMENT_BYTES_LIMIT})
@@ -296,7 +310,9 @@ type OptionName =
   | "name"
   | "dry-run"
   | "copy-env"
-  | "list";
+  | "list"
+  | "max-tool-tokens"
+  | "json";
 
 interface CommandSpec {
   readonly help: string;
@@ -328,7 +344,10 @@ const COMMANDS: Readonly<Record<string, CommandSpec>> = {
     help: SERVE_HELP,
     options: ["config", "max-document-bytes", "transport", "host", "port"],
   },
-  validate: { help: VALIDATE_HELP, options: ["config", "max-document-bytes"] },
+  validate: {
+    help: VALIDATE_HELP,
+    options: ["config", "max-document-bytes", "max-tool-tokens", "json"],
+  },
   fetch: {
     help: FETCH_HELP,
     options: ["out", "force", "allow-private-network", "max-document-bytes"],
@@ -385,6 +404,8 @@ export async function run(
         "dry-run": { type: "boolean" },
         "copy-env": { type: "boolean" },
         list: { type: "boolean" },
+        "max-tool-tokens": { type: "string" },
+        json: { type: "boolean" },
       },
     });
   } catch (err) {
@@ -456,6 +477,18 @@ export async function run(
         `--max-document-bytes must be an integer from 1 to ${MAX_DOCUMENT_BYTES_LIMIT}`,
       );
     }
+  }
+
+  let maxToolTokens = DEFAULT_MAX_TOOL_TOKENS;
+  const rawToolTokens = values["max-tool-tokens"];
+  if (rawToolTokens !== undefined) {
+    maxToolTokens = /^[0-9]{1,9}$/.test(rawToolTokens)
+      ? Number(rawToolTokens)
+      : NaN;
+    if (!(maxToolTokens >= 1 && maxToolTokens <= MAX_TOOL_TOKENS_LIMIT))
+      return usage(
+        `--max-tool-tokens must be an integer from 1 to ${MAX_TOOL_TOKENS_LIMIT}`,
+      );
   }
 
   const transport = values.transport;
@@ -602,7 +635,8 @@ export async function run(
   );
   if (loaded === undefined) return 1;
 
-  if (command !== "serve") return validate(loaded, io);
+  if (command !== "serve")
+    return validate(loaded, io, maxToolTokens, values.json ?? false);
 
   const settings = loaded.config.server;
   if ((transport ?? settings.transport) === "stdio") {
@@ -753,14 +787,28 @@ async function load(
   }
 }
 
-function validate({ config, runtime }: Loaded, io: CliIo): number {
-  const lines = summaryLines({
+function validate(
+  { config, runtime }: Loaded,
+  io: CliIo,
+  maxToolTokens: number,
+  json: boolean,
+): number {
+  const size = toolListSize(runtime.catalog.tools);
+  const summary = {
     source: config.source,
     description: runtime.description,
     baseUrl: config.api.baseUrl,
     catalog: runtime.catalog,
-  });
-  io.stdout(`${lines.join("\n")}\n`);
+    size,
+  };
+  io.stdout(
+    json
+      ? `${JSON.stringify(summaryJson(summary, maxToolTokens), null, 2)}\n`
+      : `${summaryLines(summary).join("\n")}\n`,
+  );
+  const warning = toolListWarning(size, maxToolTokens, "--max-tool-tokens");
+  if (warning !== undefined)
+    io.stderr(`instant-mcp validate: warning: ${warning}\n`);
   return 0;
 }
 

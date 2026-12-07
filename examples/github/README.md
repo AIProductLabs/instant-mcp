@@ -101,11 +101,12 @@ Configuration: /path/to/instant-mcp/examples/github/instant-mcp.yaml
 API: GitHub v3 REST API 1.1.4
 Upstream: https://api.github.com
 
-Tools (4):
-  issues_list-for-repo             read   GET /repos/{owner}/{repo}/issues
-  pulls_list                       read   GET /repos/{owner}/{repo}/pulls
-  repos_get                        read   GET /repos/{owner}/{repo}
-  search_issues-and-pull-requests  read   GET /search/issues
+Tools (4):                                                                  bytes  approx. tokens
+  issues_list-for-repo             read   GET /repos/{owner}/{repo}/issues   4491            1123
+  pulls_list                       read   GET /repos/{owner}/{repo}/pulls    3306             827
+  repos_get                        read   GET /repos/{owner}/{repo}          1551             388
+  search_issues-and-pull-requests  read   GET /search/issues                 4586            1147
+                                                                     total  13934            3485
 ```
 
 The two warnings are about operations that are not allowlisted and can be ignored. The allowlist
