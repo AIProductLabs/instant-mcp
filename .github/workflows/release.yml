@@ -217,7 +217,7 @@ jobs:
       # The tag's checkout supplies the smoke script and the NWS example
       # configuration; instant-mcp itself is installed from npm, into an empty
       # directory. No dependencies are installed here.
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       # The same checks as `npm run smoke:pack`: validate, then initialize and
       # tools/list over HTTP and over stdio. Nothing calls the upstream API.
