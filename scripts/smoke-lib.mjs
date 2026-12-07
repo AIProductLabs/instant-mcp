@@ -70,7 +70,16 @@ export function installInto(installDir, spec) {
   writeFileSync(join(installDir, "package.json"), '{ "private": true }\n');
   runCommand(
     "npm",
-    ["install", "--no-audit", "--no-fund", "--omit=dev", spec],
+    // --prefer-online: for a registry spec, npm asks the registry again
+    // instead of reusing cached metadata that may not list a new version.
+    [
+      "install",
+      "--no-audit",
+      "--no-fund",
+      "--omit=dev",
+      "--prefer-online",
+      spec,
+    ],
     installDir,
   );
 }

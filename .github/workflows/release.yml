@@ -10,8 +10,8 @@ name: Release
 #   publish           uploads that exact tarball to npm, with provenance
 #   github-release    attaches the tarball to the GitHub Release, creating the
 #                     release from the CHANGELOG section if there is none
-#   verify-published  installs the version from npm, runs it, and lists its
-#                     tools over stdio and HTTP
+#   verify-published  waits until npm serves the version, installs it, runs
+#                     it, and lists its tools over stdio and HTTP
 #
 # Re-running a failed run is safe: a version that is already on npm is not
 # published again, and an existing GitHub Release keeps its notes.
@@ -188,36 +188,35 @@ jobs:
         with:
           node-version: 24
 
-      # npm can take a few minutes to make a new version available.
-      - name: Wait for the version on npm
+      # The tag's checkout supplies the scripts and the NWS example
+      # configuration; instant-mcp itself is installed from npm, into an empty
+      # directory. No dependencies are installed here.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      # npm accepts an upload before it serves it. Until the registry lists
+      # the version and serves its tarball, npx fails with ETARGET or E404.
+      # The script asks for up to 20 minutes, then fails; the step's own limit
+      # is a second bound, so the job cannot hang.
+      - name: Wait for npm to serve the version
+        timeout-minutes: 25
         env:
           VERSION: ${{ needs.verify.outputs.version }}
-        run: |
-          for _ in $(seq 1 40); do
-            if [ "$(npm view "instant-mcp@$VERSION" version 2>/dev/null)" = "$VERSION" ]; then
-              exit 0
-            fi
-            sleep 15
-          done
-          echo "::error::instant-mcp@$VERSION did not appear on npm within 10 minutes."
-          exit 1
+        run: node scripts/wait-for-npm.mjs "$VERSION"
 
+      # --prefer-online: npm asks the registry again instead of reusing
+      # metadata it has cached, which may not list the version.
       - name: Run the published version
+        timeout-minutes: 5
         env:
           VERSION: ${{ needs.verify.outputs.version }}
         run: |
           cd "$(mktemp -d)"
-          printed="$(npx --yes "instant-mcp@$VERSION" --version)"
+          printed="$(npx --yes --prefer-online "instant-mcp@$VERSION" --version)"
           if [ "$printed" != "$VERSION" ]; then
             echo "::error::npx instant-mcp@$VERSION --version printed '$printed'"
             exit 1
           fi
           echo "npx instant-mcp@$VERSION --version printed $printed"
-
-      # The tag's checkout supplies the smoke script and the NWS example
-      # configuration; instant-mcp itself is installed from npm, into an empty
-      # directory. No dependencies are installed here.
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       # The same checks as `npm run smoke:pack`: validate, then initialize and
       # tools/list over HTTP and over stdio. Nothing calls the upstream API.
