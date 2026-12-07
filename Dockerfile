@@ -15,7 +15,7 @@
 # Runs on the build machine's own architecture. The package and all of its
 # dependencies are plain JavaScript (checked below), so the same files are
 # copied into the image for every architecture and nothing is emulated.
-FROM --platform=$BUILDPLATFORM node:24-slim@sha256:f3690d9da7fcdea20facb2f14f08cbd0f6e442164d8b4bae44f11e850597b48f AS install
+FROM --platform=$BUILDPLATFORM node:26-slim@sha256:0266f6c9d930c7e62881a56f737231ea23fc02b0e96703da0784a09032f71389 AS install
 
 # The version to install, and the version label of the image. Required.
 ARG INSTANT_MCP_VERSION
@@ -47,7 +47,7 @@ RUN --mount=type=bind,target=/context,readonly \
 
 # ---- the image -------------------------------------------------------------
 # Nothing runs in this stage: it is the base image plus the installed files.
-FROM node:24-slim@sha256:f3690d9da7fcdea20facb2f14f08cbd0f6e442164d8b4bae44f11e850597b48f
+FROM node:26-slim@sha256:0266f6c9d930c7e62881a56f737231ea23fc02b0e96703da0784a09032f71389
 
 ARG INSTANT_MCP_VERSION
 LABEL org.opencontainers.image.title="Instant MCP" \
