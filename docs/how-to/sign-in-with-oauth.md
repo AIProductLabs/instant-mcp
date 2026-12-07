@@ -1,5 +1,8 @@
 # Let people sign in with OAuth
 
+> **Preview.** The protocol behaviour is tested, but no real client (Claude, ChatGPT) has yet
+> connected through a real identity provider. That verification is tracked in [#88](https://github.com/AIProductLabs/instant-mcp/issues/88).
+
 **Goal:** let a hosted chat client (Claude on the web, ChatGPT) connect to
 `instant-mcp serve --transport http` by URL and have each person sign in, instead of pasting a
 shared token.
@@ -108,7 +111,7 @@ Close it at the provider, in one of these ways:
 | Way                                  | What it means                                                                                                                         |
 | ------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------- |
 | Turn off sign-up                     | Only accounts you create can sign in. Do it on every connection the clients can use, and leave out social logins that cannot be limited. |
-| Limit sign-in to a group             | The provider only lets members of an organization, a group, or a list of assigned users sign in to this API.                         |
+| Limit sign-in to a group             | The provider refuses everyone who is not a member of an organization, a group, or a list of assigned users, on every sign-in for this API. A setting the client can skip, such as an organization it may leave out of the request, does not count. |
 | Refuse the token by rule             | A rule or hook that runs at sign-in denies the token for this audience unless the person is on your list.                             |
 
 The [Auth0 example](#worked-example-auth0) has the steps for Auth0. Afterwards,
@@ -170,9 +173,6 @@ Auth0 has a free plan and supports the client registration that Claude and ChatG
      in step 6 and turn on **Disable Sign Ups**. Create the accounts yourself under User
      Management → Users. Promote no other connection to the domain level: a social connection
      gives an account to anyone who signs in with it.
-   - **Limit sign-in to an organization.** Auth0 Organizations work with third-party
-     applications when the organization allows third-party application access. Only members
-     can then sign in.
    - **Deny the token in an Action.** Create an Action on the post-login trigger, add it to the
      login flow, and deploy it:
 
@@ -190,6 +190,27 @@ Auth0 has a free plan and supports the client registration that Claude and ChatG
      ```
 
      The address must be verified, or someone can sign up with another person's address.
+
+   - **Limit sign-in to an organization, and enforce it in an Action.** Allowing third-party
+     application access on an Auth0 Organization is not a restriction by itself. It permits
+     sign-in within that organization; a client that registered itself can leave the
+     `organization` parameter out and sign in through the domain-level connection instead.
+     Auth0's documentation says you cannot rely on third-party applications to send it. So
+     deny every token for this audience that was not issued in your organization, with the
+     Action above and this test in place of the list of addresses:
+
+     ```js
+     const ORGANIZATION = "org_YOUR_ORGANIZATION_ID";
+
+     exports.onExecutePostLogin = async (event, api) => {
+       if (event.resource_server?.identifier !== AUDIENCE) return;
+       if (event.organization?.id !== ORGANIZATION) {
+         api.access.deny("You do not have access to this server.");
+       }
+     };
+     ```
+
+     A sign-in without an organization has no `event.organization` and is denied.
 
    Whichever you choose, [check that a stranger is refused](#check-who-is-refused). That check
    is what tells you the setting works for clients that registered themselves. The names of the
