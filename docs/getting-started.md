@@ -20,6 +20,11 @@ npx instant-mcp --version
 npx instant-mcp --help
 ```
 
+If `instant-mcp` answers `unknown command` to a command from this guide, the guide is ahead of the
+version you have: it follows the `main` branch, and a new command reaches npm at the next release.
+The README links to
+[the documentation of the released version](../README.md#which-version-this-page-describes).
+
 The examples below use `npx instant-mcp`. To put an `instant-mcp` command on your `PATH` instead,
 run `npm install -g instant-mcp` and leave out `npx`.
 

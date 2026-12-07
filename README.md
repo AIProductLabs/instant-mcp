@@ -27,6 +27,21 @@ Instant MCP is on npm as [`instant-mcp`](https://www.npmjs.com/package/instant-m
 npx instant-mcp --help
 ```
 
+### Which version this page describes
+
+This page and the guides it links to follow the `main` branch, so they can describe a command that
+is not in the version on npm yet. `npx instant-mcp --version` prints the version you have, and the
+[changelog](CHANGELOG.md) says which version added each command.
+
+<!-- x-release-please-start-version -->
+
+The documentation as it was for version 0.1.0 is in
+[`docs/` at that version's tag][released-docs].
+
+[released-docs]: https://github.com/AIProductLabs/instant-mcp/tree/v0.1.0/docs
+
+<!-- x-release-please-end -->
+
 This example exposes three operations of the public US National Weather Service API, which needs no
 account or key. In an empty directory, download the API's description:
 
