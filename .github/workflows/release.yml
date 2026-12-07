@@ -1,7 +1,8 @@
 name: Release
 
 # Publishes a version to npm when a version tag (vX.Y.Z) is created, then
-# completes the GitHub Release and checks the published package. The tag is
+# completes the GitHub Release, checks the published package, and publishes
+# the container image built from it. The tag is
 # normally created by merging the Release Please pull request (see
 # release-please.yml); an admin can also push one by hand. See "Releasing" in
 # CONTRIBUTING.md.
@@ -12,9 +13,13 @@ name: Release
 #                     release from the CHANGELOG section if there is none
 #   verify-published  waits until npm serves the version, installs it, runs
 #                     it, and lists its tools over stdio and HTTP
+#   publish-image     builds the container image from the version on npm,
+#                     runs it, and pushes it to GitHub Container Registry for
+#                     linux/amd64 and linux/arm64
 #
 # Re-running a failed run is safe: a version that is already on npm is not
-# published again, and an existing GitHub Release keeps its notes.
+# published again, an existing GitHub Release keeps its notes, and an image
+# whose version tag exists is not pushed again.
 
 on:
   push:
@@ -235,5 +240,101 @@ jobs:
           echo "npm dist-tag $DIST_TAG is $tagged"
           if [ "$DIST_TAG" = "next" ] && [ "$(npm view instant-mcp dist-tags.latest)" = "$VERSION" ]; then
             echo "::error::Pre-release $VERSION became the latest dist-tag."
+            exit 1
+          fi
+
+  publish-image:
+    # After verify-published, so the image is only built from a package that
+    # is on npm and has been run.
+    needs: [verify, verify-published]
+    if: ${{ !cancelled() && needs.verify.result == 'success' && needs.verify-published.result == 'success' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      packages: write # push to ghcr.io
+    env:
+      IMAGE: ghcr.io/aiproductlabs/instant-mcp
+      VERSION: ${{ needs.verify.outputs.version }}
+      DIST_TAG: ${{ needs.verify.outputs.dist_tag }}
+    steps:
+      # The tag's checkout supplies the Dockerfile, the smoke test and the
+      # examples it runs. The image itself installs instant-mcp from npm.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+
+      # A builder that can build for two architectures and attach attestations.
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
+
+      # A version's image is pushed once, like a version on npm. Without this
+      # a re-run of an old release would move `latest` back to it.
+      - name: Check whether this version's image is already published
+        id: registry
+        run: |
+          if docker buildx imagetools inspect "$IMAGE:$VERSION" >/dev/null 2>&1; then
+            echo "already_published=true" >> "$GITHUB_OUTPUT"
+            echo "::notice::$IMAGE:$VERSION already exists; the image will not be pushed again."
+          else
+            echo "already_published=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      # Built for this runner's architecture and loaded into Docker, so that
+      # it can be run. The push below reuses these layers.
+      - name: Build the image
+        if: steps.registry.outputs.already_published != 'true'
+        run: |
+          docker buildx build --load \
+            --build-arg "INSTANT_MCP_VERSION=$VERSION" \
+            --label "org.opencontainers.image.revision=$GITHUB_SHA" \
+            --tag instant-mcp:release .
+
+      # The same checks as the Docker workflow runs on pull requests.
+      - name: Run the image
+        if: steps.registry.outputs.already_published != 'true'
+        timeout-minutes: 5
+        run: node scripts/docker-smoke.mjs instant-mcp:release --version "$VERSION"
+
+      # Tags: the version, and the npm dist-tag (`latest` for a stable
+      # version, `next` for a pre-release). A stable version also moves its
+      # minor tag (1.2.3 moves 1.2). A pre-release moves nothing else.
+      # Nothing runs in the image's final stage and the installed files are
+      # plain JavaScript, so the arm64 image needs no emulation to build.
+      - name: Build for both architectures and push
+        if: steps.registry.outputs.already_published != 'true'
+        run: |
+          tags=(--tag "$IMAGE:$VERSION" --tag "$IMAGE:$DIST_TAG")
+          if [ "$DIST_TAG" = "latest" ]; then
+            tags+=(--tag "$IMAGE:${VERSION%.*}")
+          fi
+          docker buildx build --push \
+            --platform linux/amd64,linux/arm64 \
+            --provenance=mode=max --sbom=true \
+            --build-arg "INSTANT_MCP_VERSION=$VERSION" \
+            --label "org.opencontainers.image.revision=$GITHUB_SHA" \
+            "${tags[@]}" .
+
+      - name: Check the published image
+        run: |
+          manifest="$(docker buildx imagetools inspect "$IMAGE:$VERSION" --format '{{json .Manifest}}')"
+          for platform in amd64 arm64; do
+            if ! echo "$manifest" | jq -e --arg arch "$platform" \
+              '[.manifests[].platform | select(.os == "linux" and .architecture == $arch)] | length == 1' >/dev/null; then
+              echo "::error::$IMAGE:$VERSION has no linux/$platform image."
+              exit 1
+            fi
+          done
+          digest() { docker buildx imagetools inspect "$1" --format '{{json .Manifest}}' 2>/dev/null | jq -r .digest; }
+          echo "$IMAGE:$VERSION is $(digest "$IMAGE:$VERSION")"
+          if [ "$DIST_TAG" = "next" ] && [ "$(digest "$IMAGE:latest")" = "$(digest "$IMAGE:$VERSION")" ]; then
+            echo "::error::Pre-release $VERSION became the latest image tag."
             exit 1
           fi

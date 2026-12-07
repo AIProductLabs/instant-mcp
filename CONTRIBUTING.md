@@ -74,6 +74,9 @@ It also fails if the tarball contains anything other than `dist/`, `README.md`, 
 `package.json`, and `schema/instant-mcp.v1.schema.json`. CI runs the same checks. After a release, `node scripts/published-smoke.mjs <version>`
 runs them against the version installed from npm.
 
+A change to the `Dockerfile`, to `examples/docker/` or to the image's smoke test also runs the
+`Docker` workflow, which builds the image and starts it: see [Container image](#container-image).
+
 ## The configuration's JSON Schema
 
 [`schema/instant-mcp.v1.schema.json`](schema/instant-mcp.v1.schema.json) is generated from the Zod
@@ -109,7 +112,7 @@ standard library or a dependency already present will not do. Development tools 
 | --- | --- |
 | `npm audit --omit=dev --audit-level=high` | Runs in CI and in the Release workflow's `verify` job. Fails on a known high-severity (or critical) vulnerability in a runtime dependency, so a release cannot ship one. |
 | `dependency-review` job in CI | Runs on pull requests. Fails when the pull request adds a dependency, npm package or action, that has a known high-severity vulnerability or a license outside the allowlist in [`ci.yml`](.github/workflows/ci.yml). The allowlist holds licenses that can be combined with Apache-2.0. |
-| [`.github/dependabot.yml`](.github/dependabot.yml) | Opens grouped update pull requests every Monday: one for runtime npm dependencies, one for minor and patch updates of development tools, and one for GitHub Actions. A major version of a development tool gets its own pull request. Security updates arrive separately, when an advisory is published. |
+| [`.github/dependabot.yml`](.github/dependabot.yml) | Opens grouped update pull requests every Monday: one for runtime npm dependencies, one for minor and patch updates of development tools, one for GitHub Actions, and one for the digest of the container image's base in the `Dockerfile`. A major version of a development tool gets its own pull request. Security updates arrive separately, when an advisory is published. |
 
 **Install scripts.** CI installs with `npm ci --ignore-scripts`, so no dependency runs code during
 the install. No dependency needs its install script: the only package in `package-lock.json` that
@@ -172,7 +175,7 @@ A release is made by merging a pull request. Two workflows do the work:
   worked out from the [conventional commits](https://www.conventionalcommits.org/) merged since the
   last release (see [Pull request titles](#pull-request-titles)). Merging that pull request creates the version tag and the GitHub Release.
 - [`release.yml`](.github/workflows/release.yml) runs when a version tag is created. It publishes to
-  npm and completes the release:
+  npm, completes the release, and publishes the container image:
 
 | Job | What it does |
 | --- | --- |
@@ -180,6 +183,7 @@ A release is made by merging a pull request. Two workflows do the work:
 | `publish` | Uploads that exact tarball to npm with a [provenance attestation](https://docs.npmjs.com/generating-provenance-statements). Waits for approval in the `npm` environment. Skipped if the version is already on npm. |
 | `github-release` | Attaches the tarball to the GitHub Release. |
 | `verify-published` | Waits, for up to 20 minutes, until npm lists the version and serves its tarball (`scripts/wait-for-npm.mjs`). Runs it with `npx`, then installs it into an empty directory and runs the packed-tarball smoke checks against it: the job fails if the published package cannot list its tools over stdio or HTTP. |
+| `publish-image` | Builds the [container image](#container-image) from the version on npm, runs it (`scripts/docker-smoke.mjs`), then builds it for `linux/amd64` and `linux/arm64` and pushes it to `ghcr.io/aiproductlabs/instant-mcp` with build provenance and an SBOM. Skipped if the version's image tag already exists. |
 
 To release:
 
@@ -191,7 +195,8 @@ To release:
 3. The Release workflow runs `verify` and then waits. Nothing is published until a required
    reviewer of the `npm` environment approves the `publish` job (Actions, the run, "Review
    deployments").
-4. The workflow ends by running `npx instant-mcp@X.Y.Z --version`.
+4. The workflow then runs `npx instant-mcp@X.Y.Z --version` and the smoke checks against npm,
+   and ends by pushing the container image `ghcr.io/aiproductlabs/instant-mcp:X.Y.Z`.
 5. Open the [npm package page](https://www.npmjs.com/package/instant-mcp) and check that it shows
    the new version's README and that the link to the documentation for version X.Y.Z opens.
 
@@ -293,7 +298,9 @@ git push origin vX.Y.Z
 
 A version with a pre-release part, such as `1.3.0-rc.1`, is published under the npm dist-tag `next`
 and its GitHub Release is marked as a pre-release. `npx instant-mcp` keeps resolving to the latest
-stable version; `npx instant-mcp@next` runs the pre-release.
+stable version; `npx instant-mcp@next` runs the pre-release. The container image follows the same
+rule: a pre-release is tagged with its version and `next`, and `latest` and the minor tag do not
+move.
 
 Releases are stable by default: the release pull request proposes a stable version (`0.3.0`, then
 `0.3.1` or `0.4.0`). A pre-release is made only when a maintainer asks for one, by typing a
@@ -316,6 +323,50 @@ version to return to the stable track.
   for npm to serve the version" times out: npm has not finished propagating the version. The job
   waits up to 20 minutes for the registry to list the version and serve its tarball. If npm takes
   longer, wait, then re-run the failed jobs.
+- **In `publish-image`:** the version is on npm and no image tag was moved unless the step "Build
+  for both architectures and push" succeeded. Re-run the failed jobs. If the push is refused with
+  `denied` or `403`, see "Container registry" under [One-time setup](#one-time-setup-maintainer).
+
+### Container image
+
+The image is `ghcr.io/aiproductlabs/instant-mcp`; users read about it in
+[Run with Docker](docs/how-to/run-with-docker.md).
+
+- **One build path.** The [`Dockerfile`](Dockerfile) does not compile the source. It runs
+  `npm install instant-mcp@<version>` in a first stage and copies the result onto the official
+  Node.js LTS slim image, whose digest is pinned (Dependabot moves it). The build fails if the
+  installed version is not the one asked for, so the label `org.opencontainers.image.version`
+  always matches the package inside.
+- **Two architectures, no emulation.** The install stage runs on the build machine's own
+  architecture, and nothing runs in the final stage. This works because the package and its
+  dependencies are plain JavaScript; the build fails if a dependency ships a compiled add-on
+  (a `.node` file), which is the signal to install per architecture instead.
+- **Tags.** `X.Y.Z` always. A stable version also moves `X.Y` and `latest`; a pre-release moves
+  `next` only. A version's image is pushed once: if the tag `X.Y.Z` exists, a re-run pushes
+  nothing, so re-running an old release cannot move `latest` back.
+- **Attestations.** The push attaches BuildKit's build provenance (`mode=max`) and an SBOM to
+  each architecture's image.
+
+To test the image with code that is not released, pack it and build from the tarball, which is
+what the [`Docker` workflow](.github/workflows/docker.yml) does on pull requests:
+
+```sh
+npm pack
+docker build \
+  --build-arg INSTANT_MCP_VERSION=X.Y.Z \
+  --build-arg INSTANT_MCP_PACKAGE=/context/instant-mcp-X.Y.Z.tgz \
+  -t instant-mcp:dev .
+node scripts/docker-smoke.mjs instant-mcp:dev --version X.Y.Z
+```
+
+`X.Y.Z` is the version in `package.json`. [`.dockerignore`](.dockerignore) keeps everything but
+that tarball out of the build. `scripts/docker-smoke.mjs` checks the version label and the
+non-root user, that the container exits with the reason when the configuration has no
+`server.auth`, that [`examples/docker/compose.yaml`](examples/docker/compose.yaml) comes up
+healthy and answers `/healthz`, `tools/list` and a call to `listPets` (with the token, and `401`
+without), and that `docker run -i` serves over stdio. It needs Docker with Compose and calls
+nothing outside the machine. The `Docker` workflow runs only on pull requests that change one of
+those files, so it is not a required check.
 
 ### One-time setup (maintainer)
 
@@ -343,6 +394,18 @@ because the repository then stores no npm credential.
   read and write access to `instant-mcp`, must be allowed to bypass two-factor authentication, and
   must not be restricted to IP addresses, because GitHub-hosted runners do not have fixed
   addresses. Set an expiry and replace the secret before it expires.
+
+**Container registry.** The `publish-image` job pushes with the workflow's own token
+(`packages: write`); there is no secret to store.
+
+1. The first release after the job was added creates the package `instant-mcp` under the
+   organization's Packages. If that push is refused, check that the organization lets members
+   create packages (organization Settings, Packages).
+2. A new package is private. Make it public once: open the package, Package settings, Change
+   visibility, Public. Until then `docker pull` needs a login.
+3. On the same page, under "Manage Actions access", check that this repository has the Write
+   role. The image's `org.opencontainers.image.source` label links the package to the repository,
+   which normally grants it.
 
 **Dependency graph.** The `dependency-review` job in CI reads the repository's dependency graph.
 Turn it on in Settings, Advanced Security, Dependency graph. While it is off, the job fails with

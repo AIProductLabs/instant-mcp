@@ -335,6 +335,8 @@ your `PATH`.
 
 - [GitHub REST API example](../examples/github/README.md): a large API that needs a token, with
   four read operations exposed.
+- [Run with Docker](how-to/run-with-docker.md): the same server from a container image, over
+  HTTP or stdio, with no Node.js on the machine.
 - [How-to guides](how-to/README.md): one task each, such as choosing operations, adding an API key,
   allowing a write, checking a configuration, fixing errors, and reading the logs.
 - [configuration.md](configuration.md): every field, environment-variable overrides, and how

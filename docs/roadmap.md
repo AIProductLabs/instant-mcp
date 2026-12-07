@@ -30,11 +30,12 @@ The first release includes the execution MCP server. An agent-facing builder MCP
 
 - **Shipped:** Streamable HTTP transport (`serve --transport http`) and the `/healthz` health endpoint
 - **Shipped:** Inbound authentication for the HTTP transport: a bearer token, or OAuth access tokens from your identity provider
-- **Planned:** One OCI container image with the same runtime configuration model ([#36](https://github.com/AIProductLabs/instant-mcp/issues/36))
+- **Shipped:** One OCI container image, `ghcr.io/aiproductlabs/instant-mcp`, for `linux/amd64` and `linux/arm64`, with the same runtime configuration model. It is published with each release, starting with the first release after 0.3.0. See [Run with Docker](how-to/run-with-docker.md).
 - **Planned:** OAuth client credentials for the upstream API ([#41](https://github.com/AIProductLabs/instant-mcp/issues/41))
-- **Not built:** Mounted configuration, environment variables, and container secret guidance
+- **Shipped:** Mounted configuration and container secret guidance, in [Run with Docker](how-to/run-with-docker.md)
+- **Planned:** Starting a container from environment variables alone, with no configuration file ([#35](https://github.com/AIProductLabs/instant-mcp/issues/35))
 - **Not built:** Optional in-memory cache for development; documented cache adapter contract
-- **Not built:** Example Docker Compose deployment
+- **Shipped:** Example Docker Compose deployment, in [`examples/docker/`](../examples/docker/README.md)
 
 ## 3. Self-hosting guidance
 

@@ -1,0 +1,56 @@
+# Instant MCP beside the pet store mock API. See README.md.
+#
+#   export INSTANT_MCP_SERVER_TOKEN="$(docker run --rm ghcr.io/aiproductlabs/instant-mcp token)"
+#   docker compose -f examples/docker/compose.yaml up --wait
+#
+# INSTANT_MCP_IMAGE chooses another image (for example one you built), and
+# INSTANT_MCP_PORT another port on your machine.
+services:
+  instant-mcp:
+    image: ${INSTANT_MCP_IMAGE:-ghcr.io/aiproductlabs/instant-mcp:latest}
+    # The image's default command: serve /config/instant-mcp.yaml over HTTP.
+    depends_on:
+      petstore:
+        condition: service_healthy
+    environment:
+      # What MCP clients send. It is never sent to the pet store.
+      INSTANT_MCP_SERVER_TOKEN: ${INSTANT_MCP_SERVER_TOKEN:?Set INSTANT_MCP_SERVER_TOKEN to a token of at least 32 characters; see examples/docker/README.md}
+      # What Instant MCP sends to the pet store.
+      PETSTORE_TOKEN: ${PETSTORE_TOKEN:-example-token}
+    volumes:
+      - ./instant-mcp.yaml:/config/instant-mcp.yaml:ro
+      - ../petstore/openapi.yaml:/config/openapi.yaml:ro
+    ports:
+      # Your machine only. Put HTTPS in front before publishing it more widely.
+      - "127.0.0.1:${INSTANT_MCP_PORT:-3000}:3000"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    restart: unless-stopped
+
+  # The API. It has no published port: only Instant MCP can reach it.
+  petstore:
+    image: node:24-slim
+    user: node
+    init: true # the mock has no SIGTERM handler; this stops it at once
+    command: [node, /app/mock-api.mjs]
+    environment:
+      HOST: 0.0.0.0
+      PETSTORE_TOKEN: ${PETSTORE_TOKEN:-example-token}
+    volumes:
+      - ../petstore:/app:ro
+    healthcheck:
+      test:
+        - CMD
+        - node
+        - -e
+        - >-
+          fetch('http://127.0.0.1:4010/v1/openapi.yaml').then((r) =>
+          process.exit(r.ok ? 0 : 1), () => process.exit(1))
+      interval: 30s
+      timeout: 5s
+      start_period: 15s
+      start_interval: 1s
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]

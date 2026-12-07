@@ -1,0 +1,5 @@
+# The image installs the npm package; it does not read the source. The only
+# file the build may use from here is a tarball made by `npm pack`, which CI
+# builds from to test a pull request (see .github/workflows/docker.yml).
+*
+!instant-mcp-*.tgz

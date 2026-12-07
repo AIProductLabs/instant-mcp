@@ -89,8 +89,8 @@ describe("configurations in the repository", () => {
     expect(matchesSchema(doc), JSON.stringify(matchesSchema.errors)).toBe(true);
   });
 
-  it("finds the three examples", () => {
-    expect(examples).toHaveLength(3);
+  it("finds the four examples", () => {
+    expect(examples).toHaveLength(4);
   });
 
   // Every ```yaml block in the documentation that is a whole configuration.

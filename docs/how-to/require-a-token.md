@@ -56,7 +56,8 @@ instant-mcp serve: callers of /mcp must send a bearer token (1 accepted)
 ```
 
 In production, set the variable the way your host sets secrets (a container secret, a systemd
-`EnvironmentFile`, the platform's secret store) rather than in a shell.
+`EnvironmentFile`, the platform's secret store) rather than in a shell. To run the server from the
+container image, see [Run with Docker](run-with-docker.md).
 
 **Put HTTPS in front of it.** Instant MCP does not terminate TLS. Over plain HTTP the token can be
 read by anyone on the network path. Run the server behind a reverse proxy or a host that provides

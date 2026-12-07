@@ -3,6 +3,9 @@
 //   scripts/pack-smoke.mjs       the tarball packed from this checkout
 //   scripts/published-smoke.mjs  a version installed from the npm registry
 //
+// scripts/docker-smoke.mjs, which checks the container image, uses the
+// JSON-RPC helpers exported here.
+//
 // Keeping them here means the check before a publish and the check after it
 // are the same. Nothing here calls the upstream API: `validate` and `serve`
 // read the committed OpenAPI document, and only `initialize` and `tools/list`
@@ -25,7 +28,7 @@ const NWS_CONFIG = join(ROOT, "examples", "nws", "instant-mcp.yaml");
 const NWS_TOOLS = ["alerts_active_area", "gridpoint_forecast", "point"];
 const PROTOCOL_VERSION = "2025-06-18";
 /** Longest wait for a server to start, to answer, or to stop. */
-const STEP_TIMEOUT_MS = 20_000;
+export const STEP_TIMEOUT_MS = 20_000;
 
 /**
  * Quotes one word for cmd.exe so that spaces and shell metacharacters in a
@@ -84,7 +87,7 @@ export function installInto(installDir, spec) {
   );
 }
 
-function withTimeout(promise, what) {
+export function withTimeout(promise, what) {
   let timer;
   const timeout = new Promise((_, reject) => {
     timer = setTimeout(
@@ -95,19 +98,19 @@ function withTimeout(promise, what) {
   return Promise.race([promise, timeout]).finally(() => clearTimeout(timer));
 }
 
-function request(id, method, params = {}) {
+export function request(id, method, params = {}) {
   return { jsonrpc: "2.0", id, method, params };
 }
 
-const INITIALIZE = request(1, "initialize", {
+export const INITIALIZE = request(1, "initialize", {
   protocolVersion: PROTOCOL_VERSION,
   capabilities: {},
   clientInfo: { name: "instant-mcp-smoke", version: "0.0.0" },
 });
-const TOOLS_LIST = request(2, "tools/list");
+export const TOOLS_LIST = request(2, "tools/list");
 
 /** Checks an `initialize` response and returns nothing. */
-function checkInitialize(response, transport) {
+export function checkInitialize(response, transport) {
   if (response?.result?.serverInfo?.name === undefined) {
     throw new Error(
       `${transport}: initialize did not return serverInfo: ${JSON.stringify(response)}`,
@@ -116,7 +119,7 @@ function checkInitialize(response, transport) {
 }
 
 /** Returns the sorted tool names of a `tools/list` response. */
-function toolNames(response, transport) {
+export function toolNames(response, transport) {
   const tools = response?.result?.tools;
   if (!Array.isArray(tools)) {
     throw new Error(
@@ -208,13 +211,15 @@ async function withServe(server, { transport, stop, how, checkExit }, body) {
   return result;
 }
 
-async function postMcp(url, message) {
+/** Sends one JSON-RPC message to `POST /mcp`; anything but 200 throws. */
+export async function postMcp(url, message, headers = {}) {
   const response = await fetch(url, {
     method: "POST",
     headers: {
       "content-type": "application/json",
       accept: "application/json, text/event-stream",
       "mcp-protocol-version": PROTOCOL_VERSION,
+      ...headers,
     },
     body: JSON.stringify(message),
     signal: AbortSignal.timeout(STEP_TIMEOUT_MS),
