@@ -117,7 +117,7 @@ A release is made by merging a pull request. Two workflows do the work:
 - [`release-please.yml`](.github/workflows/release-please.yml) runs on every push to `main`. It keeps
   one **release pull request** open, which proposes the next version and the `CHANGELOG.md` section,
   worked out from the [conventional commits](https://www.conventionalcommits.org/) merged since the
-  last release. Merging that pull request creates the version tag and the GitHub Release.
+  last release (see [Pull request titles](#pull-request-titles)). Merging that pull request creates the version tag and the GitHub Release.
 - [`release.yml`](.github/workflows/release.yml) runs when a version tag is created. It publishes to
   npm and completes the release:
 
@@ -157,32 +157,70 @@ Environments).
 
 | Protection | What it enforces |
 | --- | --- |
-| `main` ruleset | Changes reach `main` only through a pull request, and the pull request cannot be merged until the CI job `check` has passed. Direct pushes, force pushes and deleting the branch are rejected. Nobody is on the bypass list. |
+| `main` ruleset | Changes reach `main` only through a pull request, merged as a squash, and the pull request cannot be merged until the CI job `check` has passed. Direct pushes, force pushes and deleting the branch are rejected. Nobody is on the bypass list. |
 | `release tags` ruleset | Only repository and organization admins, and the Release App, can create, move or delete a `v*` tag. A `v*` tag pushed by anyone else is rejected, so it cannot start the Release workflow. |
 | `npm` environment | The `publish` job waits until a required reviewer approves it, and the environment can be used only by a run started from a `v*` tag. A workflow run on a branch cannot publish. |
 
 In addition, [`.github/CODEOWNERS`](.github/CODEOWNERS) requests a review from a maintainer on any
-pull request that changes `.github/workflows/`, `scripts/release-check.mjs` or `CODEOWNERS` itself.
+pull request that changes `.github/workflows/`, `scripts/release-check.mjs`,
+`scripts/pr-title-check.mjs` or `CODEOWNERS` itself.
 The `main` ruleset does not require that review before merging.
 
 To check the settings: `gh api repos/AIProductLabs/instant-mcp/rulesets` lists both rulesets with
 `"enforcement": "active"`, and `gh api repos/AIProductLabs/instant-mcp/environments/npm` lists a
 `required_reviewers` rule and a `branch_policy` rule.
 
-### How commits become a version
+### Pull request titles
 
-Commit messages decide the next version and what the changelog says, so write the subject for a
-user reading release notes.
+`main` accepts squash merges only, and the squash commit's first line is the pull request title.
+Release Please reads that one line, so **the pull request title becomes the changelog entry** and
+decides the next version. Write it for a user reading release notes. The commits inside the pull
+request are not read.
 
-| Commit type | Changelog section | Version change (before 1.0) |
+The title must be a [conventional commit](https://www.conventionalcommits.org/):
+
+```text
+<type>(<optional scope>)<optional !>: <subject>
+```
+
+`feat: add an init command`, `fix(http): close the socket on SIGTERM`, `feat!: drop Node 20`.
+
+| Title starts with | Changelog section | Version change (before 1.0) |
 | --- | --- | --- |
 | `feat:` | Added | minor (`0.1.0` to `0.2.0`) |
 | `fix:` | Fixed | patch (`0.1.0` to `0.1.1`) |
 | `perf:` | Performance | patch |
-| `feat!:` or a `BREAKING CHANGE:` footer | marked as breaking | minor |
-| `docs:`, `chore:`, `ci:`, `test:`, `refactor:`, `build:` | not listed | none |
+| `revert:` | Reverted | patch |
+| `feat!:`, or any type with `!` | marked as breaking | minor |
+| `docs:`, `chore:`, `ci:`, `test:`, `refactor:`, `build:`, `style:` | not listed | none |
 
-To force a version, add a `Release-As: X.Y.Z` footer to a commit on `main`.
+- **The types** are the ones under `changelog-sections` in
+  [`release-please-config.json`](release-please-config.json), in lower case. A title with any
+  other type, or with no type, is left out of the changelog and does not change the version.
+- **A breaking change** is marked with `!` before the colon: `feat!: ...`, `fix(config)!: ...`.
+- **A revert** opened with GitHub's "Revert" button is titled `Revert "..."`. Change the title to
+  `revert: <the original title>`.
+
+The `pr-title` job in [`pr-title.yml`](.github/workflows/pr-title.yml) fails a pull request whose
+title is not in this form. It runs [`scripts/pr-title-check.mjs`](scripts/pr-title-check.mjs), and
+runs again when the title is edited, without a new push. To run it locally:
+
+```sh
+PR_TITLE="feat: add a thing" node scripts/pr-title-check.mjs
+```
+
+The release pull request (`chore(main): release X.Y.Z`) and Dependabot's pull requests
+(`chore(deps): ...`, `ci(deps): ...`) pass.
+
+### Footers are typed when merging
+
+The pull request description is **not** copied into the squash commit, so a footer written there
+is never seen by Release Please. When a footer is needed, the person who merges types it into the
+commit message box of the "Squash and merge" dialog, below the title, after an empty line:
+
+- `Release-As: X.Y.Z` forces the next version.
+- `BREAKING CHANGE: <what changed and what to do>` adds an explanation to the changelog. The `!`
+  in the title already marks the change as breaking; the footer is for the explanation.
 
 ### Releasing by hand
 
@@ -205,10 +243,12 @@ and its GitHub Release is marked as a pre-release. `npx instant-mcp` keeps resol
 stable version; `npx instant-mcp@next` runs the pre-release.
 
 Releases are stable by default: the release pull request proposes a stable version (`0.3.0`, then
-`0.3.1` or `0.4.0`). A pre-release is made only when a maintainer asks for one, by adding a
-`Release-As: X.Y.Z-rc.N` footer to a commit on `main`; the open release pull request is rewritten
-to that version. After a pre-release, the next release pull request proposes a pre-release again,
-so add a `Release-As: X.Y.Z` footer with the stable version to return to the stable track.
+`0.3.1` or `0.4.0`). A pre-release is made only when a maintainer asks for one, by typing a
+`Release-As: X.Y.Z-rc.N` footer into the squash message of a pull request when merging it (see
+[Footers are typed when merging](#footers-are-typed-when-merging)); the open release pull request
+is rewritten to that version. After a pre-release, the next release pull request proposes a
+pre-release again, so merge a pull request with a `Release-As: X.Y.Z` footer with the stable
+version to return to the stable track.
 
 ### If a release run fails
 
@@ -252,12 +292,35 @@ Turn it on in Settings, Advanced Security, Dependency graph. While it is off, th
 `Forbidden` on every pull request. To make the job block a merge, add `dependency-review` to the
 required status checks of the `main` ruleset.
 
+**Pull request title check.** The `pr-title` job reports on every pull request, but it blocks a
+merge only once it is a required status check of the `main` ruleset. An admin adds it with:
+
+```sh
+repo=AIProductLabs/instant-mcp
+id=$(gh api "repos/$repo/rulesets" --jq '.[] | select(.name == "main") | .id')
+# The ruleset's rules, with `pr-title` added to the required status checks.
+# 15368 is the GitHub Actions app: only a workflow run can report the check.
+gh api "repos/$repo/rulesets/$id" --jq '{rules: [.rules[]
+  | if .type == "required_status_checks"
+    then .parameters.required_status_checks |=
+      (map(select(.context != "pr-title")) + [{context: "pr-title", integration_id: 15368}])
+    else . end]}' > main-rules.json
+gh api --method PUT "repos/$repo/rulesets/$id" --input main-rules.json
+# Prints "check" and "pr-title".
+gh api "repos/$repo/rulesets/$id" \
+  --jq '.rules[] | select(.type == "required_status_checks") | .parameters.required_status_checks[].context'
+```
+
+Do this after the workflow is on `main`. A pull request opened before then has no `pr-title`
+result until its title is edited or a commit is pushed to it.
+
 **Rulesets and the `npm` environment.** These are the settings described under
 [Protections](#protections). To set them up again in the repository's Settings:
 
 - _`main` ruleset_ (Rules, Rulesets; target: the default branch; enforcement: active). Rules:
-  restrict deletions, block force pushes, require a pull request before merging, and require the
-  status check `check`. Leave the bypass list empty.
+  restrict deletions, block force pushes, require a pull request before merging with squash as the
+  only allowed merge method, and require the status checks `check` and `pr-title`. Leave the bypass
+  list empty.
 - _`release tags` ruleset_ (target: tags matching `v*`; enforcement: active). Rules: restrict
   creations, restrict updates and restrict deletions. Bypass list: the repository admin role,
   organization admins and the Release App.
