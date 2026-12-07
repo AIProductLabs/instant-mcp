@@ -179,7 +179,7 @@ A release is made by merging a pull request. Two workflows do the work:
 | `verify` | Checks that the tag, `package.json`, `package-lock.json` and `CHANGELOG.md` agree and that the tagged commit is on `main`. Audits the runtime dependencies. Runs lint, typecheck, tests and the packed-tarball smoke test, then packs the tarball. |
 | `publish` | Uploads that exact tarball to npm with a [provenance attestation](https://docs.npmjs.com/generating-provenance-statements). Waits for approval in the `npm` environment. Skipped if the version is already on npm. |
 | `github-release` | Attaches the tarball to the GitHub Release. |
-| `verify-published` | Waits for the version to appear on npm, runs it with `npx`, then installs it into an empty directory and runs the packed-tarball smoke checks against it: the job fails if the published package cannot list its tools over stdio or HTTP. |
+| `verify-published` | Waits, for up to 20 minutes, until npm lists the version and serves its tarball (`scripts/wait-for-npm.mjs`). Runs it with `npx`, then installs it into an empty directory and runs the packed-tarball smoke checks against it: the job fails if the published package cannot list its tools over stdio or HTTP. |
 
 To release:
 
@@ -312,6 +312,10 @@ version to return to the stable track.
   jobs from the run's page.
 - **After `publish`:** the version is on npm. Re-running is safe: `publish` is skipped because the
   version exists, and an existing GitHub Release keeps its notes.
+- **`verify-published` fails with `ETARGET` or `E404` just after publishing,** or its step "Wait
+  for npm to serve the version" times out: npm has not finished propagating the version. The job
+  waits up to 20 minutes for the registry to list the version and serve its tarball. If npm takes
+  longer, wait, then re-run the failed jobs.
 
 ### One-time setup (maintainer)
 

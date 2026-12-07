@@ -53,6 +53,11 @@ cannot serve is caught before it is published.
 - **FR-004**: The published-package check MUST install an exact version, not a range or a
   dist-tag.
 - **FR-005**: No runtime behavior changes. No file under `src/` changes.
+- **FR-006** (added for issue #104): Before the published version is run or installed, the job
+  MUST wait until the registry lists the version, in the metadata that `npm install` reads and in
+  the full metadata, and serves its tarball. The wait MUST end after 20 minutes with a message
+  that says re-running is safe. For v0.3.0 the job ran `npx` seconds after the upload and failed
+  with `ETARGET`, then `E404`; npm served the tarball about 10 minutes later.
 
 ## Out of scope
 
