@@ -28,6 +28,13 @@ The access token stops at Instant MCP. The call to your API still uses the crede
 `credentials`, one per deployment, exactly as without OAuth. Every signed-in person gets the same
 tools.
 
+**Anyone your identity provider will give a token for this audience can call every tool.**
+Instant MCP checks that a token is genuine, has not expired, and was issued for this server. It
+does not check who the person is. Who can get a token is decided at the identity provider, and
+the provider's defaults often let anyone in: see
+[Decide who can sign in](#3-decide-who-can-sign-in) before the server can be reached from the
+internet.
+
 ## What you need
 
 - An identity provider that issues **JWT access tokens** and publishes its signing keys.
@@ -57,7 +64,7 @@ server:
 | `issuer`         | The provider's issuer identifier, **character for character** as its tokens carry it in `iss`, including a trailing slash if it has one.                                                                             |
 | `audience`       | The value a token must carry in `aud`. With most providers this is the server's public URL, the one you give to clients.                                                                                            |
 | `resource`       | Only when `audience` is not the server's public URL (some providers put an application id in `aud`). Then `resource` is the public URL and `audience` is what the provider puts in `aud`. Default: `audience`.      |
-| `requiredScopes` | Scopes every token must carry. Leave it out to accept any token for this audience.                                                                                                                                  |
+| `requiredScopes` | Scopes every token must carry. Leave it out to accept any token for this audience. A scope does not limit who can sign in: the provider grants it to whoever it lets in, unless you set the provider up otherwise.   |
 
 Nothing here is a secret, and no environment variable is needed for it.
 
@@ -75,7 +82,42 @@ instant-mcp serve: callers of /mcp must send an access token from https://auth.e
 At startup the server reads the provider's metadata and downloads its signing keys. If it
 cannot, it exits with the reason; see [If it does not start](#if-it-does-not-start).
 
-### 3. Route the public URL to it
+Without `requiredScopes` there is one more line, as a reminder of what is accepted:
+
+```text
+instant-mcp serve: no requiredScopes: every token https://auth.example.com/ issues for https://mcp.example.com/mcp is accepted; restrict who can sign in at the identity provider
+```
+
+### 3. Decide who can sign in
+
+Do this before the next step, while the server cannot yet be reached from the internet.
+
+Two settings are commonly on at the same time:
+
+- **Self sign-up** at the identity provider: a username and password connection where anyone can
+  create an account, or a social login.
+- **Clients that register themselves** (Dynamic Client Registration or Client ID Metadata
+  Documents), which hosted clients need and this guide tells you to turn on.
+
+With both on, any person on the internet can add your server's URL to a client, create an
+account, and call every tool with your upstream credential. A new Auth0 tenant is in this state.
+`requiredScopes` does not close it, because the provider grants the scope to whoever signs in.
+
+Close it at the provider, in one of these ways:
+
+| Way                                  | What it means                                                                                                                         |
+| ------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------- |
+| Turn off sign-up                     | Only accounts you create can sign in. Do it on every connection the clients can use, and leave out social logins that cannot be limited. |
+| Limit sign-in to a group             | The provider only lets members of an organization, a group, or a list of assigned users sign in to this API.                         |
+| Refuse the token by rule             | A rule or hook that runs at sign-in denies the token for this audience unless the person is on your list.                             |
+
+The [Auth0 example](#worked-example-auth0) has the steps for Auth0. Afterwards,
+[check it with an account that should not get in](#check-who-is-refused).
+
+Instant MCP has no list of allowed people of its own. Access is decided in one place, the
+identity provider.
+
+### 4. Route the public URL to it
 
 Your proxy must pass these paths to the server unchanged:
 
@@ -86,7 +128,7 @@ Your proxy must pass these paths to the server unchanged:
 | `/.well-known/oauth-protected-resource`       | The same document, for clients that ask at the root |
 | `/healthz`                                    | Health check. Needs no token.                       |
 
-### 4. Add the server in the client
+### 5. Add the server in the client
 
 Give the client the URL `https://mcp.example.com/mcp`. It discovers the rest, sends you to your
 identity provider to sign in, and connects.
@@ -120,7 +162,42 @@ Auth0 has a free plan and supports the client registration that Claude and ChatG
    sign in with (for example the username and password database), and in its settings choose
    **Promote Connection to Domain Level**. Third-party applications can only use domain-level
    connections.
-7. **Configure Instant MCP.** The issuer is your tenant's domain with a trailing slash:
+7. **Decide who can sign in.** A new tenant lets anyone create an account, and with step 5 any
+   client can register, so at this point anyone can get a token for your API. Do one of these
+   before the server is reachable:
+
+   - **Turn off sign-ups.** Under Authentication → Database, open the connection you promoted
+     in step 6 and turn on **Disable Sign Ups**. Create the accounts yourself under User
+     Management → Users. Promote no other connection to the domain level: a social connection
+     gives an account to anyone who signs in with it.
+   - **Limit sign-in to an organization.** Auth0 Organizations work with third-party
+     applications when the organization allows third-party application access. Only members
+     can then sign in.
+   - **Deny the token in an Action.** Create an Action on the post-login trigger, add it to the
+     login flow, and deploy it:
+
+     ```js
+     const AUDIENCE = "https://mcp.example.com/mcp";
+     const ALLOWED = ["alice@example.com", "bob@example.com"];
+
+     exports.onExecutePostLogin = async (event, api) => {
+       if (event.resource_server?.identifier !== AUDIENCE) return;
+       const email = event.user.email?.toLowerCase();
+       if (!event.user.email_verified || !email || !ALLOWED.includes(email)) {
+         api.access.deny("You do not have access to this server.");
+       }
+     };
+     ```
+
+     The address must be verified, or someone can sign up with another person's address.
+
+   Whichever you choose, [check that a stranger is refused](#check-who-is-refused). That check
+   is what tells you the setting works for clients that registered themselves. The names of the
+   switch and of the Action's properties are Auth0's; the `Disable Sign Ups` label and whether
+   Actions run for third-party applications could not be confirmed from Auth0's documentation
+   when this was written.
+
+8. **Configure Instant MCP.** The issuer is your tenant's domain with a trailing slash:
 
    ```yaml
    server:
@@ -133,7 +210,7 @@ Auth0 has a free plan and supports the client registration that Claude and ChatG
        requiredScopes: [mcp:tools]
    ```
 
-8. **Connect.** In Claude, add a custom connector with the URL `https://mcp.example.com/mcp`. In
+9. **Connect.** In Claude, add a custom connector with the URL `https://mcp.example.com/mcp`. In
    ChatGPT, add the same URL as a connector (developer mode). Each sends you to Auth0 to sign in.
 
 ## Client registration
@@ -237,6 +314,16 @@ A refused token gets a reason in the same header:
 | 401    | `invalid_token`      | `the token is not valid`                            | Not a JWT (an opaque token), or no `exp`.                                         |
 | 403    | `insufficient_scope` | `the token does not carry a required scope`         | The provider did not grant a scope in `requiredScopes`.                           |
 
+### Check who is refused
+
+Sign in from a client with an account that should **not** have access: one you create yourself
+through the provider's sign-up page, with an address that is not on your list. The provider must
+refuse, either by offering no way to sign up or by ending the sign-in with an error, and the
+client must not connect. If it connects and lists the tools, anyone can; go back to
+[Decide who can sign in](#3-decide-who-can-sign-in) before you leave the server reachable.
+
+Run this again after you change connections or sign-in rules at the provider.
+
 Each tool call is logged with the token's subject, so the log says who called:
 
 ```json
@@ -259,6 +346,8 @@ Each tool call is logged with the token's subject, so the log says who called:
   the person who signed in.
 - **Per-user or per-scope tools.** Everyone who signs in gets every tool in the configuration. A
   separate scope for write operations is planned, not available.
+- **A list of allowed people.** Instant MCP accepts every token your identity provider issues for
+  this audience. [Restrict sign-in at the provider](#3-decide-who-can-sign-in).
 - **Opaque tokens** (token introspection).
 
 ## Related

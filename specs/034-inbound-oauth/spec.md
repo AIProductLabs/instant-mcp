@@ -116,6 +116,13 @@ upstream API.
 - **FR-012**: The documentation MUST contain one worked example with a named identity provider,
   the settings other providers need, what each client needs for registration, and which clients
   were tested.
+- **FR-013** (added for #90): The documentation MUST state that every token the issuer gives for
+  the audience is accepted, tell the reader to restrict sign-in at the identity provider before
+  the server is reachable, with the steps for the worked example's provider, and give a check
+  with an account that must be refused. `SECURITY.md` MUST name this as the operator's
+  responsibility.
+- **FR-014** (added for #90): `serve` over HTTP with `type: oauth` and no `requiredScopes` MUST
+  print one line on stderr saying that every token for the audience is accepted.
 
 ## Decisions on the issue's open points
 
@@ -130,6 +137,13 @@ upstream API.
   ID Metadata Documents and Dynamic Client Registration, and its issuer has the trailing slash the
   issue's example shows. The maintainer may prefer another; the provider-independent part of the
   guide does not change.
+- **An allowlist of people in the configuration (`allowedSubjects`, `requiredClaims`), raised in
+  #90: not added, proposed.** It would be a second place where access is decided, beside the
+  identity provider, and the two can disagree. Subjects are opaque identifiers the operator has
+  to look up at the provider anyway, and a required claim needs the provider to be set up to
+  emit it, which is the same work as restricting sign-in there. The guide instead tells the
+  operator to restrict sign-in at the provider and to check it. The maintainer's decision is
+  recorded in #90.
 
 ## Not verified
 
