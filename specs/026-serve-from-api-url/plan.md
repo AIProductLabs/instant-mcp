@@ -53,6 +53,8 @@ from the command line.
   file that nobody changed. Documents are small and immutable, and the cache can be deleted whole.
 - **`--print-config` is exempt from the checks that guard a start**: the token's presence and the
   different-origin refusal. It sends nothing; the origin is reported on stderr instead.
+- **The origin rule is applied to the effective base URL**, after `INSTANT_MCP_BASE_URL`. The
+  override is set by the operator, so it counts as naming the origin, like `--base-url`.
 - **Security is read from the resolved document.** A Path Item or a security scheme may be a
   `$ref`; `requiresCredential` and `readSecuritySchemes` resolve it the way the normalizer does.
 - **A missing or unreadable record is a cache miss; a hash mismatch is an error.** The first means

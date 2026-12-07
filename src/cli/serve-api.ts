@@ -14,6 +14,7 @@ import {
   ConfigError,
   DEFAULT_MAX_DOCUMENT_BYTES,
   DEFAULT_TIMEOUT_MS,
+  ENV_OVERRIDES,
   parseConfig,
   type RuntimeConfig,
 } from "../config/index.js";
@@ -47,6 +48,10 @@ export interface ServeApiArgs extends BuildArgs {
 
 /** The variable a credential is read from when `--token-env` is not given. */
 export const DEFAULT_TOKEN_ENV = "INSTANT_MCP_TOKEN";
+
+/** The documented override of `api.baseUrl` (see ENV_OVERRIDES). */
+const BASE_URL_ENV =
+  "INSTANT_MCP_BASE_URL" satisfies keyof typeof ENV_OVERRIDES;
 
 /** Overrides where descriptions are cached. */
 export const CACHE_DIR_ENV = "INSTANT_MCP_CACHE_DIR";
@@ -363,7 +368,7 @@ export async function prepareApi(
     generatedBy: "instant-mcp serve --api",
   });
   if (!built.ok) return fail(built.message);
-  const { baseUrl, baseUrlFrom, selection, credentials, text } = built.value;
+  const { baseUrlFrom, selection, credentials, text } = built.value;
 
   if (selection.selected.length === 0) {
     const reads = description.operations.filter((op) => !op.isWrite).length;
@@ -386,23 +391,48 @@ export async function prepareApi(
     );
   }
 
+  // The configuration as the runtime will use it: the documented
+  // environment overrides (INSTANT_MCP_BASE_URL among them) are applied here,
+  // so the checks below are about where requests really go. The credential's
+  // presence is checked further down, with a message of its own.
+  let config: RuntimeConfig;
+  try {
+    config = parseConfig(parseYaml(text, { prettyErrors: false }), {
+      source: configPath,
+      env,
+      requireCredentialEnv: false,
+    });
+  } catch (error) {
+    if (!(error instanceof ConfigError)) throw error;
+    return fail(error.message);
+  }
+  const effectiveBaseUrl = config.api.baseUrl;
+  const overridden = envValue(env, BASE_URL_ENV) !== undefined;
+
   // Nobody reads the output of an unattended start, so a credential is not
-  // sent to an origin the operator did not name.
-  if (isUrl && baseUrlFrom === "servers") {
+  // sent to an origin the operator did not name. The operator names it with
+  // --base-url or with the override variable; the description does not.
+  if (isUrl) {
     const given = new URL(args.source).origin;
-    if (new URL(baseUrl).origin !== given) {
-      // Printing sends nothing anywhere; the file is what gets reviewed.
-      if (credentials.state === "written" && !args.printConfig)
-        return fail(
-          `the description from ${given} says the API is served at ${baseUrl}, a different origin, and the credential in ${credentials.env} would be sent there. If that is right, pass --base-url ${baseUrl}`,
+    if (new URL(effectiveBaseUrl).origin !== given) {
+      const sent =
+        credentials.state === "written"
+          ? ` and the credential in ${credentials.env}`
+          : "";
+      if (overridden) {
+        notes.push(
+          `${BASE_URL_ENV} sets the base URL to ${effectiveBaseUrl}, a different origin from ${given}; calls${sent} go there`,
         );
-      notes.push(
-        `the description says the API is served at ${baseUrl}, a different origin from ${given}; calls${
-          credentials.state === "written"
-            ? ` and the credential in ${credentials.env}`
-            : ""
-        } go there`,
-      );
+      } else if (baseUrlFrom === "servers") {
+        // Printing sends nothing anywhere; the file is what gets reviewed.
+        if (credentials.state === "written" && !args.printConfig)
+          return fail(
+            `the description from ${given} says the API is served at ${effectiveBaseUrl}, a different origin, and the credential in ${credentials.env} would be sent there. If that is right, pass --base-url ${effectiveBaseUrl}`,
+          );
+        notes.push(
+          `the description says the API is served at ${effectiveBaseUrl}, a different origin from ${given}; calls${sent} go there`,
+        );
+      }
     }
   }
 
@@ -432,18 +462,6 @@ export async function prepareApi(
       notes.push(
         `${DEFAULT_TOKEN_ENV} is set but not sent: the description declares no bearer or header API-key security. Pass --token-env ${DEFAULT_TOKEN_ENV} to send it as a bearer token`,
       );
-  }
-
-  let config: RuntimeConfig;
-  try {
-    config = parseConfig(parseYaml(text, { prettyErrors: false }), {
-      source: configPath,
-      env,
-      requireCredentialEnv: !args.printConfig,
-    });
-  } catch (error) {
-    if (!(error instanceof ConfigError)) throw error;
-    return fail(error.message);
   }
 
   // Kept next to the description for inspection. The server runs from the

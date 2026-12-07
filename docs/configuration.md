@@ -259,7 +259,7 @@ Rules:
 - **The credential.** When the description declares a bearer token, OAuth, or an API key in a header, the value is read from the variable above. If the exposed operations require it (their `security`, or the document's, has no alternative that needs no credential) and the variable is not set, the server does not start. If it is only offered, it is sent when the variable is set. `--token-env` given explicitly always sends the variable, as a bearer token when the description has no usable scheme.
 - **The base URL.** If it comes from the description's `servers` and is on another origin than the URL given, and a credential would be sent, the server does not start until `--base-url` names it. `--print-config` still prints the configuration, and says on stderr where the credential would go.
 - **stdio only.** `--transport http`, `--host` and `--port` are refused; `server.auth` exists only in a configuration file.
-- The [environment-variable overrides](#environment-variable-overrides) apply as they do to a file.
+- The [environment-variable overrides](#environment-variable-overrides) apply as they do to a file. The base-URL rule above is applied to the URL after `INSTANT_MCP_BASE_URL`: an override is yours, like `--base-url`, so it is accepted, and the log says so when it points to another origin.
 
 At startup it prints the description's source, its SHA-256, whether it came from the cache, and the tool count, on stderr.
 

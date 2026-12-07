@@ -620,6 +620,64 @@ describe("serve --api: where the credential goes", () => {
     );
   });
 
+  it("judges the base URL the runtime will use, after INSTANT_MCP_BASE_URL", async () => {
+    const items = (_req: Recorded, res: ServerResponse) => {
+      res.writeHead(200, { "content-type": "application/json" });
+      res.end("[]");
+    };
+    const source = await api(
+      {
+        "/openapi.json": doc({
+          ...BEARER,
+          servers: [{ url: "https://elsewhere.example/api" }],
+        }),
+      },
+      items,
+    );
+    const env = { INSTANT_MCP_CACHE_DIR: tempDir(), INSTANT_MCP_TOKEN: TOKEN };
+    const args = ["--api", source.origin, "--allow-private-network"];
+    const call = (client: Client) =>
+      client.callTool({ name: "listItems", arguments: {} }).then(() => {});
+
+    // The override brings the base URL back to the origin that was given:
+    // the credential never reaches the origin the description names.
+    const back = await start(
+      args,
+      { ...env, INSTANT_MCP_BASE_URL: source.origin },
+      call,
+    );
+    expect(back.code).toBe(0);
+    expect(back.io.err).not.toContain("a different origin");
+    expect(source.requests.at(-1)?.url).toBe("/items");
+    expect(source.requests.at(-1)?.headers.authorization).toBe(
+      `Bearer ${TOKEN}`,
+    );
+
+    // The override is the operator's, so another origin is allowed, and said.
+    const other = await api({}, items);
+    const away = await start(
+      [...args, "--base-url", source.origin],
+      { ...env, INSTANT_MCP_BASE_URL: other.origin },
+      call,
+    );
+    expect(away.code).toBe(0);
+    expect(away.io.err).toContain(
+      `INSTANT_MCP_BASE_URL sets the base URL to ${other.origin}, a different origin from ${source.origin}; calls and the credential in INSTANT_MCP_TOKEN go there`,
+    );
+    expect(other.requests.at(-1)?.headers.authorization).toBe(
+      `Bearer ${TOKEN}`,
+    );
+
+    // An override that is not a base URL stops startup, as with a file.
+    const bad = await start(args, {
+      ...env,
+      INSTANT_MCP_BASE_URL: "gopher://x",
+    });
+    expect(bad.code).toBe(1);
+    expect(bad.tools).toBeUndefined();
+    expect(bad.io.err).toContain("api.baseUrl");
+  });
+
   it("does not send INSTANT_MCP_TOKEN to an API that declares no security", async () => {
     const source = await api({ "/openapi.json": doc({}) }, (_req, res) => {
       res.writeHead(200, { "content-type": "application/json" });
