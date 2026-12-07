@@ -211,11 +211,13 @@ A version with a pre-release part, such as `1.3.0-rc.1`, is published under the 
 and its GitHub Release is marked as a pre-release. `npx instant-mcp` keeps resolving to the latest
 stable version; `npx instant-mcp@next` runs the pre-release.
 
-While the last release is a pre-release, Release Please keeps proposing pre-releases (`0.2.0-rc.0`,
-then `0.3.0-rc.0`). To go back to stable versions, type a `Release-As: X.Y.Z` footer with the stable
-version into the squash message of a pull request when merging it (see
+Releases are stable by default: the release pull request proposes a stable version (`0.3.0`, then
+`0.3.1` or `0.4.0`). A pre-release is made only when a maintainer asks for one, by typing a
+`Release-As: X.Y.Z-rc.N` footer into the squash message of a pull request when merging it (see
 [Footers are typed when merging](#footers-are-typed-when-merging)); the open release pull request
-is rewritten to that version.
+is rewritten to that version. After a pre-release, the next release pull request proposes a
+pre-release again, so merge a pull request with a `Release-As: X.Y.Z` footer with the stable
+version to return to the stable track.
 
 ### If a release run fails
 

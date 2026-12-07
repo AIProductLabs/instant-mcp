@@ -21,7 +21,7 @@ The OCI container is the portability baseline. Deployment recipes can be added w
 
 The CLI and MCP server are complementary interfaces to the same runtime:
 
-- **CLI:** operator-facing commands such as `init`, `inspect`, `validate`, `test`, and `serve`. It manages local configuration, diagnostics, and process lifecycle.
+- **CLI:** operator-facing commands: `init`, `validate`, `serve`, `fetch`, `refresh`, and `token`. It manages local configuration, diagnostics, and process lifecycle. Separate `inspect` and `test` commands were considered and are not built: `validate` lists the tools a configuration exposes, and a tool call is tried by hand through `serve`.
 - **Execution MCP:** serves selected API operations to an agent. Locally it uses stdio; a self-hosted container can use Streamable HTTP.
 - **Builder MCP (optional, later):** may let an agent inspect an API description and draft configuration. Any proposal must go through the same validation and policy checks as CLI-created configuration.
 
@@ -35,7 +35,7 @@ The CLI and MCP server are complementary interfaces to the same runtime:
 6. Support local stdio first, then a Streamable HTTP container mode.
 7. Keep credentials in environment variables or an operator-managed secret mechanism; never emit them in tool output or logs.
 8. Make writes and result caching explicit opt-ins.
-9. Provide CLI commands to initialize, inspect, validate, test, and serve the configuration.
+9. Provide CLI commands to initialize, validate, and serve the configuration.
 
 OpenAPI is the initial input format because it provides a structured description that can be validated. Other API description formats may be considered when they address clear user needs and fit the same configuration and runtime model.
 

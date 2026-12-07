@@ -60,6 +60,6 @@ instead of writing it in front of the command.
 
 ## Versions
 
-The commands in these guides were run against `instant-mcp` 0.1.0 from npm, and the output shown is
-what that version printed. `npx instant-mcp` runs the latest release; `npx instant-mcp --version`
+The commands in these guides were run against `instant-mcp` 0.3.0, and the output shown is what that
+version printed. `npx instant-mcp` runs the latest release; `npx instant-mcp --version`
 prints which one you have.
