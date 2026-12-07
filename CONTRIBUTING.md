@@ -33,6 +33,28 @@ the guide's commands before you open the pull request and say in the description
 build you ran them against. New startup and tool error messages go in
 [`docs/how-to/fix-common-errors.md`](docs/how-to/fix-common-errors.md).
 
+### Documentation and the released version
+
+The documentation on `main` describes the code on `main`. A feature and its guide merge together,
+but the feature reaches npm only at the next release, so between the merge and the release a guide
+can name a command that `npx instant-mcp` does not have yet. The rule that keeps this gap short:
+
+- **Release promptly.** Once a `feat:` commit is on `main`, merge the
+  [release pull request](#releasing) as soon as its checks pass. Do not hold it to collect more
+  features.
+- **Say which version the documentation describes.** The README section
+  [Which version this page describes](README.md#which-version-this-page-describes) tells a reader
+  that `main` may be ahead of npm and links to `docs/` at the tag of the last release. Release
+  Please rewrites the version in that paragraph in the release pull request (`extra-files` in
+  [`release-please-config.json`](release-please-config.json)). It finds the paragraph by the
+  `x-release-please-start-version` and `x-release-please-end` comments around it and replaces the
+  first version on each line, so keep the comments and keep one version to a line. The README published to npm with version X.Y.Z therefore links to the documentation
+  tagged `vX.Y.Z`.
+
+The other links from the README to `docs/` are relative. On GitHub they open the file on the branch
+or tag being viewed. On the npm package page they open the file on `main`, whichever version the
+page is for, which is why the README carries the tagged link as well.
+
 ## Checks
 
 ```sh
@@ -109,12 +131,20 @@ A release is made by merging a pull request. Two workflows do the work:
 To release:
 
 1. Open the release pull request (titled `chore(main): release X.Y.Z`). Check the version and read
-   the changelog section; edit the section in the pull request if an entry is unclear.
+   the changelog section; edit the section in the pull request if an entry is unclear. Check that
+   its diff of `README.md` changes the link under "Which version this page describes" to
+   `tree/vX.Y.Z/docs`.
 2. Merge it. Release Please tags the merge commit as `vX.Y.Z`.
 3. The Release workflow runs `verify` and then waits. Nothing is published until a required
    reviewer of the `npm` environment approves the `publish` job (Actions, the run, "Review
    deployments").
 4. The workflow ends by running `npx instant-mcp@X.Y.Z --version`.
+5. Open the [npm package page](https://www.npmjs.com/package/instant-mcp) and check that it shows
+   the new version's README and that the link to the documentation for version X.Y.Z opens.
+
+Merge the release pull request soon after a `feat:` commit reaches `main`: until then the
+documentation on `main` describes a command that npm does not have. See
+[Documentation and the released version](#documentation-and-the-released-version).
 
 A published version cannot be replaced. If a release is wrong, fix it and release the next patch
 version.
@@ -158,8 +188,9 @@ To force a version, add a `Release-As: X.Y.Z` footer to a commit on `main`.
 
 The tag-based path still works and is how pre-releases are made. In a pull request, set the version
 with `npm version X.Y.Z --no-git-tag-version`, add a `## [X.Y.Z] - YYYY-MM-DD` section and a
-`[X.Y.Z]: <url>` link line to `CHANGELOG.md`, and update `.release-please-manifest.json` to the
-same version. Merge it, then an admin tags the merge commit and pushes the tag:
+`[X.Y.Z]: <url>` link line to `CHANGELOG.md`, update `.release-please-manifest.json` to the
+same version, and change the version in the README paragraph under "Which version this page
+describes" (once in the sentence, once in the link below it). Merge it, then an admin tags the merge commit and pushes the tag:
 
 ```sh
 git switch main && git pull
