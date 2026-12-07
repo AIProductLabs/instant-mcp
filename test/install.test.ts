@@ -971,5 +971,6 @@ describe("install helpers", () => {
     expect(quoteArg("/a/b-c.yaml", "linux")).toBe("/a/b-c.yaml");
     expect(quoteArg("/a b/it's", "linux")).toBe("'/a b/it'\\''s'");
     expect(quoteArg("C:\\a b\\c.yaml", "win32")).toBe('"C:\\a b\\c.yaml"');
+    expect(quoteArg('a\\"b', "win32")).toBe('"a\\""b"');
   });
 });

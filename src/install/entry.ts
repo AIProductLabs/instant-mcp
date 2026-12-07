@@ -94,6 +94,7 @@ export function serveCommand(options: ServeCommandOptions): ServerCommand {
 export function quoteArg(arg: string, platform: NodeJS.Platform): string {
   if (/^[A-Za-z0-9_@+=:,./-]+$/.test(arg)) return arg;
   return platform === "win32"
-    ? `"${arg.replace(/"/g, '\\"')}"`
+    ? // cmd and PowerShell both read a doubled quote inside quotes as one.
+      `"${arg.replace(/"/g, '""')}"`
     : `'${arg.replace(/'/g, "'\\''")}'`;
 }
