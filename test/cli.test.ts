@@ -105,8 +105,10 @@ describe("cli", () => {
       );
       expect(io.out).toContain("API: Petstore 1.0.0");
       expect(io.out).toContain("Tools (2):");
-      expect(io.out).toMatch(/listPets\s+read\s+GET \/pets\n/);
-      expect(io.out).toMatch(/showPetById\s+read\s+GET \/pets\/\{petId\}/);
+      expect(io.out).toMatch(/listPets\s+read\s+GET \/pets +\d+ +\d+\n/);
+      expect(io.out).toMatch(
+        /showPetById\s+read\s+GET \/pets\/\{petId\} +\d+ +\d+\n/,
+      );
       expect(io.out).toContain("deletePet: write operation");
       expect(io.out).not.toMatch(/createPet/);
     });

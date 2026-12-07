@@ -31,10 +31,11 @@ PETSTORE_TOKEN=example-token npx instant-mcp validate --config instant-mcp/examp
 ```
 
 ```text
-Tools (3):
-  deletePet    write  DELETE /pets/{petId}
-  listPets     read   GET /pets
-  showPetById  read   GET /pets/{petId}
+Tools (3):                                  bytes  approx. tokens
+  deletePet    write  DELETE /pets/{petId}    350              88
+  listPets     read   GET /pets               397             100
+  showPetById  read   GET /pets/{petId}       390              98
+                                     total   1137             286
 ```
 
 `deletePet` has moved from "Not exposed" to "Tools", marked `write`. The agent receives it as a

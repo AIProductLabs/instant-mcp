@@ -27,6 +27,7 @@ These exit with status 2 and print the usage text.
 | `--api serves over stdio only; ...`             | Serving over HTTP needs a configuration file: `serve --api <url> --print-config > instant-mcp.yaml`, then `serve --config`.     |
 | `unknown command '...'`                         | Use a command listed by `npx instant-mcp --help`. A command from newer documentation may not be in the version you have; check `npx instant-mcp --version`. |
 | `--max-document-bytes must be an integer from 1 to 67108864` | Give a whole number of bytes in that range.                                                                        |
+| `--max-tool-tokens must be an integer from 1 to 100000000` | Give a whole number of tokens in that range. It is an option of `validate` only. |
 
 ### The configuration file
 
@@ -112,6 +113,10 @@ These follow `Cannot build the tool catalog:`.
 - `Not exposed (1): deletePet: write operation; set allowWrite: true to expose it` in the output
   of `validate` means the allowlist names a write that has not been opted in. See
   [Allow a write operation safely](allow-a-write.md).
+- `warning: the tool list takes about ... tokens of the agent's context, more than 10000
+  (--max-tool-tokens)` means the tools are valid but take a lot of room in every conversation.
+  Remove operations the agent does not need, starting with the ones the warning names. See
+  [What the tool list costs the agent](check-a-configuration.md#what-the-tool-list-costs-the-agent).
 
 ## Tool errors
 

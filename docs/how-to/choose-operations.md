@@ -81,14 +81,19 @@ npx instant-mcp validate --config instant-mcp.yaml
 ```
 
 ```text
-Tools (4):
-  alerts_active_area  read   GET /alerts/active/area/{area}
-  alerts_active_zone  read   GET /alerts/active/zone/{zoneId}
-  gridpoint_forecast  read   GET /gridpoints/{wfo}/{x},{y}/forecast
-  point               read   GET /points/{latitude},{longitude}
+Tools (4):                                                           bytes  approx. tokens
+  alerts_active_area  read   GET /alerts/active/area/{area}           1829             458
+  alerts_active_zone  read   GET /alerts/active/zone/{zoneId}          845             212
+  gridpoint_forecast  read   GET /gridpoints/{wfo}/{x},{y}/forecast   1835             459
+  point               read   GET /points/{latitude},{longitude}        509             128
+                                                              total   5018            1257
 ```
 
-The list under "Tools" is exactly what the agent will see. A misspelled operationId stops with
+The list under "Tools" is exactly what the agent will see. The columns on the right show what each
+tool adds to the agent's context: the new one costs about 212 tokens, in every conversation,
+whether or not the agent calls it. See
+[What the tool list costs the agent](check-a-configuration.md#what-the-tool-list-costs-the-agent).
+A misspelled operationId stops with
 `allowlisted operationId "..." is not in the API description`; see
 [Fix common errors](fix-common-errors.md).
 
