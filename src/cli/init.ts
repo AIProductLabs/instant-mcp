@@ -46,6 +46,11 @@ import {
 } from "./fetch.js";
 import { readVersion } from "./version.js";
 import type { CliDeps, CliIo } from "./run.js";
+import {
+  DEFAULT_MAX_TOOL_TOKENS,
+  toolListSize,
+  toolListWarning,
+} from "../transport/index.js";
 import { summaryLines } from "./summary.js";
 
 export interface InitArgs {
@@ -495,16 +500,21 @@ export async function initCommand(
       );
   }
   let summary: string[] = [];
+  let sizeWarning: string | undefined;
   if (config !== undefined) {
     try {
+      const catalog = buildToolCatalog({
+        description,
+        operations: config.operations,
+      });
+      const size = toolListSize(catalog.tools);
+      sizeWarning = toolListWarning(size, DEFAULT_MAX_TOOL_TOKENS);
       summary = summaryLines({
         source: configPath,
         description,
         baseUrl: config.api.baseUrl,
-        catalog: buildToolCatalog({
-          description,
-          operations: config.operations,
-        }),
+        catalog,
+        size,
       });
     } catch (error) {
       if (!(error instanceof CatalogError)) throw error;
@@ -665,6 +675,11 @@ export async function initCommand(
   if (selection.how === "explicit" && selected.size > args.maxOperations)
     lines.push(
       `Note: ${selected.size} tools is more than the usual limit of ${args.maxOperations}; every tool takes room in the agent's context.`,
+    );
+  // The same figures and default limit as validate.
+  if (sizeWarning !== undefined)
+    lines.push(
+      `Note: ${sizeWarning}, or select fewer with --operations or --tag.`,
     );
   if (credentials.state === "written")
     lines.push(

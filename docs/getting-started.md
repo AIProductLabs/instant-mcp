@@ -105,13 +105,16 @@ Configuration: /path/to/instant-mcp/examples/nws/instant-mcp.yaml
 API: weather.gov API 3.12.2
 Upstream: https://api.weather.gov
 
-Tools (3):
-  alerts_active_area  read   GET /alerts/active/area/{area}
-  gridpoint_forecast  read   GET /gridpoints/{wfo}/{x},{y}/forecast
-  point               read   GET /points/{latitude},{longitude}
+Tools (3):                                                           bytes  approx. tokens
+  alerts_active_area  read   GET /alerts/active/area/{area}           1829             458
+  gridpoint_forecast  read   GET /gridpoints/{wfo}/{x},{y}/forecast   1835             459
+  point               read   GET /points/{latitude},{longitude}        509             128
+                                                              total   4173            1045
 ```
 
-`validate` loads everything `serve` would load and prints the tools an agent will see. If an
+`validate` loads everything `serve` would load and prints the tools an agent will see, with the
+room each one takes in the agent's context
+([how it is measured](how-to/check-a-configuration.md#what-the-tool-list-costs-the-agent)). If an
 allowlisted operation is a write without `allowWrite: true`, it is listed under "Not exposed".
 Any error (an unknown field, a missing file, an operationId that is not in the description, a
 credential variable that is not set) is printed to stderr and the exit code is 1.
