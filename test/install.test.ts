@@ -17,6 +17,7 @@ import type { CommandResult } from "../src/cli/install.js";
 import { run, type CliDeps, type CliIo } from "../src/cli/run.js";
 import { readVersion } from "../src/cli/version.js";
 import {
+  cmdSpecialCharacter,
   parseClientDocument,
   quoteArg,
   serverNameFromTitle,
@@ -446,6 +447,94 @@ describe("install claude-desktop", () => {
       "--transport",
       "stdio",
     ]);
+  });
+});
+
+describe("install on Windows: characters cmd does not pass on", () => {
+  function setupAt(platform: NodeJS.Platform, dir: string) {
+    const t = setup({ platform });
+    mkdirSync(join(t.root, dir));
+    const config = join(t.root, dir, "instant-mcp.yaml");
+    writeFileSync(config, PLAIN);
+    return { t, config };
+  }
+
+  it.each(["a&b", "a|b", "a>b", "a^b", "%PATH%", "a!b", "a b&calc"])(
+    "refuses a configuration path with %s and writes nothing",
+    async (dir) => {
+      const { t, config } = setupAt("win32", dir);
+      writeClientFile(t.desktopFile, "{}");
+      for (const client of ["claude-desktop", "cursor", "vscode"]) {
+        const result = await t.cli("install", client, "--config", config);
+        expect(result.code).toBe(1);
+        expect(result.err).toContain("Windows command interpreter");
+        expect(result.err).toContain(config);
+        expect(result.err).toContain("nothing was changed");
+        expect(result.out).toBe("");
+      }
+      expect(readFileSync(t.desktopFile, "utf8")).toBe("{}");
+      expect(readdirSync(dirname(t.desktopFile))).toHaveLength(1);
+      expect(existsSync(join(t.home, ".cursor"))).toBe(false);
+    },
+  );
+
+  it("neither runs nor prints a claude command for such a path", async () => {
+    const { t, config } = setupAt("win32", "a&b");
+    writeFileSync(join(t.bin, "claude.exe"), "");
+    for (const extra of [[], ["--dry-run"]]) {
+      const result = await t.cli(
+        "install",
+        "claude-code",
+        "--config",
+        config,
+        ...extra,
+      );
+      expect(result.code).toBe(1);
+      expect(result.out).toBe("");
+    }
+    expect(t.calls).toEqual([]);
+  });
+
+  it("accepts spaces and parentheses, which cmd passes on", async () => {
+    const { t, config } = setupAt("win32", "Program Files (x86)");
+    const result = await t.cli(
+      "install",
+      "claude-desktop",
+      "--config",
+      config,
+      "--name",
+      "a",
+    );
+    expect(result.code).toBe(0);
+    expect(json(t.desktopFile)["mcpServers"]["a"]["args"]).toEqual([
+      "/c",
+      "npx",
+      ...serveArgs(config),
+    ]);
+  });
+
+  it("accepts the same path where the entry does not run through cmd", async () => {
+    const { t, config } = setupAt("linux", "a&b %x% !");
+    const result = await t.cli(
+      "install",
+      "claude-desktop",
+      "--config",
+      config,
+      "--name",
+      "a",
+    );
+    expect(result.code).toBe(0);
+    expect(json(t.desktopFile)["mcpServers"]["a"]).toEqual({
+      command: "npx",
+      args: serveArgs(config),
+    });
+  });
+
+  it("names the character", () => {
+    expect(cmdSpecialCharacter("C:\\work\\a&b\\config.yaml")).toBe("&");
+    expect(cmdSpecialCharacter("C:\\Users\\me (x)\\config.yaml")).toBe(
+      undefined,
+    );
   });
 });
 

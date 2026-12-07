@@ -34,6 +34,13 @@ No deviations.
   a project-level file is shared through version control and should not get an absolute path.
 - **`cmd /c npx` on Windows.** `npx` is a `.cmd` script there and a client cannot start it as a
   process. This is also what Claude Code's own documentation prescribes.
+- **No argument with a `cmd` metacharacter.** Everything after `cmd /c` is read by `cmd`, and
+  again by the `npx` and `instant-mcp` `.cmd` scripts. An argument array does not protect
+  `& | < > ^ % !`: a client quotes an argument only when it has a space, a caret would be needed
+  once per script the argument passes through, and `%NAME%` expands inside quotes. No encoding is
+  right in every case, so `serveCommand` refuses such an argument (in practice the configuration
+  path) and `install` asks for the file to be moved. The values in the entry's `env` are not
+  arguments and are not restricted.
 - **The version is pinned** (`instant-mcp@<running version>`), as the issue specifies: the client
   keeps running the version the configuration was checked with.
 - **The edit is parse, change, serialize.** `JSON.parse`, a shallow copy with the one entry set or

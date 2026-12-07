@@ -27,6 +27,9 @@
 - [x] T013 [US1] Claude Code through an injected command runner; no real command is run
 - [x] T014 [US4] [US5] `uninstall`, `--list`, usage errors
 
+- [x] T020 [US2] Windows: a configuration path with a `cmd` metacharacter is refused, for every
+  client; the same path is accepted on macOS and Linux
+
 ## Phase 4: Documentation
 
 - [x] T015 `docs/how-to/connect-a-client.md`, listed in `docs/how-to/README.md`

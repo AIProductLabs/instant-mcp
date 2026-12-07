@@ -132,6 +132,7 @@ Only that entry is removed, after the same backup. For `claude-code` this runs
 | `is not valid JSON; nothing was changed`   | The client's file could not be parsed, so it was left alone. A comment or a trailing comma is enough (VS Code allows them; `install` does not). Fix the file, or add the entry from step 2 by hand. |
 | `has a "mcpServers" field that is not an object` | The file has an unexpected shape and was left alone.                                                                                                           |
 | `--copy-env: environment variable ... is not set` | There is no value to copy. Set the variable in this terminal, or leave `--copy-env` out and fill the value in by hand.                                         |
+| `contains '&', which the Windows command interpreter does not pass on as written` | On Windows the entry starts `cmd /c npx ...`, and `cmd` gives `&`, `\|`, `<`, `>`, `^`, `%` and `!` a meaning of their own, so a path with one of them would start the wrong command. Nothing was changed. Move or rename the configuration (or its directory) and run `install` again. |
 
 A backup is a copy of the file as it was before the change. To undo a change, copy the backup over
 the file. Backups are not deleted; remove the ones you do not need, and remember that a backup of a

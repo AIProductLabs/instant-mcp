@@ -20,10 +20,12 @@ export {
   type ClientDocument,
 } from "./edit.js";
 export {
+  cmdSpecialCharacter,
   DEFAULT_SERVER_NAME,
   isServerName,
   quoteArg,
   serveCommand,
   serverNameFromTitle,
+  UnsafeCommandError,
   type ServeCommandOptions,
 } from "./entry.js";

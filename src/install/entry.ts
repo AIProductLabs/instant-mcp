@@ -37,7 +37,39 @@ export interface ServeCommandOptions {
   readonly platform: NodeJS.Platform;
 }
 
-/** `npx -y instant-mcp@<version> serve --config <absolute path>`. */
+/**
+ * The first character of `arg` that the Windows command interpreter does not
+ * pass on as written, if there is one.
+ *
+ * On Windows the entry is `cmd /c npx ...`, so cmd reads every argument, and
+ * the npx and instant-mcp scripts (.cmd files) read it again. `&`, `|`, `<`
+ * and `>` end or redirect the command, `^` is dropped, and `%` and `!` expand
+ * variables. No encoding is right in every case: quotes protect an argument
+ * only if the client adds them, which it does only for an argument with a
+ * space; a caret is needed once per script the argument passes through; and
+ * `%NAME%` expands inside quotes too. So such an argument is refused.
+ */
+export function cmdSpecialCharacter(arg: string): string | undefined {
+  return /[&|<>^%!"\r\n]/.exec(arg)?.[0];
+}
+
+/** An argument of the entry cannot be passed through cmd on Windows. */
+export class UnsafeCommandError extends Error {
+  constructor(
+    readonly argument: string,
+    readonly character: string,
+  ) {
+    super(
+      `'${argument}' contains '${character}', which the Windows command interpreter does not pass on as written`,
+    );
+    this.name = "UnsafeCommandError";
+  }
+}
+
+/**
+ * `npx -y instant-mcp@<version> serve --config <absolute path>`. On Windows,
+ * throws {@link UnsafeCommandError} for an argument cmd would change.
+ */
 export function serveCommand(options: ServeCommandOptions): ServerCommand {
   const npx = [
     "-y",
@@ -47,10 +79,15 @@ export function serveCommand(options: ServeCommandOptions): ServerCommand {
     options.configPath,
     ...(options.forceStdio ? ["--transport", "stdio"] : []),
   ];
+  if (options.platform !== "win32")
+    return { command: "npx", args: npx, env: options.env };
   // On Windows npx is a .cmd script, which a client cannot start directly.
-  return options.platform === "win32"
-    ? { command: "cmd", args: ["/c", "npx", ...npx], env: options.env }
-    : { command: "npx", args: npx, env: options.env };
+  // Everything after /c is read by cmd, whatever quoting the client applies.
+  for (const arg of npx) {
+    const character = cmdSpecialCharacter(arg);
+    if (character !== undefined) throw new UnsafeCommandError(arg, character);
+  }
+  return { command: "cmd", args: ["/c", "npx", ...npx], env: options.env };
 }
 
 /** One argument, quoted for display in a command the user can paste. */

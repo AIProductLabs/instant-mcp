@@ -26,6 +26,7 @@ import {
   quoteArg,
   serveCommand,
   serverNameFromTitle,
+  UnsafeCommandError,
   withEntry,
   withoutEntry,
   type ClientEnvironment,
@@ -175,7 +176,18 @@ export async function installCommand(
       env: credentialEnv === undefined ? {} : { [credentialEnv]: value },
       platform: where.platform,
     });
-  const written = command(secret ?? "");
+  let written: ServerCommand;
+  try {
+    written = command(secret ?? "");
+  } catch (error) {
+    if (!(error instanceof UnsafeCommandError)) throw error;
+    // The entry would start another command, or the server with a cut-off
+    // path, so none is written or printed.
+    return fail(
+      `${error.message}. On Windows a client starts the server through cmd. ` +
+        "Move or rename the configuration so that its path has none of & | < > ^ % !, and run install again; nothing was changed.",
+    );
+  }
   const client = CLIENTS[args.client];
   // What is printed never holds the value, with --copy-env or without. A
   // file gets an empty value to fill in; a printed command gets a marker.

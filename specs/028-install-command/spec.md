@@ -87,6 +87,9 @@ it is changed through.
   its permission bits, and the backup has the bits of the original.
 - **FR-010**: The server name MUST be 1 to 64 letters, digits, `-` or `_`. A name derived from the
   API's title (untrusted text) MUST be reduced to that set.
+- **FR-012**: On Windows, where the entry runs through `cmd`, `install` MUST refuse an argument
+  (the configuration path) that contains a character `cmd` does not pass on as written
+  (`& | < > ^ % !`), and MUST write and print nothing.
 - **FR-011**: Tests MUST use temporary directories in place of real client locations and MUST NOT
   run a real client command.
 
