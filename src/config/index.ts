@@ -9,6 +9,13 @@ export {
   type LocalFileConfigProviderOptions,
   type ParseConfigOptions,
 } from "./loader.js";
+export {
+  CONFIG_SCHEMA_FILE,
+  configJsonSchema,
+  configSchemaUrl,
+  renderConfigJsonSchema,
+  yamlSchemaComment,
+} from "./json-schema.js";
 export { setSourceSha256 } from "./pin.js";
 export {
   CONFIG_VERSION,

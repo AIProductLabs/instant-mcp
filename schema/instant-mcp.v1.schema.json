@@ -1,0 +1,295 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://raw.githubusercontent.com/AIProductLabs/instant-mcp/main/schema/instant-mcp.v1.schema.json",
+  "title": "Instant MCP configuration (version 1)",
+  "description": "Configuration file for instant-mcp (instant-mcp.yaml). The schema covers field names, types, and the rules JSON Schema can state. 'instant-mcp validate' is the full check: it also parses URLs and compares the allowlist with the OpenAPI document.",
+  "type": "object",
+  "properties": {
+    "version": {
+      "type": "number",
+      "const": 1,
+      "description": "Version of the configuration format. Must be 1."
+    },
+    "api": {
+      "type": "object",
+      "properties": {
+        "openapi": {
+          "type": "string",
+          "minLength": 1,
+          "not": {
+            "pattern": "^[A-Za-z][A-Za-z0-9+.-]*:\\/\\/"
+          },
+          "description": "Path to a local OpenAPI document. URLs are rejected. A relative path resolves from the directory of the configuration file."
+        },
+        "baseUrl": {
+          "description": "The only upstream destination: an absolute http or https URL with an optional port and base path. No user info, query, or fragment. Tool arguments cannot change it.",
+          "type": "string"
+        },
+        "maxDocumentBytes": {
+          "default": 5242880,
+          "description": "Largest OpenAPI document to load, in bytes. Raise it for large descriptions such as GitHub's or Stripe's.",
+          "type": "integer",
+          "exclusiveMinimum": 0,
+          "maximum": 67108864
+        },
+        "source": {
+          "title": "api.source",
+          "description": "Where the OpenAPI document was downloaded from, and the hash it is pinned to. Written by init, and updated by 'instant-mcp refresh --write'.",
+          "type": "object",
+          "properties": {
+            "url": {
+              "description": "The http or https URL the document was downloaded from. No user info or fragment. Only 'instant-mcp refresh' contacts it; serve and validate never do.",
+              "type": "string"
+            },
+            "sha256": {
+              "description": "SHA-256 of the local document, as 64 hexadecimal characters. When set, serve and validate stop if the file at api.openapi has a different hash.",
+              "type": "string",
+              "pattern": "^[0-9a-fA-F]{64}$"
+            }
+          },
+          "required": [
+            "url"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "openapi",
+        "baseUrl"
+      ],
+      "additionalProperties": false,
+      "title": "api",
+      "description": "The API to expose: its OpenAPI document and the one address requests go to."
+    },
+    "operations": {
+      "title": "operations",
+      "description": "Allowlist keyed by operationId, exactly as the OpenAPI document writes it; at least one entry. Operations not listed here are never exposed.",
+      "minProperties": 1,
+      "type": "object",
+      "propertyNames": {
+        "type": "string",
+        "minLength": 1
+      },
+      "additionalProperties": {
+        "description": "Options for this operation. An empty entry or {} means read access only.",
+        "anyOf": [
+          {
+            "type": "object",
+            "properties": {
+              "allowWrite": {
+                "default": false,
+                "description": "true lets the operation use methods other than GET, HEAD, and OPTIONS. Without it, a write operation is not exposed.",
+                "type": "boolean"
+              }
+            },
+            "additionalProperties": false
+          },
+          {
+            "type": "null"
+          }
+        ]
+      }
+    },
+    "credentials": {
+      "title": "credentials",
+      "description": "The credential sent to the upstream API: a reference to an environment variable, never the secret itself.",
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "bearer",
+              "description": "Sends the secret as \"Authorization: Bearer <value>\"."
+            },
+            "env": {
+              "type": "string",
+              "pattern": "^[A-Za-z_][A-Za-z0-9_]*$",
+              "description": "Name of the environment variable that holds the secret. The secret itself never goes in this file."
+            }
+          },
+          "required": [
+            "type",
+            "env"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "header",
+              "description": "Sends the secret in the header named by credentials.header."
+            },
+            "env": {
+              "type": "string",
+              "pattern": "^[A-Za-z_][A-Za-z0-9_]*$",
+              "description": "Name of the environment variable that holds the secret. The secret itself never goes in this file."
+            },
+            "header": {
+              "type": "string",
+              "pattern": "^[!#$%&'*+.^_`|~0-9A-Za-z-]+$",
+              "description": "Header name, for example X-API-Key. Headers the HTTP client manages (Host, Content-Length, Connection, Cookie, and similar) are rejected."
+            }
+          },
+          "required": [
+            "type",
+            "env",
+            "header"
+          ],
+          "additionalProperties": false
+        }
+      ]
+    },
+    "http": {
+      "title": "http",
+      "description": "Limits and address rules for requests to the upstream API.",
+      "type": "object",
+      "properties": {
+        "timeoutMs": {
+          "default": 30000,
+          "description": "Time limit for one upstream request, in milliseconds, including reading the body.",
+          "type": "integer",
+          "exclusiveMinimum": 0,
+          "maximum": 300000
+        },
+        "maxResponseBytes": {
+          "default": 5242880,
+          "description": "Largest upstream response body returned to the agent, in bytes. A longer body is cut off.",
+          "type": "integer",
+          "exclusiveMinimum": 0,
+          "maximum": 104857600
+        },
+        "allowPrivateNetwork": {
+          "default": false,
+          "description": "Set true only for a legitimate private API. It allows upstream addresses that are private, loopback, or link-local.",
+          "type": "boolean"
+        }
+      },
+      "additionalProperties": false
+    },
+    "server": {
+      "title": "server",
+      "description": "How serve is reached. Command-line options override these settings.",
+      "type": "object",
+      "properties": {
+        "transport": {
+          "default": "stdio",
+          "description": "stdio: the client starts the process. http: listen for Streamable HTTP. The --transport option of serve overrides it.",
+          "type": "string",
+          "enum": [
+            "stdio",
+            "http"
+          ]
+        },
+        "host": {
+          "default": "127.0.0.1",
+          "description": "Address the HTTP transport listens on. Without server.auth it must be a loopback address (127.0.0.1, ::1, or localhost). The --host option overrides it.",
+          "type": "string",
+          "pattern": "^[A-Za-z0-9.\\-:[\\]]+$"
+        },
+        "port": {
+          "default": 3000,
+          "description": "Port the HTTP transport listens on. 0 picks a free port. The PORT environment variable and the --port option override it.",
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 65535
+        },
+        "auth": {
+          "title": "server.auth",
+          "description": "Who may call the HTTP transport. Without it, the HTTP transport accepts every caller and listens on a loopback address only.",
+          "oneOf": [
+            {
+              "type": "object",
+              "properties": {
+                "type": {
+                  "type": "string",
+                  "const": "bearer",
+                  "description": "Callers of /mcp must send a shared token as a bearer token."
+                },
+                "env": {
+                  "description": "Name of the environment variable that holds the token, or a list of names. A caller is accepted with the value of any of them. Each value must be at least 32 characters. The token itself never goes in this file.",
+                  "anyOf": [
+                    {
+                      "type": "string",
+                      "pattern": "^[A-Za-z_][A-Za-z0-9_]*$"
+                    },
+                    {
+                      "minItems": 1,
+                      "type": "array",
+                      "items": {
+                        "type": "string",
+                        "pattern": "^[A-Za-z_][A-Za-z0-9_]*$"
+                      },
+                      "uniqueItems": true
+                    }
+                  ]
+                }
+              },
+              "required": [
+                "type",
+                "env"
+              ],
+              "additionalProperties": false
+            },
+            {
+              "type": "object",
+              "properties": {
+                "type": {
+                  "type": "string",
+                  "const": "oauth",
+                  "description": "Callers of /mcp must send an access token issued by your identity provider."
+                },
+                "issuer": {
+                  "type": "string",
+                  "maxLength": 2048,
+                  "description": "The authorization server's issuer identifier, an https URL, exactly as its tokens carry it in iss (a trailing slash matters)."
+                },
+                "audience": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 2048,
+                  "description": "The value a token must carry in aud. Normally this server's public URL. Must be an https URL unless resource is set."
+                },
+                "resource": {
+                  "description": "This server's public URL, when it differs from audience. Defaults to audience.",
+                  "type": "string",
+                  "maxLength": 2048
+                },
+                "requiredScopes": {
+                  "default": [],
+                  "description": "Scopes every token must carry. When empty, every token the issuer gives for the audience is accepted.",
+                  "type": "array",
+                  "items": {
+                    "type": "string",
+                    "pattern": "^[\\x21\\x23-\\x5b\\x5d-\\x7e]+$"
+                  },
+                  "uniqueItems": true
+                },
+                "allowPrivateNetwork": {
+                  "default": false,
+                  "description": "Set true only for an identity provider on your own network or a local one. It allows the issuer to use plain http and a private, loopback, or link-local address.",
+                  "type": "boolean"
+                }
+              },
+              "required": [
+                "type",
+                "issuer",
+                "audience"
+              ],
+              "additionalProperties": false
+            }
+          ]
+        }
+      },
+      "additionalProperties": false
+    }
+  },
+  "required": [
+    "version",
+    "api",
+    "operations"
+  ],
+  "additionalProperties": false
+}

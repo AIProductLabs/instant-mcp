@@ -44,13 +44,19 @@ export function isCredentialHeaderName(value: string): boolean {
 
 // Custom messages below never echo the offending value: a misplaced secret
 // must not reach an error message or a log.
+//
+// The JSON Schema in schema/ is generated from these definitions (see
+// json-schema.ts). `.describe()` gives a field the text an editor shows, and
+// `.meta()` states, in JSON Schema keywords, a rule that is written here as a
+// function. After changing a rule or a description, run `npm run schema`.
 
 const openapiPath = z
   .string({ error: "must be a string path to a local OpenAPI document" })
   .min(1, { error: "must not be empty" })
   .refine((v) => !URL_SCHEME.test(v), {
     error: "must be a local file path, not a URL",
-  });
+  })
+  .meta({ not: { pattern: URL_SCHEME.source } });
 
 /** Validates an upstream origin and returns it normalized (no trailing slash). */
 const baseUrl = z
@@ -121,7 +127,16 @@ const sha256 = z
   .transform((v) => v.toLowerCase());
 
 const apiSource = z.strictObject(
-  { url: sourceUrl, sha256: sha256.optional() },
+  {
+    url: sourceUrl.describe(
+      "The http or https URL the document was downloaded from. No user info or fragment. Only 'instant-mcp refresh' contacts it; serve and validate never do.",
+    ),
+    sha256: sha256
+      .optional()
+      .describe(
+        "SHA-256 of the local document, as 64 hexadecimal characters. When set, serve and validate stop if the file at api.openapi has a different hash.",
+      ),
+  },
   { error: "must be a mapping with url and, optionally, sha256" },
 );
 
@@ -130,10 +145,16 @@ const operationPolicy = z
     allowWrite: z
       .boolean({ error: "must be true or false" })
       .optional()
-      .default(false),
+      .default(false)
+      .describe(
+        "true lets the operation use methods other than GET, HEAD, and OPTIONS. Without it, a write operation is not exposed.",
+      ),
   })
   .nullable()
-  .transform((v) => ({ allowWrite: v?.allowWrite ?? false }));
+  .transform((v) => ({ allowWrite: v?.allowWrite ?? false }))
+  .describe(
+    "Options for this operation. An empty entry or {} means read access only.",
+  );
 
 // `operations:` with every entry commented out parses as null. `init` writes
 // that when nothing is selected, and it means the same as an empty mapping.
@@ -152,7 +173,8 @@ const operations = z.preprocess(
     })
     .transform(
       (v) => new Map(Object.entries(v)) as ReadonlyMap<string, OperationPolicy>,
-    ),
+    )
+    .meta({ minProperties: 1 }),
 );
 
 const envVarName = z
@@ -168,14 +190,28 @@ const headerName = z
     error: "must not be a header managed by the HTTP client",
   });
 
+const CREDENTIALS_ENV =
+  "Name of the environment variable that holds the secret. The secret itself never goes in this file.";
+
 const credentials = z.discriminatedUnion(
   "type",
   [
-    z.strictObject({ type: z.literal("bearer"), env: envVarName }),
     z.strictObject({
-      type: z.literal("header"),
-      env: envVarName,
-      header: headerName,
+      type: z
+        .literal("bearer")
+        .describe('Sends the secret as "Authorization: Bearer <value>".'),
+      env: envVarName.describe(CREDENTIALS_ENV),
+    }),
+    z.strictObject({
+      type: z
+        .literal("header")
+        .describe(
+          "Sends the secret in the header named by credentials.header.",
+        ),
+      env: envVarName.describe(CREDENTIALS_ENV),
+      header: headerName.describe(
+        "Header name, for example X-API-Key. Headers the HTTP client manages (Host, Content-Length, Connection, Cookie, and similar) are rejected.",
+      ),
     }),
   ],
   { error: "type must be 'bearer' or 'header'" },
@@ -192,14 +228,23 @@ const http = z
   .strictObject({
     timeoutMs: positiveInt(MAX_TIMEOUT_MS, "milliseconds")
       .optional()
-      .default(DEFAULT_TIMEOUT_MS),
+      .default(DEFAULT_TIMEOUT_MS)
+      .describe(
+        "Time limit for one upstream request, in milliseconds, including reading the body.",
+      ),
     maxResponseBytes: positiveInt(MAX_RESPONSE_BYTES_LIMIT, "bytes")
       .optional()
-      .default(DEFAULT_MAX_RESPONSE_BYTES),
+      .default(DEFAULT_MAX_RESPONSE_BYTES)
+      .describe(
+        "Largest upstream response body returned to the agent, in bytes. A longer body is cut off.",
+      ),
     allowPrivateNetwork: z
       .boolean({ error: "must be true or false" })
       .optional()
-      .default(false),
+      .default(false)
+      .describe(
+        "Set true only for a legitimate private API. It allows upstream addresses that are private, loopback, or link-local.",
+      ),
   })
   .optional()
   .transform(
@@ -260,29 +305,53 @@ function isPlainHttp(value: string): boolean {
 }
 
 const bearerAuth = z.strictObject({
-  type: z.literal("bearer"),
+  type: z
+    .literal("bearer")
+    .describe("Callers of /mcp must send a shared token as a bearer token."),
   env: z
-    .union([envVarName, z.array(envVarName)], {
-      error:
-        "must be an environment variable name or a list of environment variable names",
-    })
+    .union(
+      [
+        envVarName,
+        z
+          .array(envVarName)
+          .min(1, { error: "must name at least one environment variable" })
+          .meta({ uniqueItems: true }),
+      ],
+      {
+        error:
+          "must be an environment variable name or a list of environment variable names",
+      },
+    )
     .transform((v): readonly string[] => (typeof v === "string" ? [v] : v))
-    .refine((v) => v.length > 0, {
-      error: "must name at least one environment variable",
-    })
     .refine((v) => new Set(v).size === v.length, {
       error: "must not name the same environment variable twice",
-    }),
+    })
+    .describe(
+      "Name of the environment variable that holds the token, or a list of names. A caller is accepted with the value of any of them. Each value must be at least 32 characters. The token itself never goes in this file.",
+    ),
 });
 
 const oauthAuth = z.strictObject({
-  type: z.literal("oauth"),
-  issuer: authUrl,
+  type: z
+    .literal("oauth")
+    .describe(
+      "Callers of /mcp must send an access token issued by your identity provider.",
+    ),
+  issuer: authUrl.describe(
+    "The authorization server's issuer identifier, an https URL, exactly as its tokens carry it in iss (a trailing slash matters).",
+  ),
   audience: z
     .string({ error: "must be a string" })
     .min(1, { error: "must not be empty" })
-    .max(MAX_AUTH_VALUE_LENGTH, { error: "is too long" }),
-  resource: authUrl.optional(),
+    .max(MAX_AUTH_VALUE_LENGTH, { error: "is too long" })
+    .describe(
+      "The value a token must carry in aud. Normally this server's public URL. Must be an https URL unless resource is set.",
+    ),
+  resource: authUrl
+    .optional()
+    .describe(
+      "This server's public URL, when it differs from audience. Defaults to audience.",
+    ),
   requiredScopes: z
     .array(
       z.string({ error: "must be a scope name" }).regex(SCOPE_TOKEN, {
@@ -293,12 +362,19 @@ const oauthAuth = z.strictObject({
     .refine((v) => new Set(v).size === v.length, {
       error: "must not name the same scope twice",
     })
+    .meta({ uniqueItems: true })
     .optional()
-    .default([]),
+    .default([])
+    .describe(
+      "Scopes every token must carry. When empty, every token the issuer gives for the audience is accepted.",
+    ),
   allowPrivateNetwork: z
     .boolean({ error: "must be true or false" })
     .optional()
-    .default(false),
+    .default(false)
+    .describe(
+      "Set true only for an identity provider on your own network or a local one. It allows the issuer to use plain http and a private, loopback, or link-local address.",
+    ),
 });
 
 /**
@@ -361,22 +437,35 @@ const server = z
     transport: z
       .enum(SERVER_TRANSPORTS, { error: "must be 'stdio' or 'http'" })
       .optional()
-      .default("stdio"),
+      .default("stdio")
+      .describe(
+        "stdio: the client starts the process. http: listen for Streamable HTTP. The --transport option of serve overrides it.",
+      ),
     host: z
       .string({ error: "must be a host name or IP address" })
       .regex(/^[A-Za-z0-9.\-:[\]]+$/, {
         error: "must be a host name or IP address",
       })
       .optional()
-      .default(DEFAULT_SERVER_HOST),
+      .default(DEFAULT_SERVER_HOST)
+      .describe(
+        "Address the HTTP transport listens on. Without server.auth it must be a loopback address (127.0.0.1, ::1, or localhost). The --host option overrides it.",
+      ),
     port: z
       .number({ error: "must be a number" })
       .int({ error: "must be an integer" })
       .min(0, { error: "must be at least 0" })
       .max(MAX_PORT, { error: `must be at most ${MAX_PORT}` })
       .optional()
-      .default(DEFAULT_SERVER_PORT),
-    auth: serverAuth,
+      .default(DEFAULT_SERVER_PORT)
+      .describe(
+        "Port the HTTP transport listens on. 0 picks a free port. The PORT environment variable and the --port option override it.",
+      ),
+    auth: serverAuth.meta({
+      title: "server.auth",
+      description:
+        "Who may call the HTTP transport. Without it, the HTTP transport accepts every caller and listens on a loopback address only.",
+    }),
   })
   .optional()
   .transform((v): ServerSettings => ({
@@ -388,24 +477,60 @@ const server = z
 
 /** Zod schema for a version 1 configuration document (before path resolution). */
 export const configDocumentSchema = z.strictObject({
-  version: z.literal(CONFIG_VERSION, {
-    error: `unsupported or missing version; expected ${CONFIG_VERSION}`,
+  version: z
+    .literal(CONFIG_VERSION, {
+      error: `unsupported or missing version; expected ${CONFIG_VERSION}`,
+    })
+    .describe(
+      `Version of the configuration format. Must be ${CONFIG_VERSION}.`,
+    ),
+  api: z
+    .strictObject(
+      {
+        openapi: openapiPath.describe(
+          "Path to a local OpenAPI document. URLs are rejected. A relative path resolves from the directory of the configuration file.",
+        ),
+        baseUrl: baseUrl.describe(
+          "The only upstream destination: an absolute http or https URL with an optional port and base path. No user info, query, or fragment. Tool arguments cannot change it.",
+        ),
+        maxDocumentBytes: positiveInt(MAX_DOCUMENT_BYTES_LIMIT, "bytes")
+          .optional()
+          .default(DEFAULT_MAX_DOCUMENT_BYTES)
+          .describe(
+            "Largest OpenAPI document to load, in bytes. Raise it for large descriptions such as GitHub's or Stripe's.",
+          ),
+        source: apiSource.optional().meta({
+          title: "api.source",
+          description:
+            "Where the OpenAPI document was downloaded from, and the hash it is pinned to. Written by init, and updated by 'instant-mcp refresh --write'.",
+        }),
+      },
+      { error: "must be a mapping with openapi and baseUrl" },
+    )
+    .meta({
+      title: "api",
+      description:
+        "The API to expose: its OpenAPI document and the one address requests go to.",
+    }),
+  operations: operations.meta({
+    title: "operations",
+    description:
+      "Allowlist keyed by operationId, exactly as the OpenAPI document writes it; at least one entry. Operations not listed here are never exposed.",
   }),
-  api: z.strictObject(
-    {
-      openapi: openapiPath,
-      baseUrl,
-      maxDocumentBytes: positiveInt(MAX_DOCUMENT_BYTES_LIMIT, "bytes")
-        .optional()
-        .default(DEFAULT_MAX_DOCUMENT_BYTES),
-      source: apiSource.optional(),
-    },
-    { error: "must be a mapping with openapi and baseUrl" },
-  ),
-  operations,
-  credentials: credentials.optional(),
-  http,
-  server,
+  credentials: credentials.optional().meta({
+    title: "credentials",
+    description:
+      "The credential sent to the upstream API: a reference to an environment variable, never the secret itself.",
+  }),
+  http: http.meta({
+    title: "http",
+    description: "Limits and address rules for requests to the upstream API.",
+  }),
+  server: server.meta({
+    title: "server",
+    description:
+      "How serve is reached. Command-line options override these settings.",
+  }),
 });
 
 export interface OperationPolicy {
