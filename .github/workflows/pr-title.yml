@@ -1,0 +1,41 @@
+name: PR title
+
+# `main` accepts squash merges only, and the squash commit's first line is the
+# pull request title. Release Please reads that line to choose the next version
+# and to write the changelog entry, so the title must be a conventional commit.
+# See "Pull request titles" in CONTRIBUTING.md.
+#
+# `edited` re-runs the check when the title changes, without a new push.
+# `synchronize` re-runs it on every push, so that the newest commit of the pull
+# request always carries a result (a required status check is read from there).
+
+on:
+  pull_request:
+    types: [opened, edited, synchronize, reopened]
+
+permissions:
+  contents: read
+
+# Only the newest title matters.
+concurrency:
+  group: pr-title-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  pr-title:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: lts/*
+      # The script uses Node.js built-ins only, so nothing is installed.
+      #
+      # The title is chosen by whoever opens the pull request. It reaches the
+      # script through an environment variable and is never written into the
+      # command: a `${{ }}` expression inside `run:` is pasted into the shell
+      # script before the shell starts, so a title could run a command there.
+      - name: Check the pull request title
+        env:
+          PR_TITLE: ${{ github.event.pull_request.title }}
+        run: node scripts/pr-title-check.mjs

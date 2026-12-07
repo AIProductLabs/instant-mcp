@@ -4,6 +4,7 @@
 
 /.github/workflows/         @jasonsears
 /scripts/release-check.mjs  @jasonsears
+/scripts/pr-title-check.mjs @jasonsears
 
 # This file, so that the list above cannot be changed without the same review.
 /.github/CODEOWNERS         @jasonsears
