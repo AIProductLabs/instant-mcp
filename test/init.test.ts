@@ -900,6 +900,66 @@ describe("init: usage", () => {
   });
 });
 
+describe("init and the size of the tool list", () => {
+  it("notes a selection whose tool list is large, with validate's figures", async () => {
+    const dir = tempDir();
+    // Two reads, well under the operation limit, each with many parameters.
+    const parameters = Array.from({ length: 400 }, (_, i) => ({
+      name: `filter_by_some_long_field_name_${i}`,
+      in: "query",
+      schema: { type: "string" },
+    }));
+    const get = (operationId: string) => ({
+      get: {
+        operationId,
+        parameters,
+        responses: { "200": { description: "ok" } },
+      },
+    });
+    writeFileSync(
+      join(dir, "api.json"),
+      JSON.stringify({
+        openapi: "3.1.0",
+        info: { title: "Wide", version: "1.0.0" },
+        servers: [{ url: "https://api.example.com" }],
+        paths: {
+          "/big": get("big"),
+          "/bigger": get("bigger"),
+          "/ping": {
+            get: {
+              operationId: "ping",
+              responses: { "200": { description: "ok" } },
+            },
+          },
+        },
+      }),
+    );
+    const { code, io } = await init([join(dir, "api.json"), "--out", dir]);
+    expect(code).toBe(0);
+    const checked = await validate(dir);
+    expect(checked.code).toBe(0);
+    const warning = /warning: (the tool list takes about \d+ tokens.*)\n/.exec(
+      checked.io.err,
+    )?.[1];
+    expect(warning).toContain("Largest: bigger (");
+    // The same sentence, without the option init does not have.
+    expect(io.out).toContain(
+      `Note: ${warning?.replace(" (--max-tool-tokens)", "")}, or select fewer with --operations or --tag.`,
+    );
+
+    const small = await init([
+      join(dir, "api.json"),
+      "--out",
+      dir,
+      "--operations",
+      "ping",
+      "--force",
+    ]);
+    expect(small.code).toBe(0);
+    expect(small.io.out).not.toContain("the tool list takes about");
+  });
+});
+
 describe("init helpers", () => {
   it("normalizes base URLs and rejects what api.baseUrl rejects", () => {
     expect(normalizeBaseUrl("https://api.example.com/v1//")).toBe(
