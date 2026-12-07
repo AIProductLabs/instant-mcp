@@ -136,6 +136,8 @@ instant-mcp serve --config instant-mcp.yaml --transport http
 
 The command line wins over the environment, which wins over the file. `--host` and `--port` are errors when the transport is stdio; `PORT` is ignored there.
 
+The container image runs `serve --config /config/instant-mcp.yaml --transport http --host 0.0.0.0` by default, so it needs `server.auth`: see [Run with Docker](how-to/run-with-docker.md).
+
 ### Endpoints
 
 | Request        | Answer                                                                                                                                                                  |

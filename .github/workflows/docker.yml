@@ -1,0 +1,66 @@
+name: Docker
+
+# Builds the container image from a pull request's code and runs it. Nothing
+# is pushed: the image is published by the Release workflow (release.yml).
+#
+# The Dockerfile installs the npm package, so the job packs the pull request's
+# code with `npm pack` and builds the image from that tarball. The checks are
+# in scripts/docker-smoke.mjs. See "Container image" in CONTRIBUTING.md.
+
+on:
+  pull_request:
+    paths:
+      - Dockerfile
+      - .dockerignore
+      - examples/docker/**
+      - examples/petstore/**
+      - examples/nws/**
+      - scripts/docker-smoke.mjs
+      - scripts/smoke-lib.mjs
+      - .github/workflows/docker.yml
+
+permissions:
+  contents: read
+
+# Only the newest push of a pull request matters.
+concurrency:
+  group: docker-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  image:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci --ignore-scripts
+
+      # `prepack` builds dist. The tarball lands in the repository root, which
+      # is the build context; .dockerignore lets only this file through.
+      - name: Pack the package
+        id: pack
+        run: |
+          npm pack
+          echo "version=$(node -p "require('./package.json').version")" >> "$GITHUB_OUTPUT"
+
+      - name: Build the image from the tarball
+        env:
+          VERSION: ${{ steps.pack.outputs.version }}
+        run: |
+          docker build \
+            --build-arg "INSTANT_MCP_VERSION=$VERSION" \
+            --build-arg "INSTANT_MCP_PACKAGE=/context/instant-mcp-$VERSION.tgz" \
+            --tag instant-mcp:pr .
+
+      # Starts the image: the version label, the non-root user, the refusal
+      # without server.auth, the Compose example (/healthz and a tool call
+      # against the pet store mock), and stdio.
+      - name: Run the image
+        timeout-minutes: 5
+        env:
+          VERSION: ${{ steps.pack.outputs.version }}
+        run: node scripts/docker-smoke.mjs instant-mcp:pr --version "$VERSION"

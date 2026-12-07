@@ -41,3 +41,14 @@ updates:
     groups:
       actions:
         patterns: ["*"]
+
+  # The image's base is pinned by digest in the Dockerfile; Dependabot moves
+  # the digest. A new base reaches users with the next release's image.
+  - package-ecosystem: docker
+    directory: /
+    schedule:
+      interval: weekly
+      day: monday
+    commit-message:
+      prefix: chore
+      include: scope

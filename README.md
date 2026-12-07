@@ -130,7 +130,7 @@ Until 1.0 the configuration schema may still change.
 | `server.auth`: bearer token for the HTTP transport, `token` command      | Available                                                               |
 | `server.auth.type: oauth`: people sign in through your identity provider | Preview: not yet verified with real clients ([#88](https://github.com/AIProductLabs/instant-mcp/issues/88)) |
 | OAuth client credentials                                                 | Planned ([#41](https://github.com/AIProductLabs/instant-mcp/issues/41)) |
-| Container image                                                          | Planned ([#36](https://github.com/AIProductLabs/instant-mcp/issues/36)) |
+| Container image `ghcr.io/aiproductlabs/instant-mcp` (amd64 and arm64)    | Published from the first release after 0.3.0; see [Run with Docker](docs/how-to/run-with-docker.md) |
 
 ## Links
 

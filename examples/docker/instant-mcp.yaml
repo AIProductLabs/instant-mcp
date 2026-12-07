@@ -1,0 +1,30 @@
+# Instant MCP example for the container image: the pet store of
+# ../petstore, served over HTTP to callers that hold a token.
+# compose.yaml mounts this file at /config/instant-mcp.yaml and
+# ../petstore/openapi.yaml next to it. See README.md.
+version: 1
+
+api:
+  openapi: ./openapi.yaml
+  # The "petstore" service of compose.yaml. INSTANT_MCP_BASE_URL overrides this.
+  baseUrl: http://petstore:4010/v1
+
+operations:
+  listPets: # read access only
+  showPetById: {} # read access only
+
+credentials:
+  type: bearer # sends "Authorization: Bearer <value of PETSTORE_TOKEN>"
+  env: PETSTORE_TOKEN
+
+http:
+  # The mock API is on the Compose network, a private address, which is
+  # refused by default. Leave this false for any API on the public internet.
+  allowPrivateNetwork: true
+
+server:
+  # The image's default command listens on every interface, which Instant MCP
+  # only does when callers must present a token.
+  auth:
+    type: bearer
+    env: INSTANT_MCP_SERVER_TOKEN

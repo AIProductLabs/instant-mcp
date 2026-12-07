@@ -10,3 +10,6 @@ examples/github/api.github.com.json
 # and are not committed. `.specify/` and `specs/` are tracked.
 .claude/skills/speckit-*/
 .claude/commands/speckit*
+
+# Made by `npm pack`; the Docker workflow builds the image from it.
+/instant-mcp-*.tgz

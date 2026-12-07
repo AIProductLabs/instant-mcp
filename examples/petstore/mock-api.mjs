@@ -1,9 +1,11 @@
 // A tiny pet store API for the Instant MCP example. It listens on
-// 127.0.0.1 only and checks a bearer token from PETSTORE_TOKEN.
+// 127.0.0.1 and checks a bearer token from PETSTORE_TOKEN.
 //
 //   PETSTORE_TOKEN=example-token node examples/petstore/mock-api.mjs
 //
-// PORT changes the port (default 4010). Requires Node.js 22.12 or later.
+// PORT changes the port (default 4010). HOST changes the address, which a
+// container needs (examples/docker/compose.yaml sets HOST=0.0.0.0).
+// Requires Node.js 22.12 or later.
 // The OpenAPI description is served without a token at /v1/openapi.yaml, so
 // "instant-mcp init http://127.0.0.1:4010/v1" can find it.
 import { readFileSync } from "node:fs";
@@ -55,9 +57,10 @@ if (!token) {
 }
 const port = Number(process.env["PORT"] ?? 4010);
 const server = createMockApi(token);
-server.listen(port, "127.0.0.1", () => {
+const host = process.env["HOST"] || "127.0.0.1";
+server.listen(port, host, () => {
   const { port: bound } = server.address();
   process.stderr.write(
-    `mock-api: listening on http://127.0.0.1:${bound}/v1 (Ctrl+C to stop)\n`,
+    `mock-api: listening on http://${host}:${bound}/v1 (Ctrl+C to stop)\n`,
   );
 });

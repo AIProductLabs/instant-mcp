@@ -3,9 +3,17 @@
 // is only validated here, since CI does not call the live API. The GitHub
 // example's description is not committed (about 14.5 MB), so its
 // configuration is checked on its own, and validated when the file is there.
+// The Docker example is validated here, laid out as compose.yaml mounts it;
+// scripts/docker-smoke.mjs runs it in containers.
 import { spawn, type ChildProcess } from "node:child_process";
 import { once } from "node:events";
-import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import {
+  copyFileSync,
+  existsSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
@@ -244,5 +252,82 @@ describe("examples/petstore", () => {
     expect(io.out).toBe("");
     expect(io.err).toContain('"operationId":"showPetById"');
     expect(io.err).not.toContain(TOKEN);
+  });
+});
+
+describe("examples/docker", () => {
+  const config = join(EXAMPLES, "docker/instant-mcp.yaml");
+  let dir: string;
+
+  // compose.yaml mounts the configuration and the pet store's description
+  // side by side at /config.
+  beforeAll(() => {
+    dir = mkdtempSync(join(tmpdir(), "instant-mcp-docker-example-"));
+    copyFileSync(config, join(dir, "instant-mcp.yaml"));
+    copyFileSync(
+      join(EXAMPLES, "petstore/openapi.yaml"),
+      join(dir, "openapi.yaml"),
+    );
+  });
+
+  afterAll(() => {
+    rmSync(dir, { recursive: true, force: true });
+  });
+
+  it("validates with the two read operations", async () => {
+    const io = capture();
+    const code = await run(
+      ["validate", "--config", join(dir, "instant-mcp.yaml")],
+      io,
+      { env: { PETSTORE_TOKEN: "example-token" } },
+    );
+    expect(io.err).not.toContain("error");
+    expect(code).toBe(0);
+    expect(io.out).toContain("Tools (2):");
+    expect(io.out).toContain("Upstream: http://petstore:4010/v1");
+    expect(io.out).not.toContain("write");
+  });
+
+  // The image's default command listens on 0.0.0.0, which serve refuses
+  // without server.auth; the tokens are named by variable, never written.
+  it("requires a bearer token from the environment and holds no secret", () => {
+    const parsed = parse(readFileSync(config, "utf8")) as {
+      server: { auth: unknown; host?: unknown; port?: unknown };
+      credentials: unknown;
+    };
+    expect(parsed.server.auth).toEqual({
+      type: "bearer",
+      env: "INSTANT_MCP_SERVER_TOKEN",
+    });
+    expect(parsed.credentials).toEqual({
+      type: "bearer",
+      env: "PETSTORE_TOKEN",
+    });
+    // The port comes from PORT, which the image's health check follows.
+    expect(parsed.server.port).toBeUndefined();
+  });
+
+  it("the Compose file passes both tokens by variable and publishes on loopback", () => {
+    const compose = parse(
+      readFileSync(join(EXAMPLES, "docker/compose.yaml"), "utf8"),
+    ) as {
+      services: Record<
+        string,
+        {
+          environment: Record<string, string>;
+          ports?: string[];
+          command?: unknown;
+        }
+      >;
+    };
+    const server = compose.services["instant-mcp"];
+    expect(server?.environment["INSTANT_MCP_SERVER_TOKEN"]).toMatch(
+      /^\$\{INSTANT_MCP_SERVER_TOKEN:\?/,
+    );
+    expect(server?.ports).toEqual(["127.0.0.1:${INSTANT_MCP_PORT:-3000}:3000"]);
+    // The image's default command is what the example runs.
+    expect(server?.command).toBeUndefined();
+    // Only Instant MCP can reach the API.
+    expect(compose.services["petstore"]?.ports).toBeUndefined();
   });
 });
