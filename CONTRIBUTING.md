@@ -36,7 +36,8 @@ build you ran them against. New startup and tool error messages go in
 ## Checks
 
 ```sh
-npm ci
+npm ci --ignore-scripts
+npm audit --omit=dev --audit-level=high
 npm run lint
 npm run typecheck
 npm test
@@ -51,6 +52,42 @@ It also fails if the tarball contains anything other than `dist/`, `README.md`, 
 `package.json`. CI runs the same checks. After a release, `node scripts/published-smoke.mjs <version>`
 runs them against the version installed from npm.
 
+## Dependencies
+
+Keep the runtime dependencies few. Everything under `dependencies` in `package.json` is installed
+by every `npx instant-mcp`, so each one adds to what a user has to trust. A pull request that adds
+a runtime dependency states the reason in its description: what it is needed for, and why the Node
+standard library or a dependency already present will not do. Development tools go in
+`devDependencies`.
+
+| Check | What it does |
+| --- | --- |
+| `npm audit --omit=dev --audit-level=high` | Runs in CI and in the Release workflow's `verify` job. Fails on a known high-severity (or critical) vulnerability in a runtime dependency, so a release cannot ship one. |
+| `dependency-review` job in CI | Runs on pull requests. Fails when the pull request adds a dependency, npm package or action, that has a known high-severity vulnerability or a license outside the allowlist in [`ci.yml`](.github/workflows/ci.yml). The allowlist holds licenses that can be combined with Apache-2.0. |
+| [`.github/dependabot.yml`](.github/dependabot.yml) | Opens grouped update pull requests every Monday: one for runtime npm dependencies, one for minor and patch updates of development tools, and one for GitHub Actions. A major version of a development tool gets its own pull request. Security updates arrive separately, when an advisory is published. |
+
+**Install scripts.** CI installs with `npm ci --ignore-scripts`, so no dependency runs code during
+the install. No dependency needs its install script: the only package in `package-lock.json` that
+has one is `fsevents`, an optional macOS file watcher that Vite (under the test runner) uses, which ships a
+prebuilt binary. To list them again:
+
+```sh
+node -e 'for (const [k, v] of Object.entries(require("./package-lock.json").packages)) if (v.hasInstallScript) console.log(k)'
+```
+
+If an update adds a dependency that does need its install script, record it here and say so in the
+pull request.
+
+**Actions.** Every `uses:` line in `.github/workflows/` references a full commit SHA, followed by
+the version in a comment (`actions/checkout@<sha> # v7.0.1`). A tag can be moved by the action's
+owner; a commit SHA cannot. Dependabot updates the SHA and the comment together. To check:
+
+```sh
+grep -rhE '^\s*-?\s*uses:' .github/workflows/ | grep -vE '@[0-9a-f]{40} # v[0-9]'
+```
+
+prints nothing.
+
 ## Releasing
 
 A release is made by merging a pull request. Two workflows do the work:
@@ -64,7 +101,7 @@ A release is made by merging a pull request. Two workflows do the work:
 
 | Job | What it does |
 | --- | --- |
-| `verify` | Checks that the tag, `package.json`, `package-lock.json` and `CHANGELOG.md` agree and that the tagged commit is on `main`. Runs lint, typecheck, tests and the packed-tarball smoke test, then packs the tarball. |
+| `verify` | Checks that the tag, `package.json`, `package-lock.json` and `CHANGELOG.md` agree and that the tagged commit is on `main`. Audits the runtime dependencies. Runs lint, typecheck, tests and the packed-tarball smoke test, then packs the tarball. |
 | `publish` | Uploads that exact tarball to npm with a [provenance attestation](https://docs.npmjs.com/generating-provenance-statements). Waits for approval in the `npm` environment. Skipped if the version is already on npm. |
 | `github-release` | Attaches the tarball to the GitHub Release. |
 | `verify-published` | Waits for the version to appear on npm, runs it with `npx`, then installs it into an empty directory and runs the packed-tarball smoke checks against it: the job fails if the published package cannot list its tools over stdio or HTTP. |
@@ -176,6 +213,11 @@ because the repository then stores no npm credential.
   read and write access to `instant-mcp`, must be allowed to bypass two-factor authentication, and
   must not be restricted to IP addresses, because GitHub-hosted runners do not have fixed
   addresses. Set an expiry and replace the secret before it expires.
+
+**Dependency graph.** The `dependency-review` job in CI reads the repository's dependency graph.
+Turn it on in Settings, Advanced Security, Dependency graph. While it is off, the job fails with
+`Forbidden` on every pull request. To make the job block a merge, add `dependency-review` to the
+required status checks of the `main` ruleset.
 
 **Rulesets and the `npm` environment.** These are the settings described under
 [Protections](#protections). To set them up again in the repository's Settings:
