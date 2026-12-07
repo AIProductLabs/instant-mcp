@@ -158,9 +158,12 @@ jobs:
           PRERELEASE: ${{ needs.verify.outputs.prerelease }}
         run: |
           # Release Please creates the GitHub Release when it creates the tag.
-          # In that case only the tarball is added; the notes are left as is.
+          # In that case the tarball is added and the notes are left as is.
+          # Release Please does not mark a pre-release version as a
+          # pre-release, so the flag is set here from the version.
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release upload "$TAG" "release/instant-mcp-$VERSION.tgz" --clobber
+            gh release edit "$TAG" --prerelease="$PRERELEASE"
             echo "::notice::GitHub Release $TAG already exists; attached the tarball."
             exit 0
           fi

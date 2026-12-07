@@ -133,6 +133,10 @@ A version with a pre-release part, such as `1.3.0-rc.1`, is published under the 
 and its GitHub Release is marked as a pre-release. `npx instant-mcp` keeps resolving to the latest
 stable version; `npx instant-mcp@next` runs the pre-release.
 
+While the last release is a pre-release, Release Please keeps proposing pre-releases (`0.2.0-rc.0`,
+then `0.3.0-rc.0`). To go back to stable versions, add a `Release-As: X.Y.Z` footer with the stable
+version to a commit on `main`; the open release pull request is rewritten to that version.
+
 ### If a release run fails
 
 - **Before `publish`:** nothing was published. Fix the problem in a pull request. If the fix
@@ -141,7 +145,7 @@ stable version; `npx instant-mcp@next` runs the pre-release.
 - **In `publish`:** nothing was published. After fixing the npm access problem, re-run the failed
   jobs from the run's page.
 - **After `publish`:** the version is on npm. Re-running is safe: `publish` is skipped because the
-  version exists, and an existing GitHub Release is left unchanged.
+  version exists, and an existing GitHub Release keeps its notes.
 
 ### One-time setup (maintainer)
 
