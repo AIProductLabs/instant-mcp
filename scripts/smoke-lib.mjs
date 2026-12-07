@@ -8,7 +8,6 @@
 // read the committed OpenAPI document, and only `initialize` and `tools/list`
 // are sent.
 import { execFileSync, spawn } from "node:child_process";
-import { once } from "node:events";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import process from "node:process";
@@ -137,9 +136,20 @@ function startServe(installDir, args) {
   const server = { child, stderr: "", exited: false };
   child.stderr.setEncoding("utf8");
   child.stderr.on("data", (text) => (server.stderr += text));
-  server.exit = once(child, "exit").then(([code, signal]) => {
-    server.exited = true;
-    return { code, signal };
+  // Resolves when the server is gone, and never rejects: a server that could
+  // not be started ("error") counts as exited, with the reason in `stderr`,
+  // so every wait below ends and the caller's cleanup still runs.
+  server.exit = new Promise((resolve) => {
+    child.once("exit", (code, signal) => {
+      server.exited = true;
+      resolve({ code, signal });
+    });
+    child.on("error", (error) => {
+      if (child.pid !== undefined) return; // started; "exit" follows
+      server.exited = true;
+      server.stderr += `could not start serve: ${error.message}\n`;
+      resolve({ code: null, signal: null });
+    });
   });
   // A write to a server that has already exited must not crash the script;
   // the missing response is reported instead.
@@ -281,9 +291,14 @@ async function toolsOverStdio(installDir) {
     async () => {
       const responses = new Map();
       const waiting = new Map();
+      // Set when stdout carried something that is not a JSON-RPC message.
+      // Nothing may throw inside the listener: that would end this script
+      // without stopping the server. The pending call is rejected instead.
+      let broken;
       let buffer = "";
       server.child.stdout.setEncoding("utf8");
       server.child.stdout.on("data", (text) => {
+        if (broken !== undefined) return;
         buffer += text;
         for (;;) {
           const end = buffer.indexOf("\n");
@@ -291,10 +306,22 @@ async function toolsOverStdio(installDir) {
           const line = buffer.slice(0, end).trim();
           buffer = buffer.slice(end + 1);
           if (line === "") continue;
-          const message = JSON.parse(line);
+          let message;
+          try {
+            message = JSON.parse(line);
+          } catch {
+            message = undefined;
+          }
+          if (message === null || typeof message !== "object") {
+            broken = new Error(
+              `stdio: serve wrote a line to stdout that is not a JSON-RPC message: ${line.slice(0, 200)}`,
+            );
+            for (const { reject } of waiting.values()) reject(broken);
+            return;
+          }
           if (message.id === undefined) continue;
           responses.set(message.id, message);
-          waiting.get(message.id)?.(message);
+          waiting.get(message.id)?.resolve(message);
         }
       });
       const send = (message) =>
@@ -303,7 +330,7 @@ async function toolsOverStdio(installDir) {
         send(message);
         return withTimeout(
           new Promise((resolve, reject) => {
-            waiting.set(message.id, resolve);
+            waiting.set(message.id, { resolve, reject });
             void server.exit.then(() =>
               reject(
                 new Error(
@@ -311,6 +338,7 @@ async function toolsOverStdio(installDir) {
                 ),
               ),
             );
+            if (broken !== undefined) reject(broken);
             const early = responses.get(message.id);
             if (early !== undefined) resolve(early);
           }),
