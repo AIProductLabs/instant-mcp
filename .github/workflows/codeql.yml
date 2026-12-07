@@ -1,0 +1,50 @@
+name: CodeQL
+
+# Static analysis of the TypeScript and JavaScript sources and of the workflows
+# in this directory. Results appear in the Security tab under Code scanning; a
+# pull request that introduces a flagged pattern gets an annotation on the
+# line. See "Code scanning" in CONTRIBUTING.md.
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  schedule:
+    # Mondays 06:17 UTC. New queries arrive with CodeQL releases, so code that
+    # has not changed can still get a new alert.
+    - cron: "17 6 * * 1"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: codeql-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  analyze:
+    name: analyze (${{ matrix.language }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      security-events: write # upload the results to code scanning
+    strategy:
+      fail-fast: false
+      matrix:
+        language: [javascript-typescript, actions]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      # Neither language needs a build: CodeQL reads the sources directly, so
+      # no dependency is installed and no project code runs in this job.
+      - uses: github/codeql-action/init@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
+        with:
+          languages: ${{ matrix.language }}
+          build-mode: none
+          # The default queries plus lower-precision security queries.
+          queries: security-extended
+
+      - uses: github/codeql-action/analyze@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
+        with:
+          category: /language:${{ matrix.language }}
