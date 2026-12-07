@@ -72,10 +72,16 @@ describe("cli", () => {
     expect(io.out).toContain("--config");
   });
 
-  it.each(["serve", "validate"])("requires --config for %s", async (cmd) => {
+  it("requires --config for validate", async () => {
     const io = capture();
-    expect(await run([cmd], io)).toBe(2);
+    expect(await run(["validate"], io)).toBe(2);
     expect(io.err).toContain("--config is required");
+  });
+
+  it("requires --config or --api for serve", async () => {
+    const io = capture();
+    expect(await run(["serve"], io)).toBe(2);
+    expect(io.err).toContain("--config or --api is required");
   });
 
   it("rejects unknown commands", async () => {

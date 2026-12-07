@@ -91,7 +91,9 @@ single tasks: choosing operations, adding a key, allowing a write, fixing errors
 logs.
 
 For your own API, `npx instant-mcp init <api-url>` writes the configuration for you: see
-[Start from an API URL](docs/how-to/start-from-an-api-url.md). To serve a client that connects by
+[Start from an API URL](docs/how-to/start-from-an-api-url.md). To skip the file, a client entry can
+be `serve --api <api-url>` alone, which exposes read operations only: see
+[Run from an API URL](docs/how-to/run-from-an-api-url.md). To serve a client that connects by
 URL instead of starting the server itself, run `serve --transport http`: see
 [Serving over HTTP](docs/configuration.md#serving-over-http).
 
@@ -123,6 +125,7 @@ Until 1.0 the configuration schema may still change.
 | `fetch` and `refresh`: download a description and pin it by hash         | Available                                                               |
 | `init`: create a configuration from an API URL                           | Available                                                               |
 | `install` and `uninstall`: add the server to Claude Desktop, Claude Code, Cursor, or VS Code | Available after 0.3.0                               |
+| `serve --api`: run from an API URL with no configuration file            | Available                                                               |
 | `serve --transport http`: Streamable HTTP on loopback, `/healthz`        | Available                                                               |
 | `server.auth`: bearer token for the HTTP transport, `token` command      | Available                                                               |
 | `server.auth.type: oauth`: people sign in through your identity provider | Preview: not yet verified with real clients ([#88](https://github.com/AIProductLabs/instant-mcp/issues/88)) |
