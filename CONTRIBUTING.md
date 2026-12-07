@@ -70,9 +70,32 @@ npm run smoke:pack
 directory, and runs the installed `instant-mcp`: `--help`, `--version`, `validate` against
 `examples/nws`, then `serve` over HTTP (on a free loopback port) and over stdio, sending
 `initialize` and `tools/list` to each and comparing the tool names. Nothing calls the upstream API.
-It also fails if the tarball contains anything other than `dist/`, `README.md`, `LICENSE`, and
-`package.json`. CI runs the same checks. After a release, `node scripts/published-smoke.mjs <version>`
+It also fails if the tarball contains anything other than `dist/`, `README.md`, `LICENSE`,
+`package.json`, and `schema/instant-mcp.v1.schema.json`. CI runs the same checks. After a release, `node scripts/published-smoke.mjs <version>`
 runs them against the version installed from npm.
+
+## The configuration's JSON Schema
+
+[`schema/instant-mcp.v1.schema.json`](schema/instant-mcp.v1.schema.json) is generated from the Zod
+definitions in [`src/config/schema.ts`](src/config/schema.ts), the ones the loader validates with.
+Editors use it for completion (see [Get completion in your editor](docs/how-to/editor-completion.md)).
+Do not edit it by hand. After changing a rule or a field in `schema.ts`, run:
+
+```sh
+npm run schema
+```
+
+and commit the result. `npm test` fails while the committed file differs from the generated one.
+
+- **A description** is the `.describe()` text on the field. Every field needs one, and a row in the
+  Fields table of [`docs/configuration.md`](docs/configuration.md); a test checks both.
+- **A rule written as a function** (`.refine()`, `.transform()`) has no JSON Schema form and is left
+  out of the schema unless you state it in JSON Schema keywords with `.meta()`, as `operations` does
+  with `minProperties`. The schema may accept a document the loader rejects, never the reverse. Add
+  the case to `test/config-json-schema.test.ts`: to "both reject" when the schema can state the
+  rule, to "only the loader rejects" when it cannot.
+- **The file name carries the configuration version**, not the package version. A configuration
+  version 2 gets a new file next to this one.
 
 ## Dependencies
 

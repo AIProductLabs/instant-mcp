@@ -77,6 +77,17 @@ server:
 
 Fields not listed above are rejected. Because of that, a secret placed inline (for example `credentials.value` or `token`) causes an error instead of being ignored.
 
+### Editor support
+
+The rules in the table are published as a JSON Schema,
+[`schema/instant-mcp.v1.schema.json`](../schema/instant-mcp.v1.schema.json), generated from the definitions the loader validates with. It is also in the npm package, at `node_modules/instant-mcp/schema/instant-mcp.v1.schema.json`. An editor with YAML language support uses it to complete field names, show their descriptions, and mark unknown fields, when the file starts with this line:
+
+```yaml
+# yaml-language-server: $schema=https://raw.githubusercontent.com/AIProductLabs/instant-mcp/vX.Y.Z/schema/instant-mcp.v1.schema.json
+```
+
+`vX.Y.Z` is the release tag of the version you run. `instant-mcp init` writes the line into a new configuration. The line is a comment: `instant-mcp` ignores it, and nothing is downloaded by `serve` or `validate`. The schema states field names, types, allowed values, and limits; rules that need more than that (the form of a URL, operationIds that must exist in the OpenAPI document) are checked by `validate` only. See [Get completion and error checking in your editor](how-to/editor-completion.md).
+
 ### How the allowlist becomes tools
 
 - Each allowlisted operationId must exist in the OpenAPI document. An operationId that is missing (or that was skipped while loading the document) stops startup with an error that names it.

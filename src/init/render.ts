@@ -1,6 +1,7 @@
 // The text of the configuration file `init` writes. It is YAML written line
 // by line, so every operation can sit on its own line, selected or commented
 // out. Text from the document only ever lands in a quoted key or a comment.
+import { yamlSchemaComment } from "../config/json-schema.js";
 import type { ApiDescription, NormalizedOperation } from "../openapi/index.js";
 import { sanitizeLine } from "../openapi/sanitize.js";
 import type { CredentialProposal, SecurityScheme } from "./document.js";
@@ -19,6 +20,8 @@ export interface RenderInput {
   readonly credentials: CredentialPlan;
   /** Write `http.allowPrivateNetwork: true`. */
   readonly allowPrivateNetwork: boolean;
+  /** URL of the configuration's JSON Schema, for the editor comment line. */
+  readonly schemaUrl?: string;
 }
 
 export type CredentialPlan =
@@ -137,6 +140,11 @@ export function renderConfig(input: RenderInput): string {
   const total = description.operations.length;
 
   const lines = [
+    // First, where editors look for it. It gives completion and marks unknown
+    // fields while the file is edited.
+    ...(input.schemaUrl !== undefined
+      ? [yamlSchemaComment(input.schemaUrl)]
+      : []),
     `# Instant MCP configuration for ${comment(description.title, 80)} ${comment(description.version, 40)}.`,
     '# Written by "instant-mcp init". Check it with "instant-mcp validate".',
     "version: 1",

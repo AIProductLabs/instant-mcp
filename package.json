@@ -8,7 +8,8 @@
     "instant-mcp": "dist/cli/main.js"
   },
   "files": [
-    "dist"
+    "dist",
+    "schema"
   ],
   "engines": {
     "node": ">=22.12.0"
@@ -20,6 +21,7 @@
     "lint": "eslint . && prettier --check .",
     "format": "prettier --write .",
     "prepack": "npm run build",
+    "schema": "npm run build && node scripts/generate-schema.mjs",
     "smoke:pack": "node scripts/pack-smoke.mjs"
   },
   "dependencies": {
