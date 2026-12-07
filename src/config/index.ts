@@ -36,6 +36,7 @@ export {
   type OperationPolicy,
   type RuntimeConfig,
   type ServerAuthRef,
+  type ServerCors,
   type ServerSettings,
   type ServerTransport,
 } from "./schema.js";

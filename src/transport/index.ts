@@ -14,6 +14,9 @@ export {
 export { StdioTransportAdapter, type TransportAdapter } from "./stdio.js";
 export {
   BindRefusedError,
+  CORS_ALLOWED_HEADERS,
+  CORS_EXPOSED_HEADERS,
+  CORS_MAX_AGE_SECONDS,
   DEFAULT_HTTP_HOST,
   DEFAULT_HTTP_PORT,
   DEFAULT_REQUEST_TIMEOUT_MS,

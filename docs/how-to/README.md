@@ -13,10 +13,12 @@ with [Getting started](../getting-started.md). Every field is described in the
 | Let the agent create, change, or delete something   | [Allow a write operation safely](allow-a-write.md)       |
 | Get completion and error marks while I edit the file | [Get completion in your editor](editor-completion.md)   |
 | Review a configuration before an agent uses it      | [Check a configuration](check-a-configuration.md)        |
+| Add the server to Claude, Cursor, or VS Code        | [Add the server to an MCP client](connect-a-client.md)   |
 | Reach an API on my machine or my company's network  | [Use an API on your own network](private-network.md)     |
 | Let a client on another machine connect             | [Require a token over HTTP](require-a-token.md)          |
 | Let people sign in from Claude or ChatGPT           | [Let people sign in with OAuth](sign-in-with-oauth.md)   |
 | Run it in a container, without Node.js              | [Run with Docker](run-with-docker.md)                    |
+| Connect a client that runs in a web page            | [Connect a client that runs in a browser](connect-from-a-browser.md) |
 | Understand an error message                         | [Fix common errors](fix-common-errors.md)                |
 | See what the agent called                           | [Read the logs](read-the-logs.md)                        |
 

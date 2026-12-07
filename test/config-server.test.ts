@@ -16,6 +16,8 @@ function parse(server?: unknown) {
   );
 }
 
+const CORS = "server.cors.allowedOrigins";
+
 describe("parseConfig: server", () => {
   it("defaults to stdio, and to 127.0.0.1:3000 for http", () => {
     const defaults = { transport: "stdio", host: "127.0.0.1", port: 3000 };
@@ -149,6 +151,39 @@ describe("parseConfig: server", () => {
     expect((error as ConfigError).issues.map((i) => i.path)).toContain(path);
   });
 
+  it("has no cors setting unless an origin is listed", () => {
+    expect(parse().server.cors).toBeUndefined();
+    expect(parse({ cors: {} }).server.cors).toBeUndefined();
+    expect(parse({ cors: { allowedOrigins: [] } }).server.cors).toBeUndefined();
+    expect(parse({ cors: { allowedOrigins: [] } }).server).toEqual(
+      parse().server,
+    );
+  });
+
+  it("accepts exact origins for cors, with or without auth", () => {
+    const allowedOrigins = [
+      "https://inspector.example.com",
+      "http://localhost:6274",
+      "https://app.example.com:8443",
+    ];
+    expect(parse({ cors: { allowedOrigins } }).server.cors).toEqual({
+      allowedOrigins,
+    });
+    expect(
+      parse({
+        transport: "http",
+        auth: { type: "bearer", env: "T1" },
+        cors: { allowedOrigins: ["https://inspector.example.com"] },
+      }).server,
+    ).toEqual({
+      transport: "http",
+      host: "127.0.0.1",
+      port: 3000,
+      auth: { type: "bearer", env: ["T1"] },
+      cors: { allowedOrigins: ["https://inspector.example.com"] },
+    });
+  });
+
   it("does not read the variables: no secret is in the configuration", () => {
     // Unset here; `serve` reads them when it starts the HTTP transport.
     expect(() =>
@@ -192,6 +227,34 @@ describe("parseConfig: server", () => {
       "server.auth.env[1]",
     ],
     [{ auth: { type: "bearer", env: "T", token: "x" } }, "server.auth"],
+    [{ cors: "*" }, "server.cors"],
+    [{ cors: { origins: [] } }, "server.cors"],
+    [{ cors: { allowedOrigins: "https://a.example" } }, CORS],
+    [{ cors: { allowedOrigins: ["*"] } }, `${CORS}[0]`],
+    [{ cors: { allowedOrigins: ["null"] } }, `${CORS}[0]`],
+    [{ cors: { allowedOrigins: ["https://*.example.com"] } }, `${CORS}[0]`],
+    [{ cors: { allowedOrigins: ["a.example"] } }, `${CORS}[0]`],
+    [{ cors: { allowedOrigins: ["ftp://a.example"] } }, `${CORS}[0]`],
+    [{ cors: { allowedOrigins: ["https://a.example/"] } }, `${CORS}[0]`],
+    [{ cors: { allowedOrigins: ["https://a.example/app"] } }, `${CORS}[0]`],
+    [{ cors: { allowedOrigins: ["https://a.example?x=1"] } }, `${CORS}[0]`],
+    [{ cors: { allowedOrigins: ["https://u:p@a.example"] } }, `${CORS}[0]`],
+    [{ cors: { allowedOrigins: ["https://A.example"] } }, `${CORS}[0]`],
+    [{ cors: { allowedOrigins: ["https://a.example:443"] } }, `${CORS}[0]`],
+    [
+      {
+        cors: { allowedOrigins: ["https://a.example", "http://a.example:80"] },
+      },
+      `${CORS}[1]`,
+    ],
+    [
+      { cors: { allowedOrigins: ["https://a.example", "https://a.example"] } },
+      CORS,
+    ],
+    [
+      { cors: { allowedOrigins: ["https://a.example"], credentials: true } },
+      "server.cors",
+    ],
   ])("rejects %j", (server, path) => {
     let error: unknown;
     try {

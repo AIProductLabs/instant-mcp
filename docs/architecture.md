@@ -75,6 +75,7 @@ Other performance controls can include connection reuse, per-upstream concurrenc
 - MCP annotations are descriptive hints; runtime policy is authoritative for writes and other sensitive operations.
 - Treat API descriptions and generated tool metadata as untrusted input. Validate them before adding tools to a catalog.
 - Over HTTP, check the `Host` and `Origin` headers of every request to block DNS rebinding from a browser, and bound the request body size and the request time.
+- Over HTTP, answer cross-origin requests from a browser (CORS) on `/mcp` only for the origins listed in `server.cors.allowedOrigins`; by default for none.
 
 ## Runtime and deployment
 
