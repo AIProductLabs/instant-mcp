@@ -6,6 +6,7 @@ LICENSE
 *.md
 .specify/
 examples/nws/openapi.json
+examples/github/api.github.com.json
 # Local, untracked agent settings
 .claude/
 # Written by Release Please

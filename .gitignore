@@ -3,6 +3,9 @@ dist/
 coverage/
 *.log
 
+# Downloaded by examples/github/README.md (about 14.5 MB); not committed.
+examples/github/api.github.com.json
+
 # Spec Kit: Claude-specific wrappers are generated locally by `specify init`
 # and are not committed. `.specify/` and `specs/` are tracked.
 .claude/skills/speckit-*/

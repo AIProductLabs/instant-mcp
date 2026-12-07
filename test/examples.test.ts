@@ -1,9 +1,11 @@
 // The configurations under examples/ (see docs/getting-started.md) load and
 // work. The pet store example runs against its own mock API; the NWS example
-// is only validated here, since CI does not call the live API.
+// is only validated here, since CI does not call the live API. The GitHub
+// example's description is not committed (about 14.5 MB), so its
+// configuration is checked on its own, and validated when the file is there.
 import { spawn, type ChildProcess } from "node:child_process";
 import { once } from "node:events";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
@@ -14,6 +16,7 @@ import {
   type CallToolResult,
 } from "@modelcontextprotocol/sdk/types.js";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { parse } from "yaml";
 import { run, type CliIo } from "../src/cli/run.js";
 import type { TransportAdapter } from "../src/transport/index.js";
 
@@ -49,6 +52,75 @@ describe("examples/nws", () => {
       expect(io.out).toMatch(new RegExp(`^  ${name} +read +GET `, "m"));
     }
   });
+});
+
+describe("examples/github", () => {
+  const config = join(EXAMPLES, "github/instant-mcp.yaml");
+  const description = join(EXAMPLES, "github/api.github.com.json");
+  const allowlisted = [
+    "repos/get",
+    "issues/list-for-repo",
+    "pulls/list",
+    "search/issues-and-pull-requests",
+  ];
+
+  it("allowlists four reads and names the token only by variable", () => {
+    const parsed = parse(readFileSync(config, "utf8")) as {
+      api: {
+        openapi: string;
+        baseUrl: string;
+        source: { url: string; sha256: string };
+      };
+      operations: Record<string, unknown>;
+      credentials: unknown;
+    };
+    expect(Object.keys(parsed.operations)).toEqual(allowlisted);
+    // No entry opts in to writes.
+    for (const options of Object.values(parsed.operations)) {
+      expect(options ?? {}).toEqual({});
+    }
+    expect(parsed.credentials).toEqual({ type: "bearer", env: "GITHUB_TOKEN" });
+    expect(parsed.api.baseUrl).toBe("https://api.github.com");
+    expect(parsed.api.openapi).toBe("./api.github.com.json");
+    // Pinned to one commit of the description, by hash.
+    expect(parsed.api.source.url).toMatch(
+      /^https:\/\/raw\.githubusercontent\.com\/github\/rest-api-description\/[0-9a-f]{40}\//,
+    );
+    expect(parsed.api.source.sha256).toMatch(/^[0-9a-f]{64}$/);
+    // The README's download command uses the same URL.
+    const readme = readFileSync(join(EXAMPLES, "github/README.md"), "utf8");
+    expect(readme).toContain(parsed.api.source.url);
+    expect(readme).toContain(parsed.api.source.sha256);
+  });
+
+  it("does not commit the description", () => {
+    const ignored = readFileSync(resolve(EXAMPLES, "../.gitignore"), "utf8");
+    expect(ignored.split("\n")).toContain(
+      "examples/github/api.github.com.json",
+    );
+  });
+
+  // Runs only after the README's download step; CI does not download it.
+  it.skipIf(!existsSync(description))(
+    "validates with exactly the four allowlisted tools",
+    async () => {
+      const io = capture();
+      const code = await run(["validate", "--config", config], io, {
+        env: { GITHUB_TOKEN: "not-a-real-token" },
+      });
+      expect(code).toBe(0);
+      expect(io.out).toContain("Tools (4):");
+      for (const name of [
+        "repos_get",
+        "issues_list-for-repo",
+        "pulls_list",
+        "search_issues-and-pull-requests",
+      ]) {
+        expect(io.out).toMatch(new RegExp(`^  ${name} +read +GET `, "m"));
+      }
+      expect(io.out).not.toContain("Not exposed");
+    },
+  );
 });
 
 describe("examples/petstore", () => {
