@@ -53,6 +53,8 @@ export interface NormalizedOperation {
   readonly method: HttpMethod;
   /** Path template exactly as written in the description, e.g. `/pets/{petId}`. */
   readonly pathTemplate: string;
+  /** OpenAPI tags, as single-line text. Only `init` reads them, to select by tag. */
+  readonly tags?: readonly string[];
   readonly summary?: string;
   readonly description?: string;
   readonly deprecated?: boolean;

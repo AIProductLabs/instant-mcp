@@ -20,6 +20,19 @@ export {
   generateToken,
   InboundAuthError,
   resolveBearerTokens,
+  type AuthDecision,
   type AuthResult,
+  type InboundAuthenticator,
+  type PublicDocument,
 } from "./auth.js";
-export { currentRequestId } from "./request-context.js";
+export {
+  ACCEPTED_ALGORITHMS,
+  OAuthTokenAuth,
+  PROTECTED_RESOURCE_PATH,
+  type OAuthTokenAuthOptions,
+} from "./oauth.js";
+export {
+  currentRequestId,
+  currentRequestToken,
+  currentSubject,
+} from "./request-context.js";

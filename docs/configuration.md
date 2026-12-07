@@ -42,7 +42,7 @@ server:
   port: 3000
   # Optional, no default. Who may call the http transport.
   auth:
-    type: bearer
+    type: bearer # or oauth; see "OAuth" below
     env: INSTANT_MCP_SERVER_TOKEN # the variable that holds the token
 ```
 
@@ -67,8 +67,13 @@ server:
 | `server.transport`         | no       | `stdio` (default) or `http`. The `--transport` option of `serve` overrides it. See [Serving over HTTP](#serving-over-http).                                                                                                  |
 | `server.host`              | no       | Address the HTTP transport listens on. Default `127.0.0.1`. Without `server.auth` it must be a loopback address (`127.0.0.1`, `::1`, or `localhost`); anything else stops `serve`. The `--host` option overrides it.        |
 | `server.port`              | no       | Port the HTTP transport listens on. Integer from 0 to 65535; `0` picks a free port. Default `3000`. The `PORT` environment variable overrides it, and the `--port` option overrides both.                                    |
-| `server.auth.type`         | with `server.auth` | `bearer`: callers of `/mcp` must send `Authorization: Bearer <token>`. See [Inbound authentication](#inbound-authentication).                                                                                  |
-| `server.auth.env`          | with `server.auth` | Name of the environment variable holding the token, or a list of names. A caller is accepted with the value of any of them. Each value must be at least 32 characters. Read when `serve` starts the HTTP transport. |
+| `server.auth.type`         | with `server.auth` | `bearer`: callers of `/mcp` must send a shared token; see [Inbound authentication](#inbound-authentication). `oauth`: callers must send an access token from your identity provider; see [OAuth](#oauth).   |
+| `server.auth.env`          | with `type: bearer` | Name of the environment variable holding the token, or a list of names. A caller is accepted with the value of any of them. Each value must be at least 32 characters. Read when `serve` starts the HTTP transport. |
+| `server.auth.issuer`       | with `type: oauth` | The authorization server's issuer identifier, an https URL, exactly as its tokens carry it in `iss` (a trailing slash matters).                                                                                 |
+| `server.auth.audience`     | with `type: oauth` | The value a token must carry in `aud`. Normally this server's public URL. Must be an https URL unless `resource` is set.                                                                                        |
+| `server.auth.resource`     | no       | With `type: oauth`: this server's public URL, when it differs from `audience`. Default: `audience`.                                                                                                                       |
+| `server.auth.requiredScopes` | no     | With `type: oauth`: a list of scopes every token must carry. Default: none.                                                                                                                                               |
+| `server.auth.allowPrivateNetwork` | no | With `type: oauth`: default `false`. Set `true` only for an identity provider on your own network or a local one. It allows the issuer to use plain http and a private, loopback, or link-local address.               |
 
 Fields not listed above are rejected. Because of that, a secret placed inline (for example `credentials.value` or `token`) causes an error instead of being ignored.
 
@@ -122,6 +127,7 @@ The command line wins over the environment, which wins over the file. `--host` a
 | Request        | Answer                                                                                                                                                                  |
 | -------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `POST /mcp`    | MCP. Each request is answered with one JSON response. With `server.auth`, `401` unless the request carries the token.                                                  |
+| `GET /.well-known/oauth-protected-resource` | With `server.auth.type: oauth` only: the protected resource metadata, also served with the path of the server's URL appended (`.../oauth-protected-resource/mcp`). It needs no token. |
 | `GET /healthz` | `200` with `{"status":"ok","version":"...","tools":N}`. It is answered from memory and never contacts the upstream API, so it stays `200` when the API is unreachable. It needs no token and reveals nothing else. |
 | Anything else  | `404`. `GET` and `DELETE` on `/mcp` are `405`.                                                                                                                          |
 
@@ -139,7 +145,7 @@ Configuring [inbound authentication](#inbound-authentication) is the only way to
 
 ### Inbound authentication
 
-`server.auth` makes every request to `/mcp` present a shared secret as a bearer token. With it, `--host` and `server.host` may be any address.
+`server.auth` with `type: bearer` makes every request to `/mcp` present a shared secret as a bearer token. For sign-in per person, see [OAuth](#oauth). With it, `--host` and `server.host` may be any address.
 
 ```yaml
 server:
@@ -170,10 +176,38 @@ npx instant-mcp serve --config instant-mcp.yaml
   ```
 
 - **Never logged or returned.** Request headers are not logged. If a caller passes the token as a tool argument, the log line and the tool result show `[REDACTED]` in its place, as for the upstream credential. The token is never sent to the upstream API; the upstream gets only the credential named in `credentials`.
-- **A shared token identifies the deployment, not a person.** Everyone who holds it can call every tool the configuration exposes, with the same upstream credential, and the log cannot tell callers apart. Give it only to clients that may do all of that, and rotate it when someone who knew it should no longer have access. Per-user identity needs OAuth, which is tracked in [#34](https://github.com/AIProductLabs/instant-mcp/issues/34).
+- **A shared token identifies the deployment, not a person.** Everyone who holds it can call every tool the configuration exposes, with the same upstream credential, and the log cannot tell callers apart. Give it only to clients that may do all of that, and rotate it when someone who knew it should no longer have access. For per-user identity, use [OAuth](#oauth).
 - **Use HTTPS.** The server does not terminate TLS, and a bearer token sent over plain HTTP can be read on the network. When the server listens beyond loopback, put it behind a reverse proxy or a host that provides HTTPS.
 
 [Require a token over HTTP](how-to/require-a-token.md) shows how to pass the header from Claude Code, Cursor, VS Code, and a script.
+
+### OAuth
+
+`server.auth.type: oauth` makes every request to `/mcp` present an access token issued by your identity provider. Hosted clients that add a server by URL and sign in with OAuth (Claude on the web, ChatGPT) need this. As with a shared token, `--host` and `server.host` may then be any address.
+
+```yaml
+server:
+  transport: http
+  host: 0.0.0.0
+  auth:
+    type: oauth
+    issuer: https://auth.example.com/ # the authorization server
+    audience: https://mcp.example.com/mcp # this server's public URL
+    requiredScopes: [mcp:tools] # optional
+```
+
+- **Instant MCP is the resource server.** It validates access tokens and issues none. Sign-in, consent, client registration, and token issuance belong to the authorization server named in `issuer`. The configuration holds no secret.
+- **Discovery.** The server answers `GET /.well-known/oauth-protected-resource` (and the same path with the path of the server's URL appended) with the protected resource metadata of [RFC 9728](https://www.rfc-editor.org/rfc/rfc9728): `resource`, `authorization_servers` (the issuer), `scopes_supported`, and `bearer_methods_supported`. A request to `/mcp` without a token is answered `401` with `WWW-Authenticate: Bearer resource_metadata="<that URL>"`, plus `scope="..."` when scopes are required.
+- **The check, on every request.** The token must be a JWT. Its signature must verify against a key the issuer publishes; `iss` must equal `issuer`; it must not have expired (`exp` is required; 30 seconds of clock difference are allowed); and `aud` must contain `audience`. A token the issuer signed for another service is refused. Accepted algorithms are RS256, RS384, RS512, PS256, PS384, PS512, ES256, ES384, ES512, and EdDSA; `none` and the shared-secret family (HS256 and so on) are refused. A refused token is answered `401` with `error="invalid_token"` and a fixed `error_description`. The check runs before the request body is read, and only the `Authorization` header counts.
+- **Scopes.** Every scope in `requiredScopes` must be in the token's `scope` claim (separated by spaces) or `scp` claim. Otherwise the answer is `403` with `error="insufficient_scope"` and the required scopes in `scope="..."`. One set of scopes applies to every tool; a separate scope for write operations is not available yet.
+- **Keys.** When `serve` starts the HTTP transport it reads the issuer's metadata (`/.well-known/oauth-authorization-server`, then `/.well-known/openid-configuration`), checks that it names the same issuer, and downloads the keys from its `jwks_uri`. If that fails, `serve` exits 1 with the URL and the reason. The keys are kept in memory. They are downloaded again when a token names a key that is not among them, which is how a key rotation is picked up without a restart, and when they are older than 15 minutes. Downloads caused by unknown keys happen at most once a minute, so tokens with made-up key ids cannot make the server send requests. `validate`, and `serve` over stdio, contact nothing.
+- **Fetching is bounded.** The metadata and the keys are fetched over https only, with the same address check as upstream requests (private, loopback, link-local, and metadata addresses are refused), no redirects, a 5 second limit, and a 512 KiB limit. `allowPrivateNetwork: true` under `server.auth` lifts the https and address rules for an identity provider on your own network. It is separate from `http.allowPrivateNetwork`.
+- **No token passthrough.** The access token is never sent to the upstream API. The upstream call uses the credential named in `credentials`, one per deployment, whoever signed in. If a caller passes their token as a tool argument, the log line and the tool result show `[REDACTED]`.
+- **Identity in the log.** Each tool call's log line carries `subject`, the token's `sub` claim. Nothing else of the token is logged, and refused requests are not logged.
+- **Everyone who signs in gets the same tools.** There is no per-user or per-group filtering.
+- **Use HTTPS.** As with a shared token, put the server behind a reverse proxy or a host that provides HTTPS. `audience` and `resource` must be the public https URL.
+
+[Let people sign in with OAuth](how-to/sign-in-with-oauth.md) has a worked example with an identity provider, what Claude and ChatGPT need for client registration, and what each refusal means.
 
 ### Request checks and limits
 
@@ -192,6 +226,10 @@ On `SIGTERM` or `SIGINT` the server stops accepting connections and lets request
 ## Downloading and pinning a description
 
 `api.openapi` is always a local file. `serve` and `validate` never use the network to load a description, so the operations an agent can call are decided by a file you have reviewed, and that file cannot change underneath you. Two commands download a description when you ask for it, and `api.source` records what was downloaded.
+
+### `instant-mcp init <url-or-file>`
+
+`init` writes a whole configuration: it downloads the description the way `fetch` does (same checks, same limits), saves it next to the new `instant-mcp.yaml`, and records `api.source.url` and `api.source.sha256`. It selects read operations only and never writes a credential value. See [Start from an API URL](how-to/start-from-an-api-url.md).
 
 ### `instant-mcp fetch <url>`
 

@@ -10,7 +10,8 @@ name: Release
 #   publish           uploads that exact tarball to npm, with provenance
 #   github-release    attaches the tarball to the GitHub Release, creating the
 #                     release from the CHANGELOG section if there is none
-#   verify-published  installs the version from npm and runs it
+#   verify-published  installs the version from npm, runs it, and lists its
+#                     tools over stdio and HTTP
 #
 # Re-running a failed run is safe: a version that is already on npm is not
 # published again, and an existing GitHub Release keeps its notes.
@@ -212,6 +213,19 @@ jobs:
             exit 1
           fi
           echo "npx instant-mcp@$VERSION --version printed $printed"
+
+      # The tag's checkout supplies the smoke script and the NWS example
+      # configuration; instant-mcp itself is installed from npm, into an empty
+      # directory. No dependencies are installed here.
+      - uses: actions/checkout@v7
+
+      # The same checks as `npm run smoke:pack`: validate, then initialize and
+      # tools/list over HTTP and over stdio. Nothing calls the upstream API.
+      - name: List the tools with the published version
+        timeout-minutes: 2
+        env:
+          VERSION: ${{ needs.verify.outputs.version }}
+        run: node scripts/published-smoke.mjs "$VERSION"
 
       - name: Check the dist-tag
         env:

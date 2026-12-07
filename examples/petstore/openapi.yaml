@@ -2,6 +2,8 @@ openapi: 3.0.3
 info:
   title: Petstore
   version: 1.0.0
+security:
+  - bearerAuth: []
 paths:
   /pets:
     get:
@@ -62,6 +64,10 @@ paths:
     get:
       summary: Health check without an operationId
 components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
   parameters:
     PetId:
       name: petId

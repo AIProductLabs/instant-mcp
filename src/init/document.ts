@@ -1,0 +1,129 @@
+// What `init` reads from an OpenAPI document besides its operations: where
+// the API is served and which credential it asks for. The document is
+// untrusted; everything returned here is validated or reduced to one line.
+import { isCredentialHeaderName } from "../config/index.js";
+import { isObject, type Json } from "../openapi/refs.js";
+import { sanitizeLine } from "../openapi/sanitize.js";
+
+/**
+ * A base URL as `api.baseUrl` accepts it (http or https, no credentials,
+ * query, fragment, or template variable), without a trailing slash.
+ * Undefined for anything else, including a relative URL.
+ */
+export function normalizeBaseUrl(value: string): string | undefined {
+  if (/[?#{}\s]/.test(value)) return undefined;
+  let url: URL;
+  try {
+    url = new URL(value);
+  } catch {
+    return undefined;
+  }
+  if (url.protocol !== "http:" && url.protocol !== "https:") return undefined;
+  if (url.username !== "" || url.password !== "") return undefined;
+  return `${url.origin}${url.pathname.replace(/\/+$/, "")}`;
+}
+
+/** The document's first absolute `servers` entry, normalized. */
+export function firstAbsoluteServer(document: Json): string | undefined {
+  const servers = isObject(document) ? document["servers"] : undefined;
+  if (!Array.isArray(servers)) return undefined;
+  for (const server of servers) {
+    const url = isObject(server) ? server["url"] : undefined;
+    if (typeof url !== "string") continue;
+    const normalized = normalizeBaseUrl(url);
+    if (normalized !== undefined) return normalized;
+  }
+  return undefined;
+}
+
+/** A `credentials` section the configuration schema accepts, minus `env`. */
+export type CredentialProposal =
+  | { readonly type: "bearer" }
+  | { readonly type: "header"; readonly header: string };
+
+export interface SecurityScheme {
+  /** The scheme's name in `components.securitySchemes`, as one line. */
+  readonly name: string;
+  /** What kind of scheme it is, for messages. */
+  readonly kind: string;
+  /** Present when instant-mcp can send this credential. */
+  readonly proposal?: CredentialProposal;
+}
+
+const MAX_SCHEMES = 32;
+
+/**
+ * The document's security schemes, those named by the top-level `security`
+ * requirement first. A scheme that only asks for a User-Agent header is left
+ * out: instant-mcp always sends its own.
+ */
+export function readSecuritySchemes(document: Json): SecurityScheme[] {
+  if (!isObject(document)) return [];
+  const components = document["components"];
+  const declared = isObject(components)
+    ? components["securitySchemes"]
+    : undefined;
+  if (!isObject(declared)) return [];
+
+  const order: string[] = [];
+  const security = document["security"];
+  if (Array.isArray(security)) {
+    for (const requirement of security) {
+      if (isObject(requirement)) order.push(...Object.keys(requirement));
+    }
+  }
+  order.push(...Object.keys(declared));
+
+  const schemes: SecurityScheme[] = [];
+  const seen = new Set<string>();
+  for (const key of order) {
+    if (seen.has(key) || !Object.hasOwn(declared, key)) continue;
+    seen.add(key);
+    if (schemes.length >= MAX_SCHEMES) break;
+    const scheme = describeScheme(key, declared[key]);
+    if (scheme !== undefined) schemes.push(scheme);
+  }
+  return schemes;
+}
+
+function describeScheme(
+  key: string,
+  raw: Json | undefined,
+): SecurityScheme | undefined {
+  const name = sanitizeLine(key, 80) ?? "(unnamed)";
+  if (!isObject(raw)) return { name, kind: "unreadable" };
+  const type = raw["type"];
+  if (type === "http") {
+    const scheme =
+      typeof raw["scheme"] === "string" ? raw["scheme"].toLowerCase() : "";
+    if (scheme === "bearer")
+      return { name, kind: "HTTP bearer token", proposal: { type: "bearer" } };
+    return {
+      name,
+      kind: scheme === "basic" ? "HTTP basic" : "HTTP authentication",
+    };
+  }
+  if (type === "apiKey") {
+    const header = raw["name"];
+    if (raw["in"] !== "header" || typeof header !== "string")
+      return { name, kind: "API key outside a header" };
+    if (header.toLowerCase() === "user-agent") return undefined;
+    if (!isCredentialHeaderName(header))
+      return { name, kind: "API key in a header that cannot be set" };
+    return {
+      name,
+      kind: `API key in the ${header} header`,
+      proposal: { type: "header", header },
+    };
+  }
+  if (type === "oauth2" || type === "openIdConnect") {
+    // The access token is sent as a bearer token; getting one is up to the
+    // operator.
+    return {
+      name,
+      kind: type === "oauth2" ? "OAuth 2.0" : "OpenID Connect",
+      proposal: { type: "bearer" },
+    };
+  }
+  return { name, kind: "unsupported" };
+}

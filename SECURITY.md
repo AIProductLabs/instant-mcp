@@ -55,6 +55,9 @@ A report is in scope when Instant MCP fails to enforce a limit it documents. Exa
 - Disclosure of a credential in logs, error messages, or tool results.
 - Calling a tool over HTTP without the token while `server.auth` is configured, or making the
   HTTP transport listen beyond loopback without `server.auth`.
+- With `server.auth.type: oauth`: having a token accepted that is expired, forged, signed with
+  an algorithm that is not public-key, or issued by another issuer or for another audience; or
+  making Instant MCP send a caller's access token to the upstream API.
 - Code execution, or exhaustion of memory, CPU, or disk, caused by a crafted OpenAPI document.
 
 The limits are described in [docs/configuration.md](docs/configuration.md).

@@ -45,9 +45,12 @@ npm run smoke:pack
 ```
 
 `npm run smoke:pack` builds, packs the package, installs the tarball into an empty temporary
-directory, and runs the installed `instant-mcp` (`--help`, `--version`, and `validate` against
-`examples/nws`). It also fails if the tarball contains anything other than `dist/`, `README.md`,
-`LICENSE`, and `package.json`. CI runs the same checks.
+directory, and runs the installed `instant-mcp`: `--help`, `--version`, `validate` against
+`examples/nws`, then `serve` over HTTP (on a free loopback port) and over stdio, sending
+`initialize` and `tools/list` to each and comparing the tool names. Nothing calls the upstream API.
+It also fails if the tarball contains anything other than `dist/`, `README.md`, `LICENSE`, and
+`package.json`. CI runs the same checks. After a release, `node scripts/published-smoke.mjs <version>`
+runs them against the version installed from npm.
 
 ## Dependencies
 
@@ -101,7 +104,7 @@ A release is made by merging a pull request. Two workflows do the work:
 | `verify` | Checks that the tag, `package.json`, `package-lock.json` and `CHANGELOG.md` agree and that the tagged commit is on `main`. Audits the runtime dependencies. Runs lint, typecheck, tests and the packed-tarball smoke test, then packs the tarball. |
 | `publish` | Uploads that exact tarball to npm with a [provenance attestation](https://docs.npmjs.com/generating-provenance-statements). Waits for approval in the `npm` environment. Skipped if the version is already on npm. |
 | `github-release` | Attaches the tarball to the GitHub Release. |
-| `verify-published` | Waits for the version to appear on npm, then runs it with `npx`. |
+| `verify-published` | Waits for the version to appear on npm, runs it with `npx`, then installs it into an empty directory and runs the packed-tarball smoke checks against it: the job fails if the published package cannot list its tools over stdio or HTTP. |
 
 To release:
 
