@@ -199,7 +199,7 @@ async function readCache(
         documentPath,
         located: {
           bytes,
-          ...parseDescription(bytes, meta.document),
+          ...parseDescription(bytes, meta.document, meta.url),
           download: {
             url: meta.url,
             fileName: meta.document,

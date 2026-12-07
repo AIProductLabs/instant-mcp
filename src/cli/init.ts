@@ -117,15 +117,21 @@ export type Outcome<T> =
 /**
  * Parse and normalize a document; the file name only decides JSON or YAML.
  * The returned document is the OpenAPI 3 view, so a Swagger 2.0 document's
- * server and security schemes are read the same way.
+ * server and security schemes are read the same way. `sourceUrl` is the URL
+ * the document was downloaded from: a Swagger 2.0 document that declares a
+ * `basePath` and no `host` is served by that URL's host.
  */
-export function parseDescription(bytes: Uint8Array, fileName: string) {
+export function parseDescription(
+  bytes: Uint8Array,
+  fileName: string,
+  sourceUrl?: string,
+) {
   const document = parseDocumentText(
     decodeDocument(bytes),
     formatForPath(fileName),
   );
   return {
-    document: openApi3View(document),
+    document: openApi3View(document, sourceUrl),
     description: normalizeOpenApiDocument(document),
   };
 }
@@ -223,7 +229,7 @@ export async function locateByUrl(
         ok: true,
         value: {
           bytes,
-          ...parseDescription(bytes, fileName),
+          ...parseDescription(bytes, fileName, pinUrl(attempt.url)),
           download: {
             url: pinUrl(attempt.url),
             fileName,

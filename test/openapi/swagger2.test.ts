@@ -600,6 +600,61 @@ describe("Swagger 2.0: what init reads", () => {
     expect(firstAbsoluteServer(view(extra))).toBe(expected);
   });
 
+  it.each<[Record<string, Json>, string | undefined, string | undefined]>([
+    // No host: the document is served where it was downloaded from.
+    [
+      { basePath: "/v2" },
+      "https://example.com/docs/swagger.json?x=1",
+      "https://example.com/v2",
+    ],
+    // No schemes either: the scheme it was downloaded with.
+    [
+      { basePath: "/v2" },
+      "http://127.0.0.1:8080/swagger.json",
+      "http://127.0.0.1:8080/v2",
+    ],
+    // Declared schemes still decide.
+    [
+      { basePath: "/v2", schemes: ["http"] },
+      "https://example.com/swagger.json",
+      "http://example.com/v2",
+    ],
+    [
+      { basePath: "/v2", schemes: ["ws"] },
+      "https://example.com/swagger.json",
+      undefined,
+    ],
+    // A declared host is never replaced.
+    [
+      { host: "api.example.com", basePath: "/v2" },
+      "https://docs.example.com/swagger.json",
+      "https://api.example.com/v2",
+    ],
+    // Nothing to preserve: the caller falls back to what it was given.
+    [{}, "https://example.com/swagger.json", undefined],
+    [
+      { basePath: "/" },
+      "https://example.com/swagger.json",
+      "https://example.com",
+    ],
+    [{ basePath: "v2" }, "https://example.com/swagger.json", undefined],
+    [
+      { host: 3, basePath: "/v2" },
+      "https://example.com/swagger.json",
+      undefined,
+    ],
+    [{ basePath: "/v2" }, "file:///tmp/swagger.json", undefined],
+    [{ basePath: "/v2" }, "not a url", undefined],
+    [{ basePath: "/v2" }, undefined, undefined],
+  ])(
+    "without a host, %j downloaded from %s is served at %s",
+    (extra, sourceUrl, expected) => {
+      expect(firstAbsoluteServer(openApi3View(doc({}, extra), sourceUrl))).toBe(
+        expected,
+      );
+    },
+  );
+
   it("reads the security definitions as credential hints", () => {
     const document = openApi3View(
       parseDocumentText(readFileSync(SMALL, "utf8"), "yaml"),

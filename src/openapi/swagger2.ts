@@ -229,27 +229,65 @@ export function convertBody(
   return { kind: "json", requestBody };
 }
 
+/** The host and scheme of the URL a document was downloaded from. */
+function sourceOrigin(
+  sourceUrl: string | undefined,
+): { host: string; scheme: string } | undefined {
+  if (sourceUrl === undefined) return undefined;
+  let url: URL;
+  try {
+    url = new URL(sourceUrl);
+  } catch {
+    return undefined;
+  }
+  if (url.protocol !== "http:" && url.protocol !== "https:") return undefined;
+  return { host: url.host, scheme: url.protocol.slice(0, -1) };
+}
+
 /**
  * `host`, `basePath` and `schemes` as one server URL, HTTPS when the document
- * offers it or names no scheme. Undefined without a host, or when the only
- * schemes are not HTTP ones.
+ * offers it or names no scheme.
+ *
+ * Swagger 2.0 says a document without `host` is served by the host it was
+ * downloaded from, and one without `schemes` over the scheme it was
+ * downloaded with. So a document that declares a `basePath` but no `host`
+ * takes the host, and when it names no scheme the scheme, of `sourceUrl`.
+ *
+ * Undefined when the only schemes are not HTTP ones, and without a host
+ * when there is no `basePath` or no source URL: the caller then decides
+ * from what it was given.
  */
-export function serverUrl(root: JsonObject): string | undefined {
-  const host = root["host"];
-  if (typeof host !== "string" || host === "") return undefined;
+export function serverUrl(
+  root: JsonObject,
+  sourceUrl?: string,
+): string | undefined {
+  const basePath = root["basePath"];
+  const path =
+    typeof basePath === "string" && basePath.startsWith("/") ? basePath : "";
+  const declared = root["host"];
+  let host: string;
+  let inherited: string | undefined;
+  if (typeof declared === "string" && declared !== "") {
+    host = declared;
+  } else {
+    const source = sourceOrigin(sourceUrl);
+    if (declared !== undefined || path === "" || source === undefined)
+      return undefined;
+    host = source.host;
+    inherited = source.scheme;
+  }
   const schemes = Array.isArray(root["schemes"])
     ? root["schemes"].filter((s): s is string => typeof s === "string")
     : [];
   const scheme =
-    schemes.length === 0 || schemes.includes("https")
-      ? "https"
-      : schemes.includes("http")
-        ? "http"
-        : undefined;
+    schemes.length === 0
+      ? (inherited ?? "https")
+      : schemes.includes("https")
+        ? "https"
+        : schemes.includes("http")
+          ? "http"
+          : undefined;
   if (scheme === undefined) return undefined;
-  const basePath = root["basePath"];
-  const path =
-    typeof basePath === "string" && basePath.startsWith("/") ? basePath : "";
   return `${scheme}://${host}${path}`;
 }
 
@@ -291,11 +329,14 @@ function convertSecurityScheme(raw: Json): Json {
  * document's `host`/`basePath`/`schemes` and `securityDefinitions`. Paths,
  * operations and `security` requirements are the same in both and are not
  * touched. A 3.x document, or anything else, is returned as it is.
+ *
+ * `sourceUrl` is where the document was downloaded from, when it was: a
+ * Swagger 2.0 document with a `basePath` and no `host` is served there.
  */
-export function openApi3View(document: Json): Json {
+export function openApi3View(document: Json, sourceUrl?: string): Json {
   if (!isSwagger2(document)) return document;
   const view: JsonObject = { ...document };
-  const url = serverUrl(document);
+  const url = serverUrl(document, sourceUrl);
   if (url === undefined) delete view["servers"];
   else view["servers"] = [{ url }];
   const definitions = document["securityDefinitions"];

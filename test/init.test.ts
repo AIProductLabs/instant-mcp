@@ -270,6 +270,28 @@ describe("init from an API base URL", () => {
     expect(checked.io.out).toContain("Tools (2):");
   });
 
+  it("keeps the basePath of a Swagger 2.0 description that names no host", async () => {
+    const body = JSON.stringify({
+      swagger: "2.0",
+      info: { title: "Pets", version: "1" },
+      basePath: "/v2",
+      paths: { "/pets": { get: { operationId: "listPets" } } },
+    });
+    const server = await serveFiles({ "/docs/swagger.json": body });
+    const dir = tempDir();
+    const { code, io } = await init([
+      `${server.origin}/docs/swagger.json`,
+      "--allow-private-network",
+      "--out",
+      dir,
+    ]);
+    expect(io.err).toBe("");
+    expect(code).toBe(0);
+    // The host is the one the document was downloaded from.
+    expect(parsed(dir).api.baseUrl).toBe(`${server.origin}/v2`);
+    expect(io.out).toContain(`Base URL: ${server.origin}/v2 (from`);
+  });
+
   it("tries the common paths at the root of the origin too", async () => {
     const server = await serveFiles({ "/v3/api-docs": document(PETS) });
     const dir = tempDir();
