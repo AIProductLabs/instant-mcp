@@ -407,10 +407,13 @@ function normalizeOperation(ctx: OperationContext): NormalizedOperation {
     MAX_DESCRIPTION_LENGTH,
   );
 
+  const tags = normalizeTags(operation["tags"]);
+
   return {
     operationId,
     method,
     pathTemplate,
+    ...(tags.length > 0 && { tags }),
     ...(summary !== undefined && { summary }),
     ...(description !== undefined && { description }),
     ...(operation["deprecated"] === true && { deprecated: true }),
@@ -418,6 +421,21 @@ function normalizeOperation(ctx: OperationContext): NormalizedOperation {
     ...(requestBody !== undefined && { requestBody }),
     isWrite: !READ_METHODS.has(method),
   };
+}
+
+const MAX_TAGS_PER_OPERATION = 32;
+const MAX_TAG_LENGTH = 128;
+
+/** The operation's tags as single-line text, without duplicates. Anything else is dropped. */
+function normalizeTags(raw: Json | undefined): string[] {
+  if (!Array.isArray(raw)) return [];
+  const tags = new Set<string>();
+  for (const value of raw) {
+    if (tags.size >= MAX_TAGS_PER_OPERATION) break;
+    const tag = sanitizeLine(value, MAX_TAG_LENGTH);
+    if (tag !== undefined) tags.add(tag);
+  }
+  return [...tags];
 }
 
 function normalizeParameter(

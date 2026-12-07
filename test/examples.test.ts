@@ -5,7 +5,8 @@
 // configuration is checked on its own, and validated when the file is there.
 import { spawn, type ChildProcess } from "node:child_process";
 import { once } from "node:events";
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
@@ -189,6 +190,52 @@ describe("examples/petstore", () => {
     expect(result.isError).toBeFalsy();
     expect(text(result)).toContain("HTTP 200");
     expect(text(result)).toContain('"name":"Tom"');
+  });
+
+  it("init finds the description and writes a read-only configuration", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "instant-mcp-examples-"));
+    try {
+      const out = capture();
+      const env = { PETSTORE_TOKEN: TOKEN };
+      const code = await run(
+        [
+          "init",
+          baseUrl,
+          "--allow-private-network",
+          "--token-env",
+          "PETSTORE_TOKEN",
+          "--out",
+          dir,
+        ],
+        out,
+        { env },
+      );
+      expect(out.err).toContain("1 warning");
+      expect(code).toBe(0);
+      const config = readFileSync(join(dir, "instant-mcp.yaml"), "utf8");
+      expect(config).toContain("type: bearer");
+      expect(config).toContain("env: PETSTORE_TOKEN");
+      expect(config).toMatch(/^ {2}listPets:/m);
+      expect(config).toMatch(/^ {2}# deletePet:/m);
+      expect(config).not.toContain(TOKEN);
+      expect(out.out + out.err).not.toContain(TOKEN);
+      expect(readFileSync(join(dir, "openapi.yaml"))).toEqual(
+        readFileSync(join(EXAMPLES, "petstore/openapi.yaml")),
+      );
+
+      const checked = capture();
+      expect(
+        await run(
+          ["validate", "--config", join(dir, "instant-mcp.yaml")],
+          checked,
+          { env },
+        ),
+      ).toBe(0);
+      expect(checked.out).toContain("Tools (4):");
+      expect(checked.out).not.toContain("write");
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 
   it("logs calls to stderr without the token", async () => {

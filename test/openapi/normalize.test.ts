@@ -113,6 +113,28 @@ describe("normalizeOpenApiDocument: operations", () => {
     });
   });
 
+  it("keeps tags as single lines without duplicates", () => {
+    const { operations } = normalizeOpenApiDocument({
+      openapi: "3.1.0",
+      info: { title: "T", version: "1" },
+      paths: {
+        "/a": {
+          get: {
+            operationId: "a",
+            tags: ["pets", "pets", "two\nlines", 7, ""],
+          },
+          post: { operationId: "b", tags: "pets" },
+          put: { operationId: "c" },
+        },
+      },
+    });
+    expect(operations.map((op) => [op.operationId, op.tags])).toEqual([
+      ["a", ["pets", "two lines"]],
+      ["c", undefined],
+      ["b", undefined],
+    ]);
+  });
+
   it("ignores non-method path item keys", () => {
     const api = normalizeOpenApiDocument(
       doc({ "/x": { summary: "s", get: op("a"), "x-ext": op("b") } }),

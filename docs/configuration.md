@@ -227,6 +227,10 @@ On `SIGTERM` or `SIGINT` the server stops accepting connections and lets request
 
 `api.openapi` is always a local file. `serve` and `validate` never use the network to load a description, so the operations an agent can call are decided by a file you have reviewed, and that file cannot change underneath you. Two commands download a description when you ask for it, and `api.source` records what was downloaded.
 
+### `instant-mcp init <url-or-file>`
+
+`init` writes a whole configuration: it downloads the description the way `fetch` does (same checks, same limits), saves it next to the new `instant-mcp.yaml`, and records `api.source.url` and `api.source.sha256`. It selects read operations only and never writes a credential value. See [Start from an API URL](how-to/start-from-an-api-url.md).
+
 ### `instant-mcp fetch <url>`
 
 ```sh

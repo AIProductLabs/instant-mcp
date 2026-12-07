@@ -237,7 +237,10 @@ describe("parseConfig: invalid documents", () => {
       parseConfig(base({ operations: {} }), { source: SOURCE, env: {} }),
     );
     expect(err.issues).toEqual([
-      { path: "operations", message: "must allow at least one operation" },
+      {
+        path: "operations",
+        message: "no operations selected; list at least one operationId",
+      },
     ]);
   });
 
