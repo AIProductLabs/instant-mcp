@@ -37,6 +37,42 @@ describe("parseConfig: server", () => {
     });
   });
 
+  it("accepts auth with one variable name or a list", () => {
+    expect(parse().server.auth).toBeUndefined();
+    expect(parse({ auth: { type: "bearer", env: "T1" } }).server.auth).toEqual({
+      type: "bearer",
+      env: ["T1"],
+    });
+    expect(
+      parse({ transport: "http", auth: { type: "bearer", env: ["T1", "T2"] } })
+        .server,
+    ).toEqual({
+      transport: "http",
+      host: "127.0.0.1",
+      port: 3000,
+      auth: { type: "bearer", env: ["T1", "T2"] },
+    });
+  });
+
+  it("does not read the variables: no secret is in the configuration", () => {
+    // Unset here; `serve` reads them when it starts the HTTP transport.
+    expect(() =>
+      parse({ auth: { type: "bearer", env: "UNSET" } }),
+    ).not.toThrow();
+  });
+
+  it("does not repeat a misplaced secret in the error", () => {
+    const secret = "config-test-token-0123456789abcdef!";
+    let error: unknown;
+    try {
+      parse({ auth: { type: "bearer", env: secret } });
+    } catch (e) {
+      error = e;
+    }
+    expect(error).toBeInstanceOf(ConfigError);
+    expect((error as ConfigError).message).not.toContain(secret);
+  });
+
   it.each([
     [{ transport: "sse" }, "server.transport"],
     [{ transport: true }, "server.transport"],
@@ -48,7 +84,19 @@ describe("parseConfig: server", () => {
     [{ port: 65536 }, "server.port"],
     [{ port: 80.5 }, "server.port"],
     [{ port: "3000" }, "server.port"],
-    [{ auth: "none" }, "server"],
+    [{ tls: true }, "server"],
+    [{ auth: "none" }, "server.auth"],
+    [{ auth: {} }, "server.auth.type"],
+    [{ auth: { type: "bearer" } }, "server.auth.env"],
+    [{ auth: { type: "oauth", env: "T" } }, "server.auth.type"],
+    [{ auth: { type: "bearer", env: "" } }, "server.auth.env"],
+    [{ auth: { type: "bearer", env: [] } }, "server.auth.env"],
+    [{ auth: { type: "bearer", env: ["T", "T"] } }, "server.auth.env"],
+    [
+      { auth: { type: "bearer", env: ["T", "not a name"] } },
+      "server.auth.env[1]",
+    ],
+    [{ auth: { type: "bearer", env: "T", token: "x" } }, "server.auth"],
   ])("rejects %j", (server, path) => {
     let error: unknown;
     try {

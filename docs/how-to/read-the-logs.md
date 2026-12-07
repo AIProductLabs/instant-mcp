@@ -4,7 +4,9 @@
 
 `serve` uses stdout for the MCP protocol, so everything else goes to stderr: warnings from loading
 the description, one start line, and then one JSON line per tool call. With `--transport http`
-the log is the same, on the stderr of the process you started.
+the log is the same, on the stderr of the process you started. Requests refused with `401`
+because they lack the token ([Require a token over HTTP](require-a-token.md)) never reach a tool
+and are not logged; the token itself is never written to the log.
 
 ```text
 instant-mcp serve: serving 3 tool(s) over stdio

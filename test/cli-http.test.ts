@@ -155,6 +155,313 @@ describe("serve --transport http: loopback-only rule", () => {
   });
 });
 
+describe("serve --transport http: bearer token", () => {
+  const SERVER_TOKEN = "cli-http-server-token-0123456789abcdef";
+  const NEXT_TOKEN = "cli-http-server-next-0123456789abcdef";
+  const SHORT_TOKEN = "cli-http-short-token-31-chars--";
+  const AUTH =
+    "server:\n  transport: http\n  port: 0\n  auth:\n    type: bearer\n    env: SERVER_TOKEN";
+  const AUTH_TWO =
+    "server:\n  transport: http\n  port: 0\n  auth:\n    type: bearer\n    env: [SERVER_TOKEN, SERVER_TOKEN_NEXT]";
+
+  const post = (
+    url: string,
+    headers: Record<string, string> = {},
+    petId = "1",
+  ) =>
+    fetch(url, {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        accept: "application/json, text/event-stream",
+        ...headers,
+      },
+      body: JSON.stringify({
+        jsonrpc: "2.0",
+        id: 1,
+        method: "tools/call",
+        params: { name: "showPetById", arguments: { petId } },
+      }),
+    });
+
+  async function upstreamConfig(extra: string) {
+    upstream = await startServer((_req, res) => {
+      res.setHeader("content-type", "application/json");
+      res.end('{"id":1}');
+    });
+    return writeConfig(extra, `${upstream.origin}/v1`);
+  }
+
+  it("refuses callers without the token and makes no upstream request", async () => {
+    const config = await upstreamConfig(AUTH);
+    const { io, url, origin, stop, exit } = await serving(
+      ["--config", config],
+      {
+        env: { ...ENV, SERVER_TOKEN },
+      },
+    );
+    expect(io.err).toContain("must send a bearer token (1 accepted)");
+
+    const refused = [
+      await post(url),
+      await post(url, { authorization: `Bearer ${NEXT_TOKEN}` }),
+      await post(url, { authorization: `Bearer ${TOKEN}` }),
+      await post(`${url}?token=${SERVER_TOKEN}`),
+      await post(`${url}?access_token=${SERVER_TOKEN}`),
+    ];
+    for (const res of refused) {
+      expect(res.status).toBe(401);
+      expect(res.headers.get("www-authenticate")).toMatch(/^Bearer/);
+      expect(await res.text()).not.toContain(SERVER_TOKEN);
+    }
+    expect(upstream?.requests).toHaveLength(0);
+    expect((await fetch(`${origin}/healthz`)).status).toBe(200);
+
+    const res = await post(url, { authorization: `Bearer ${SERVER_TOKEN}` });
+    expect(res.status).toBe(200);
+    expect(await res.text()).toContain("HTTP 200");
+    expect(upstream?.requests).toHaveLength(1);
+    // The inbound token is never sent upstream; the upstream credential is.
+    expect(upstream?.requests[0]?.headers.authorization).toBe(
+      `Bearer ${TOKEN}`,
+    );
+
+    stop.abort();
+    expect(await exit).toBe(0);
+    expect(io.err).not.toContain(SERVER_TOKEN);
+    expect(io.err).not.toContain(TOKEN);
+    expect(io.out).toBe("");
+  });
+
+  it("accepts either of two tokens, and one when the other is unset", async () => {
+    const config = await upstreamConfig(AUTH_TWO);
+    const both = await serving(["--config", config], {
+      env: { ...ENV, SERVER_TOKEN, SERVER_TOKEN_NEXT: NEXT_TOKEN },
+    });
+    expect(both.io.err).toContain("(2 accepted)");
+    for (const token of [SERVER_TOKEN, NEXT_TOKEN]) {
+      const res = await post(both.url, { authorization: `Bearer ${token}` });
+      expect(res.status).toBe(200);
+    }
+    both.stop.abort();
+    expect(await both.exit).toBe(0);
+    expect(both.io.err).not.toContain(SERVER_TOKEN);
+    expect(both.io.err).not.toContain(NEXT_TOKEN);
+
+    const one = await serving(["--config", config], {
+      env: { ...ENV, SERVER_TOKEN_NEXT: NEXT_TOKEN },
+    });
+    expect(one.io.err).toContain("(1 accepted)");
+    expect(
+      (await post(one.url, { authorization: `Bearer ${SERVER_TOKEN}` })).status,
+    ).toBe(401);
+    expect(
+      (await post(one.url, { authorization: `Bearer ${NEXT_TOKEN}` })).status,
+    ).toBe(200);
+    one.stop.abort();
+    expect(await one.exit).toBe(0);
+  });
+
+  it("listens on 0.0.0.0 when authentication is configured", async () => {
+    const config = await upstreamConfig(AUTH);
+    const { io, url, stop, exit } = await serving(
+      ["--config", config, "--host", "0.0.0.0"],
+      { env: { ...ENV, SERVER_TOKEN } },
+    );
+    expect(io.err).toContain("over http at http://0.0.0.0:");
+    const local = `http://127.0.0.1:${new URL(url).port}/mcp`;
+    expect((await post(local)).status).toBe(401);
+    expect(
+      (await post(local, { authorization: `Bearer ${SERVER_TOKEN}` })).status,
+    ).toBe(200);
+    stop.abort();
+    expect(await exit).toBe(0);
+  });
+
+  it("keeps the token out of the log when a caller passes it as an argument", async () => {
+    const config = await upstreamConfig(AUTH);
+    const { io, url, stop, exit } = await serving(["--config", config], {
+      env: { ...ENV, SERVER_TOKEN },
+    });
+    const res = await post(
+      url,
+      { authorization: `Bearer ${SERVER_TOKEN}` },
+      SERVER_TOKEN,
+    );
+    expect(res.status).toBe(200);
+    stop.abort();
+    expect(await exit).toBe(0);
+    expect(io.err).toContain('"event":"tool-call"');
+    expect(io.err).toContain("[REDACTED]");
+    expect(io.err).not.toContain(SERVER_TOKEN);
+  });
+
+  it("keeps a token with punctuation out of the log, however it is encoded", async () => {
+    // Characters that are percent-encoded in a path and escaped in JSON.
+    const punctuated = `cli-http/punct"token\\'0123456789abcdef+==`;
+    const config = await upstreamConfig(AUTH);
+    const { io, url, stop, exit } = await serving(["--config", config], {
+      env: { ...ENV, SERVER_TOKEN: punctuated },
+    });
+    const headers = { authorization: `Bearer ${punctuated}` };
+    const call = (name: string, args: Record<string, string>) =>
+      fetch(url, {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          accept: "application/json, text/event-stream",
+          ...headers,
+        },
+        body: JSON.stringify({
+          jsonrpc: "2.0",
+          id: 1,
+          method: "tools/call",
+          params: { name, arguments: args },
+        }),
+      }).then((res) => res.text());
+
+    // As a path argument (logged percent-encoded), as an unknown tool name
+    // (logged and returned JSON-escaped), and far enough into a long name
+    // that the logged name is cut inside it.
+    const answers = [
+      await call("showPetById", { petId: punctuated }),
+      await call(`no-such-${punctuated}`, {}),
+      await call(`${"x".repeat(100)}${punctuated}`, {}),
+      await call("showPetById", { [punctuated]: "1" }),
+    ];
+    stop.abort();
+    expect(await exit).toBe(0);
+
+    const lines = io.err.split("\n").filter((l) => l.startsWith("{"));
+    expect(lines).toHaveLength(4);
+    const forms = [
+      punctuated,
+      encodeURIComponent(punctuated),
+      encodeURIComponent(punctuated).replaceAll("'", "%27"),
+      JSON.stringify(punctuated).slice(1, -1),
+      // Recognizable pieces, in case only part of it were replaced.
+      "0123456789abcdef",
+      "%2B%3D%3D",
+      "+==",
+    ];
+    for (const text of [io.err, ...answers]) {
+      for (const form of forms) expect(text).not.toContain(form);
+    }
+    for (const line of lines) {
+      const fields = Object.values(JSON.parse(line) as Record<string, unknown>);
+      for (const value of fields) {
+        if (typeof value !== "string") continue;
+        expect(decodeURIComponent(value)).not.toContain(punctuated);
+      }
+    }
+    expect(io.err).toContain("[REDACTED]");
+  });
+
+  it.each([
+    [
+      "a token under 32 characters",
+      AUTH,
+      { SERVER_TOKEN: SHORT_TOKEN },
+      "the token in environment variable SERVER_TOKEN is shorter than 32 characters",
+    ],
+    [
+      "a short second token",
+      AUTH_TWO,
+      { SERVER_TOKEN, SERVER_TOKEN_NEXT: SHORT_TOKEN },
+      "SERVER_TOKEN_NEXT is shorter than 32 characters",
+    ],
+    [
+      "an unset variable",
+      AUTH,
+      {},
+      "server.auth: environment variable SERVER_TOKEN is not set",
+    ],
+    [
+      "no variable set",
+      AUTH_TWO,
+      { SERVER_TOKEN: "" },
+      "none of the environment variables SERVER_TOKEN, SERVER_TOKEN_NEXT is set",
+    ],
+  ])(
+    "exits 1 for %s without printing it",
+    async (_name, extra, env, message) => {
+      const io = capture();
+      const code = await run(["serve", "--config", writeConfig(extra)], io, {
+        env: { ...ENV, ...env },
+      });
+      expect(code).toBe(1);
+      expect(io.err).toContain(message);
+      expect(io.err).not.toContain("serving");
+      expect(io.err).not.toContain(SHORT_TOKEN);
+      expect(io.err).not.toContain(SERVER_TOKEN + "\n");
+      expect(io.out).toBe("");
+    },
+  );
+
+  it("does not read server.auth over stdio or for validate", async () => {
+    const config = writeConfig(AUTH);
+    const io = capture();
+    const code = await run(
+      ["serve", "--config", config, "--transport", "stdio"],
+      io,
+      {
+        env: ENV,
+        transport: () => ({
+          serve: () => Promise.resolve(),
+          close: () => Promise.resolve(),
+        }),
+      },
+    );
+    expect(code).toBe(0);
+    const validated = capture();
+    expect(
+      await run(["validate", "--config", config], validated, { env: ENV }),
+    ).toBe(0);
+  });
+});
+
+describe("token", () => {
+  it("prints a new random token that serve accepts", async () => {
+    const first = capture();
+    const second = capture();
+    expect(await run(["token"], first)).toBe(0);
+    expect(await run(["token"], second)).toBe(0);
+    expect(first.out).toMatch(/^[A-Za-z0-9_-]{43}\n$/);
+    expect(first.out).not.toBe(second.out);
+    expect(first.err).toBe("");
+
+    const { url, stop, exit } = await serving(
+      [
+        "--config",
+        writeConfig(
+          "server:\n  transport: http\n  port: 0\n  auth:\n    type: bearer\n    env: SERVER_TOKEN",
+        ),
+      ],
+      { env: { ...ENV, SERVER_TOKEN: first.out.trim() } },
+    );
+    const res = await fetch(url, {
+      method: "GET",
+      headers: { authorization: `Bearer ${first.out.trim()}` },
+    });
+    expect(res.status).toBe(405);
+    stop.abort();
+    expect(await exit).toBe(0);
+  });
+
+  it("takes no arguments or options, and has help", async () => {
+    const extra = capture();
+    expect(await run(["token", "32"], extra)).toBe(2);
+    expect(extra.err).toContain("unexpected argument");
+    const option = capture();
+    expect(await run(["token", "--config", "x.yaml"], option)).toBe(2);
+    expect(option.err).toContain("--config is not valid here");
+    const help = capture();
+    expect(await run(["token", "--help"], help)).toBe(0);
+    expect(help.out).toContain("Usage: instant-mcp token");
+    expect(extra.out + option.out).toBe("");
+  });
+});
+
 describe("serve --transport http: serving", () => {
   it("serves /mcp and /healthz, logs the request id, and stops on a signal", async () => {
     upstream = await startServer((_req, res) => {

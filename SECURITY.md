@@ -53,6 +53,8 @@ A report is in scope when Instant MCP fails to enforce a limit it documents. Exa
   `http.allowPrivateNetwork` is off, or while `--allow-private-network` is not given to
   `instant-mcp fetch` or `instant-mcp refresh`.
 - Disclosure of a credential in logs, error messages, or tool results.
+- Calling a tool over HTTP without the token while `server.auth` is configured, or making the
+  HTTP transport listen beyond loopback without `server.auth`.
 - Code execution, or exhaustion of memory, CPU, or disk, caused by a crafted OpenAPI document.
 
 The limits are described in [docs/configuration.md](docs/configuration.md).

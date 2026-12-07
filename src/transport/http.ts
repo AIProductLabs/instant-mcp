@@ -5,6 +5,7 @@ import { isIP, type AddressInfo } from "node:net";
 import type { Server } from "@modelcontextprotocol/sdk/server/index.js";
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
 import type { Transport } from "@modelcontextprotocol/sdk/shared/transport.js";
+import type { BearerTokenAuth } from "./auth.js";
 import { withRequestId } from "./request-context.js";
 
 export const DEFAULT_HTTP_HOST = "127.0.0.1";
@@ -30,8 +31,16 @@ export interface HttpTransportOptions {
   readonly createServer: () => Server;
   /** Reported by `GET /healthz`. */
   readonly info: { readonly version: string; readonly toolCount: number };
-  /** Default 127.0.0.1. Must be a loopback address; see {@link BindRefusedError}. */
+  /**
+   * Default 127.0.0.1. Must be a loopback address unless `auth` is set; see
+   * {@link BindRefusedError}.
+   */
   readonly host?: string;
+  /**
+   * Inbound authentication for `/mcp`. Without it every caller is accepted,
+   * and the server only binds to a loopback address.
+   */
+  readonly auth?: BearerTokenAuth;
   /** Default 3000. 0 picks a free port. */
   readonly port?: number;
   readonly maxRequestBytes?: number;
@@ -45,10 +54,10 @@ export class HttpListenError extends Error {
 }
 
 /**
- * Raised for a host that is not a loopback address. The HTTP transport has
- * no inbound authentication, and the process holds the upstream credential,
- * so anyone who can reach the port can use that credential. There is no
- * option that turns this rule off.
+ * Raised for a host that is not a loopback address when no inbound
+ * authentication is configured. The process holds the upstream credential,
+ * so anyone who can reach the port could use that credential. Configuring
+ * authentication is the only way to listen on another address.
  */
 export class BindRefusedError extends HttpListenError {
   override readonly name = "BindRefusedError";
@@ -57,7 +66,7 @@ export class BindRefusedError extends HttpListenError {
       `refusing to listen on ${host}: without inbound authentication the HTTP transport ` +
         "only binds to a loopback address (127.0.0.1, ::1 or localhost), because anyone " +
         "who can reach the port could use the upstream credential. " +
-        "There is no option to turn this off.",
+        "Set server.auth to listen on another address.",
     );
   }
 }
@@ -80,6 +89,8 @@ export class HttpTransportAdapter {
   readonly #inFlight = new Set<http.ServerResponse>();
   #http: http.Server | undefined;
   #allowedHosts = new Set<string>();
+  /** True while bound to a loopback address; see {@link #route}. */
+  #loopback = true;
   #closing = false;
   #closed: Promise<void> | undefined;
 
@@ -89,13 +100,18 @@ export class HttpTransportAdapter {
 
   /**
    * Start listening and resolve to the MCP endpoint URL. Throws
-   * {@link BindRefusedError} for a host that is not loopback and
-   * {@link HttpListenError} when the address cannot be used.
+   * {@link BindRefusedError} for a host that is not loopback when there is
+   * no inbound authentication, and {@link HttpListenError} when the address
+   * cannot be used.
    */
   async listen(): Promise<string> {
     if (this.#http !== undefined) throw new Error("already listening");
     const host = this.#options.host ?? DEFAULT_HTTP_HOST;
-    const address = await resolveLoopback(host);
+    const address = await resolveBindAddress(
+      host,
+      this.#options.auth !== undefined,
+    );
+    this.#loopback = isLoopbackAddress(address);
 
     const server = http.createServer((req, res) => this.#onRequest(req, res));
     server.headersTimeout = HEADERS_TIMEOUT_MS;
@@ -185,12 +201,17 @@ export class HttpTransportAdapter {
   ): Promise<void> {
     // DNS rebinding: a page on another site can point its own name at
     // 127.0.0.1 and have the browser send requests here. Such a request
-    // carries the attacker's name in Host and Origin.
-    if (!this.#hostAllowed(req.headers.host))
-      return fail(res, 403, "Host header is not allowed");
-    const origin = req.headers.origin;
-    if (origin !== undefined && !this.#originAllowed(origin))
-      return fail(res, 403, "Origin header is not allowed");
+    // carries the attacker's name in Host and Origin. On another address
+    // the server is reached by names it cannot know (a proxy, a DNS name),
+    // so the check does not apply; there every caller of /mcp has to
+    // present the token, which a page on another site does not have.
+    if (this.#loopback) {
+      if (!this.#hostAllowed(req.headers.host))
+        return fail(res, 403, "Host header is not allowed");
+      const origin = req.headers.origin;
+      if (origin !== undefined && !this.#originAllowed(origin))
+        return fail(res, 403, "Origin header is not allowed");
+    }
 
     const path = (req.url ?? "/").split("?", 1)[0];
     if (path === HEALTH_PATH) {
@@ -201,6 +222,18 @@ export class HttpTransportAdapter {
       return sendJson(res, 200, { status: "ok", version, tools: toolCount });
     }
     if (path !== MCP_PATH) return fail(res, 404, "not found");
+    // Before anything else on /mcp, and before the body is read. Only the
+    // Authorization header counts: a token in the query string is ignored.
+    const auth = this.#options.auth;
+    if (auth !== undefined) {
+      const outcome = auth.check(req.headers.authorization);
+      if (outcome !== "ok") {
+        return fail(res, 401, "unauthorized", {
+          "www-authenticate":
+            outcome === "missing" ? "Bearer" : 'Bearer error="invalid_token"',
+        });
+      }
+    }
     // Stateless: there is no stream to open (GET) or session to end (DELETE).
     if (req.method !== "POST")
       return fail(res, 405, "method not allowed", { allow: "POST" });
@@ -282,8 +315,14 @@ function urlHostname(host: string): string | undefined {
   }
 }
 
-/** The loopback address to bind for `host`, or a {@link BindRefusedError}. */
-async function resolveLoopback(host: string): Promise<string> {
+/**
+ * The address to bind for `host`. Unless `anyAddress` is set it must be a
+ * loopback address; otherwise a {@link BindRefusedError} is thrown.
+ */
+async function resolveBindAddress(
+  host: string,
+  anyAddress: boolean,
+): Promise<string> {
   const bare = host.replace(/^\[(.*)\]$/, "$1");
   let addresses: string[];
   if (isIP(bare) !== 0) {
@@ -295,8 +334,10 @@ async function resolveLoopback(host: string): Promise<string> {
       throw new HttpListenError(`cannot resolve host ${host}`);
     }
   }
+  if (addresses.length === 0)
+    throw new HttpListenError(`cannot resolve host ${host}`);
   // A name must resolve to loopback addresses only.
-  if (addresses.length === 0 || !addresses.every(isLoopbackAddress))
+  if (!anyAddress && !addresses.every(isLoopbackAddress))
     throw new BindRefusedError(host);
   return addresses.find((a) => isIP(a) === 4) ?? (addresses[0] as string);
 }

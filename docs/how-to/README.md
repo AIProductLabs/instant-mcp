@@ -11,6 +11,7 @@ with [Getting started](../getting-started.md). Every field is described in the
 | Let the agent create, change, or delete something   | [Allow a write operation safely](allow-a-write.md)       |
 | Review a configuration before an agent uses it      | [Check a configuration](check-a-configuration.md)        |
 | Reach an API on my machine or my company's network  | [Use an API on your own network](private-network.md)     |
+| Let a client on another machine connect             | [Require a token over HTTP](require-a-token.md)          |
 | Understand an error message                         | [Fix common errors](fix-common-errors.md)                |
 | See what the agent called                           | [Read the logs](read-the-logs.md)                        |
 

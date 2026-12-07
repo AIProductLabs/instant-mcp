@@ -7,11 +7,20 @@ import {
   type Tool,
 } from "@modelcontextprotocol/sdk/types.js";
 import type { CatalogTool } from "../catalog/index.js";
+import { encodedForms, redact } from "../executor/index.js";
 import { UnknownToolError, type Runtime } from "../runtime/index.js";
 
 export interface McpServerOptions {
   readonly name?: string;
   readonly version: string;
+  /**
+   * Strings replaced in every tool result and error message: the tokens
+   * that authenticate callers of the HTTP transport. Their percent-encoded
+   * and JSON-escaped forms are replaced too, and a tool name is redacted
+   * before it is looked up, so it reaches neither the log nor an error. The
+   * upstream credential is redacted by the executor.
+   */
+  readonly redact?: readonly string[];
 }
 
 /** The MCP `tools/list` entry for a catalog tool. */
@@ -38,6 +47,7 @@ export function createMcpServer(
     { capabilities: { tools: {} } },
   );
   const tools = runtime.tools.map(toMcpTool);
+  const secrets = encodedForms(options.redact ?? []);
 
   server.setRequestHandler(ListToolsRequestSchema, () => ({ tools }));
 
@@ -46,10 +56,27 @@ export function createMcpServer(
     try {
       // The SDK aborts this signal when the client cancels the call or the
       // connection closes, which stops the upstream request.
-      return await runtime.callTool(name, args, { signal: extra.signal });
+      // Redacted before the lookup, which is before the name is quoted,
+      // cut to length, or logged. A name that held a token then contains
+      // "[" and "]", which no tool name does, so it is reported as unknown.
+      const result = await runtime.callTool(redact(name, secrets), args, {
+        signal: extra.signal,
+      });
+      if (secrets.length === 0) return result;
+      return {
+        ...result,
+        content: result.content.map((item) =>
+          item.type === "text"
+            ? { ...item, text: redact(item.text, secrets) }
+            : item,
+        ),
+      };
     } catch (error) {
       if (error instanceof UnknownToolError)
-        throw new McpError(ErrorCode.InvalidParams, error.message);
+        throw new McpError(
+          ErrorCode.InvalidParams,
+          redact(error.message, secrets),
+        );
       throw error;
     }
   });

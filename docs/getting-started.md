@@ -191,9 +191,11 @@ claude mcp add --transport http weather http://127.0.0.1:3000/mcp
 `--port` (or the `PORT` environment variable) changes the port. `GET /healthz` answers `200` while
 the server is up. Stop the server with Ctrl+C; calls in progress are allowed to finish.
 
-The HTTP transport has no inbound authentication yet, so it listens on `127.0.0.1` only and refuses
-any other address: it is for clients on the same machine. The tools and the safety rules are the
-same as over stdio. See [Serving over HTTP](configuration.md#serving-over-http).
+By default the HTTP transport accepts every caller, so it listens on `127.0.0.1` only and refuses
+any other address: it is for clients on the same machine. To reach it from another machine, make
+callers present a token first: see [Require a token over HTTP](how-to/require-a-token.md). The
+tools and the safety rules are the same as over stdio. See
+[Serving over HTTP](configuration.md#serving-over-http).
 
 ## 6. Ask the agent
 
@@ -289,9 +291,11 @@ The mock API listens on loopback, which Instant MCP refuses by default. The exam
   `allowPrivateNetwork` cannot be overridden from the environment, so they always come from the
   file you reviewed.
 
-- **HTTP is loopback only.** `serve --transport http` has no inbound authentication, so it refuses
-  to listen on anything but a loopback address, and it rejects requests whose `Host` or `Origin`
-  header names another site.
+- **HTTP is loopback only unless callers present a token.** Without `server.auth`,
+  `serve --transport http` refuses to listen on anything but a loopback address, and it rejects
+  requests whose `Host` or `Origin` header names another site. With `server.auth`, every request
+  to `/mcp` must carry the token in an `Authorization: Bearer` header. The token is shared: it
+  identifies the deployment, not a person.
 
 ## Build from source
 

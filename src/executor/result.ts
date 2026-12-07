@@ -42,6 +42,31 @@ export function redact(text: string, secrets: readonly string[]): string {
 }
 
 /**
+ * Each secret as written, plus the forms it takes once it has been encoded:
+ * percent-encoded as a URL component (the way a path or query argument is
+ * sent upstream) and escaped as a JSON string (the way a quoted value appears
+ * in an error message or an echoed JSON body). Literal replacement of the
+ * secret alone misses these when it contains characters such as `+`, `=`,
+ * `"` or `\`.
+ */
+export function encodedForms(secrets: readonly string[]): string[] {
+  const forms = new Set<string>();
+  for (const secret of secrets) {
+    if (secret === "") continue;
+    const component = encodeURIComponent(secret);
+    for (const form of [
+      secret,
+      component,
+      // The request builder also encodes "'"; see `encode` in request.ts.
+      component.replaceAll("'", "%27"),
+      JSON.stringify(secret).slice(1, -1),
+    ])
+      forms.add(form);
+  }
+  return [...forms];
+}
+
+/**
  * Redact secrets from a URL path for logging. A path whose percent-decoded
  * form still reveals a secret is replaced whole, so an upstream redirect
  * cannot smuggle the credential into the log by encoding it.
