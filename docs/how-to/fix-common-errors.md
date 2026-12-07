@@ -21,7 +21,10 @@ These exit with status 2 and print the usage text.
 
 | Message                                         | What to change                                                                                                                  |
 | ----------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------- |
-| `--config is required`                          | Add `--config <path>`.                                                                                                          |
+| `--config is required`, `--config or --api is required` | Add `--config <path>`. `serve` also takes `--api <url>` instead: see [Run from an API URL](run-from-an-api-url.md).     |
+| `--api and --config cannot be used together`    | Use one. A configuration file already says what to serve.                                                                       |
+| `--<option> is only used with --api`            | `--operations`, `--tag`, `--max-operations`, `--token-env`, `--base-url`, `--refresh`, `--print-config` and `--allow-private-network` belong to `serve --api`. With `--config`, set these in the file. |
+| `--api serves over stdio only; ...`             | Serving over HTTP needs a configuration file: `serve --api <url> --print-config > instant-mcp.yaml`, then `serve --config`.     |
 | `unknown command '...'`                         | Use a command listed by `npx instant-mcp --help`. A command from newer documentation may not be in the version you have; check `npx instant-mcp --version`. |
 | `--max-document-bytes must be an integer from 1 to 67108864` | Give a whole number of bytes in that range.                                                                        |
 | `--max-tool-tokens must be an integer from 1 to 100000000` | Give a whole number of tokens in that range. It is an option of `validate` only. |
@@ -64,6 +67,24 @@ These come from `instant-mcp serve --transport http`.
 | `PORT must be an integer from 0 to 65535`                  | The `PORT` environment variable is set to something else. Fix or unset it, or pass `--port`.                                                                                                            |
 | `--port is only used with --transport http`                | Add `--transport http`, or set `server.transport: http` in the file.                                                                                                                                    |
 | The client gets `403`                                      | The server listens on a loopback address and the request's `Host` or `Origin` header names a host other than `localhost` or `127.0.0.1`. Connect to `http://127.0.0.1:<port>/mcp` directly rather than through another name. |
+
+### Running from an API URL
+
+These come from `instant-mcp serve --api`. See [Run from an API URL](run-from-an-api-url.md).
+
+| Message                                                    | What to do                                                                                                                                              |
+| ---------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `the API has N read operations, more than the limit of 20 (--max-operations), and serve --api does not pick a subset for you` | Add `--operations <id>,<id>` or `--tag <name>` from the list the message prints, or raise `--max-operations`. |
+| `the API description has no read operations ...`           | This mode never exposes a write. Create a configuration file with `init` and set `allowWrite: true` on the operations you want.                        |
+| `the API description declares <scheme> (...), and the environment variable <NAME> is not set` | The operations need a credential. Set the variable in the client entry's `env`, or name another with `--token-env`. |
+| `the description from <origin> says the API is served at <url>, a different origin, and the credential in <NAME> would be sent there` | The description names a server on another host. If that is the API, pass `--base-url <url>`. |
+| `no OpenAPI description found from <url>. Tried: ...`      | Nothing at the common paths is an OpenAPI 3 document. Pass the document's URL, or a local file with `--base-url`.                                      |
+| `the selected operations need different credentials, and one configuration sends one: ...` | The operations take different credentials (a bearer token for one, an API-key header for another). Select operations that share one with `--operations` or `--tag`. `init` reports the same. |
+| `<file> already exists and is not this description, so it was not replaced` | `--print-config` saves a copy of the description in the current directory. Run it in another directory, or remove the file. |
+| `api.openapi is a description in the 'serve --api' cache (...), which refresh does not rewrite` | From `refresh --write`. Cached descriptions are shared and pinned. Run `serve --api <url> --refresh` to update the cache, or `serve --api <url> --print-config` for a configuration with its own copy. |
+| `the cached description <file> changed since it was downloaded` | The file in the cache is not the one that was pinned. Run once with `--refresh`.                                                                   |
+| `cannot write the cache directory <dir> (...)`             | Set `INSTANT_MCP_CACHE_DIR` to a directory the process can write to.                                                                                    |
+| `no credential is sent: ...`, `INSTANT_MCP_TOKEN is set but not sent: ...` | Not errors: the server started. The line says why no credential goes upstream and how to send one.                                      |
 
 ### The API description
 
