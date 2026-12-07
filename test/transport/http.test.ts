@@ -480,6 +480,73 @@ describe("HttpTransportAdapter: bearer token", () => {
     expect(unknown).toContain("unknown tool");
     expect(unknown).not.toContain(TOKEN);
   });
+
+  it("redacts a token in its percent-encoded and JSON-escaped forms", async () => {
+    const punctuated = `http-test/punct"token\\'0123456789abcdef+==`;
+    const component = encodeURIComponent(punctuated);
+    const escaped = JSON.stringify(punctuated).slice(1, -1);
+    // An upstream that echoes the request: the path it was sent, and a
+    // JSON body that quotes the value.
+    const rt = await createRuntime({
+      config,
+      executor: {
+        execute: () =>
+          Promise.resolve({
+            content: [
+              {
+                type: "text",
+                text: [
+                  `path /v1/pets/${component.replaceAll("'", "%27")}`,
+                  `query ?id=${component}`,
+                  `body {"id":"${escaped}"}`,
+                  `plain ${punctuated}`,
+                ].join("\n"),
+              },
+            ],
+          }),
+      },
+    });
+    const adapter = new HttpTransportAdapter({
+      createServer: () =>
+        createMcpServer(rt, { version: VERSION, redact: [punctuated] }),
+      info: { version: VERSION, toolCount: rt.tools.length },
+      port: 0,
+      auth: new BearerTokenAuth([punctuated]),
+    });
+    open.push(adapter);
+    const url = await adapter.listen();
+    const post = (name: string) =>
+      fetch(url, {
+        method: "POST",
+        headers: { ...HEADERS, authorization: `Bearer ${punctuated}` },
+        body: rpc("tools/call", { name, arguments: { petId: "1" } }),
+      }).then((res) => res.json() as Promise<Record<string, unknown>>);
+
+    const result = (await post("showPetById")) as { result: CallToolResult };
+    expect(result.result.content).toEqual([
+      {
+        type: "text",
+        text: [
+          "path /v1/pets/[REDACTED]",
+          "query ?id=[REDACTED]",
+          'body {"id":"[REDACTED]"}',
+          "plain [REDACTED]",
+        ].join("\n"),
+      },
+    ]);
+
+    // The name is redacted before it is quoted and cut to 120 characters.
+    for (const name of [
+      `no-such-${punctuated}`,
+      `${"x".repeat(100)}${punctuated}`,
+    ]) {
+      const unknown = (await post(name)) as { error: { message: string } };
+      expect(unknown.error.message).toContain("unknown tool");
+      expect(unknown.error.message).toContain("[REDACTED]");
+      expect(unknown.error.message).not.toContain("0123456789abcdef");
+      expect(unknown.error.message).not.toContain("punct");
+    }
+  });
 });
 
 describe("HttpTransportAdapter: DNS rebinding protection", () => {

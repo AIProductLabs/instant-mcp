@@ -296,6 +296,67 @@ describe("serve --transport http: bearer token", () => {
     expect(io.err).not.toContain(SERVER_TOKEN);
   });
 
+  it("keeps a token with punctuation out of the log, however it is encoded", async () => {
+    // Characters that are percent-encoded in a path and escaped in JSON.
+    const punctuated = `cli-http/punct"token\\'0123456789abcdef+==`;
+    const config = await upstreamConfig(AUTH);
+    const { io, url, stop, exit } = await serving(["--config", config], {
+      env: { ...ENV, SERVER_TOKEN: punctuated },
+    });
+    const headers = { authorization: `Bearer ${punctuated}` };
+    const call = (name: string, args: Record<string, string>) =>
+      fetch(url, {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          accept: "application/json, text/event-stream",
+          ...headers,
+        },
+        body: JSON.stringify({
+          jsonrpc: "2.0",
+          id: 1,
+          method: "tools/call",
+          params: { name, arguments: args },
+        }),
+      }).then((res) => res.text());
+
+    // As a path argument (logged percent-encoded), as an unknown tool name
+    // (logged and returned JSON-escaped), and far enough into a long name
+    // that the logged name is cut inside it.
+    const answers = [
+      await call("showPetById", { petId: punctuated }),
+      await call(`no-such-${punctuated}`, {}),
+      await call(`${"x".repeat(100)}${punctuated}`, {}),
+      await call("showPetById", { [punctuated]: "1" }),
+    ];
+    stop.abort();
+    expect(await exit).toBe(0);
+
+    const lines = io.err.split("\n").filter((l) => l.startsWith("{"));
+    expect(lines).toHaveLength(4);
+    const forms = [
+      punctuated,
+      encodeURIComponent(punctuated),
+      encodeURIComponent(punctuated).replaceAll("'", "%27"),
+      JSON.stringify(punctuated).slice(1, -1),
+      // Recognizable pieces, in case only part of it were replaced.
+      "0123456789abcdef",
+      "%2B%3D%3D",
+      "+==",
+    ];
+    for (const text of [io.err, ...answers]) {
+      for (const form of forms) expect(text).not.toContain(form);
+    }
+    for (const line of lines) {
+      const fields = Object.values(JSON.parse(line) as Record<string, unknown>);
+      for (const value of fields) {
+        if (typeof value !== "string") continue;
+        expect(decodeURIComponent(value)).not.toContain(punctuated);
+      }
+    }
+    expect(io.err).toContain("[REDACTED]");
+  });
+
   it.each([
     [
       "a token under 32 characters",

@@ -70,6 +70,11 @@ No deviations.
   tokens in tool results and in the unknown-tool error; the CLI's stderr logger replaces them in
   each log line. Both are single choke points, so the executor's own redaction of the upstream
   credential is untouched.
+- **Redaction is encoding-aware.** A token may contain any visible ASCII character, so it can
+  appear percent-encoded (a path or query argument) or JSON-escaped (a quoted value). Both forms
+  are replaced as well as the literal one (`encodedForms`). The log fields are redacted before the
+  line is serialized and the path is also checked percent-decoded. A tool name is redacted before
+  it is looked up, which is before it is quoted, cut to length, or logged.
 - **`instant-mcp token`** prints 32 random bytes as base64url (43 characters) and saves nothing.
 - **Startup line.** `serve` prints whether callers must send a token and how many are accepted,
   never a value.

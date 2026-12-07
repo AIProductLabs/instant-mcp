@@ -29,8 +29,10 @@ export {
   type PreparedRequest,
 } from "./request.js";
 export {
+  encodedForms,
   errorResult,
   redact,
+  redactPath,
   responseResult,
   type ExecutorErrorCode,
 } from "./result.js";

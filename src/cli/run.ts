@@ -11,8 +11,10 @@ import {
   type ServerTransport,
 } from "../config/index.js";
 import {
+  encodedForms,
   EnvCredentialProvider,
   redact,
+  redactPath,
   type ExecutionLogEntry,
   type ExecutionLogger,
 } from "../executor/index.js";
@@ -581,17 +583,32 @@ async function serveHttp(
  * One JSON line per tool call on stderr. Entries never carry secrets or
  * bodies. Over HTTP the line also carries the id of the request, and each of
  * `secrets` (the inbound tokens) is replaced should a field ever contain it.
+ * Fields are redacted before the line is serialized, because JSON escaping
+ * would hide a token that contains a quote or a backslash; the path is also
+ * checked percent-decoded, because arguments are encoded into it.
  */
 function stderrLogger(io: CliIo, secrets: readonly string[]): ExecutionLogger {
   return {
     log(entry: ExecutionLogEntry) {
       const requestId = currentRequestId();
-      const line = JSON.stringify({
-        event: "tool-call",
-        ...entry,
-        ...(requestId !== undefined && { requestId }),
-      });
-      io.stderr(`${redact(line, secrets)}\n`);
+      const forms = encodedForms(secrets);
+      const fields = Object.fromEntries(
+        Object.entries(entry).map(([key, value]) => [
+          key,
+          typeof value !== "string"
+            ? value
+            : key === "path"
+              ? redactPath(redact(value, forms), secrets)
+              : redact(value, forms),
+        ]),
+      );
+      io.stderr(
+        `${JSON.stringify({
+          event: "tool-call",
+          ...fields,
+          ...(requestId !== undefined && { requestId }),
+        })}\n`,
+      );
     },
   };
 }
