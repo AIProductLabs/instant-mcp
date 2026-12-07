@@ -16,7 +16,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { parse as parseYaml } from "yaml";
 import { run, type CliIo } from "../src/cli/run.js";
 import { cacheRoot } from "../src/cli/serve-api.js";
-import { requiresCredential } from "../src/init/index.js";
+import { readSecuritySchemes, requiresCredential } from "../src/init/index.js";
 import type { Json } from "../src/openapi/refs.js";
 import type { TransportAdapter } from "../src/transport/index.js";
 import {
@@ -425,12 +425,34 @@ describe("serve --api: the cache", () => {
     expect(refreshed.io.err).toContain("downloaded now");
     expect(source.requests).toHaveLength(2);
 
-    // The old document is gone; the entry holds one description.
+    expect((await start(args, env)).tools).toEqual(["one", "two"]);
+  });
+
+  it("keeps the document a printed configuration points to after --refresh", async () => {
+    const files = { "/openapi.json": doc(["one"]) };
+    const source = await api(files);
+    const env = { INSTANT_MCP_CACHE_DIR: tempDir() };
+    const args = ["--api", source.origin, "--allow-private-network"];
+    const printed = await start([...args, "--print-config"], env);
+    const path = join(tempDir(), "instant-mcp.yaml");
+    writeFileSync(path, printed.io.out);
+
+    files["/openapi.json"] = doc(["one", "two"]);
+    expect((await start([...args, "--refresh"], env)).tools).toEqual([
+      "one",
+      "two",
+    ]);
+
+    // The reviewed file still loads, and still exposes what was reviewed.
+    const check = capture();
+    expect(await run(["validate", "--config", path], check, { env: {} })).toBe(
+      0,
+    );
+    expect(check.out).toContain("Tools (1):");
     const names = filesUnder(env.INSTANT_MCP_CACHE_DIR).map((f) =>
       f.path.replace(/^.*[/\\]/, ""),
     );
-    expect(names.filter((n) => n.startsWith("openapi-"))).toHaveLength(1);
-    expect((await start(args, env)).tools).toEqual(["one", "two"]);
+    expect(names.filter((n) => n.startsWith("openapi-"))).toHaveLength(2);
   });
 
   it("does not replace the cached copy when --refresh cannot download", async () => {
@@ -577,6 +599,25 @@ describe("serve --api: where the credential goes", () => {
     );
     expect(named.code).toBe(0);
     expect(named.tools).toEqual(["listItems"]);
+
+    // Printing sends nothing, so the file can be produced for review, with
+    // no token set. Where the credential would go is said on stderr.
+    const printed = await start([...args, "--print-config"], {
+      INSTANT_MCP_CACHE_DIR: env.INSTANT_MCP_CACHE_DIR,
+    });
+    expect(printed.code).toBe(0);
+    expect(printed.tools).toBeUndefined();
+    const config = parseYaml(printed.io.out) as {
+      api: { baseUrl: string };
+      credentials: Record<string, string>;
+    };
+    expect(config.api.baseUrl).toBe("https://elsewhere.example/api");
+    expect(config.credentials["env"]).toBe("INSTANT_MCP_TOKEN");
+    expect(printed.io.err).toContain(
+      "a different origin from " +
+        source.origin +
+        "; calls and the credential in INSTANT_MCP_TOKEN go there",
+    );
   });
 
   it("does not send INSTANT_MCP_TOKEN to an API that declares no security", async () => {
@@ -640,6 +681,57 @@ describe("serve --api: whether a credential is required", () => {
     ["an operation that opts in", doc(undefined, [{ key: [] }]), true],
   ])("%s", (_name, document, expected) => {
     expect(requiresCredential(document, ops)).toBe(expected);
+  });
+
+  it("reads an operation through a referenced path item", () => {
+    const referenced = (top: Json | undefined, own: Json): Json => ({
+      openapi: "3.1.0",
+      ...(top !== undefined && { security: top }),
+      paths: { "/items": { $ref: "#/components/pathItems/Items" } },
+      components: {
+        pathItems: {
+          Items: { get: { operationId: "listItems", security: own } },
+        },
+        securitySchemes: {
+          key: { type: "apiKey", in: "header", name: "X-Key" },
+        },
+      },
+    });
+    // The operation's own security wins in both directions.
+    expect(requiresCredential(referenced([{ key: [] }], []), ops)).toBe(false);
+    expect(requiresCredential(referenced(undefined, [{ key: [] }]), ops)).toBe(
+      true,
+    );
+  });
+
+  it("reads a security scheme through a reference", () => {
+    const document: Json = {
+      openapi: "3.1.0",
+      security: [{ agent: [] }, { key: [] }],
+      paths: { "/items": { get: { operationId: "listItems" } } },
+      components: {
+        securitySchemes: {
+          agent: { $ref: "#/components/securitySchemes/realAgent" },
+          realAgent: { type: "apiKey", in: "header", name: "User-Agent" },
+          key: { $ref: "#/components/securitySchemes/realKey" },
+          realKey: { type: "http", scheme: "bearer" },
+        },
+      },
+    };
+    expect(requiresCredential(document, ops)).toBe(false);
+    expect(
+      readSecuritySchemes(document).find((s) => s.name === "key")?.proposal,
+    ).toEqual({ type: "bearer" });
+    // A reference that leads nowhere is not a scheme that needs nothing.
+    const broken: Json = {
+      openapi: "3.1.0",
+      security: [{ gone: [] }],
+      paths: { "/items": { get: { operationId: "listItems" } } },
+      components: {
+        securitySchemes: { gone: { $ref: "#/components/securitySchemes/x" } },
+      },
+    };
+    expect(requiresCredential(broken, ops)).toBe(true);
   });
 
   it("looks only at the operations given", () => {

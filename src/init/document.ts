@@ -2,7 +2,13 @@
 // the API is served and which credential it asks for. The document is
 // untrusted; everything returned here is validated or reduced to one line.
 import { isCredentialHeaderName } from "../config/index.js";
-import { isObject, type Json } from "../openapi/refs.js";
+import {
+  derefObject,
+  isObject,
+  resolvePathItem,
+  UnsupportedConstructError,
+  type Json,
+} from "../openapi/refs.js";
 import { sanitizeLine } from "../openapi/sanitize.js";
 
 /**
@@ -80,10 +86,25 @@ export function readSecuritySchemes(document: Json): SecurityScheme[] {
     if (seen.has(key) || !Object.hasOwn(declared, key)) continue;
     seen.add(key);
     if (schemes.length >= MAX_SCHEMES) break;
-    const scheme = describeScheme(key, declared[key]);
+    const scheme = describeScheme(key, deref(document, declared[key]));
     if (scheme !== undefined) schemes.push(scheme);
   }
   return schemes;
+}
+
+/**
+ * The object a Reference Object points to, as the normalizer resolves one.
+ * A reference that cannot be followed is returned as it is, which nothing
+ * here reads as a scheme.
+ */
+function deref(document: Json, value: Json | undefined): Json | undefined {
+  if (value === undefined) return undefined;
+  try {
+    return derefObject(document, value);
+  } catch (error) {
+    if (!(error instanceof UnsupportedConstructError)) throw error;
+    return value;
+  }
 }
 
 /** True for a scheme instant-mcp satisfies by itself: a User-Agent header. */
@@ -124,16 +145,23 @@ export function requiresCredential(
           (name) =>
             isObject(declared) &&
             Object.hasOwn(declared, name) &&
-            needsNoCredential(declared[name]),
+            needsNoCredential(deref(document, declared[name])),
         ),
     );
   };
   const paths = document["paths"];
   return operations.some((op) => {
-    const item =
-      isObject(paths) && Object.hasOwn(paths, op.pathTemplate)
-        ? paths[op.pathTemplate]
-        : undefined;
+    // A Path Item may be a reference; resolve it as the normalizer does, so
+    // the operation read here is the one that was normalized.
+    let item: Json | undefined;
+    if (isObject(paths) && Object.hasOwn(paths, op.pathTemplate)) {
+      const raw = paths[op.pathTemplate];
+      try {
+        if (raw !== undefined) item = resolvePathItem(document, raw).pathItem;
+      } catch (error) {
+        if (!(error instanceof UnsupportedConstructError)) throw error;
+      }
+    }
     const method = op.method.toLowerCase();
     const operation =
       isObject(item) && Object.hasOwn(item, method) ? item[method] : undefined;

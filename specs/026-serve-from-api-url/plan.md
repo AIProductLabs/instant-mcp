@@ -48,6 +48,13 @@ from the command line.
 - **The cached document's name carries its hash, and the record is replaced last.** A start that
   reads the entry while `--refresh` writes it sees the old pair or the new one. The record is
   validated before use; a document name that is not `openapi-<16 hex>.(json|yaml)` is not followed.
+- **`--refresh` does not delete the earlier document.** A configuration printed with
+  `--print-config` refers to it by path and pins its hash; removing it would break a reviewed
+  file that nobody changed. Documents are small and immutable, and the cache can be deleted whole.
+- **`--print-config` is exempt from the checks that guard a start**: the token's presence and the
+  different-origin refusal. It sends nothing; the origin is reported on stderr instead.
+- **Security is read from the resolved document.** A Path Item or a security scheme may be a
+  `$ref`; `requiresCredential` and `readSecuritySchemes` resolve it the way the normalizer does.
 - **A missing or unreadable record is a cache miss; a hash mismatch is an error.** The first means
   nothing was pinned. The second means what was pinned changed, and starting anyway would defeat
   the pin.

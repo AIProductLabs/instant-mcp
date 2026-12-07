@@ -6,7 +6,7 @@
 // (buildConfiguration), from the pinned description and the command's own
 // arguments, so only read operations are ever exposed. No credential value
 // is written anywhere.
-import { mkdir, readFile, rm } from "node:fs/promises";
+import { mkdir, readFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { isAbsolute, join, resolve } from "node:path";
 import { parse as parseYaml } from "yaml";
@@ -239,12 +239,6 @@ async function writeCache(
   const document = `openapi-${sha256.slice(0, 16)}.${extension}`;
   const documentPath = join(entryDir, document);
   const metaPath = join(entryDir, META_FILE_NAME);
-  let previous: string | undefined;
-  try {
-    previous = readMeta(await readFile(metaPath, "utf8"), source)?.document;
-  } catch {
-    // No previous entry.
-  }
   const meta: CacheMeta = {
     version: 1,
     source,
@@ -264,8 +258,9 @@ async function writeCache(
   } catch (error) {
     return { ok: false, message: cannotWrite(entryDir, error) };
   }
-  if (previous !== undefined && previous !== document)
-    await rm(join(entryDir, previous), { force: true }).catch(() => undefined);
+  // A document an earlier download left here is kept. Its name is its hash,
+  // so it never changes, and a configuration printed with --print-config
+  // may still point to it.
   return {
     ok: true,
     value: {
@@ -396,12 +391,17 @@ export async function prepareApi(
   if (isUrl && baseUrlFrom === "servers") {
     const given = new URL(args.source).origin;
     if (new URL(baseUrl).origin !== given) {
-      if (credentials.state === "written")
+      // Printing sends nothing anywhere; the file is what gets reviewed.
+      if (credentials.state === "written" && !args.printConfig)
         return fail(
           `the description from ${given} says the API is served at ${baseUrl}, a different origin, and the credential in ${credentials.env} would be sent there. If that is right, pass --base-url ${baseUrl}`,
         );
       notes.push(
-        `the description says the API is served at ${baseUrl}, a different origin from ${given}; calls go there`,
+        `the description says the API is served at ${baseUrl}, a different origin from ${given}; calls${
+          credentials.state === "written"
+            ? ` and the credential in ${credentials.env}`
+            : ""
+        } go there`,
       );
     }
   }

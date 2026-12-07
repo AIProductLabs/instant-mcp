@@ -143,8 +143,8 @@ Options with --api only:
       --base-url <url>            Where the API is served. Default: the
                                   document's first absolute servers entry,
                                   then the URL argument
-      --refresh                   Download the description again and replace
-                                  the cached copy
+      --refresh                   Download the description again and use it
+                                  from now on
       --print-config              Print the generated configuration and exit
       --allow-private-network     Allow plain http, and private, loopback and
                                   link-local addresses (for a local server)
@@ -568,12 +568,13 @@ export async function run(
       return 1;
     }
     const { config, text, notes } = prepared.value;
+    // stdout carries the configuration or the MCP protocol, so everything
+    // else goes to stderr.
+    for (const note of notes) io.stderr(`instant-mcp serve: ${note}\n`);
     if (printConfig) {
       io.stdout(text);
       return 0;
     }
-    // stdout carries the MCP protocol, so everything else goes to stderr.
-    for (const note of notes) io.stderr(`instant-mcp serve: ${note}\n`);
     readConfig = () => Promise.resolve(config);
   } else {
     readConfig = () =>

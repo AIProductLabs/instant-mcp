@@ -52,7 +52,7 @@ OpenAPI file (a file also needs `--base-url` unless it has an absolute `servers`
    private addresses refused, a size limit.
 2. **Pins it.** The document and its SHA-256 are saved in a per-user cache directory, one entry per
    URL. Later starts read that copy and make **no network request at startup**, so the tools do not
-   change because the API's description changed. `--refresh` downloads it again and replaces the
+   change because the API's description changed. `--refresh` downloads it again and uses the new
    copy. A cached document that no longer has its recorded hash stops startup.
 3. **Builds the configuration** from the pinned description and the arguments in the entry, with
    the code `init` uses. The result is also saved in the cache entry as `instant-mcp.yaml`, for
@@ -111,9 +111,12 @@ cache or the log.
 npx instant-mcp serve --api https://api.example.com --print-config > instant-mcp.yaml
 ```
 
-`--print-config` writes the generated configuration to stdout and exits; it needs no token. Review
-it, then point the client at it with `serve --config /absolute/path/instant-mcp.yaml`. The printed
-file refers to the description in the cache directory. To get a configuration with the description
+`--print-config` writes the generated configuration to stdout and exits; it needs no token and
+sends nothing to the API, so it also works where a start is refused for a server on another origin
+(the notes on stderr say where calls and the credential would go). Review it, then point the client at it with `serve --config /absolute/path/instant-mcp.yaml`. The printed
+file refers to the description in the cache directory, pinned by its hash. A later `--refresh`
+saves the new description beside it and leaves that one in place, so the file keeps working and
+keeps exposing what you reviewed; deleting the cache directory does break it. To get a configuration with the description
 saved next to it instead, run [`init`](start-from-an-api-url.md) with the same URL.
 
 ## An API on your own machine
