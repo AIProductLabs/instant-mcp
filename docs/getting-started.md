@@ -152,7 +152,7 @@ Most clients, including Claude Desktop and Cursor, use this JSON shape (Claude D
 ```
 
 `-y` lets `npx` download the package without asking, which a client cannot answer. `npx` runs the
-latest release; to stay on a version you have reviewed, write `instant-mcp@0.1.0` in place of
+latest release; to stay on a version you have reviewed, write `instant-mcp@0.3.0` in place of
 `instant-mcp`.
 
 On Windows, write paths with forward slashes (`C:/Users/you/instant-mcp/examples/nws/instant-mcp.yaml`)

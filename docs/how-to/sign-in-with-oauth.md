@@ -206,7 +206,7 @@ curl -i -X POST https://mcp.example.com/mcp
 
 ```text
 HTTP/1.1 401 Unauthorized
-WWW-Authenticate: Bearer scope="mcp:tools", resource_metadata="https://mcp.example.com/.well-known/oauth-protected-resource/mcp"
+www-authenticate: Bearer scope="mcp:tools", resource_metadata="https://mcp.example.com/.well-known/oauth-protected-resource/mcp"
 ```
 
 The metadata names your provider:
@@ -233,13 +233,14 @@ A refused token gets a reason in the same header:
 | 401    | `invalid_token`      | `the token was not issued for this server`          | `aud` does not contain `audience`. See point 3 above.                             |
 | 401    | `invalid_token`      | `the token's signing algorithm is not accepted`     | The provider signs with a shared secret (HS256). Switch the API to RS256.         |
 | 401    | `invalid_token`      | `the token was not signed with a key of the issuer` | The key is not in the provider's key set.                                         |
+| 401    | `invalid_token`      | `the token's signature is not valid`                | The token was changed, or signed with a different key that has the same key id.   |
 | 401    | `invalid_token`      | `the token is not valid`                            | Not a JWT (an opaque token), or no `exp`.                                         |
 | 403    | `insufficient_scope` | `the token does not carry a required scope`         | The provider did not grant a scope in `requiredScopes`.                           |
 
 Each tool call is logged with the token's subject, so the log says who called:
 
 ```json
-{"event":"tool-call","operationId":"point","method":"GET","path":"/points/39.7456,-97.0892","status":200,"outcome":"ok","durationMs":212,"responseBytes":3105,"requestId":"…","subject":"auth0|6650f0…"}
+{"event":"tool-call","operationId":"point","durationMs":212,"method":"GET","path":"/points/39.7456,-97.0892","status":200,"outcome":"ok","responseBytes":3105,"truncated":false,"requestId":"…","subject":"auth0|6650f0…"}
 ```
 
 ## If it does not start

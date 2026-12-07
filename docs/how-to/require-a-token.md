@@ -154,7 +154,7 @@ curl -i -X POST https://mcp.example.com/mcp
 
 ```text
 HTTP/1.1 401 Unauthorized
-WWW-Authenticate: Bearer
+www-authenticate: Bearer
 ```
 
 The token only counts in the `Authorization` header. A token in the URL
