@@ -54,6 +54,10 @@ operations:
   # deletePet: # DELETE /pets/{petId}
 ```
 
+The first line of the file, `# yaml-language-server: $schema=...`, lets an editor with YAML support
+complete field names and mark mistakes while you edit; see
+[Get completion in your editor](editor-completion.md).
+
 Remove operations the agent does not need: each one takes room in its context. To add a read
 operation, remove the `# ` in front of its line. A write also needs `allowWrite: true`; see
 [Allow a write operation safely](allow-a-write.md).

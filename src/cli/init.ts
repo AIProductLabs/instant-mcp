@@ -12,6 +12,7 @@ import { parse as parseYaml } from "yaml";
 import { buildToolCatalog, CatalogError } from "../catalog/index.js";
 import {
   ConfigError,
+  configSchemaUrl,
   DEFAULT_MAX_DOCUMENT_BYTES,
   DEFAULT_TIMEOUT_MS,
   parseConfig,
@@ -50,6 +51,7 @@ import {
   replaceFile,
   stageFile,
 } from "./fetch.js";
+import { readVersion } from "./version.js";
 import type { CliDeps, CliIo } from "./run.js";
 import { summaryLines } from "./summary.js";
 
@@ -508,6 +510,9 @@ export function buildConfiguration(
     ...(target.generatedBy !== undefined && {
       generatedBy: target.generatedBy,
     }),
+    // The schema as it was at this version's release tag, so the editor
+    // checks the file against the rules this version loads it with.
+    schemaUrl: configSchemaUrl(`v${readVersion()}`),
   });
 
   // Read the text back before it is used: the file must select exactly what

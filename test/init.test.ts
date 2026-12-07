@@ -13,9 +13,12 @@ import {
 import type { ServerResponse } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { Ajv } from "ajv";
 import { afterEach, describe, expect, it } from "vitest";
 import { parse as parseYaml } from "yaml";
 import { run, type CliIo } from "../src/cli/run.js";
+import { readVersion } from "../src/cli/version.js";
+import { configJsonSchema } from "../src/config/index.js";
 import {
   firstAbsoluteServer,
   normalizeBaseUrl,
@@ -26,6 +29,11 @@ import {
   type Recorded,
   type TestServer,
 } from "./executor/helpers.js";
+
+const PACKAGE_VERSION = readVersion();
+const matchesConfigSchema = new Ajv({ strict: true }).compile(
+  configJsonSchema(),
+);
 
 function capture(): CliIo & { out: string; err: string } {
   const io = {
@@ -190,6 +198,11 @@ describe("init from an API base URL", () => {
     expect(doc.http).toEqual({ allowPrivateNetwork: true });
 
     const text = config(dir);
+    // The first line points an editor at the schema of this version.
+    expect(text.split("\n")[0]).toBe(
+      `# yaml-language-server: $schema=https://raw.githubusercontent.com/AIProductLabs/instant-mcp/v${PACKAGE_VERSION}/schema/instant-mcp.v1.schema.json`,
+    );
+    expect(matchesConfigSchema(doc)).toBe(true);
     expect(text).toMatch(/^ {2}# deletePet: # DELETE \/pets\/\{petId\}$/m);
     expect(text).toMatch(/^ {2}# createPet: /m);
     expect(text).not.toContain("allowWrite: true }\n  ");

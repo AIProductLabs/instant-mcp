@@ -11,6 +11,7 @@ with [Getting started](../getting-started.md). Every field is described in the
 | Pick the operations an agent may use                | [Choose which operations to expose](choose-operations.md) |
 | Call an API that needs a key or token               | [Add an API key or token](add-credentials.md)            |
 | Let the agent create, change, or delete something   | [Allow a write operation safely](allow-a-write.md)       |
+| Get completion and error marks while I edit the file | [Get completion in your editor](editor-completion.md)   |
 | Review a configuration before an agent uses it      | [Check a configuration](check-a-configuration.md)        |
 | Reach an API on my machine or my company's network  | [Use an API on your own network](private-network.md)     |
 | Let a client on another machine connect             | [Require a token over HTTP](require-a-token.md)          |
