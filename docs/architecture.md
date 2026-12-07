@@ -24,7 +24,7 @@ The CLI is the operator interface; MCP is the agent interface. Both use the same
 
 | Surface | Responsibility | Initial role |
 | --- | --- | --- |
-| CLI | Create, inspect, validate, test, and run configuration | Initial operator workflow |
+| CLI | Create, validate, and run configuration | Initial operator workflow |
 | Execution MCP | Expose selected upstream operations as tools | Initial agent workflow; stdio and Streamable HTTP |
 | Builder MCP | Help an agent inspect an API description and draft configuration | Optional later workflow |
 
