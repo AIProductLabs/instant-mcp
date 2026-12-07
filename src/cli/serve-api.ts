@@ -6,9 +6,9 @@
 // (buildConfiguration), from the pinned description and the command's own
 // arguments, so only read operations are ever exposed. No credential value
 // is written anywhere.
-import { mkdir, readFile } from "node:fs/promises";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
-import { isAbsolute, join, resolve } from "node:path";
+import { extname, isAbsolute, join, resolve } from "node:path";
 import { parse as parseYaml } from "yaml";
 import {
   ConfigError,
@@ -23,6 +23,7 @@ import {
   readBoundedBytes,
   sha256Hex,
 } from "../openapi/index.js";
+import { CACHED_DOCUMENT_NAME, META_FILE_NAME } from "./description-cache.js";
 import { defaultFileName, pinUrl, replaceFile } from "./fetch.js";
 import {
   buildConfiguration,
@@ -91,8 +92,6 @@ export function cacheRoot(env: Env, cwd: string): string {
   return join(homedir(), ".cache", "instant-mcp");
 }
 
-const META_FILE_NAME = "meta.json";
-const DOCUMENT_NAME = /^openapi-[0-9a-f]{16}\.(json|yaml)$/;
 const SHA256 = /^[0-9a-f]{64}$/;
 
 /** What the cache records about a downloaded description. */
@@ -126,7 +125,7 @@ function readMeta(text: string, source: string): CacheMeta | undefined {
     typeof url !== "string" ||
     typeof probed !== "boolean" ||
     typeof document !== "string" ||
-    !DOCUMENT_NAME.test(document) ||
+    !CACHED_DOCUMENT_NAME.test(document) ||
     typeof sha256 !== "string" ||
     !SHA256.test(sha256) ||
     !document.startsWith(`openapi-${sha256.slice(0, 16)}.`)
@@ -279,6 +278,39 @@ async function writeCache(
 }
 
 /**
+ * Save the copy of the description a printed configuration owns. A file
+ * that is already there is kept when it is the same document, and is never
+ * replaced when it is not.
+ */
+async function exportDescription(
+  path: string,
+  bytes: Uint8Array,
+): Promise<Outcome<undefined>> {
+  try {
+    await writeFile(path, bytes, { flag: "wx" });
+    return { ok: true, value: undefined };
+  } catch (error) {
+    if (codeOf(error) !== "EEXIST")
+      return {
+        ok: false,
+        message: `cannot save the description to ${path} (${codeOf(error)}); --print-config saves a copy in the current directory for the printed configuration to refer to`,
+      };
+  }
+  let same = false;
+  try {
+    same = Buffer.from(bytes).equals(await readFile(path));
+  } catch {
+    // Reported below as a file that is in the way.
+  }
+  return same
+    ? { ok: true, value: undefined }
+    : {
+        ok: false,
+        message: `${path} already exists and is not this description, so it was not replaced. --print-config saves a copy of the description in the current directory; run it in another directory, or remove the file`,
+      };
+}
+
+/**
  * Find the description (cache, download, or local file), build the
  * configuration from it and the arguments, and check everything that must
  * hold before the server starts. Never writes to stdout.
@@ -357,10 +389,20 @@ export async function prepareApi(
     `API description: ${shown} (SHA-256 ${sha256Hex(located.bytes)}; ${origin})`,
   ];
 
+  // A printed configuration becomes a file of the operator's own, and a file
+  // of their own must not point into the cache: `refresh --write` rewrites
+  // api.openapi in place, and the cache's documents are shared and pinned.
+  // So printing saves a copy of the description in the current directory and
+  // the configuration refers to that. A local file is already theirs.
+  const exportPath =
+    args.printConfig && download !== undefined
+      ? join(cwd, `openapi${extname(documentPath)}`)
+      : undefined;
+
   const built = buildConfiguration(located, args, {
     configPath,
     // Absolute, so the printed configuration works from any directory.
-    openapi: documentPath,
+    openapi: exportPath ?? documentPath,
     defaultToken: {
       env: DEFAULT_TOKEN_ENV,
       present: envValue(env, DEFAULT_TOKEN_ENV) !== undefined,
@@ -462,6 +504,15 @@ export async function prepareApi(
       notes.push(
         `${DEFAULT_TOKEN_ENV} is set but not sent: the description declares no bearer or header API-key security. Pass --token-env ${DEFAULT_TOKEN_ENV} to send it as a bearer token`,
       );
+  }
+
+  if (exportPath !== undefined) {
+    const saved = await exportDescription(exportPath, located.bytes);
+    if (!saved.ok) return fail(saved.message);
+    notes.push(
+      `description saved to ${exportPath}; the printed configuration refers to that copy, not to the cache`,
+    );
+    return { ok: true, value: { config, text, notes } };
   }
 
   // Kept next to the description for inspection. The server runs from the

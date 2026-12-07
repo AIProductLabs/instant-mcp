@@ -96,6 +96,10 @@ cache or the log.
 
 - If the operations you expose **require** the credential and the variable is not set, the server
   does not start and names the variable.
+- The credential is sent the way the operations you expose take it. If the document's default is
+  a bearer token but the operation you selected asks for an `X-API-Key` header, the value goes in
+  that header. If the operations need different credentials, the server does not start, because
+  one entry sends one credential: select operations that share one.
 - If the description offers a credential without requiring it (the weather API accepts an API key
   but asks only for a `User-Agent`), the server starts without one and says so. Set the variable to
   send one.
@@ -111,13 +115,18 @@ cache or the log.
 npx instant-mcp serve --api https://api.example.com --print-config > instant-mcp.yaml
 ```
 
-`--print-config` writes the generated configuration to stdout and exits; it needs no token and
-sends nothing to the API, so it also works where a start is refused for a server on another origin
-(the notes on stderr say where calls and the credential would go). Review it, then point the client at it with `serve --config /absolute/path/instant-mcp.yaml`. The printed
-file refers to the description in the cache directory, pinned by its hash. A later `--refresh`
-saves the new description beside it and leaves that one in place, so the file keeps working and
-keeps exposing what you reviewed; deleting the cache directory does break it. To get a configuration with the description
-saved next to it instead, run [`init`](start-from-an-api-url.md) with the same URL.
+`--print-config` writes the generated configuration to stdout and exits. It also saves a copy of
+the description in the current directory (`openapi.json` or `openapi.yaml`), and the printed
+configuration refers to that copy by its absolute path, with its URL and hash in `api.source`. The
+file and its description are yours: `instant-mcp refresh --config instant-mcp.yaml --write` updates
+your copy and never touches the cache. A file of that name that is a different document is not
+replaced; run the command in another directory.
+
+It needs no token and sends nothing to the API, so it also works where a start is refused for a
+server on another origin (the notes on stderr say where calls and the credential would go). Review
+the file, then point the client at it with `serve --config /absolute/path/instant-mcp.yaml`.
+[`init`](start-from-an-api-url.md) with the same URL does the same in one step and adds the
+operations it did not select as comments.
 
 ## An API on your own machine
 

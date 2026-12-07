@@ -16,7 +16,11 @@ import { afterEach, describe, expect, it } from "vitest";
 import { parse as parseYaml } from "yaml";
 import { run, type CliIo } from "../src/cli/run.js";
 import { cacheRoot } from "../src/cli/serve-api.js";
-import { readSecuritySchemes, requiresCredential } from "../src/init/index.js";
+import {
+  chooseCredentialScheme,
+  readSecuritySchemes,
+  requiresCredential,
+} from "../src/init/index.js";
 import type { Json } from "../src/openapi/refs.js";
 import type { TransportAdapter } from "../src/transport/index.js";
 import {
@@ -100,6 +104,8 @@ async function start(
   args: string[],
   env: Record<string, string>,
   use?: (client: Client) => Promise<void>,
+  // --print-config saves a copy of the description here.
+  cwd: string = tempDir(),
 ): Promise<Started> {
   const io = capture();
   let tools: string[] | undefined;
@@ -117,6 +123,7 @@ async function start(
   };
   const code = await run(["serve", ...args], io, {
     env,
+    cwd,
     transport: () => transport,
     downloadTimeoutMs: 2_000,
   });
@@ -347,6 +354,7 @@ describe("serve --api: the offline pet store", () => {
   it("--print-config prints the configuration and needs no token", async () => {
     const pets = await petstore();
     const cache = tempDir();
+    const cwd = tempDir();
     const { code, io, tools } = await start(
       [
         "--api",
@@ -355,15 +363,23 @@ describe("serve --api: the offline pet store", () => {
         "--print-config",
       ],
       { INSTANT_MCP_CACHE_DIR: cache },
+      undefined,
+      cwd,
     );
     expect(code).toBe(0);
     expect(tools).toBeUndefined();
+    // The configuration owns a copy of the description, outside the cache.
+    expect(io.err).toContain(
+      `description saved to ${join(cwd, "openapi.yaml")}`,
+    );
+    expect(readFileSync(join(cwd, "openapi.yaml"), "utf8")).toBe(PETSTORE);
     const config = parseYaml(io.out) as {
       api: { openapi: string; baseUrl: string; source: Record<string, string> };
       operations: Record<string, unknown>;
       credentials: Record<string, string>;
       http: Record<string, unknown>;
     };
+    expect(config.api.openapi).toBe(join(cwd, "openapi.yaml"));
     expect(config.api.baseUrl).toBe(`${pets.origin}/v1`);
     expect(config.api.source["url"]).toBe(`${pets.origin}/v1/openapi.yaml`);
     expect(config.api.source["sha256"]).toMatch(/^[0-9a-f]{64}$/);
@@ -428,31 +444,114 @@ describe("serve --api: the cache", () => {
     expect((await start(args, env)).tools).toEqual(["one", "two"]);
   });
 
-  it("keeps the document a printed configuration points to after --refresh", async () => {
+  it("a printed configuration owns its description, so refreshing it leaves the cache alone", async () => {
     const files = { "/openapi.json": doc(["one"]) };
     const source = await api(files);
     const env = { INSTANT_MCP_CACHE_DIR: tempDir() };
     const args = ["--api", source.origin, "--allow-private-network"];
-    const printed = await start([...args, "--print-config"], env);
-    const path = join(tempDir(), "instant-mcp.yaml");
+    const dir = tempDir();
+    const printed = await start(
+      [...args, "--print-config"],
+      env,
+      undefined,
+      dir,
+    );
+    expect(printed.code).toBe(0);
+    const path = join(dir, "instant-mcp.yaml");
     writeFileSync(path, printed.io.out);
+    const exported = join(dir, "openapi.json");
+    expect(
+      (parseYaml(printed.io.out) as { api: { openapi: string } }).api.openapi,
+    ).toBe(exported);
+    const cacheBefore = filesUnder(env.INSTANT_MCP_CACHE_DIR);
+    expect(cacheBefore.length).toBeGreaterThan(0);
 
+    // The source changes, and the exported configuration is refreshed.
     files["/openapi.json"] = doc(["one", "two"]);
-    expect((await start([...args, "--refresh"], env)).tools).toEqual([
-      "one",
-      "two",
-    ]);
+    const refresh = capture();
+    expect(
+      await run(
+        ["refresh", "--config", path, "--write", "--allow-private-network"],
+        refresh,
+        { env: {} },
+      ),
+    ).toBe(0);
+    expect(readFileSync(exported, "utf8")).toBe(doc(["one", "two"]));
 
-    // The reviewed file still loads, and still exposes what was reviewed.
+    // Nothing in the cache changed: same files, same bytes, and the hash
+    // check of the next start still passes on the pinned description.
+    expect(filesUnder(env.INSTANT_MCP_CACHE_DIR)).toEqual(cacheBefore);
+    const again = await start(args, env);
+    expect(again.code).toBe(0);
+    expect(again.tools).toEqual(["one"]);
+    expect(again.io.err).toContain("from the cache in ");
+    expect(again.io.err).not.toContain("changed since it was downloaded");
+
+    // The refreshed file still loads, from its own document.
     const check = capture();
     expect(await run(["validate", "--config", path], check, { env: {} })).toBe(
       0,
     );
-    expect(check.out).toContain("Tools (1):");
-    const names = filesUnder(env.INSTANT_MCP_CACHE_DIR).map((f) =>
-      f.path.replace(/^.*[/\\]/, ""),
+  });
+
+  it("refresh --write refuses to rewrite a document in the cache", async () => {
+    const files = { "/openapi.json": doc(["one"]) };
+    const source = await api(files);
+    const env = { INSTANT_MCP_CACHE_DIR: tempDir() };
+    const args = ["--api", source.origin, "--allow-private-network"];
+    expect((await start(args, env)).code).toBe(0);
+    // The configuration kept in the cache entry points at the cached document.
+    const cached = filesUnder(env.INSTANT_MCP_CACHE_DIR).find((f) =>
+      f.path.endsWith("instant-mcp.yaml"),
     );
-    expect(names.filter((n) => n.startsWith("openapi-"))).toHaveLength(2);
+    expect(cached).toBeDefined();
+    const before = filesUnder(env.INSTANT_MCP_CACHE_DIR);
+
+    files["/openapi.json"] = doc(["one", "two"]);
+    const refresh = capture();
+    const code = await run(
+      [
+        "refresh",
+        "--config",
+        cached?.path ?? "",
+        "--write",
+        "--allow-private-network",
+      ],
+      refresh,
+      { env: {} },
+    );
+    expect(code).toBe(1);
+    expect(refresh.err).toContain(
+      "is a description in the 'serve --api' cache",
+    );
+    expect(source.requests).toHaveLength(1);
+    expect(filesUnder(env.INSTANT_MCP_CACHE_DIR)).toEqual(before);
+    expect((await start(args, env)).tools).toEqual(["one"]);
+  });
+
+  it("--print-config does not replace a different file in the directory", async () => {
+    const source = await api({ "/openapi.json": doc(["one"]) });
+    const env = { INSTANT_MCP_CACHE_DIR: tempDir() };
+    const args = [
+      "--api",
+      source.origin,
+      "--allow-private-network",
+      "--print-config",
+    ];
+    const dir = tempDir();
+    writeFileSync(join(dir, "openapi.json"), "mine");
+    const blocked = await start(args, env, undefined, dir);
+    expect(blocked.code).toBe(1);
+    expect(blocked.io.out).toBe("");
+    expect(blocked.io.err).toContain(
+      "already exists and is not this description",
+    );
+    expect(readFileSync(join(dir, "openapi.json"), "utf8")).toBe("mine");
+
+    // The same document already there is used as it is.
+    const other = tempDir();
+    expect((await start(args, env, undefined, other)).code).toBe(0);
+    expect((await start(args, env, undefined, other)).code).toBe(0);
   });
 
   it("does not replace the cached copy when --refresh cannot download", async () => {
@@ -678,6 +777,84 @@ describe("serve --api: where the credential goes", () => {
     expect(bad.io.err).toContain("api.baseUrl");
   });
 
+  it("sends the credential the way the selected operation takes it", async () => {
+    // Bearer for the document, but the selected operation takes an API key.
+    const mixed = JSON.stringify({
+      openapi: "3.1.0",
+      info: { title: "Mixed", version: "1" },
+      security: [{ bearerAuth: [] }],
+      paths: {
+        "/items": {
+          get: {
+            operationId: "listItems",
+            security: [{ apiKey: [] }],
+            responses: { "200": { description: "ok" } },
+          },
+        },
+        "/users": {
+          get: {
+            operationId: "listUsers",
+            responses: { "200": { description: "ok" } },
+          },
+        },
+      },
+      components: {
+        securitySchemes: {
+          bearerAuth: { type: "http", scheme: "bearer" },
+          apiKey: { type: "apiKey", in: "header", name: "X-API-Key" },
+        },
+      },
+    });
+    const source = await api({ "/openapi.json": mixed }, (_req, res) => {
+      res.writeHead(200, { "content-type": "application/json" });
+      res.end("[]");
+    });
+    const env = { INSTANT_MCP_CACHE_DIR: tempDir(), INSTANT_MCP_TOKEN: TOKEN };
+    const args = ["--api", source.origin, "--allow-private-network"];
+    const call = (name: string) => (client: Client) =>
+      client.callTool({ name, arguments: {} }).then(() => {});
+
+    const key = await start(
+      [...args, "--operations", "listItems"],
+      env,
+      call("listItems"),
+    );
+    expect(key.code).toBe(0);
+    expect(source.requests.at(-1)?.url).toBe("/items");
+    expect(source.requests.at(-1)?.headers["x-api-key"]).toBe(TOKEN);
+    expect(source.requests.at(-1)?.headers.authorization).toBeUndefined();
+
+    // The other operation inherits the document's bearer scheme.
+    const bearer = await start(
+      [...args, "--operations", "listUsers"],
+      env,
+      call("listUsers"),
+    );
+    expect(bearer.code).toBe(0);
+    expect(source.requests.at(-1)?.headers.authorization).toBe(
+      `Bearer ${TOKEN}`,
+    );
+    expect(source.requests.at(-1)?.headers["x-api-key"]).toBeUndefined();
+
+    // Both together need two credentials; one configuration sends one.
+    const both = await start(args, env);
+    expect(both.code).toBe(1);
+    expect(both.tools).toBeUndefined();
+    expect(both.io.err).toContain(
+      "the selected operations need different credentials, and one configuration sends one: listItems needs the x-api-key header; listUsers needs a bearer token",
+    );
+    expect(both.io.err).toContain("--operations or --tag");
+
+    // The missing-token message names the scheme the operation takes.
+    const unset = await start([...args, "--operations", "listItems"], {
+      INSTANT_MCP_CACHE_DIR: env.INSTANT_MCP_CACHE_DIR,
+    });
+    expect(unset.code).toBe(1);
+    expect(unset.io.err).toContain(
+      "declares apiKey (API key in the X-API-Key header)",
+    );
+  });
+
   it("does not send INSTANT_MCP_TOKEN to an API that declares no security", async () => {
     const source = await api({ "/openapi.json": doc({}) }, (_req, res) => {
       res.writeHead(200, { "content-type": "application/json" });
@@ -790,6 +967,64 @@ describe("serve --api: whether a credential is required", () => {
       },
     };
     expect(requiresCredential(broken, ops)).toBe(true);
+  });
+
+  it("chooses the scheme from the operations, not the declaration order", () => {
+    const document = (items: Json, users: Json): Json => ({
+      openapi: "3.1.0",
+      security: [{ bearer: [] }],
+      paths: {
+        "/items": { get: { operationId: "listItems", security: items } },
+        "/users": { get: { operationId: "listUsers", security: users } },
+      },
+      components: {
+        securitySchemes: {
+          bearer: { type: "http", scheme: "bearer" },
+          oauth: { type: "oauth2", flows: {} },
+          key: { type: "apiKey", in: "header", name: "X-Key" },
+          basic: { type: "http", scheme: "basic" },
+        },
+      },
+    });
+    const items = { method: "GET", pathTemplate: "/items" };
+    const users = { method: "GET", pathTemplate: "/users" };
+    const pick = (doc: Json, operations = [items, users]) => {
+      const choice = chooseCredentialScheme(doc, operations);
+      return choice.ok
+        ? { name: choice.scheme?.name, required: choice.required }
+        : "refused";
+    };
+    // One of the alternatives of each operation is the key.
+    expect(
+      pick(document([{ key: [] }], [{ bearer: [] }, { key: [] }])),
+    ).toEqual({ name: "key", required: true });
+    // Two schemes that are the same credential on the wire are compatible.
+    expect(pick(document([{ oauth: [] }], [{ bearer: [] }]))).toEqual({
+      name: "bearer",
+      required: true,
+    });
+    // Different credentials: refused, unless only one operation is selected.
+    expect(pick(document([{ key: [] }], [{ bearer: [] }]))).toBe("refused");
+    expect(pick(document([{ key: [] }], [{ bearer: [] }]), [users])).toEqual({
+      name: "bearer",
+      required: true,
+    });
+    // An alternative that needs two credentials at once cannot be met.
+    expect(pick(document([{ key: [], bearer: [] }], []), [items])).toEqual({
+      name: "bearer",
+      required: false,
+    });
+    // An operation only a scheme instant-mcp cannot send would satisfy does
+    // not decide; nothing is required, and the first usable scheme is offered.
+    expect(pick(document([{ basic: [] }], []))).toEqual({
+      name: "bearer",
+      required: false,
+    });
+    // Nothing selected: the first usable scheme, as before.
+    expect(pick(document([{ key: [] }], []), [])).toEqual({
+      name: "bearer",
+      required: false,
+    });
   });
 
   it("looks only at the operations given", () => {

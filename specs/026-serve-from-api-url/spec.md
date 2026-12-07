@@ -87,6 +87,10 @@ output unchanged.
 - **FR-012**: A credential MUST NOT be sent to an origin that only the description names. When
   the base URL comes from `servers`, is on another origin than the `--api` URL, and a credential
   would be sent, startup MUST fail until `--base-url` names it.
+- **FR-014**: The credential MUST be sent with the scheme the exposed operations' effective
+  security names. Operations that need credentials one scheme cannot meet MUST be refused.
+- **FR-015**: A configuration from `--print-config` MUST NOT refer to a document in the cache,
+  and `refresh --write` MUST NOT rewrite a cached document.
 - **FR-013**: Tests MUST run against a local HTTP server and need no outside network access.
 
 ## Clarifications

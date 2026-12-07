@@ -28,6 +28,7 @@ import {
   sha256Hex,
   type ApiDescription,
 } from "../openapi/index.js";
+import { isCachedDescription } from "./description-cache.js";
 import type { CliDeps, CliIo } from "./run.js";
 
 export interface FetchArgs {
@@ -153,6 +154,14 @@ export async function refreshCommand(
   }
   const path = config.api.openapi;
   const format = formatForPath(path);
+  // A document in the serve --api cache is pinned by its name and shared by
+  // every start for that URL. Writing a new one over it would break them.
+  if (args.write && (await isCachedDescription(path)))
+    return fail(
+      `api.openapi is a description in the 'serve --api' cache (${path}), which refresh does not rewrite. ` +
+        "To download it again for 'serve --api', run it once with --refresh. " +
+        "For a configuration file of your own, save the description next to it with 'instant-mcp init' or 'serve --api <url> --print-config'.",
+    );
 
   let bytes: Uint8Array;
   try {

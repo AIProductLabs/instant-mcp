@@ -145,7 +145,9 @@ Options with --api only:
                                   then the URL argument
       --refresh                   Download the description again and use it
                                   from now on
-      --print-config              Print the generated configuration and exit
+      --print-config              Print the generated configuration, save a
+                                  copy of the description in the current
+                                  directory for it to refer to, and exit
       --allow-private-network     Allow plain http, and private, loopback and
                                   link-local addresses (for a local server)
 `;

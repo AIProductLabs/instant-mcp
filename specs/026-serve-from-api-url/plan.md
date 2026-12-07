@@ -48,9 +48,20 @@ from the command line.
 - **The cached document's name carries its hash, and the record is replaced last.** A start that
   reads the entry while `--refresh` writes it sees the old pair or the new one. The record is
   validated before use; a document name that is not `openapi-<16 hex>.(json|yaml)` is not followed.
-- **`--refresh` does not delete the earlier document.** A configuration printed with
-  `--print-config` refers to it by path and pins its hash; removing it would break a reviewed
-  file that nobody changed. Documents are small and immutable, and the cache can be deleted whole.
+- **Cached documents are immutable, and nothing outside `serve --api` writes them.**
+  `--refresh` saves the new document under its own hash-named file and leaves earlier ones.
+  `refresh --write` rewrites `api.openapi` in place, so it refuses a path that is a cached
+  document (a hash-named file next to a cache record), wherever the cache directory is.
+- **A printed configuration owns its description.** `--print-config` saves a copy in the current
+  directory and refers to it by absolute path, so the reviewed file can be refreshed, moved to
+  version control, and survives the cache being deleted. An existing file with other content is
+  not replaced.
+- **The scheme is chosen from the selected operations.** `chooseCredentialScheme` takes each
+  operation's effective `security`, keeps the credentials that meet one of its alternatives
+  alone, and intersects them. Schemes that are the same on the wire (bearer and OAuth) are one
+  credential. An empty intersection is an error in `init` and `serve --api` alike: one
+  configuration sends one credential. An operation only an unsupported scheme satisfies does not
+  decide the choice.
 - **`--print-config` is exempt from the checks that guard a start**: the token's presence and the
   different-origin refusal. It sends nothing; the origin is reported on stderr instead.
 - **The origin rule is applied to the effective base URL**, after `INSTANT_MCP_BASE_URL`. The
@@ -71,8 +82,6 @@ from the command line.
   issue. `--transport http`, `--host` and `--port` are usage errors with `--api`.
 - **A local file is not cached.** It is read on every start, as `api.openapi` is. `--refresh` with
   a file is an error.
-- **`--print-config` refers to the cached document by absolute path**, so the output works from
-  any directory. `init` remains the way to get the document saved next to the file.
 
 ## Changes to existing behavior
 
@@ -81,6 +90,11 @@ from the command line.
   operations" (now "Only read operations ... are selected this way") and the two internal
   "please report this" messages.
 - `serve` with neither option now says `--config or --api is required`.
+- `init`: the credential scheme is the one the selected operations take, where it used to be the
+  first one the document declares. Selected operations that need different credentials are an
+  error where `init` used to write a file with one of them.
+- `refresh --write` refuses a configuration whose `api.openapi` is a document in the
+  `serve --api` cache.
 
 ## Not verified here
 

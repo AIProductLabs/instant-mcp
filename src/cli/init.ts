@@ -22,12 +22,12 @@ import { DescriptionFetchError, downloadDescription } from "../fetch/index.js";
 import {
   firstAbsoluteServer,
   normalizeBaseUrl,
-  readSecuritySchemes,
+  chooseCredentialScheme,
   renderConfig,
-  requiresCredential,
   selectOperations,
   tagCounts,
   type CredentialPlan,
+  type SchemeChoice,
   type Selection,
 } from "../init/index.js";
 import {
@@ -38,7 +38,6 @@ import {
   readBoundedBytes,
   sha256Hex,
   type ApiDescription,
-  type NormalizedOperation,
 } from "../openapi/index.js";
 import { decodeDocument } from "../openapi/parse.js";
 import type { Json } from "../openapi/refs.js";
@@ -269,13 +268,13 @@ function openapiReference(outDir: string, file: string): string {
 }
 
 function credentialPlan(
-  document: Json,
+  choice: Extract<SchemeChoice, { ok: true }>,
   tokenEnv: string | undefined,
   defaultToken: BuildTarget["defaultToken"],
-  selected: readonly NormalizedOperation[],
 ): CredentialPlan {
-  const schemes = readSecuritySchemes(document);
-  const usable = schemes.find((s) => s.proposal !== undefined);
+  // The scheme comes from the security of the selected operations, so the
+  // credential is sent the way those operations take it.
+  const { schemes, scheme: usable } = choice;
   // With a default variable, the credential is written when the selected
   // operations need one, or when the variable is set and the document has a
   // scheme to send it with. Otherwise it stays a comment, as without a
@@ -284,7 +283,7 @@ function credentialPlan(
     tokenEnv === undefined &&
     defaultToken !== undefined &&
     usable?.proposal !== undefined &&
-    (defaultToken.present || requiresCredential(document, selected))
+    (defaultToken.present || choice.required)
   ) {
     return {
       state: "written",
@@ -486,11 +485,12 @@ export function buildConfiguration(
   if (!selection.ok) return fail(selection.message);
   const selected = new Set(selection.selected.map((op) => op.operationId));
 
+  const choice = chooseCredentialScheme(document, selection.selected);
+  if (!choice.ok) return fail(choice.message);
   const credentials = credentialPlan(
-    document,
+    choice,
     args.tokenEnv,
     target.defaultToken,
-    selection.selected,
   );
 
   const text = renderConfig({

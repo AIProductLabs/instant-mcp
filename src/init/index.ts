@@ -4,8 +4,10 @@
 export {
   firstAbsoluteServer,
   normalizeBaseUrl,
+  chooseCredentialScheme,
   readSecuritySchemes,
   requiresCredential,
+  type SchemeChoice,
   type CredentialProposal,
   type SecurityScheme,
 } from "./document.js";
