@@ -17,7 +17,7 @@ npx instant-mcp init https://api.example.com --token-env EXAMPLE_TOKEN --out my-
 
 1. **Finds the description.** For a base URL it tries the URL itself, then `/openapi.json`,
    `/openapi.yaml`, `/swagger.json`, `/v3/api-docs`, and `/api-docs`, first under the path you gave
-   and then at the root of the same host. If none is an OpenAPI 3.0 or 3.1 document, it lists what
+   and then at the root of the same host. If none is an OpenAPI 3.0 or 3.1 or a Swagger 2.0 document, it lists what
    it tried and stops; pass the document's URL or a file instead. Downloads follow the same rules
    as [`fetch`](../configuration.md#downloading-and-pinning-a-description): https only, no
    credentials sent, private addresses refused, a size limit. The saved file is pinned by its
@@ -109,5 +109,5 @@ comments.
 
 - It does not choose operations interactively; the options above work without a terminal.
 - It does not edit your MCP client's configuration; it prints the entry to paste.
-- It does not handle Swagger 2.0 documents, OAuth flows, HTTP basic authentication, or API keys in
-  the query string. For the last three it leaves a note in the file.
+- It does not handle OAuth flows, HTTP basic authentication, or API keys in the query string. It
+  leaves a note in the file for each.

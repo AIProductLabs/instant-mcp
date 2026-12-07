@@ -1,5 +1,6 @@
-// API-description boundary (see docs/architecture.md). The MVP reads a local
-// OpenAPI 3.0/3.1 file; other formats would add another ApiDescriptionSource.
+// API-description boundary (see docs/architecture.md). The loader reads a
+// local OpenAPI 3.0/3.1 or Swagger 2.0 file; other formats would add another
+// ApiDescriptionSource.
 export {
   loadOpenApiBytes,
   OpenApiFileSource,
@@ -21,12 +22,14 @@ export {
   type DocumentFormat,
 } from "./parse.js";
 export { requestSchema } from "./request-schema.js";
+export { detectFormat, isSwagger2, openApi3View } from "./swagger2.js";
 export { DEFAULT_RESOLVE_LIMITS, type ResolveLimits } from "./refs.js";
 export {
   OpenApiLoadError,
   READ_METHODS,
   type ApiDescription,
   type ApiDescriptionSource,
+  type DescriptionFormat,
   type HttpMethod,
   type JsonSchema,
   type LoadWarning,

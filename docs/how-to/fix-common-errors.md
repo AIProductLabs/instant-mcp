@@ -78,7 +78,7 @@ These come from `instant-mcp serve --api`. See [Run from an API URL](run-from-an
 | `the API description has no read operations ...`           | This mode never exposes a write. Create a configuration file with `init` and set `allowWrite: true` on the operations you want.                        |
 | `the API description declares <scheme> (...), and the environment variable <NAME> is not set` | The operations need a credential. Set the variable in the client entry's `env`, or name another with `--token-env`. |
 | `the description from <origin> says the API is served at <url>, a different origin, and the credential in <NAME> would be sent there` | The description names a server on another host. If that is the API, pass `--base-url <url>`. |
-| `no OpenAPI description found from <url>. Tried: ...`      | Nothing at the common paths is an OpenAPI 3 document. Pass the document's URL, or a local file with `--base-url`.                                      |
+| `no OpenAPI description found from <url>. Tried: ...`      | Nothing at the common paths is an OpenAPI 3 or Swagger 2.0 document. Pass the document's URL, or a local file with `--base-url`.                                      |
 | `the selected operations need different credentials, and one configuration sends one: ...` | The operations take different credentials (a bearer token for one, an API-key header for another). Select operations that share one with `--operations` or `--tag`. `init` reports the same. |
 | `<file> already exists and is not this description, so it was not replaced` | `--print-config` saves a copy of the description in the current directory. Run it in another directory, or remove the file. |
 | `api.openapi is a description in the 'serve --api' cache (...), which refresh does not rewrite` | From `refresh --write`. Cached descriptions are shared and pinned. Run `serve --api <url> --refresh` to update the cache, or `serve --api <url> --print-config` for a configuration with its own copy. |
@@ -95,7 +95,8 @@ These follow `cannot load the OpenAPI document:`.
 | `OpenAPI document not found: <path>`                | `api.openapi` points at a file that does not exist. A relative path is resolved from the configuration file's directory.                         |
 | `OpenAPI document is N bytes; the limit is N`       | The description is larger than the limit (5 MiB by default). Raise `api.maxDocumentBytes`, or pass `--max-document-bytes`.                       |
 | `invalid JSON: ...`, `invalid YAML: ...`            | The description does not parse. A `.json` file is read as JSON and anything else as YAML. Download it again; a saved error page is a common cause. |
-| `missing "openapi" version field`                   | The file is not an OpenAPI 3.0 or 3.1 description. For a Swagger 2.0 file the message adds `(Swagger 2.0 is not supported)`; convert it to OpenAPI 3 first. |
+| `missing "openapi" version field ...`               | The file is not an OpenAPI 3.0 or 3.1 or a Swagger 2.0 description: it has neither an `openapi` nor a `swagger` field.                           |
+| `Swagger version "..." is not supported`            | Only Swagger 2.0 is read. Convert an older description (1.x) to OpenAPI 3 first.                                                                 |
 
 ### The allowlist
 

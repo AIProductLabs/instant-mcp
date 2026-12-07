@@ -12,7 +12,7 @@ import {
 } from "node:fs";
 import type { ServerResponse } from "node:http";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { Ajv } from "ajv";
 import { afterEach, describe, expect, it } from "vitest";
 import { parse as parseYaml } from "yaml";
@@ -228,6 +228,48 @@ describe("init from an API base URL", () => {
     expect(io.out).toContain(checked.io.out.trimEnd());
   });
 
+  it("starts from a Swagger 2.0 description", async () => {
+    const body = readFileSync(
+      resolve(__dirname, "openapi/fixtures/swagger2-small.yaml"),
+      "utf8",
+    );
+    const server = await serveFiles({ "/swagger.yaml": body });
+    const dir = tempDir();
+    const { code, io } = await init(
+      [
+        `${server.origin}/swagger.yaml`,
+        "--allow-private-network",
+        "--token-env",
+        "ORDERS_KEY",
+        "--out",
+        dir,
+      ],
+      { ORDERS_KEY: "k" },
+    );
+    expect(io.err).toBe("");
+    expect(code).toBe(0);
+    const doc = parsed(dir);
+    // host, basePath and schemes give the base URL, HTTPS first.
+    expect(doc.api.baseUrl).toBe("https://orders.example.com/v2");
+    expect(Object.keys(doc.operations ?? {}).sort()).toEqual([
+      "getOrder",
+      "listOrders",
+    ]);
+    // securityDefinitions give the credential.
+    expect(doc.credentials).toEqual({
+      type: "header",
+      header: "X-Api-Key",
+      env: "ORDERS_KEY",
+    });
+    expect(io.out).toContain("Description format: Swagger 2.0");
+
+    const checked = await validate(dir, { ORDERS_KEY: "k" });
+    expect(checked.io.err).toBe("");
+    expect(checked.code).toBe(0);
+    expect(checked.io.out).toContain("Description format: Swagger 2.0");
+    expect(checked.io.out).toContain("Tools (2):");
+  });
+
   it("tries the common paths at the root of the origin too", async () => {
     const server = await serveFiles({ "/v3/api-docs": document(PETS) });
     const dir = tempDir();
@@ -287,7 +329,7 @@ describe("init from an API base URL", () => {
 
   it("says what was tried when no description is found", async () => {
     const server = await serveFiles({
-      "/swagger.json": JSON.stringify({ swagger: "2.0", info: {}, paths: {} }),
+      "/swagger.json": JSON.stringify({ swagger: "1.2", info: {}, paths: {} }),
     });
     const dir = tempDir();
     const { code, io } = await init([
@@ -302,9 +344,9 @@ describe("init from an API base URL", () => {
     for (const path of ["/openapi.json", "/openapi.yaml", "/api-docs"])
       expect(io.err).toContain(`${server.origin}${path}: answered HTTP 404`);
     expect(io.err).toContain(
-      `${server.origin}/swagger.json: not an OpenAPI 3 document`,
+      `${server.origin}/swagger.json: not an OpenAPI or Swagger 2.0 document`,
     );
-    expect(io.err).toContain("Swagger 2.0 is not supported");
+    expect(io.err).toContain('Swagger version "1.2" is not supported');
     expect(io.err).toContain("--base-url");
     expect(readdirSync(dir)).toEqual([]);
   });

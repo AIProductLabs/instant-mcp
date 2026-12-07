@@ -247,6 +247,7 @@ describe("validate", () => {
     ).toEqual([
       `Configuration: ${config}`,
       "API: Petstore 1.0.0",
+      "Description format: OpenAPI 3.0",
       "Upstream: https://api.example.com/v1",
       "",
       "",
@@ -264,7 +265,7 @@ describe("validate", () => {
     ).toBe(0);
     expect(JSON.parse(io.out)).toMatchObject({
       configuration: config,
-      api: { title: "Petstore", version: "1.0.0" },
+      api: { title: "Petstore", version: "1.0.0", format: "OpenAPI 3.0" },
       upstream: "https://api.example.com/v1",
       tools: [
         {

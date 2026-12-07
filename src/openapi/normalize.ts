@@ -20,6 +20,12 @@ import {
   sanitizeText,
 } from "./sanitize.js";
 import {
+  convertBody,
+  convertParameter,
+  detectFormat,
+  isSwagger2,
+} from "./swagger2.js";
+import {
   OpenApiLoadError,
   READ_METHODS,
   type ApiDescription,
@@ -112,7 +118,7 @@ function requireObject(value: Json | undefined, where: string): JsonObject {
 }
 
 /**
- * Validate an already-parsed OpenAPI 3.0/3.1 document and normalize every
+ * Validate an already-parsed OpenAPI 3.0/3.1 or Swagger 2.0 document and normalize every
  * operation. Document-level problems throw {@link OpenApiLoadError};
  * operation-level problems skip that operation and add a warning.
  */
@@ -127,25 +133,27 @@ export function normalizeOpenApiDocument(
   const maxOperations = options.maxOperations ?? DEFAULT_MAX_OPERATIONS;
 
   const root = requireObject(document, "OpenAPI document");
-  const version = root["openapi"];
-  if (typeof version !== "string") {
-    const hint =
-      typeof root["swagger"] === "string"
-        ? " (Swagger 2.0 is not supported)"
-        : "";
+  const format = detectFormat(root);
+  if (format === undefined) {
+    const version = root["openapi"];
+    if (typeof version === "string") {
+      throw new OpenApiLoadError(
+        "unsupported-version",
+        `OpenAPI version ${quote(version)} is not supported; use 3.0.x or 3.1.x, or Swagger 2.0`,
+      );
+    }
+    const swagger = root["swagger"];
     throw new OpenApiLoadError(
       "unsupported-version",
-      `missing "openapi" version field${hint}`,
+      swagger === undefined
+        ? 'missing "openapi" version field (or "swagger" for a Swagger 2.0 document)'
+        : `Swagger version ${quote(swagger)} is not supported; use Swagger 2.0, or OpenAPI 3.0.x or 3.1.x`,
     );
   }
-  const versionMatch = /^3\.([01])\.\d+$/.exec(version);
-  if (!versionMatch) {
-    throw new OpenApiLoadError(
-      "unsupported-version",
-      `OpenAPI version ${quote(version)} is not supported; use 3.0.x or 3.1.x`,
-    );
-  }
-  const openapi30 = versionMatch[1] === "0";
+  const swagger2 = isSwagger2(root);
+  // Swagger 2.0 schemas follow the same rules as OpenAPI 3.0 ones: boolean
+  // exclusive bounds, siblings of "$ref" ignored, no boolean schemas.
+  const openapi30 = format !== "OpenAPI 3.1";
 
   const info = requireObject(root["info"], '"info"');
   const title = sanitizeLine(info["title"], MAX_SUMMARY_LENGTH);
@@ -223,6 +231,7 @@ export function normalizeOpenApiDocument(
           normalizeOperation({
             root,
             openapi30,
+            swagger2,
             limits,
             budget,
             method,
@@ -276,12 +285,14 @@ export function normalizeOpenApiDocument(
         : 1,
   );
 
-  return { title, version: apiVersion, operations: unique, warnings };
+  return { format, title, version: apiVersion, operations: unique, warnings };
 }
 
 interface OperationContext {
   readonly root: JsonObject;
   readonly openapi30: boolean;
+  /** The document is Swagger 2.0: parameters and the body are converted first. */
+  readonly swagger2: boolean;
   readonly limits: ResolveLimits;
   readonly budget: SchemaBudget;
   readonly method: HttpMethod;
@@ -349,10 +360,17 @@ function normalizeOperation(ctx: OperationContext): NormalizedOperation {
     }
   }
 
+  // Swagger 2.0 carries the body as parameters; they become the request body.
+  const bodyParams: JsonObject[] = [];
+  const formParams: JsonObject[] = [];
   const parameters: NormalizedParameter[] = [];
   for (const param of merged.values()) {
-    const normalized = normalizeParameter(ctx, param);
-    if (normalized) parameters.push(normalized);
+    if (ctx.swagger2 && param["in"] === "body") bodyParams.push(param);
+    else if (ctx.swagger2 && param["in"] === "formData") formParams.push(param);
+    else {
+      const normalized = normalizeParameter(ctx, param);
+      if (normalized) parameters.push(normalized);
+    }
   }
 
   // Every {name} in the template needs a path parameter, and vice versa.
@@ -396,7 +414,12 @@ function normalizeOperation(ctx: OperationContext): NormalizedOperation {
     );
   }
 
-  const requestBody = normalizeRequestBody(ctx, operation["requestBody"]);
+  const requestBody = normalizeRequestBody(
+    ctx,
+    ctx.swagger2
+      ? swagger2RequestBody(ctx, operation, bodyParams, formParams)
+      : operation["requestBody"],
+  );
 
   const summary = sanitizeLine(
     operation["summary"] ?? pathItem["summary"],
@@ -423,6 +446,34 @@ function normalizeOperation(ctx: OperationContext): NormalizedOperation {
   };
 }
 
+/** The OpenAPI 3.0 Request Body Object for a Swagger 2.0 operation, if it has a body that can be sent. */
+function swagger2RequestBody(
+  ctx: OperationContext,
+  operation: JsonObject,
+  bodyParams: readonly JsonObject[],
+  formParams: readonly JsonObject[],
+): Json | undefined {
+  if (!isObject(ctx.root)) return undefined;
+  const body = convertBody(ctx.root, operation, bodyParams, formParams);
+  switch (body.kind) {
+    case "json":
+      return body.requestBody;
+    case "invalid":
+      throw new OperationSkip("invalid-operation", body.message);
+    case "unsupported":
+      throw new UnsupportedConstructError(body.message);
+    case "none":
+      if (body.ignored !== undefined) {
+        ctx.warnings.push({
+          code: "ignored-request-body",
+          message: `${ctx.label}: ${body.ignored}`,
+          operation: ctx.label,
+        });
+      }
+      return undefined;
+  }
+}
+
 const MAX_TAGS_PER_OPERATION = 32;
 const MAX_TAG_LENGTH = 128;
 
@@ -440,8 +491,9 @@ function normalizeTags(raw: Json | undefined): string[] {
 
 function normalizeParameter(
   ctx: OperationContext,
-  param: JsonObject,
+  rawParam: JsonObject,
 ): NormalizedParameter | undefined {
+  let param = rawParam;
   const name = param["name"] as string;
   const location = param["in"] as string;
 
@@ -476,6 +528,24 @@ function normalizeParameter(
         operation: ctx.label,
       });
       return undefined;
+    }
+  }
+  if (ctx.swagger2) {
+    const converted = convertParameter(param);
+    if (converted.ok) {
+      param = converted.value;
+    } else if (
+      converted.code === "unsupported-parameter-style" &&
+      param["required"] !== true
+    ) {
+      ctx.warnings.push({
+        code: converted.code,
+        message: `${ctx.label}: ${converted.message}, so the optional parameter was ignored`,
+        operation: ctx.label,
+      });
+      return undefined;
+    } else {
+      throw new OperationSkip(converted.code, converted.message);
     }
   }
   if (param["content"] !== undefined) {

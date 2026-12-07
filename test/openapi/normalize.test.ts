@@ -43,8 +43,8 @@ describe("normalizeOpenApiDocument: document validation", () => {
       "unsupported-version",
     ],
     [
-      "swagger 2",
-      { swagger: "2.0", info: { title: "t", version: "1" } },
+      "swagger 1.2",
+      { swagger: "1.2", info: { title: "t", version: "1" } },
       "unsupported-version",
     ],
     [

@@ -51,7 +51,7 @@ server:
 | Field                      | Required | Rules                                                                                                                                                                                                                       |
 | -------------------------- | -------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `version`                  | yes      | Must be `1`.                                                                                                                                                                                                                |
-| `api.openapi`              | yes      | Path to a local OpenAPI document. URLs are rejected. Relative paths resolve from the directory of the configuration file.                                                                                                   |
+| `api.openapi`              | yes      | Path to a local OpenAPI 3.0 or 3.1 or [Swagger 2.0](#swagger-20-descriptions) document. URLs are rejected. Relative paths resolve from the directory of the configuration file.                                                                                                   |
 | `api.baseUrl`              | yes      | Absolute `http` or `https` URL: scheme, host, optional port, optional base path. No user info, query, or fragment. A trailing slash is removed.                                                                              |
 | `api.maxDocumentBytes`     | no       | Largest OpenAPI document to load, in bytes. Integer from 1 to 67108864 (64 MiB). Default 5242880 (5 MiB). Raise it for large descriptions such as GitHub's or Stripe's. The `--max-document-bytes` option of `serve` and `validate` overrides it. |
 | `api.source.url`           | with `api.source` | The `http` or `https` URL the document was downloaded from. No user info or fragment. Only `instant-mcp refresh` contacts it; `serve` and `validate` never do. |
@@ -95,6 +95,28 @@ The rules in the table are published as a JSON Schema,
 - An allowlisted operation becomes one MCP tool named after its operationId. Allowlist entries use the operationId exactly as the document writes it. The tool name is the operationId with every character outside `A-Z a-z 0-9 _ - .` replaced by `_`, cut to 128 characters: `repos/list-for-org` becomes the tool `repos_list-for-org`. If two allowlisted operationIds give the same tool name, startup fails with an error naming both; allowlist only one of them. Its arguments are the operation's path, query, and header parameters, plus `body` for a JSON request body. When two parameters in different locations share a name, both are renamed `<in>.<name>` (for example `path.id` and `query.id`). There is never an argument for the upstream URL or host.
 - Write operations (any method other than GET, HEAD, or OPTIONS) are left out unless their entry sets `allowWrite: true`. The same check runs again on every call, so a write cannot be invoked by naming it directly.
 - Tool annotations such as `readOnlyHint` and `destructiveHint` come from the HTTP method. They are hints for clients and do not grant or deny anything.
+
+### Swagger 2.0 descriptions
+
+`api.openapi` may point at a Swagger 2.0 (OpenAPI 2.0) document: one whose first field is `swagger: "2.0"`. Nothing else in the configuration changes. `validate` prints the format it detected (`Description format: Swagger 2.0`). The document is read into the same operations as an OpenAPI 3 document, with the same size limit, operation limit, reference limits and text sanitizing, and a tool call sends the request the OpenAPI 3 form of the document would send.
+
+| Swagger 2.0 | Read as |
+| --- | --- |
+| `host`, `basePath`, `schemes` | The server URL `init` proposes for `api.baseUrl`, with `https` when the document offers it or names no scheme. Requests always go to `api.baseUrl`. |
+| Path, query and header parameters (`type`, `format`, `items`, `enum`, ...) | The same parameter with those keywords as its schema. |
+| `collectionFormat: csv` (the default) | Values joined with commas. |
+| `collectionFormat: multi` (query only) | The name repeated once per value. |
+| An `in: body` parameter | The JSON request body, with its `schema`. With no `consumes`, the body is JSON. |
+| `definitions` and `#/definitions/...` references | Schemas, inlined as for OpenAPI 3. |
+| `securityDefinitions` (`apiKey`, `basic`, `oauth2`) | What `init` and `serve --api` read to propose a credential. |
+| `produces` | Not used: the runtime sets `Accept` itself, as for OpenAPI 3. |
+
+What cannot be sent is not guessed. Each case is reported by `validate` as a warning:
+
+- **`collectionFormat` `ssv`, `tsv` or `pipes`**: an optional parameter is left out of the tool; an operation that requires it is skipped (`unsupported-parameter-style`).
+- **Form bodies and file uploads (`in: formData`)**: optional form fields are left out (`ignored-request-body`); an operation with a required one is skipped (`unsupported-construct`).
+- **XML and other non-JSON bodies** (`consumes` without `application/json`): an optional body is left out; an operation that requires it is skipped.
+- **Operations without an `operationId`** are skipped, as for OpenAPI 3. Many Swagger 2.0 documents have none; such a document loads with no usable operations.
 
 ## Environment-variable overrides
 

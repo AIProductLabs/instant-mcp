@@ -33,6 +33,7 @@ import {
 import {
   formatForPath,
   normalizeOpenApiDocument,
+  openApi3View,
   OpenApiLoadError,
   parseDocumentText,
   readBoundedBytes,
@@ -113,13 +114,20 @@ export type Outcome<T> =
   | { readonly ok: true; readonly value: T }
   | { readonly ok: false; readonly message: string };
 
-/** Parse and normalize a document; the file name only decides JSON or YAML. */
+/**
+ * Parse and normalize a document; the file name only decides JSON or YAML.
+ * The returned document is the OpenAPI 3 view, so a Swagger 2.0 document's
+ * server and security schemes are read the same way.
+ */
 export function parseDescription(bytes: Uint8Array, fileName: string) {
   const document = parseDocumentText(
     decodeDocument(bytes),
     formatForPath(fileName),
   );
-  return { document, description: normalizeOpenApiDocument(document) };
+  return {
+    document: openApi3View(document),
+    description: normalizeOpenApiDocument(document),
+  };
 }
 
 /** `origin + path`, for messages: a query string may carry a token. */
@@ -226,7 +234,7 @@ export async function locateByUrl(
     } catch (error) {
       if (!(error instanceof OpenApiLoadError)) throw error;
       tried.push(
-        `${shown}: not an OpenAPI 3 document (${sanitizeLine(error.message, 120) ?? "does not load"})`,
+        `${shown}: not an OpenAPI or Swagger 2.0 document (${sanitizeLine(error.message, 120) ?? "does not load"})`,
       );
     }
   }
