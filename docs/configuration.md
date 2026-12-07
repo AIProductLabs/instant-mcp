@@ -74,6 +74,7 @@ server:
 | `server.auth.resource`     | no       | With `type: oauth`: this server's public URL, when it differs from `audience`. Default: `audience`.                                                                                                                       |
 | `server.auth.requiredScopes` | no     | With `type: oauth`: a list of scopes every token must carry. Default: none; `serve` then prints a line saying that every token for the audience is accepted.                                                                                                                                          |
 | `server.auth.allowPrivateNetwork` | no | With `type: oauth`: default `false`. Set `true` only for an identity provider on your own network or a local one. It allows the issuer to use plain http and a private, loopback, or link-local address.               |
+| `server.cors.allowedOrigins` | no     | Origins of the web pages that may call `/mcp` from a browser, for example `https://inspector.example.com`. Each is matched exactly; `*` is rejected. Default: none. See [Clients in a browser page](#clients-in-a-browser-page-cors). |
 
 Fields not listed above are rejected. Because of that, a secret placed inline (for example `credentials.value` or `token`) causes an error instead of being ignored.
 
@@ -105,7 +106,7 @@ These variables replace the matching value in the file. The result is then valid
 | `INSTANT_MCP_HTTP_TIMEOUT_MS`         | `http.timeoutMs`        |
 | `INSTANT_MCP_HTTP_MAX_RESPONSE_BYTES` | `http.maxResponseBytes` |
 
-The operation allowlist, `allowWrite`, credentials, `allowPrivateNetwork`, `api.openapi`, `api.source`, and `server.auth` cannot be overridden from the environment. They change what an agent can reach, so they have to be set in the reviewed configuration file.
+The operation allowlist, `allowWrite`, credentials, `allowPrivateNetwork`, `api.openapi`, `api.source`, `server.auth`, and `server.cors` cannot be overridden from the environment. They change what an agent can reach, so they have to be set in the reviewed configuration file.
 
 The one exception is [`serve --api`](#instant-mcp-serve---api-url-or-file), which runs without a configuration file: there, the arguments of the command decide what is exposed, and they are refused when `--config` is given.
 
@@ -225,9 +226,36 @@ server:
 
 [Let people sign in with OAuth](how-to/sign-in-with-oauth.md) has a worked example with an identity provider, what Claude and ChatGPT need for client registration, and what each refusal means.
 
+### Clients in a browser page (CORS)
+
+An MCP client that runs inside a web page (the MCP Inspector connecting directly, a web playground) is subject to the browser's cross-origin rules. Before the real request the browser sends a preflight, `OPTIONS /mcp`, which carries no `Authorization` header, and it shows the page a response only if the response names the page's origin. By default the server answers no preflight and sends no CORS header from `/mcp`, so such a client cannot connect. Clients that connect from their own servers (Claude on the web, ChatGPT) and local clients do not need this.
+
+```yaml
+server:
+  transport: http
+  auth:
+    type: bearer
+    env: MCP_SERVER_TOKEN
+  cors:
+    allowedOrigins:
+      - https://inspector.example.com
+```
+
+- **An origin is a scheme, a host, and a port**, written as the browser sends it in the `Origin` header: lower case, the port only when it is not the default, no path and no trailing slash. `https://app.example.com` and `http://localhost:6274` are origins; `https://app.example.com/` and `https://App.example.com:443` are rejected, because they would never match.
+- **There is no wildcard.** `*`, `null`, and patterns such as `https://*.example.com` are rejected, with or without `server.auth`. The list states which pages may hold a token for this server and read its answers; `*` would state nothing. Without `server.auth` it would also undo the `Origin` check that protects a server on a loopback address from every other web page.
+- **For a listed origin**, `OPTIONS /mcp` is answered `204` before authentication, with `Access-Control-Allow-Origin` (the origin itself), `Access-Control-Allow-Methods: POST`, `Access-Control-Allow-Headers: authorization, content-type, accept, mcp-protocol-version, mcp-session-id, last-event-id`, and `Access-Control-Max-Age: 600`. Every other response from `/mcp` to that origin, including `401` and `403`, carries `Access-Control-Allow-Origin` and `Access-Control-Expose-Headers: WWW-Authenticate, x-request-id`, so the page can read the challenge. A preflight runs nothing and reaches no tool.
+- **Any other origin gets no CORS header**, and its preflight is treated like any other request without a token (`401`, or `403` on a loopback address). The browser then refuses the page.
+- **`Access-Control-Allow-Credentials` is never sent.** The token travels in the `Authorization` header, which the page sets itself; cookies play no part.
+- **`Vary: Origin`** is on every response from `/mcp` once an origin is listed, because the answer then depends on that header.
+- **The token is still required.** CORS only lets the browser show the answers to the page. The page, and every script it loads, holds the token while it is connected, so list only origins you trust with it.
+- **Without `server.auth`**, a listed page can call every tool on a server that listens on a loopback address, with no token. `serve` prints a line saying so at startup.
+- **Only `/mcp` changes.** `/healthz` has no CORS headers. The protected resource metadata keeps `Access-Control-Allow-Origin: *`, as before.
+
+[Connect a client that runs in a browser](how-to/connect-from-a-browser.md) shows the requests and what each refusal looks like.
+
 ### Request checks and limits
 
-- **`Host` and `Origin`.** A web page on another site can make a browser send requests to `127.0.0.1` (DNS rebinding). While the server listens on a loopback address, every request, including `/healthz`, must carry a `Host` header naming `localhost`, `127.0.0.1`, `[::1]`, or the address the server listens on, with any port. If an `Origin` header is present it must name one of those hosts too. Anything else is answered `403`. On any other address (possible only with `server.auth`) the server is reached by names it cannot know, such as a proxy's, so these headers are not checked; the token protects `/mcp` there.
+- **`Host` and `Origin`.** A web page on another site can make a browser send requests to `127.0.0.1` (DNS rebinding). While the server listens on a loopback address, every request, including `/healthz`, must carry a `Host` header naming `localhost`, `127.0.0.1`, `[::1]`, or the address the server listens on, with any port. If an `Origin` header is present it must name one of those hosts too. Anything else is answered `403`. An origin listed in `server.cors.allowedOrigins` is accepted in `Origin` as well; the `Host` check stays as it is. On any other address (possible only with `server.auth`) the server is reached by names it cannot know, such as a proxy's, so these headers are not checked; the token protects `/mcp` there.
 - **Body size.** A request body larger than 4 MiB is answered `413`.
 - **Time.** A request that has no response after `http.timeoutMs` plus 5 seconds is answered `504`. The time is counted from the arrival of the request, so it includes the time its body takes to arrive. A tool call that is running at that point is cancelled, and so is one whose client disconnects. A client that takes more than 30 seconds to send its request is disconnected.
 

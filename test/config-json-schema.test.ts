@@ -174,6 +174,20 @@ describe("the schema and the loader agree", () => {
         allowPrivateNetwork: true,
       }),
     }),
+    "cors origins": base({
+      server: {
+        cors: {
+          allowedOrigins: [
+            "https://inspector.example.com",
+            "http://localhost:6274",
+          ],
+        },
+      },
+    }),
+    "an empty cors section": base({ server: { cors: {} } }),
+    "an empty list of cors origins": base({
+      server: { cors: { allowedOrigins: [] } },
+    }),
   };
 
   it.each(Object.entries(accepted))("both accept %s", (_name, doc) => {
@@ -268,6 +282,29 @@ describe("the schema and the loader agree", () => {
     "a host with a slash": base({ server: { host: "localhost/x" } }),
     "an unknown field under server": base({ server: { tls: true } }),
     "an unknown auth type": base({ server: { auth: { type: "basic" } } }),
+    "a wildcard cors origin": base({
+      server: { cors: { allowedOrigins: ["*"] } },
+    }),
+    "a wildcard in a cors origin's host": base({
+      server: { cors: { allowedOrigins: ["https://*.example.com"] } },
+    }),
+    "the null origin": base({
+      server: { cors: { allowedOrigins: ["null"] } },
+    }),
+    "a cors origin with a path": base({
+      server: { cors: { allowedOrigins: ["https://a.example/app"] } },
+    }),
+    "a cors origin with a trailing slash": base({
+      server: { cors: { allowedOrigins: ["https://a.example/"] } },
+    }),
+    "the same cors origin twice": base({
+      server: {
+        cors: { allowedOrigins: ["https://a.example", "https://a.example"] },
+      },
+    }),
+    "an unknown field under server.cors": base({
+      server: { cors: { allowedOrigins: [], allowCredentials: true } },
+    }),
     "inbound bearer with an empty list": base({
       server: { auth: { type: "bearer", env: [] } },
     }),
@@ -325,6 +362,9 @@ describe("the schema and the loader agree", () => {
     }),
     "an oauth issuer on plain http": base({
       server: oauth({ issuer: "http://auth.example.com/" }),
+    }),
+    "a cors origin that a browser writes differently": base({
+      server: { cors: { allowedOrigins: ["https://A.example:443"] } },
     }),
     "an oauth audience that is not a URL, without resource": base({
       server: oauth({ audience: "my-api" }),

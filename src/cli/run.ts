@@ -957,6 +957,7 @@ async function serveHttp(
   deps: CliDeps,
 ): Promise<number> {
   const version = readVersion();
+  const cors = config.server.cors;
   const adapter = new HttpTransportAdapter({
     createServer: () => {
       // An OAuth access token differs per request. It is redacted like a
@@ -975,6 +976,7 @@ async function serveHttp(
     host: listen.host,
     port: listen.port,
     ...(auth !== undefined && { auth: auth.check }),
+    ...(cors !== undefined && { corsOrigins: cors.allowedOrigins }),
     requestTimeoutMs: config.http.timeoutMs + REQUEST_TIMEOUT_MARGIN_MS,
   });
   let url: string;
@@ -991,6 +993,17 @@ async function serveHttp(
   if (auth !== undefined) io.stderr(`instant-mcp serve: ${auth.notice}\n`);
   if (auth?.warning !== undefined)
     io.stderr(`instant-mcp serve: ${auth.warning}\n`);
+  if (cors !== undefined) {
+    io.stderr(
+      `instant-mcp serve: browser pages on ${cors.allowedOrigins.join(", ")} may call /mcp\n`,
+    );
+    // Without a token, the listed pages are all that stands between a
+    // visitor's browser and the tools.
+    if (auth === undefined)
+      io.stderr(
+        "instant-mcp serve: no server.auth: any script on those pages can call every tool on this machine without a token\n",
+      );
+  }
 
   let closing: Promise<number> | undefined;
   const stop = () => {

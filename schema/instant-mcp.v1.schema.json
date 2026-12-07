@@ -281,6 +281,25 @@
               "additionalProperties": false
             }
           ]
+        },
+        "cors": {
+          "title": "server.cors",
+          "description": "Which web pages may call the HTTP transport from a browser. Without it, no response from /mcp carries CORS headers and a page on another origin cannot connect.",
+          "type": "object",
+          "properties": {
+            "allowedOrigins": {
+              "default": [],
+              "description": "Origins of the web pages that may call /mcp from a browser, for example https://inspector.example.com. Each is matched exactly; there is no wildcard. Default: none.",
+              "type": "array",
+              "items": {
+                "type": "string",
+                "maxLength": 2048,
+                "pattern": "^https?://[^/?#@\\s*]+$"
+              },
+              "uniqueItems": true
+            }
+          },
+          "additionalProperties": false
         }
       },
       "additionalProperties": false

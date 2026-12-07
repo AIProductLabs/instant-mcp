@@ -431,6 +431,56 @@ const serverAuth = z
   )
   .optional();
 
+const ORIGIN_MESSAGE =
+  "must be an origin as a browser sends it: http or https, a host, and a port if it is not the default, in lower case, with no path and no trailing slash";
+
+/**
+ * One origin a browser page may call `/mcp` from. It is compared with the
+ * `Origin` header as text, so it has to be written the way a browser writes
+ * it. `*` and `null` are not origins and are refused.
+ */
+const corsOrigin = z
+  .string({ error: ORIGIN_MESSAGE })
+  .max(MAX_AUTH_VALUE_LENGTH, { error: "is too long" })
+  .refine((v) => isSerializedOrigin(v), { error: ORIGIN_MESSAGE })
+  .meta({ pattern: "^https?://[^/?#@\\s*]+$" });
+
+/**
+ * True when `value` is what `new URL(value).origin` gives back. `URL` accepts
+ * `*` in a host name; it is refused here so that nothing reads as a pattern.
+ */
+function isSerializedOrigin(value: string): boolean {
+  try {
+    const url = new URL(value);
+    return (
+      (url.protocol === "http:" || url.protocol === "https:") &&
+      url.origin === value &&
+      !value.includes("*")
+    );
+  } catch {
+    return false;
+  }
+}
+
+const serverCors = z
+  .strictObject(
+    {
+      allowedOrigins: z
+        .array(corsOrigin, { error: "must be a list of origins" })
+        .refine((v) => new Set(v).size === v.length, {
+          error: "must not name the same origin twice",
+        })
+        .meta({ uniqueItems: true })
+        .optional()
+        .default([])
+        .describe(
+          "Origins of the web pages that may call /mcp from a browser, for example https://inspector.example.com. Each is matched exactly; there is no wildcard. Default: none.",
+        ),
+    },
+    { error: "must be a mapping with allowedOrigins" },
+  )
+  .optional();
+
 /** How `serve` is reached. Command-line flags and PORT override these. */
 const server = z
   .strictObject({
@@ -466,6 +516,11 @@ const server = z
       description:
         "Who may call the HTTP transport. Without it, the HTTP transport accepts every caller and listens on a loopback address only.",
     }),
+    cors: serverCors.meta({
+      title: "server.cors",
+      description:
+        "Which web pages may call the HTTP transport from a browser. Without it, no response from /mcp carries CORS headers and a page on another origin cannot connect.",
+    }),
   })
   .optional()
   .transform((v): ServerSettings => ({
@@ -473,6 +528,10 @@ const server = z
     host: v?.host ?? DEFAULT_SERVER_HOST,
     port: v?.port ?? DEFAULT_SERVER_PORT,
     ...(v?.auth !== undefined && { auth: v.auth }),
+    ...(v?.cors !== undefined &&
+      v.cors.allowedOrigins.length > 0 && {
+        cors: { allowedOrigins: v.cors.allowedOrigins },
+      }),
   }));
 
 /** Zod schema for a version 1 configuration document (before path resolution). */
@@ -582,6 +641,12 @@ export interface OAuthAuthRef {
 
 export type ServerAuthRef = BearerAuthRef | OAuthAuthRef;
 
+/** The web pages that may call the HTTP transport from a browser. */
+export interface ServerCors {
+  /** Origins as browsers send them in `Origin`, matched exactly. */
+  readonly allowedOrigins: readonly string[];
+}
+
 /** The `server` section: which transport `serve` uses and where HTTP listens. */
 export interface ServerSettings {
   readonly transport: ServerTransport;
@@ -591,6 +656,11 @@ export interface ServerSettings {
   readonly port: number;
   /** Used by the HTTP transport only. Without it, HTTP listens on loopback only. */
   readonly auth?: ServerAuthRef;
+  /**
+   * Used by the HTTP transport only. Present when at least one origin is
+   * listed; without it no response carries CORS headers.
+   */
+  readonly cors?: ServerCors;
 }
 
 /** Where `api.openapi` was downloaded from, and the hash it is pinned to. */
