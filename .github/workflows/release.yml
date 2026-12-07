@@ -6,7 +6,7 @@ name: Release
 # release-please.yml); an admin can also push one by hand. See "Releasing" in
 # CONTRIBUTING.md.
 #
-#   verify            checks, then packs the tarball that gets published
+#   verify            checks and audits, then packs the tarball that gets published
 #   publish           uploads that exact tarball to npm, with provenance
 #   github-release    attaches the tarball to the GitHub Release, creating the
 #                     release from the CHANGELOG section if there is none
@@ -37,11 +37,11 @@ jobs:
       prerelease: ${{ steps.check.outputs.prerelease }}
       already_published: ${{ steps.npm.outputs.already_published }}
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
 
-      - uses: actions/setup-node@v7
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 24
           cache: npm
@@ -64,7 +64,11 @@ jobs:
             exit 1
           fi
 
-      - run: npm ci
+      - run: npm ci --ignore-scripts
+      # A release must not ship a known high-severity vulnerability in a
+      # runtime dependency.
+      - name: Audit runtime dependencies
+        run: npm audit --omit=dev --audit-level=high
       - run: npm run lint
       - run: npm run typecheck
       - run: npm test
@@ -87,7 +91,7 @@ jobs:
             echo "already_published=false" >> "$GITHUB_OUTPUT"
           fi
 
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: release
           path: release/
@@ -107,7 +111,7 @@ jobs:
       contents: read
       id-token: write # npm trusted publishing and the provenance attestation
     steps:
-      - uses: actions/setup-node@v7
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 24
           registry-url: https://registry.npmjs.org
@@ -116,7 +120,7 @@ jobs:
       - name: Update npm
         run: npm install -g npm@^11.5.1
 
-      - uses: actions/download-artifact@v8
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: release
           path: release
@@ -144,7 +148,7 @@ jobs:
     permissions:
       contents: write # create the GitHub Release
     steps:
-      - uses: actions/download-artifact@v8
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: release
           path: release
@@ -179,7 +183,7 @@ jobs:
     if: ${{ !cancelled() && needs.verify.result == 'success' && (needs.publish.result == 'success' || needs.publish.result == 'skipped') }}
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/setup-node@v7
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 24
 

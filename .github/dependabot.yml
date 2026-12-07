@@ -1,0 +1,38 @@
+# Weekly dependency updates, grouped so they arrive as a few pull requests.
+# Security updates are separate: Dependabot opens those as soon as an advisory
+# is published. See "Dependencies" in CONTRIBUTING.md.
+version: 2
+updates:
+  - package-ecosystem: npm
+    directory: /
+    schedule:
+      interval: weekly
+      day: monday
+    open-pull-requests-limit: 5
+    # `chore` commits are not listed in the changelog and do not start a release.
+    commit-message:
+      prefix: chore
+      include: scope
+    groups:
+      # What `npx instant-mcp` installs. Kept apart from the development
+      # tools so that a change to a runtime dependency is easy to review.
+      runtime:
+        dependency-type: production
+      # Major versions of development tools get a pull request each.
+      dev:
+        dependency-type: development
+        update-types: [minor, patch]
+
+  # Actions are pinned to commit SHAs; Dependabot moves the SHA and the
+  # version comment after it together.
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+      day: monday
+    commit-message:
+      prefix: ci
+      include: scope
+    groups:
+      actions:
+        patterns: ["*"]
