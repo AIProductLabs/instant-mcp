@@ -116,6 +116,8 @@ secret is not written to the logs.
 
 ## Related
 
+- [GitHub REST API example](../../examples/github/README.md): a bearer token with a real API, from
+  creating a read-only token to a working tool call
 - [`credentials` fields](../configuration.md#fields)
 - [Getting started, step 5](../getting-started.md#5-connect-an-mcp-client): client configuration in
   full

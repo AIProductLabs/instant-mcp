@@ -80,6 +80,10 @@ credentials:
 
 For an API key in a custom header, use `type: header` and `header: X-API-Key`.
 
+For a complete example of an API that needs a key, see
+[`examples/github/`](../examples/github/README.md): GitHub's REST API with a read-only token,
+exposing four of its 1,288 operations.
+
 ## 3. Check the configuration
 
 ```sh
@@ -309,6 +313,8 @@ your `PATH`.
 
 ## Next steps
 
+- [GitHub REST API example](../examples/github/README.md): a large API that needs a token, with
+  four read operations exposed.
 - [How-to guides](how-to/README.md): one task each, such as choosing operations, adding an API key,
   allowing a write, checking a configuration, fixing errors, and reading the logs.
 - [configuration.md](configuration.md): every field, environment-variable overrides, and how
