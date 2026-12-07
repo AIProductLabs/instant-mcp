@@ -12,12 +12,17 @@ jobs:
   check:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-node@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: lts/*
           cache: npm
-      - run: npm ci
+      # No dependency needs its install script (see "Dependencies" in
+      # CONTRIBUTING.md), so none of them runs code during the install.
+      - run: npm ci --ignore-scripts
+      # Fails on a known high-severity vulnerability in a runtime dependency.
+      - name: Audit runtime dependencies
+        run: npm audit --omit=dev --audit-level=high
       # Version, lockfile and CHANGELOG.md must agree, so a release is never
       # blocked by something a pull request could have caught.
       - name: Check release metadata
@@ -30,3 +35,22 @@ jobs:
         run: node dist/cli/main.js --help
       - name: Smoke test the packed tarball
         run: npm run smoke:pack
+
+  # Fails a pull request that adds a dependency (npm package or action) with a
+  # known high-severity vulnerability, or with a license outside the list.
+  dependency-review:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/dependency-review-action@bbc44d14a204704ccc493733616cd1e93a0321ec # v5.0.1
+        with:
+          fail-on-severity: high
+          # Licenses that can be combined with an Apache-2.0 package. MPL-2.0
+          # is here for development tools only: it is file-level copyleft, so
+          # ask before adding a runtime dependency under it.
+          allow-licenses: >-
+            Apache-2.0, MIT, MIT-0, ISC, 0BSD, BSD-2-Clause, BSD-3-Clause,
+            BlueOak-1.0.0, CC0-1.0, CC-BY-4.0, Python-2.0, Unlicense, Zlib,
+            MPL-2.0
+          comment-summary-in-pr: never
