@@ -1,3 +1,4 @@
+import { execFileSync } from "node:child_process";
 import { mkdtemp, mkdir, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -150,6 +151,20 @@ describe("OpenApiFileSource", () => {
       (await loadError(new OpenApiFileSource(join(dir, "spec.yaml")))).code,
     ).toBe("not-a-file");
   });
+
+  // Opening a FIFO that has no writer must fail at once, not wait for one.
+  it.skipIf(process.platform === "win32")(
+    "rejects a FIFO without blocking",
+    async () => {
+      const dir = await mkdtemp(join(tmpdir(), "instant-mcp-openapi-"));
+      const path = join(dir, "spec.yaml");
+      execFileSync("mkfifo", [path]);
+      expect((await loadError(new OpenApiFileSource(path))).code).toBe(
+        "not-a-file",
+      );
+    },
+    5000,
+  );
 
   it("rejects documents over the size limit", async () => {
     const path = await tempFile(

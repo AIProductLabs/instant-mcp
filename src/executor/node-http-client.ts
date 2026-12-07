@@ -9,7 +9,7 @@ import {
   type HttpRequest,
   type HttpResponse,
 } from "./types.js";
-import { setOwn } from "./own.js";
+import { emptyRecord, setOwn } from "./own.js";
 
 export interface NodeHttpClientOptions {
   /** Allow private, loopback, link-local, and metadata addresses. Default false. */
@@ -195,7 +195,7 @@ function toClientError(error: unknown): HttpClientError {
 function flattenHeaders(
   headers: http.IncomingHttpHeaders,
 ): Record<string, string> {
-  const out: Record<string, string> = {};
+  const out = emptyRecord<string>();
   for (const [name, value] of Object.entries(headers)) {
     if (value === undefined) continue;
     setOwn(out, name, Array.isArray(value) ? value.join(", ") : value);
