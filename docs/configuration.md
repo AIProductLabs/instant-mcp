@@ -107,6 +107,8 @@ These variables replace the matching value in the file. The result is then valid
 
 The operation allowlist, `allowWrite`, credentials, `allowPrivateNetwork`, `api.openapi`, `api.source`, and `server.auth` cannot be overridden from the environment. They change what an agent can reach, so they have to be set in the reviewed configuration file.
 
+The one exception is [`serve --api`](#instant-mcp-serve---api-url-or-file), which runs without a configuration file: there, the arguments of the command decide what is exposed, and they are refused when `--config` is given.
+
 ## How upstream requests are made
 
 - Every request goes to `api.baseUrl` plus the operation's path template. Tool arguments fill in path, query, and header parameters and the JSON body; they cannot change the scheme, host, port, or base path. Path values containing `/`, `\`, or `..` are rejected.
@@ -241,11 +243,39 @@ On `SIGTERM` or `SIGINT` the server stops accepting connections and lets request
 
 ## Downloading and pinning a description
 
-`api.openapi` is always a local file. `serve` and `validate` never use the network to load a description, so the operations an agent can call are decided by a file you have reviewed, and that file cannot change underneath you. Two commands download a description when you ask for it, and `api.source` records what was downloaded.
+`api.openapi` is always a local file. With a configuration file, `serve` and `validate` never use the network to load a description, so the operations an agent can call are decided by a file you have reviewed, and that file cannot change underneath you. Two commands download a description when you ask for it, and `api.source` records what was downloaded. `serve --api` downloads one on its first start only, and pins it the same way.
 
 ### `instant-mcp init <url-or-file>`
 
 `init` writes a whole configuration: it downloads the description the way `fetch` does (same checks, same limits), saves it next to the new `instant-mcp.yaml`, and records `api.source.url` and `api.source.sha256`. It selects read operations only and never writes a credential value. See [Start from an API URL](how-to/start-from-an-api-url.md).
+
+### `instant-mcp serve --api <url-or-file>`
+
+Runs with no configuration file. It takes the argument `init` takes and builds the configuration with the same code, into a per-user cache instead of your directory. `--api` and `--config` cannot be used together. See [Run from an API URL](how-to/run-from-an-api-url.md).
+
+| Option                      | Meaning                                                                                                                                         |
+| --------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------- |
+| `--operations <id>,<id>...` | Expose exactly these operationIds. A write operation is an error.                                                                               |
+| `--tag <name>`              | Expose the read operations with this tag. May be repeated.                                                                                      |
+| `--max-operations <n>`      | Most read operations to expose when neither of the two above is given. Default 20. Above it the server does not start and prints the choices.   |
+| `--token-env <NAME>`        | The environment variable that holds the credential. Default `INSTANT_MCP_TOKEN`.                                                                |
+| `--base-url <url>`          | Where the API is served. Default: the document's first absolute `servers` entry, then the URL argument.                                         |
+| `--refresh`                 | Download the description again and use it from now on.                                                                                          |
+| `--print-config`            | Write the generated configuration to stdout, save a copy of the description in the current directory for it to refer to, and exit. Needs no credential.                                                                     |
+| `--allow-private-network`   | Allow plain `http` and private, loopback and link-local addresses, for the download and for calls (`http.allowPrivateNetwork: true`).           |
+| `--max-document-bytes <n>`  | Largest description to load.                                                                                                                    |
+
+Rules:
+
+- **Read operations only.** GET, HEAD and OPTIONS. No flag enables a write; that needs a configuration file with `allowWrite: true`.
+- **The cache.** One directory per URL under `$XDG_CACHE_HOME/instant-mcp` or `~/.cache/instant-mcp` (Linux), `~/Library/Caches/instant-mcp` (macOS), or `%LOCALAPPDATA%\instant-mcp\Cache` (Windows); `INSTANT_MCP_CACHE_DIR` overrides it. An entry holds the description, a record of its URL and SHA-256, and the last generated `instant-mcp.yaml`. After the first start no network request is made at startup. A cached description whose hash no longer matches the record stops startup. Cached descriptions are never rewritten: `--refresh` saves the new one under a name that carries its hash, a configuration from `--print-config` refers to its own copy outside the cache, and `refresh --write` refuses a configuration whose `api.openapi` is a cached description. No credential value is written there.
+- **Which scheme.** The credential is sent with the scheme the exposed operations take, by their own `security` or the document's, not the first one the document declares. Two schemes that put the same thing on the wire (a bearer token and OAuth) count as one. If the exposed operations need different credentials, the server does not start.
+- **The credential.** When the description declares a bearer token, OAuth, or an API key in a header, the value is read from the variable above. If the exposed operations require it (their `security`, or the document's, has no alternative that needs no credential) and the variable is not set, the server does not start. If it is only offered, it is sent when the variable is set. `--token-env` given explicitly always sends the variable, as a bearer token when the description has no usable scheme.
+- **The base URL.** If it comes from the description's `servers` and is on another origin than the URL given, and a credential would be sent, the server does not start until `--base-url` names it. `--print-config` still prints the configuration, and says on stderr where the credential would go.
+- **stdio only.** `--transport http`, `--host` and `--port` are refused; `server.auth` exists only in a configuration file.
+- The [environment-variable overrides](#environment-variable-overrides) apply as they do to a file. The base-URL rule above is applied to the URL after `INSTANT_MCP_BASE_URL`: an override is yours, like `--base-url`, so it is accepted, and the log says so when it points to another origin.
+
+At startup it prints the description's source, its SHA-256, whether it came from the cache, and the tool count, on stderr.
 
 ### `instant-mcp fetch <url>`
 

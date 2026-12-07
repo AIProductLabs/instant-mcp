@@ -47,6 +47,7 @@ import {
 } from "../init/index.js";
 import { fetchCommand, refreshCommand } from "./fetch.js";
 import { initCommand } from "./init.js";
+import { DEFAULT_TOKEN_ENV, prepareApi } from "./serve-api.js";
 import { summaryJson, summaryLines } from "./summary.js";
 import { readVersion } from "./version.js";
 
@@ -78,7 +79,8 @@ Turn an API you already have into a small, safe set of tools for an AI agent.
 
 Commands:
   init             Create a configuration from an API URL or an OpenAPI document
-  serve            Run the MCP server for a configuration (stdio or HTTP)
+  serve            Run the MCP server for a configuration, or straight from
+                   an API URL (--api)
   validate         Check a configuration and list the tools it exposes
   fetch            Download an OpenAPI document, check it, and print its SHA-256
   refresh          Download api.source.url again and show what changed
@@ -91,8 +93,25 @@ Options:
 
 const SERVE_HELP = `Usage: instant-mcp serve --config <path> [--transport stdio|http]
                          [--host <host>] [--port <n>] [--max-document-bytes <n>]
+       instant-mcp serve --api <url-or-file> [--operations <id>,<id>...]
+                         [--tag <name>] [--max-operations <n>]
+                         [--token-env <NAME>] [--base-url <url>] [--refresh]
+                         [--print-config] [--allow-private-network]
+                         [--max-document-bytes <n>]
 
-Run the MCP server for a configuration. Logs go to stderr.
+Run the MCP server for a configuration, or with --api for an API with no
+configuration file. Logs go to stderr.
+
+With --api, the argument is what init takes: an API base URL, the URL of an
+OpenAPI document, or a local file. The description is downloaded on the first
+start, pinned by its SHA-256 in a per-user cache, and read from there on later
+starts, which make no network request. Only read operations (GET, HEAD,
+OPTIONS) are exposed, over stdio. When the API has more read operations than
+the limit and neither --operations nor --tag is given, the server does not
+start and the choices are printed. When the description declares a bearer
+token or an API key in a header, its value is read from the variable
+--token-env names (default ${DEFAULT_TOKEN_ENV}); it is never written
+anywhere.
 
 Over stdio (the default), stdout carries the MCP protocol. Over http, the
 server answers Streamable HTTP on http://<host>:<port>/mcp and a health check
@@ -103,6 +122,8 @@ token from the configured issuer), and --host may be any address.
 
 Options:
   -c, --config <path>             Configuration file (YAML or JSON)
+      --api <url-or-file>         Run from an API URL, an OpenAPI document
+                                  URL, or a local file (not with --config)
       --transport <name>          stdio or http (overrides server.transport;
                                   default stdio)
       --host <host>               Address to listen on over http (overrides
@@ -114,6 +135,25 @@ Options:
                                   (overrides api.maxDocumentBytes; at most
                                   ${MAX_DOCUMENT_BYTES_LIMIT})
   -h, --help                      Show help
+
+Options with --api only:
+      --operations <id>,<id>...   Expose exactly these operationIds
+      --tag <name>                Expose the read operations with this tag
+                                  (may be repeated)
+      --max-operations <n>        Most read operations to expose when neither
+                                  --operations nor --tag is given (default ${DEFAULT_MAX_SELECTED_OPERATIONS})
+      --token-env <NAME>          Environment variable that holds the token
+                                  (default ${DEFAULT_TOKEN_ENV})
+      --base-url <url>            Where the API is served. Default: the
+                                  document's first absolute servers entry,
+                                  then the URL argument
+      --refresh                   Download the description again and use it
+                                  from now on
+      --print-config              Print the generated configuration, save a
+                                  copy of the description in the current
+                                  directory for it to refer to, and exit
+      --allow-private-network     Allow plain http, and private, loopback and
+                                  link-local addresses (for a local server)
 `;
 
 const VALIDATE_HELP = `Usage: instant-mcp validate --config <path> [--json] [--max-tool-tokens <n>]
@@ -243,7 +283,22 @@ type OptionName =
   | "tag"
   | "max-operations"
   | "max-tool-tokens"
-  | "json";
+  | "json"
+  | "api"
+  | "refresh"
+  | "print-config";
+
+/** What `serve` takes with --api and refuses with --config. */
+const API_ONLY_OPTIONS = [
+  "refresh",
+  "print-config",
+  "allow-private-network",
+  "base-url",
+  "token-env",
+  "operations",
+  "tag",
+  "max-operations",
+] as const satisfies readonly OptionName[];
 
 interface CommandSpec {
   readonly help: string;
@@ -271,7 +326,15 @@ const COMMANDS: Readonly<Record<string, CommandSpec>> = {
   },
   serve: {
     help: SERVE_HELP,
-    options: ["config", "max-document-bytes", "transport", "host", "port"],
+    options: [
+      "config",
+      "max-document-bytes",
+      "transport",
+      "host",
+      "port",
+      "api",
+      ...API_ONLY_OPTIONS,
+    ],
   },
   validate: {
     help: VALIDATE_HELP,
@@ -320,6 +383,9 @@ export async function run(
         "max-operations": { type: "string" },
         "max-tool-tokens": { type: "string" },
         json: { type: "boolean" },
+        api: { type: "string" },
+        refresh: { type: "boolean" },
+        "print-config": { type: "boolean" },
       },
     });
   } catch (err) {
@@ -367,11 +433,36 @@ export async function run(
   const positional = rest[0];
   if (spec.positional !== undefined && positional === undefined)
     return usage(`<${spec.positional}> is required`);
-  if (
+  const api = values.api;
+  if (command === "serve" && api !== undefined) {
+    if (values.config !== undefined)
+      return usage("--api and --config cannot be used together");
+    if (api === "") return usage("--api must not be empty");
+    // Everything that decides exposure is in the arguments, and there is no
+    // server.auth to protect an HTTP listener.
+    if (values.transport !== undefined && values.transport !== "stdio")
+      return usage(
+        "--api serves over stdio only; serving over http needs a configuration file",
+      );
+    for (const name of ["host", "port"] as const) {
+      if (values[name] !== undefined)
+        return usage(`--${name} is not used with --api`);
+    }
+  } else if (
     spec.options.includes("config") &&
     (values.config === undefined || values.config === "")
-  )
-    return usage("--config is required");
+  ) {
+    return usage(
+      command === "serve"
+        ? "--config or --api is required"
+        : "--config is required",
+    );
+  } else if (command === "serve") {
+    for (const name of API_ONLY_OPTIONS) {
+      if (values[name] !== undefined)
+        return usage(`--${name} is only used with --api`);
+    }
+  }
 
   let maxDocumentBytes: number | undefined;
   const rawMax = values["max-document-bytes"];
@@ -417,49 +508,54 @@ export async function run(
   }
 
   const allowPrivateNetwork = values["allow-private-network"] ?? false;
-  if (command === "init") {
-    let baseUrl: string | undefined;
-    if (values["base-url"] !== undefined) {
-      baseUrl = normalizeBaseUrl(values["base-url"]);
-      if (baseUrl === undefined)
-        return usage(
-          "--base-url must be an http(s) URL without credentials, query, or fragment",
-        );
-    }
-    const tokenEnv = values["token-env"];
-    if (tokenEnv !== undefined && !isEnvVarName(tokenEnv))
+  // The options that decide what a generated configuration contains: the
+  // same for init and for serve --api.
+  let baseUrl: string | undefined;
+  if (values["base-url"] !== undefined) {
+    baseUrl = normalizeBaseUrl(values["base-url"]);
+    if (baseUrl === undefined)
       return usage(
-        "--token-env must be the name of an environment variable (letters, digits, _), not a token",
+        "--base-url must be an http(s) URL without credentials, query, or fragment",
       );
-    let maxOperations = DEFAULT_MAX_SELECTED_OPERATIONS;
-    const rawLimit = values["max-operations"];
-    if (rawLimit !== undefined) {
-      maxOperations = /^[0-9]{1,6}$/.test(rawLimit) ? Number(rawLimit) : NaN;
-      if (!(maxOperations >= 1 && maxOperations <= DEFAULT_MAX_OPERATIONS))
-        return usage(
-          `--max-operations must be an integer from 1 to ${DEFAULT_MAX_OPERATIONS}`,
-        );
-    }
-    const operations = (values.operations ?? [])
-      .flatMap((list) => list.split(","))
-      .map((id) => id.trim())
-      .filter((id) => id !== "");
-    if (values.operations !== undefined && operations.length === 0)
-      return usage("--operations needs at least one operationId");
-    const tags = (values.tag ?? []).map((tag) => tag.trim());
-    if (tags.includes("")) return usage("--tag must not be empty");
+  }
+  const tokenEnv = values["token-env"];
+  if (tokenEnv !== undefined && !isEnvVarName(tokenEnv))
+    return usage(
+      "--token-env must be the name of an environment variable (letters, digits, _), not a token",
+    );
+  let maxOperations = DEFAULT_MAX_SELECTED_OPERATIONS;
+  const rawLimit = values["max-operations"];
+  if (rawLimit !== undefined) {
+    maxOperations = /^[0-9]{1,6}$/.test(rawLimit) ? Number(rawLimit) : NaN;
+    if (!(maxOperations >= 1 && maxOperations <= DEFAULT_MAX_OPERATIONS))
+      return usage(
+        `--max-operations must be an integer from 1 to ${DEFAULT_MAX_OPERATIONS}`,
+      );
+  }
+  const operations = (values.operations ?? [])
+    .flatMap((list) => list.split(","))
+    .map((id) => id.trim())
+    .filter((id) => id !== "");
+  if (values.operations !== undefined && operations.length === 0)
+    return usage("--operations needs at least one operationId");
+  const tags = (values.tag ?? []).map((tag) => tag.trim());
+  if (tags.includes("")) return usage("--tag must not be empty");
+  const build = {
+    allowPrivateNetwork,
+    ...(maxDocumentBytes !== undefined && { maxDocumentBytes }),
+    ...(baseUrl !== undefined && { baseUrl }),
+    ...(tokenEnv !== undefined && { tokenEnv }),
+    operations,
+    tags,
+    maxOperations,
+  };
+  if (command === "init") {
     return initCommand(
       {
+        ...build,
         source: positional ?? "",
         ...(values.out !== undefined && { out: values.out }),
         force: values.force ?? false,
-        allowPrivateNetwork,
-        ...(maxDocumentBytes !== undefined && { maxDocumentBytes }),
-        ...(baseUrl !== undefined && { baseUrl }),
-        ...(tokenEnv !== undefined && { tokenEnv }),
-        operations,
-        tags,
-        maxOperations,
       },
       io,
       deps,
@@ -495,9 +591,37 @@ export async function run(
   // Filled in once the inbound tokens are known; the logger redacts them.
   const secrets: string[] = [];
   const logger = stderrLogger(io, secrets);
+  let readConfig: () => Promise<RuntimeConfig>;
+  if (api !== undefined) {
+    const printConfig = values["print-config"] ?? false;
+    const prepared = await prepareApi(
+      { ...build, source: api, refresh: values.refresh ?? false, printConfig },
+      deps,
+    );
+    if (!prepared.ok) {
+      io.stderr(`instant-mcp serve: ${prepared.message}\n`);
+      return 1;
+    }
+    const { config, text, notes } = prepared.value;
+    // stdout carries the configuration or the MCP protocol, so everything
+    // else goes to stderr.
+    for (const note of notes) io.stderr(`instant-mcp serve: ${note}\n`);
+    if (printConfig) {
+      io.stdout(text);
+      return 0;
+    }
+    readConfig = () => Promise.resolve(config);
+  } else {
+    readConfig = () =>
+      new LocalFileConfigProvider({
+        path: configPath,
+        ...(deps.env !== undefined && { env: deps.env }),
+        ...(deps.cwd !== undefined && { cwd: deps.cwd }),
+      }).load();
+  }
   const loaded = await load(
     command,
-    configPath,
+    readConfig,
     io,
     deps,
     logger,
@@ -605,18 +729,14 @@ interface Loaded {
 /** Load config, the API description, and the catalog; report failures on stderr. */
 async function load(
   command: string,
-  path: string,
+  readConfig: () => Promise<RuntimeConfig>,
   io: CliIo,
   deps: CliDeps,
   logger: ExecutionLogger,
   maxDocumentBytes: number | undefined,
 ): Promise<Loaded | undefined> {
   try {
-    const loaded = await new LocalFileConfigProvider({
-      path,
-      ...(deps.env !== undefined && { env: deps.env }),
-      ...(deps.cwd !== undefined && { cwd: deps.cwd }),
-    }).load();
+    const loaded = await readConfig();
     // The command-line flag wins over the configuration file.
     const config: RuntimeConfig =
       maxDocumentBytes === undefined
