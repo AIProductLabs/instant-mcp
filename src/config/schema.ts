@@ -204,28 +204,139 @@ export const MAX_PORT = 65_535;
 /** Shortest inbound secret `serve` accepts, in characters. */
 export const MIN_SERVER_TOKEN_LENGTH = 32;
 
+// RFC 6749 scope-token: visible ASCII without space, quote or backslash.
+const SCOPE_TOKEN = /^[\x21\x23-\x5b\x5d-\x7e]+$/;
+const MAX_AUTH_VALUE_LENGTH = 2048;
+
+/** An http(s) URL kept exactly as written: it is compared with token claims. */
+const authUrl = z
+  .string({ error: "must be an https URL string" })
+  .max(MAX_AUTH_VALUE_LENGTH, { error: "is too long" })
+  .superRefine((value, ctx) => {
+    const problem = authUrlProblem(value);
+    if (problem !== undefined)
+      ctx.addIssue({ code: "custom", message: problem });
+  });
+
+function authUrlProblem(value: string): string | undefined {
+  let url: URL;
+  try {
+    url = new URL(value);
+  } catch {
+    return "must be an absolute https URL";
+  }
+  if (url.protocol !== "http:" && url.protocol !== "https:")
+    return "must be an https URL";
+  if (url.username !== "" || url.password !== "")
+    return "must not contain credentials";
+  if (url.search !== "" || value.includes("?"))
+    return "must not contain a query";
+  if (url.hash !== "" || value.includes("#"))
+    return "must not contain a fragment";
+  return undefined;
+}
+
+function isPlainHttp(value: string): boolean {
+  try {
+    return new URL(value).protocol === "http:";
+  } catch {
+    return false;
+  }
+}
+
+const bearerAuth = z.strictObject({
+  type: z.literal("bearer"),
+  env: z
+    .union([envVarName, z.array(envVarName)], {
+      error:
+        "must be an environment variable name or a list of environment variable names",
+    })
+    .transform((v): readonly string[] => (typeof v === "string" ? [v] : v))
+    .refine((v) => v.length > 0, {
+      error: "must name at least one environment variable",
+    })
+    .refine((v) => new Set(v).size === v.length, {
+      error: "must not name the same environment variable twice",
+    }),
+});
+
+const oauthAuth = z.strictObject({
+  type: z.literal("oauth"),
+  issuer: authUrl,
+  audience: z
+    .string({ error: "must be a string" })
+    .min(1, { error: "must not be empty" })
+    .max(MAX_AUTH_VALUE_LENGTH, { error: "is too long" }),
+  resource: authUrl.optional(),
+  requiredScopes: z
+    .array(
+      z.string({ error: "must be a scope name" }).regex(SCOPE_TOKEN, {
+        error: "must be a scope name without spaces or quotes",
+      }),
+      { error: "must be a list of scope names" },
+    )
+    .refine((v) => new Set(v).size === v.length, {
+      error: "must not name the same scope twice",
+    })
+    .optional()
+    .default([]),
+  allowPrivateNetwork: z
+    .boolean({ error: "must be true or false" })
+    .optional()
+    .default(false),
+});
+
 /**
- * Who may call the HTTP transport. Like `credentials`, it names environment
- * variables and never holds the secret. Several names allow rotation.
+ * Who may call the HTTP transport. `bearer` names environment variables that
+ * hold a shared secret (several names allow rotation) and never holds the
+ * secret. `oauth` names the authorization server whose access tokens are
+ * accepted; it holds no secret at all.
  */
 const serverAuth = z
-  .strictObject(
-    {
-      type: z.literal("bearer", { error: "must be 'bearer'" }),
-      env: z
-        .union([envVarName, z.array(envVarName)], {
-          error:
-            "must be an environment variable name or a list of environment variable names",
-        })
-        .transform((v): readonly string[] => (typeof v === "string" ? [v] : v))
-        .refine((v) => v.length > 0, {
-          error: "must name at least one environment variable",
-        })
-        .refine((v) => new Set(v).size === v.length, {
-          error: "must not name the same environment variable twice",
-        }),
-    },
-    { error: "must be a mapping with type and env" },
+  .discriminatedUnion("type", [bearerAuth, oauthAuth], {
+    error: "type must be 'bearer' or 'oauth'",
+  })
+  .superRefine((v, ctx) => {
+    if (v.type !== "oauth") return;
+    // Without `resource`, the audience is this server's URL.
+    if (v.resource === undefined) {
+      const problem = authUrlProblem(v.audience);
+      if (problem !== undefined)
+        ctx.addIssue({
+          code: "custom",
+          path: ["audience"],
+          message: `${problem}, or set resource to this server's URL`,
+        });
+    }
+    if (v.allowPrivateNetwork) return;
+    for (const key of ["issuer", "resource"] as const) {
+      if (v[key] !== undefined && isPlainHttp(v[key]))
+        ctx.addIssue({
+          code: "custom",
+          path: [key],
+          message:
+            "must use https; plain http is accepted only with allowPrivateNetwork: true",
+        });
+    }
+    if (v.resource === undefined && isPlainHttp(v.audience))
+      ctx.addIssue({
+        code: "custom",
+        path: ["audience"],
+        message:
+          "must use https; plain http is accepted only with allowPrivateNetwork: true",
+      });
+  })
+  .transform((v): ServerAuthRef =>
+    v.type === "bearer"
+      ? v
+      : {
+          type: "oauth",
+          issuer: v.issuer,
+          audience: v.audience,
+          resource: v.resource ?? v.audience,
+          requiredScopes: v.requiredScopes,
+          allowPrivateNetwork: v.allowPrivateNetwork,
+        },
   )
   .optional();
 
@@ -303,10 +414,33 @@ export type ServerTransport = (typeof SERVER_TRANSPORTS)[number];
  * Reference to the secrets a caller of the HTTP transport must present; never
  * the values. A caller is accepted with the value of any one variable.
  */
-export interface ServerAuthRef {
+export interface BearerAuthRef {
   readonly type: "bearer";
   readonly env: readonly string[];
 }
+
+/**
+ * The authorization server whose access tokens the HTTP transport accepts.
+ * Instant MCP is the resource server: it validates tokens and issues none.
+ */
+export interface OAuthAuthRef {
+  readonly type: "oauth";
+  /** The issuer identifier, exactly as tokens carry it in `iss`. */
+  readonly issuer: string;
+  /** The value a token must carry in `aud`. */
+  readonly audience: string;
+  /** This server's public URL, as clients reach it. Defaults to `audience`. */
+  readonly resource: string;
+  /** Scopes every token must carry. May be empty. */
+  readonly requiredScopes: readonly string[];
+  /**
+   * Allow an authorization server on plain http or on a private, loopback or
+   * link-local address. For a local or self-hosted identity provider.
+   */
+  readonly allowPrivateNetwork: boolean;
+}
+
+export type ServerAuthRef = BearerAuthRef | OAuthAuthRef;
 
 /** The `server` section: which transport `serve` uses and where HTTP listens. */
 export interface ServerSettings {

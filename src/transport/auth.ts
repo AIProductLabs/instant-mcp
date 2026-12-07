@@ -1,7 +1,7 @@
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import {
   MIN_SERVER_TOKEN_LENGTH,
-  type ServerAuthRef,
+  type BearerAuthRef,
 } from "../config/index.js";
 
 /**
@@ -21,7 +21,7 @@ type Env = Readonly<Record<string, string | undefined>>;
  * be at least {@link MIN_SERVER_TOKEN_LENGTH} characters long.
  */
 export function resolveBearerTokens(
-  ref: ServerAuthRef,
+  ref: BearerAuthRef,
   env: Env = process.env,
 ): readonly string[] {
   const tokens: string[] = [];
@@ -65,11 +65,54 @@ const BEARER = /^bearer +([\x21-\x7e]+) *$/i;
 
 export type AuthResult = "ok" | "missing" | "invalid";
 
+/** The token in an `Authorization: Bearer <token>` header value, if it is one. */
+export function bearerToken(header: string | undefined): string | undefined {
+  return header === undefined ? undefined : BEARER.exec(header)?.[1];
+}
+
+/** What the HTTP transport does with a request to `/mcp`. */
+export type AuthDecision =
+  | {
+      readonly ok: true;
+      /** Who the caller is, for the log. Absent for a shared secret. */
+      readonly subject?: string;
+      /**
+       * The credential the caller presented, when it is not known in
+       * advance, so that it can be redacted from this request's output.
+       */
+      readonly token?: string;
+    }
+  | {
+      readonly ok: false;
+      readonly status: 401 | 403;
+      /** The value of the `WWW-Authenticate` header. */
+      readonly challenge: string;
+    };
+
+/** A document the HTTP transport serves without authentication. */
+export interface PublicDocument {
+  /** Request paths that answer with the document. */
+  readonly paths: readonly string[];
+  readonly body: Readonly<Record<string, unknown>>;
+}
+
+/**
+ * Decides whether a request to `/mcp` is served. The HTTP transport calls it
+ * with the `Authorization` header before it reads the body.
+ */
+export interface InboundAuthenticator {
+  authenticate(
+    header: string | undefined,
+  ): AuthDecision | Promise<AuthDecision>;
+  /** OAuth protected resource metadata (RFC 9728), when there is any. */
+  readonly metadata?: PublicDocument;
+}
+
 /**
  * Checks `Authorization: Bearer <token>` against a fixed set of shared
  * secrets. A shared secret identifies the deployment, not a person.
  */
-export class BearerTokenAuth {
+export class BearerTokenAuth implements InboundAuthenticator {
   readonly #digests: readonly Buffer[];
 
   /** Throws {@link InboundAuthError} for an empty list or a short token. */
@@ -105,6 +148,17 @@ export class BearerTokenAuth {
       if (timingSafeEqual(candidate, expected)) ok = true;
     }
     return ok ? "ok" : "invalid";
+  }
+
+  authenticate(header: string | undefined): AuthDecision {
+    const outcome = this.check(header);
+    if (outcome === "ok") return { ok: true };
+    return {
+      ok: false,
+      status: 401,
+      challenge:
+        outcome === "missing" ? "Bearer" : 'Bearer error="invalid_token"',
+    };
   }
 }
 

@@ -2,6 +2,8 @@ import { AsyncLocalStorage } from "node:async_hooks";
 
 interface RequestContext {
   readonly requestId: string;
+  subject?: string;
+  token?: string;
 }
 
 const storage = new AsyncLocalStorage<RequestContext>();
@@ -17,4 +19,29 @@ export function withRequestId<T>(requestId: string, fn: () => T): T {
  */
 export function currentRequestId(): string | undefined {
   return storage.getStore()?.requestId;
+}
+
+/**
+ * Record who the caller of the current request is, once it is authenticated.
+ * `token` is the credential the request carried; it is kept only so that it
+ * can be redacted from this request's log line and result.
+ */
+export function setRequestCaller(caller: {
+  readonly subject?: string;
+  readonly token?: string;
+}): void {
+  const store = storage.getStore();
+  if (store === undefined) return;
+  if (caller.subject !== undefined) store.subject = caller.subject;
+  if (caller.token !== undefined) store.token = caller.token;
+}
+
+/** The authenticated caller of the current request, when it has an identity. */
+export function currentSubject(): string | undefined {
+  return storage.getStore()?.subject;
+}
+
+/** The access token the current request carried, to redact; never to forward. */
+export function currentRequestToken(): string | undefined {
+  return storage.getStore()?.token;
 }

@@ -24,12 +24,16 @@ import {
   BearerTokenAuth,
   createMcpServer,
   currentRequestId,
+  currentRequestToken,
+  currentSubject,
   generateToken,
   HttpListenError,
   HttpTransportAdapter,
   InboundAuthError,
+  OAuthTokenAuth,
   resolveBearerTokens,
   StdioTransportAdapter,
+  type InboundAuthenticator,
   type TransportAdapter,
 } from "../transport/index.js";
 import { fetchCommand, refreshCommand } from "./fetch.js";
@@ -80,7 +84,8 @@ Over stdio (the default), stdout carries the MCP protocol. Over http, the
 server answers Streamable HTTP on http://<host>:<port>/mcp and a health check
 on /healthz. Without server.auth in the configuration it accepts every caller,
 so it only listens on a loopback address. With server.auth, callers of /mcp
-must send "Authorization: Bearer <token>", and --host may be any address.
+must send "Authorization: Bearer <token>" (a shared token, or an OAuth access
+token from the configured issuer), and --host may be any address.
 
 Options:
   -c, --config <path>             Configuration file (YAML or JSON)
@@ -360,12 +365,28 @@ export async function run(
   let auth: InboundAuth | undefined;
   if (settings.auth !== undefined) {
     try {
-      const tokens = resolveBearerTokens(
-        settings.auth,
-        deps.env ?? process.env,
-      );
-      auth = { tokens, check: new BearerTokenAuth(tokens) };
-      secrets.push(...tokens);
+      if (settings.auth.type === "oauth") {
+        // Reads the issuer's metadata and keys, so a wrong issuer stops
+        // startup instead of refusing every caller later.
+        const check = new OAuthTokenAuth(settings.auth);
+        await check.start();
+        auth = {
+          tokens: [],
+          check,
+          notice: `callers of /mcp must send an access token from ${settings.auth.issuer}`,
+        };
+      } else {
+        const tokens = resolveBearerTokens(
+          settings.auth,
+          deps.env ?? process.env,
+        );
+        auth = {
+          tokens,
+          check: new BearerTokenAuth(tokens),
+          notice: `callers of /mcp must send a bearer token (${tokens.length} accepted)`,
+        };
+        secrets.push(...tokens);
+      }
     } catch (error) {
       if (!(error instanceof InboundAuthError)) throw error;
       io.stderr(`instant-mcp serve: ${error.message}\n`);
@@ -404,10 +425,13 @@ function parsePort(text: string): number | undefined {
   return port <= MAX_PORT ? port : undefined;
 }
 
-/** The inbound tokens, and the check built from them. */
+/** The check on callers of /mcp, and the shared tokens it accepts, if any. */
 interface InboundAuth {
+  /** Shared secrets, to redact. Empty for OAuth. */
   readonly tokens: readonly string[];
-  readonly check: BearerTokenAuth;
+  readonly check: InboundAuthenticator;
+  /** Printed once the server listens. Never contains a secret. */
+  readonly notice: string;
 }
 
 interface Loaded {
@@ -527,11 +551,19 @@ async function serveHttp(
 ): Promise<number> {
   const version = readVersion();
   const adapter = new HttpTransportAdapter({
-    createServer: () =>
-      createMcpServer(runtime, {
+    createServer: () => {
+      // An OAuth access token differs per request. It is redacted like a
+      // shared token, should a caller put it in a tool call.
+      const token = currentRequestToken();
+      const redact = [
+        ...(auth?.tokens ?? []),
+        ...(token === undefined ? [] : [token]),
+      ];
+      return createMcpServer(runtime, {
         version,
-        ...(auth !== undefined && { redact: auth.tokens }),
-      }),
+        ...(redact.length > 0 && { redact }),
+      });
+    },
     info: { version, toolCount: runtime.tools.length },
     host: listen.host,
     port: listen.port,
@@ -549,10 +581,7 @@ async function serveHttp(
   io.stderr(
     `instant-mcp serve: serving ${runtime.tools.length} tool(s) over http at ${url}\n`,
   );
-  if (auth !== undefined)
-    io.stderr(
-      `instant-mcp serve: callers of /mcp must send a bearer token (${auth.tokens.length} accepted)\n`,
-    );
+  if (auth !== undefined) io.stderr(`instant-mcp serve: ${auth.notice}\n`);
 
   let closing: Promise<number> | undefined;
   const stop = () => {
@@ -581,8 +610,10 @@ async function serveHttp(
 
 /**
  * One JSON line per tool call on stderr. Entries never carry secrets or
- * bodies. Over HTTP the line also carries the id of the request, and each of
- * `secrets` (the inbound tokens) is replaced should a field ever contain it.
+ * bodies. Over HTTP the line also carries the id of the request and, with
+ * OAuth, the subject of the caller's token. Each of `secrets` (the inbound
+ * tokens) and the request's own access token is replaced should a field ever
+ * contain it.
  * Fields are redacted before the line is serialized, because JSON escaping
  * would hide a token that contains a quote or a backslash; the path is also
  * checked percent-decoded, because arguments are encoded into it.
@@ -591,14 +622,17 @@ function stderrLogger(io: CliIo, secrets: readonly string[]): ExecutionLogger {
   return {
     log(entry: ExecutionLogEntry) {
       const requestId = currentRequestId();
-      const forms = encodedForms(secrets);
+      const subject = currentSubject();
+      const token = currentRequestToken();
+      const all = token === undefined ? secrets : [...secrets, token];
+      const forms = encodedForms(all);
       const fields = Object.fromEntries(
         Object.entries(entry).map(([key, value]) => [
           key,
           typeof value !== "string"
             ? value
             : key === "path"
-              ? redactPath(redact(value, forms), secrets)
+              ? redactPath(redact(value, forms), all)
               : redact(value, forms),
         ]),
       );
@@ -607,6 +641,7 @@ function stderrLogger(io: CliIo, secrets: readonly string[]): ExecutionLogger {
           event: "tool-call",
           ...fields,
           ...(requestId !== undefined && { requestId }),
+          ...(subject !== undefined && { subject }),
         })}\n`,
       );
     },
