@@ -10,7 +10,7 @@ import type {
 } from "../openapi/index.js";
 import { requestSchema } from "../openapi/request-schema.js";
 import { sanitizeLine } from "../openapi/sanitize.js";
-import { setOwn } from "./own.js";
+import { emptyRecord, setOwn } from "./own.js";
 
 /**
  * Tool arguments are grouped by where they go in the request, so a query
@@ -40,7 +40,7 @@ export function buildInputSchema(
   for (const group of GROUPS) {
     const params = operation.parameters.filter((p) => p.in === group);
     if (params.length === 0) continue;
-    const groupProps: Record<string, JsonSchema> = {};
+    const groupProps = emptyRecord<JsonSchema>();
     const groupRequired: string[] = [];
     for (const p of params) {
       setOwn(

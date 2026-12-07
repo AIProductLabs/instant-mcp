@@ -26,7 +26,7 @@ import {
   type HttpClient,
   type HttpResponse,
 } from "./types.js";
-import { setOwn } from "./own.js";
+import { emptyRecord, setOwn } from "./own.js";
 
 export const DEFAULT_MAX_REDIRECTS = 5;
 
@@ -123,11 +123,11 @@ export class ApiExecutor {
       throw error;
     }
 
-    const headers: Record<string, string> = {
-      ...prepared.headers,
+    // No prototype, so no header name can shadow an Object.prototype member.
+    const headers = Object.assign(emptyRecord<string>(), prepared.headers, {
       "user-agent": this.userAgent,
       accept: "application/json, */*;q=0.5",
-    };
+    });
     if (prepared.body !== undefined)
       headers["content-type"] = "application/json";
 

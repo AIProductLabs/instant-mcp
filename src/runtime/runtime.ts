@@ -7,7 +7,7 @@ import {
 } from "../catalog/index.js";
 import type { RuntimeConfig } from "../config/index.js";
 import { ApiExecutor, errorResult, noopLogger } from "../executor/index.js";
-import { setOwn } from "../executor/own.js";
+import { emptyRecord, setOwn } from "../executor/own.js";
 import type {
   ExecuteOptions,
   ExecutionLogEntry,
@@ -231,7 +231,7 @@ export function groupArguments(
     }
     let group = out[binding.in] as Record<string, unknown> | undefined;
     if (group === undefined) {
-      group = {};
+      group = emptyRecord<unknown>();
       out[binding.in] = group;
     }
     setOwn(group, binding.name, value);

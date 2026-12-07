@@ -1,4 +1,5 @@
-import { open, stat } from "node:fs/promises";
+import { constants } from "node:fs";
+import { open } from "node:fs/promises";
 import { extname } from "node:path";
 import { parseDocument } from "yaml";
 import { OpenApiLoadError } from "./types.js";
@@ -8,6 +9,9 @@ export const DEFAULT_MAX_DOCUMENT_BYTES = 5 * 1024 * 1024;
 /** Hard ceiling for a configured document size limit. */
 export const MAX_DOCUMENT_BYTES_LIMIT = 64 * 1024 * 1024;
 const MAX_YAML_ALIASES = 100;
+/** `O_NONBLOCK` is not defined on Windows, where opening never blocks this way. */
+const OPEN_FLAGS =
+  constants.O_RDONLY | ((constants as { O_NONBLOCK?: number }).O_NONBLOCK ?? 0);
 
 /** Read a local file, refusing anything that is not a regular file or is over `maxBytes`. */
 export async function readBoundedFile(
@@ -36,17 +40,18 @@ export async function readBoundedBytes(
 ): Promise<Uint8Array> {
   let handle;
   try {
-    // Check before opening: opening a FIFO or device for reading can block.
-    if (!(await stat(path)).isFile()) {
+    // Non-blocking, so that opening a FIFO with no writer returns at once.
+    // What was opened is checked on the handle below, never by path: a check
+    // before the open could be about a different file than the one opened.
+    handle = await open(path, OPEN_FLAGS);
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException).code;
+    // Where a directory cannot be opened for reading at all (Windows).
+    if (code === "EISDIR")
       throw new OpenApiLoadError(
         "not-a-file",
         `OpenAPI document is not a regular file: ${path}`,
       );
-    }
-    handle = await open(path, "r");
-  } catch (error) {
-    if (error instanceof OpenApiLoadError) throw error;
-    const code = (error as NodeJS.ErrnoException).code;
     if (code === "ENOENT")
       throw new OpenApiLoadError(
         "file-not-found",

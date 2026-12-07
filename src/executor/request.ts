@@ -5,7 +5,7 @@ import type {
 } from "../openapi/index.js";
 import { quote } from "../openapi/sanitize.js";
 import type { ToolArguments } from "./arguments.js";
-import { setOwn } from "./own.js";
+import { emptyRecord, setOwn } from "./own.js";
 
 /** A tool argument that cannot be turned into a safe request. */
 export class ArgumentError extends Error {
@@ -218,7 +218,7 @@ export function buildRequest(
   }
   const search = pairs.map(([k, v]) => `${k}=${v}`).join("&");
 
-  const headers: Record<string, string> = {};
+  const headers = emptyRecord<string>();
   for (const p of byLocation("header")) {
     const value = valueOf(p);
     if (value === undefined || value === null) continue;

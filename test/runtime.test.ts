@@ -218,6 +218,19 @@ describe("runtime", () => {
     if (!grouped.ok) return;
     const query = grouped.args["query"] as Record<string, unknown>;
     expect(Object.hasOwn(query, "__proto__")).toBe(true);
-    expect(Object.getPrototypeOf(query)).toBe(Object.prototype);
+    expect(Object.getPrototypeOf(query)).toBeNull();
+    expect(Object.getPrototypeOf({})).toBe(Object.prototype);
+  });
+
+  it("keeps a hasOwnProperty parameter from shadowing anything", () => {
+    const grouped = groupArguments(
+      [{ argument: "hasOwnProperty", in: "header", name: "hasOwnProperty" }],
+      { hasOwnProperty: "x" },
+    );
+    expect(grouped.ok).toBe(true);
+    if (!grouped.ok) return;
+    const header = grouped.args["header"] as Record<string, unknown>;
+    expect(Object.getPrototypeOf(header)).toBeNull();
+    expect(Object.entries(header)).toEqual([["hasOwnProperty", "x"]]);
   });
 });

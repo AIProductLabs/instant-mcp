@@ -169,5 +169,18 @@ describe("buildRequest: header parameter named __proto__", () => {
     );
     expect(Object.hasOwn(headers, "__proto__")).toBe(true);
     expect(headers["__proto__"]).toBe("v");
+    expect(Object.getPrototypeOf(headers)).toBeNull();
+  });
+});
+
+describe("buildRequest: header parameter named hasOwnProperty", () => {
+  it("is an ordinary header on an object with no prototype", () => {
+    const op = operation({ parameters: [param("hasOwnProperty", "header")] });
+    const { headers } = buildRequest(BASE, op, {
+      header: { hasOwnProperty: "v" },
+    });
+    expect(Object.getPrototypeOf(headers)).toBeNull();
+    expect(Object.entries(headers)).toEqual([["hasownproperty", "v"]]);
+    expect("hasOwnProperty" in headers).toBe(false);
   });
 });
