@@ -62,7 +62,7 @@ export function selectOperations(
       ok: false,
       message:
         `--operations names ${writes.length === 1 ? "a write operation" : "write operations"}: ${writes.map(quote).join(", ")}. ` +
-        "init only selects read operations (GET, HEAD, OPTIONS); add a write to the file by hand with allowWrite: true",
+        "Only read operations (GET, HEAD, OPTIONS) are selected this way; add a write to a configuration file by hand with allowWrite: true",
     };
   }
   for (const tag of wantedTags) {

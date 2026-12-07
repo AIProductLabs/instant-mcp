@@ -300,6 +300,14 @@ The mock API listens on loopback, which Instant MCP refuses by default. The exam
   if the upstream echoes it, and is never logged. The allowlist, `allowWrite`, credentials, and
   `allowPrivateNetwork` cannot be overridden from the environment, so they always come from the
   file you reviewed.
+- **The one exception: `serve --api`.** It runs with no configuration file, so what an agent can
+  reach comes from the arguments of the client entry, which you wrote: `--operations`, `--tag`,
+  `--max-operations`, `--base-url`, `--token-env`, and `--allow-private-network`. It exposes read
+  operations only; a write needs a configuration file with `allowWrite: true`. The description is
+  downloaded once and pinned by its hash in a per-user cache, and the token is read from
+  `INSTANT_MCP_TOKEN` and never written there. Origin pinning, the private-network guard, and
+  redaction behave as with a file. These flags are refused together with `--config`. See
+  [Run from an API URL](how-to/run-from-an-api-url.md).
 
 - **HTTP is loopback only unless callers present a token.** Without `server.auth`,
   `serve --transport http` refuses to listen on anything but a loopback address, and it rejects

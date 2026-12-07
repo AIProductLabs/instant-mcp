@@ -19,6 +19,8 @@ export interface RenderInput {
   readonly credentials: CredentialPlan;
   /** Write `http.allowPrivateNetwork: true`. */
   readonly allowPrivateNetwork: boolean;
+  /** The command named in the first lines. Default: instant-mcp init. */
+  readonly generatedBy?: string;
 }
 
 export type CredentialPlan =
@@ -138,7 +140,7 @@ export function renderConfig(input: RenderInput): string {
 
   const lines = [
     `# Instant MCP configuration for ${comment(description.title, 80)} ${comment(description.version, 40)}.`,
-    '# Written by "instant-mcp init". Check it with "instant-mcp validate".',
+    `# Written by "${input.generatedBy ?? "instant-mcp init"}". Check it with "instant-mcp validate".`,
     "version: 1",
     "",
     "api:",
@@ -193,7 +195,7 @@ export function renderConfig(input: RenderInput): string {
     lines.push(
       "",
       "http:",
-      "  # Set because init ran with --allow-private-network. It lets calls reach",
+      "  # Set because of --allow-private-network. It lets calls reach",
       "  # private and loopback addresses; remove it for an API on the public internet.",
       "  allowPrivateNetwork: true",
     );

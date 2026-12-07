@@ -86,6 +86,62 @@ export function readSecuritySchemes(document: Json): SecurityScheme[] {
   return schemes;
 }
 
+/** True for a scheme instant-mcp satisfies by itself: a User-Agent header. */
+function needsNoCredential(raw: Json | undefined): boolean {
+  return (
+    isObject(raw) &&
+    raw["type"] === "apiKey" &&
+    raw["in"] === "header" &&
+    typeof raw["name"] === "string" &&
+    raw["name"].toLowerCase() === "user-agent"
+  );
+}
+
+/**
+ * True when the document says one of the operations cannot be called without
+ * a credential. A `security` list holds alternatives, so one that is empty,
+ * or names only a User-Agent scheme, means a call needs none. An operation's
+ * own `security` replaces the document's.
+ */
+export function requiresCredential(
+  document: Json,
+  operations: readonly {
+    readonly method: string;
+    readonly pathTemplate: string;
+  }[],
+): boolean {
+  if (!isObject(document)) return false;
+  const components = document["components"];
+  const declared = isObject(components)
+    ? components["securitySchemes"]
+    : undefined;
+  const required = (security: Json | undefined): boolean => {
+    if (!Array.isArray(security) || security.length === 0) return false;
+    return !security.some(
+      (alternative) =>
+        isObject(alternative) &&
+        Object.keys(alternative).every(
+          (name) =>
+            isObject(declared) &&
+            Object.hasOwn(declared, name) &&
+            needsNoCredential(declared[name]),
+        ),
+    );
+  };
+  const paths = document["paths"];
+  return operations.some((op) => {
+    const item =
+      isObject(paths) && Object.hasOwn(paths, op.pathTemplate)
+        ? paths[op.pathTemplate]
+        : undefined;
+    const method = op.method.toLowerCase();
+    const operation =
+      isObject(item) && Object.hasOwn(item, method) ? item[method] : undefined;
+    const own = isObject(operation) ? operation["security"] : undefined;
+    return required(own !== undefined ? own : document["security"]);
+  });
+}
+
 function describeScheme(
   key: string,
   raw: Json | undefined,
@@ -107,7 +163,7 @@ function describeScheme(
     const header = raw["name"];
     if (raw["in"] !== "header" || typeof header !== "string")
       return { name, kind: "API key outside a header" };
-    if (header.toLowerCase() === "user-agent") return undefined;
+    if (needsNoCredential(raw)) return undefined;
     if (!isCredentialHeaderName(header))
       return { name, kind: "API key in a header that cannot be set" };
     return {

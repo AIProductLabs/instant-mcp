@@ -5,6 +5,7 @@ export {
   firstAbsoluteServer,
   normalizeBaseUrl,
   readSecuritySchemes,
+  requiresCredential,
   type CredentialProposal,
   type SecurityScheme,
 } from "./document.js";
