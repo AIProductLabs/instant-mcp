@@ -30,6 +30,7 @@ export {
 } from "./request.js";
 export {
   errorResult,
+  redact,
   responseResult,
   type ExecutorErrorCode,
 } from "./result.js";

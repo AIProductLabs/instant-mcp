@@ -201,6 +201,34 @@ export const DEFAULT_SERVER_HOST = "127.0.0.1";
 export const DEFAULT_SERVER_PORT = 3000;
 export const MAX_PORT = 65_535;
 
+/** Shortest inbound secret `serve` accepts, in characters. */
+export const MIN_SERVER_TOKEN_LENGTH = 32;
+
+/**
+ * Who may call the HTTP transport. Like `credentials`, it names environment
+ * variables and never holds the secret. Several names allow rotation.
+ */
+const serverAuth = z
+  .strictObject(
+    {
+      type: z.literal("bearer", { error: "must be 'bearer'" }),
+      env: z
+        .union([envVarName, z.array(envVarName)], {
+          error:
+            "must be an environment variable name or a list of environment variable names",
+        })
+        .transform((v): readonly string[] => (typeof v === "string" ? [v] : v))
+        .refine((v) => v.length > 0, {
+          error: "must name at least one environment variable",
+        })
+        .refine((v) => new Set(v).size === v.length, {
+          error: "must not name the same environment variable twice",
+        }),
+    },
+    { error: "must be a mapping with type and env" },
+  )
+  .optional();
+
 /** How `serve` is reached. Command-line flags and PORT override these. */
 const server = z
   .strictObject({
@@ -222,16 +250,15 @@ const server = z
       .max(MAX_PORT, { error: `must be at most ${MAX_PORT}` })
       .optional()
       .default(DEFAULT_SERVER_PORT),
+    auth: serverAuth,
   })
   .optional()
-  .transform(
-    (v): ServerSettings =>
-      v ?? {
-        transport: "stdio",
-        host: DEFAULT_SERVER_HOST,
-        port: DEFAULT_SERVER_PORT,
-      },
-  );
+  .transform((v): ServerSettings => ({
+    transport: v?.transport ?? "stdio",
+    host: v?.host ?? DEFAULT_SERVER_HOST,
+    port: v?.port ?? DEFAULT_SERVER_PORT,
+    ...(v?.auth !== undefined && { auth: v.auth }),
+  }));
 
 /** Zod schema for a version 1 configuration document (before path resolution). */
 export const configDocumentSchema = z.strictObject({
@@ -272,6 +299,15 @@ export interface HttpSettings {
 
 export type ServerTransport = (typeof SERVER_TRANSPORTS)[number];
 
+/**
+ * Reference to the secrets a caller of the HTTP transport must present; never
+ * the values. A caller is accepted with the value of any one variable.
+ */
+export interface ServerAuthRef {
+  readonly type: "bearer";
+  readonly env: readonly string[];
+}
+
 /** The `server` section: which transport `serve` uses and where HTTP listens. */
 export interface ServerSettings {
   readonly transport: ServerTransport;
@@ -279,6 +315,8 @@ export interface ServerSettings {
   readonly host: string;
   /** Used by the HTTP transport only. 0 picks a free port. */
   readonly port: number;
+  /** Used by the HTTP transport only. Without it, HTTP listens on loopback only. */
+  readonly auth?: ServerAuthRef;
 }
 
 /** Where `api.openapi` was downloaded from, and the hash it is pinned to. */

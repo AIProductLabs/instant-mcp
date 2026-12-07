@@ -15,4 +15,11 @@ export {
   MCP_PATH,
   type HttpTransportOptions,
 } from "./http.js";
+export {
+  BearerTokenAuth,
+  generateToken,
+  InboundAuthError,
+  resolveBearerTokens,
+  type AuthResult,
+} from "./auth.js";
 export { currentRequestId } from "./request-context.js";

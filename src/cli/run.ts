@@ -12,16 +12,21 @@ import {
 } from "../config/index.js";
 import {
   EnvCredentialProvider,
+  redact,
   type ExecutionLogEntry,
   type ExecutionLogger,
 } from "../executor/index.js";
 import { OpenApiLoadError } from "../openapi/index.js";
 import { createRuntime, type Runtime } from "../runtime/index.js";
 import {
+  BearerTokenAuth,
   createMcpServer,
   currentRequestId,
+  generateToken,
   HttpListenError,
   HttpTransportAdapter,
+  InboundAuthError,
+  resolveBearerTokens,
   StdioTransportAdapter,
   type TransportAdapter,
 } from "../transport/index.js";
@@ -57,6 +62,7 @@ Commands:
   validate         Check a configuration and list the tools it exposes
   fetch            Download an OpenAPI document, check it, and print its SHA-256
   refresh          Download api.source.url again and show what changed
+  token            Print a new random token for server.auth
 
 Options:
   -h, --help       Show help
@@ -70,8 +76,9 @@ Run the MCP server for a configuration. Logs go to stderr.
 
 Over stdio (the default), stdout carries the MCP protocol. Over http, the
 server answers Streamable HTTP on http://<host>:<port>/mcp and a health check
-on /healthz. It has no inbound authentication, so it only listens on a
-loopback address.
+on /healthz. Without server.auth in the configuration it accepts every caller,
+so it only listens on a loopback address. With server.auth, callers of /mcp
+must send "Authorization: Bearer <token>", and --host may be any address.
 
 Options:
   -c, --config <path>             Configuration file (YAML or JSON)
@@ -79,7 +86,7 @@ Options:
                                   default stdio)
       --host <host>               Address to listen on over http (overrides
                                   server.host; default 127.0.0.1; loopback
-                                  only)
+                                  only unless server.auth is set)
       --port <n>                  Port to listen on over http (overrides PORT
                                   and server.port; default 3000)
       --max-document-bytes <n>    Largest OpenAPI document to load, in bytes
@@ -140,6 +147,16 @@ Options:
   -h, --help                      Show help
 `;
 
+const TOKEN_HELP = `Usage: instant-mcp token
+
+Print a new random token (43 characters) for the HTTP transport. Put it in the
+environment variable that server.auth.env names, on the server, and give it to
+the clients that may connect. It is not saved anywhere.
+
+Options:
+  -h, --help                      Show help
+`;
+
 type OptionName =
   | "config"
   | "max-document-bytes"
@@ -174,6 +191,7 @@ const COMMANDS: Readonly<Record<string, CommandSpec>> = {
     help: REFRESH_HELP,
     options: ["config", "write", "allow-private-network", "max-document-bytes"],
   },
+  token: { help: TOKEN_HELP, options: [] },
 };
 
 /** Runs the CLI with the given arguments (excluding node and script path) and resolves to an exit code. */
@@ -279,6 +297,11 @@ export async function run(
       return usage(`--port must be an integer from 0 to ${MAX_PORT}`);
   }
 
+  if (command === "token") {
+    io.stdout(`${generateToken()}\n`);
+    return 0;
+  }
+
   const allowPrivateNetwork = values["allow-private-network"] ?? false;
   if (command === "fetch") {
     return fetchCommand(
@@ -307,7 +330,9 @@ export async function run(
     );
   }
 
-  const logger = stderrLogger(io);
+  // Filled in once the inbound tokens are known; the logger redacts them.
+  const secrets: string[] = [];
+  const logger = stderrLogger(io, secrets);
   const loaded = await load(
     command,
     configPath,
@@ -328,6 +353,23 @@ export async function run(
     }
     return serve(loaded, io, deps);
   }
+  // Read before anything listens. Over stdio there is no caller to
+  // authenticate, so server.auth is not read there.
+  let auth: InboundAuth | undefined;
+  if (settings.auth !== undefined) {
+    try {
+      const tokens = resolveBearerTokens(
+        settings.auth,
+        deps.env ?? process.env,
+      );
+      auth = { tokens, check: new BearerTokenAuth(tokens) };
+      secrets.push(...tokens);
+    } catch (error) {
+      if (!(error instanceof InboundAuthError)) throw error;
+      io.stderr(`instant-mcp serve: ${error.message}\n`);
+      return 1;
+    }
+  }
   // Hosts set PORT; it wins over the file, and --port wins over both.
   if (port === undefined) {
     const fromEnv = (deps.env ?? process.env)["PORT"];
@@ -344,6 +386,7 @@ export async function run(
   return serveHttp(
     loaded,
     { host: values.host ?? settings.host, port: port ?? settings.port },
+    auth,
     io,
     deps,
   );
@@ -357,6 +400,12 @@ function parsePort(text: string): number | undefined {
   if (!/^[0-9]{1,5}$/.test(text)) return undefined;
   const port = Number(text);
   return port <= MAX_PORT ? port : undefined;
+}
+
+/** The inbound tokens, and the check built from them. */
+interface InboundAuth {
+  readonly tokens: readonly string[];
+  readonly check: BearerTokenAuth;
 }
 
 interface Loaded {
@@ -470,15 +519,21 @@ const REQUEST_TIMEOUT_MARGIN_MS = 5_000;
 async function serveHttp(
   { config, runtime }: Loaded,
   listen: { readonly host: string; readonly port: number },
+  auth: InboundAuth | undefined,
   io: CliIo,
   deps: CliDeps,
 ): Promise<number> {
   const version = readVersion();
   const adapter = new HttpTransportAdapter({
-    createServer: () => createMcpServer(runtime, { version }),
+    createServer: () =>
+      createMcpServer(runtime, {
+        version,
+        ...(auth !== undefined && { redact: auth.tokens }),
+      }),
     info: { version, toolCount: runtime.tools.length },
     host: listen.host,
     port: listen.port,
+    ...(auth !== undefined && { auth: auth.check }),
     requestTimeoutMs: config.http.timeoutMs + REQUEST_TIMEOUT_MARGIN_MS,
   });
   let url: string;
@@ -492,6 +547,10 @@ async function serveHttp(
   io.stderr(
     `instant-mcp serve: serving ${runtime.tools.length} tool(s) over http at ${url}\n`,
   );
+  if (auth !== undefined)
+    io.stderr(
+      `instant-mcp serve: callers of /mcp must send a bearer token (${auth.tokens.length} accepted)\n`,
+    );
 
   let closing: Promise<number> | undefined;
   const stop = () => {
@@ -520,19 +579,19 @@ async function serveHttp(
 
 /**
  * One JSON line per tool call on stderr. Entries never carry secrets or
- * bodies. Over HTTP the line also carries the id of the request.
+ * bodies. Over HTTP the line also carries the id of the request, and each of
+ * `secrets` (the inbound tokens) is replaced should a field ever contain it.
  */
-function stderrLogger(io: CliIo): ExecutionLogger {
+function stderrLogger(io: CliIo, secrets: readonly string[]): ExecutionLogger {
   return {
     log(entry: ExecutionLogEntry) {
       const requestId = currentRequestId();
-      io.stderr(
-        `${JSON.stringify({
-          event: "tool-call",
-          ...entry,
-          ...(requestId !== undefined && { requestId }),
-        })}\n`,
-      );
+      const line = JSON.stringify({
+        event: "tool-call",
+        ...entry,
+        ...(requestId !== undefined && { requestId }),
+      });
+      io.stderr(`${redact(line, secrets)}\n`);
     },
   };
 }

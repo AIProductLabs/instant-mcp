@@ -51,6 +51,7 @@ const children: ChildProcess[] = [];
 async function serveHttp(
   config = configPath,
   args: string[] = [],
+  env: Record<string, string> = {},
 ): Promise<HttpServe> {
   const child = spawn(
     process.execPath,
@@ -64,7 +65,7 @@ async function serveHttp(
       "--port",
       "0",
     ].concat(args),
-    { env: ENV(), stdio: ["ignore", "pipe", "pipe"] },
+    { env: { ...ENV(), ...env }, stdio: ["ignore", "pipe", "pipe"] },
   );
   children.push(child);
   let err = "";
@@ -320,6 +321,76 @@ describe("instant-mcp serve over http", () => {
     expect(err).toContain("without inbound authentication");
     expect(err).toContain("loopback address");
     expect(err).not.toContain("serving");
+  });
+
+  it("listens on 0.0.0.0 with a bearer token and refuses callers without it", async () => {
+    const serverToken = "e2e-server-token-0123456789abcdef-9d1c";
+    const path = join(dir, "auth.yaml");
+    writeFileSync(
+      path,
+      [
+        "version: 1",
+        "api:",
+        `  openapi: ${JSON.stringify(PETSTORE)}`,
+        `  baseUrl: ${upstream.origin}/v1`,
+        "operations:",
+        "  showPetById: {}",
+        "credentials:",
+        "  type: bearer",
+        "  env: E2E_PETSTORE_TOKEN",
+        "http:",
+        "  allowPrivateNetwork: true",
+        "server:",
+        "  auth:",
+        "    type: bearer",
+        "    env: E2E_SERVER_TOKEN",
+        "",
+      ].join("\n"),
+    );
+    const served = await serveHttp(path, ["--host", "0.0.0.0"], {
+      E2E_SERVER_TOKEN: serverToken,
+    });
+    expect(served.url).toMatch(/^http:\/\/0\.0\.0\.0:\d+\/mcp$/);
+    const url = `http://127.0.0.1:${new URL(served.url).port}/mcp`;
+    const before = upstream.requests.length;
+    for (const [target, headers] of [
+      [url, {}],
+      [url, { authorization: `Bearer ${TOKEN}` }],
+      [`${url}?access_token=${serverToken}`, {}],
+    ] as const) {
+      const res = await fetch(target, {
+        method: "POST",
+        headers: { ...HEADERS, ...headers },
+        body: callShow("42"),
+      });
+      expect(res.status).toBe(401);
+      expect(res.headers.get("www-authenticate")).toMatch(/^Bearer/);
+    }
+    expect(upstream.requests.length).toBe(before);
+
+    const authed = new Client({ name: "e2e-auth", version: "0.0.0" });
+    await authed.connect(
+      new StreamableHTTPClientTransport(new URL(url), {
+        requestInit: { headers: { authorization: `Bearer ${serverToken}` } },
+      }),
+    );
+    const result = await authed.callTool({
+      name: "showPetById",
+      arguments: { petId: "42" },
+    });
+    expect(result.isError).not.toBe(true);
+    await authed.close();
+    expect(upstream.requests.length).toBe(before + 1);
+    // The upstream gets its own credential, never the caller's token.
+    expect(upstream.requests.at(-1)?.headers.authorization).toBe(
+      `Bearer ${TOKEN}`,
+    );
+
+    served.child.kill("SIGTERM");
+    expect(await served.exited).toBe(0);
+    expect(served.stderr()).toContain("must send a bearer token (1 accepted)");
+    expect(served.stderr()).not.toContain(serverToken);
+    expect(served.stderr()).not.toContain(TOKEN);
   });
 
   it("rejects a request with a foreign Origin", async () => {

@@ -82,7 +82,8 @@ Other performance controls can include connection reuse, per-upstream concurrenc
 - Keep the execution core independent of documentation, user interface, and cloud-provider-specific services.
 - Use stdio for local agent installation and Streamable HTTP for container hosting.
 - Keep HTTP handling stateless where practical so operator-managed replicas can scale horizontally; use external providers only when shared state is needed. The Streamable HTTP transport builds an MCP server per request, keeps no session, and answers `GET /healthz` without contacting the upstream API.
-- Without inbound authentication the Streamable HTTP transport binds only to a loopback address. An unauthenticated server that holds an upstream credential must not be reachable from a network, so there is no option to turn this off.
+- Without inbound authentication the Streamable HTTP transport binds only to a loopback address. An unauthenticated server that holds an upstream credential must not be reachable from a network, so the only way to listen on another address is to configure inbound authentication.
+- Inbound authentication (`server.auth`) is a shared bearer token read from the environment, checked in constant time on every request to `/mcp` before the body is read. It identifies the deployment, not a person, and is never forwarded upstream.
 - Treat the OCI container as the first self-hosting contract. Add serverless adapters only after validating protocol streaming, authentication, and platform limits.
 
 ## Initial non-goals

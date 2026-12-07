@@ -9,6 +9,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import type { RuntimeConfig } from "../../src/config/index.js";
 import { createRuntime, type Runtime } from "../../src/runtime/index.js";
 import {
+  BearerTokenAuth,
   BindRefusedError,
   createMcpServer,
   currentRequestId,
@@ -270,6 +271,214 @@ describe("HttpTransportAdapter: loopback-only rule", () => {
     );
     expect(error).toBeInstanceOf(HttpListenError);
     expect((error as Error).message).toContain("already in use");
+  });
+});
+
+describe("HttpTransportAdapter: bearer token", () => {
+  const TOKEN = "http-test-token-a-0123456789abcdef";
+  const OTHER = "http-test-token-b-0123456789abcdef";
+  const call = (url: string, headers: Record<string, string> = {}) =>
+    fetch(url, {
+      method: "POST",
+      headers: { ...HEADERS, ...headers },
+      body: callBody("1"),
+    });
+
+  it("answers 401 without the header and runs no tool", async () => {
+    const { url } = await start({ auth: new BearerTokenAuth([TOKEN]) });
+    const res = await call(url);
+    expect(res.status).toBe(401);
+    expect(res.headers.get("www-authenticate")).toBe("Bearer");
+    const text = await res.text();
+    expect(JSON.parse(text)).toEqual({
+      jsonrpc: "2.0",
+      error: { code: -32000, message: "unauthorized" },
+      id: null,
+    });
+    expect(text).not.toContain(TOKEN);
+    expect(seenRequestIds).toEqual([]);
+  });
+
+  it.each([
+    ["a wrong token", { authorization: `Bearer ${OTHER}` }, ""],
+    ["a truncated token", { authorization: `Bearer ${TOKEN.slice(1)}` }, ""],
+    ["another scheme", { authorization: `Basic ${TOKEN}` }, ""],
+    ["the bare token", { authorization: TOKEN }, ""],
+    ["the token in another header", { "x-api-key": TOKEN }, ""],
+    ["the token in the query string", {}, `?token=${TOKEN}`],
+    ["the token as access_token", {}, `?access_token=${TOKEN}`],
+    [
+      "a wrong header and the token in the query string",
+      { authorization: `Bearer ${OTHER}` },
+      `?access_token=${TOKEN}`,
+    ],
+  ])("answers 401 for %s and runs no tool", async (_name, headers, query) => {
+    const { url } = await start({ auth: new BearerTokenAuth([TOKEN]) });
+    const res = await call(`${url}${query}`, headers);
+    expect(res.status).toBe(401);
+    expect(res.headers.get("www-authenticate")).toMatch(/^Bearer/);
+    expect(await res.text()).not.toContain(TOKEN);
+    expect(seenRequestIds).toEqual([]);
+  });
+
+  it("is checked before the method and before the body is read", async () => {
+    const { url } = await start({
+      auth: new BearerTokenAuth([TOKEN]),
+      maxRequestBytes: 64,
+    });
+    for (const method of ["GET", "DELETE"]) {
+      expect((await fetch(url, { method })).status, method).toBe(401);
+    }
+    const big = await fetch(url, {
+      method: "POST",
+      headers: HEADERS,
+      body: "x".repeat(1024),
+    });
+    expect(big.status).toBe(401);
+    const allowed = await fetch(url, {
+      method: "GET",
+      headers: { authorization: `Bearer ${TOKEN}` },
+    });
+    expect(allowed.status).toBe(405);
+  });
+
+  it("serves a request with the token", async () => {
+    const { url } = await start({ auth: new BearerTokenAuth([TOKEN]) });
+    const res = await call(url, { authorization: `Bearer ${TOKEN}` });
+    expect(res.status).toBe(200);
+    const body = (await res.json()) as { result: CallToolResult };
+    expect(body.result.content).toEqual([
+      { type: "text", text: "showPetById ok" },
+    ]);
+    expect(seenRequestIds).toHaveLength(1);
+  });
+
+  it("serves the SDK client when it sends the header", async () => {
+    const { url } = await start({ auth: new BearerTokenAuth([TOKEN]) });
+    const connect = (headers: Record<string, string>) => {
+      const client = new Client({ name: "test", version: "0" });
+      return client
+        .connect(
+          new StreamableHTTPClientTransport(new URL(url), {
+            requestInit: { headers },
+          }),
+        )
+        .then(() => client);
+    };
+    await expect(connect({})).rejects.toThrow();
+    const client = await connect({ authorization: `Bearer ${TOKEN}` });
+    try {
+      const { tools } = await client.listTools();
+      expect(tools).toHaveLength(2);
+    } finally {
+      await client.close();
+    }
+  });
+
+  it("accepts either of two tokens", async () => {
+    const { url } = await start({ auth: new BearerTokenAuth([TOKEN, OTHER]) });
+    for (const token of [TOKEN, OTHER]) {
+      const res = await call(url, { authorization: `Bearer ${token}` });
+      expect(res.status).toBe(200);
+    }
+    expect((await call(url, { authorization: "Bearer " })).status).toBe(401);
+  });
+
+  it("leaves /healthz open, with nothing but the version and tool count", async () => {
+    const { origin } = await start({ auth: new BearerTokenAuth([TOKEN]) });
+    const res = await fetch(`${origin}/healthz`);
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({
+      status: "ok",
+      version: VERSION,
+      tools: 2,
+    });
+    // Other paths stay 404 whether or not the caller is authenticated.
+    expect((await fetch(`${origin}/sse`)).status).toBe(404);
+  });
+
+  it("listens on a non-loopback address only with authentication", async () => {
+    await expect(start({ host: "0.0.0.0" })).rejects.toBeInstanceOf(
+      BindRefusedError,
+    );
+    const { url } = await start({
+      host: "0.0.0.0",
+      auth: new BearerTokenAuth([TOKEN]),
+    });
+    expect(url).toMatch(/^http:\/\/0\.0\.0\.0:\d+\/mcp$/);
+    const local = `http://127.0.0.1:${new URL(url).port}`;
+    expect((await call(`${local}/mcp`)).status).toBe(401);
+    // Reached by a name the server cannot know, as behind a proxy.
+    const options = {
+      method: "POST",
+      headers: {
+        ...HEADERS,
+        host: "mcp.example.test",
+        authorization: `Bearer ${TOKEN}`,
+      },
+    };
+    const res = await raw(`${local}/mcp`, options, callBody("1"));
+    expect(res.status).toBe(200);
+    const health = await raw(`${local}/healthz`, {
+      headers: { host: "mcp.example.test" },
+    });
+    expect(health.status).toBe(200);
+  });
+
+  it("keeps the Host and Origin checks on loopback", async () => {
+    const { url } = await start({ auth: new BearerTokenAuth([TOKEN]) });
+    const res = await call(url, {
+      authorization: `Bearer ${TOKEN}`,
+      origin: "http://evil.test",
+    });
+    expect(res.status).toBe(403);
+    const foreign = await raw(
+      url,
+      {
+        method: "POST",
+        headers: {
+          ...HEADERS,
+          host: "evil.test",
+          authorization: `Bearer ${TOKEN}`,
+        },
+      },
+      callBody("1"),
+    );
+    expect(foreign.status).toBe(403);
+    expect(seenRequestIds).toEqual([]);
+  });
+
+  it("redacts the tokens from tool results and tool errors", async () => {
+    const rt = await createRuntime({
+      config,
+      executor: {
+        execute: (_operation, args) =>
+          Promise.resolve({
+            content: [{ type: "text", text: `echo ${JSON.stringify(args)}` }],
+          }),
+      },
+    });
+    const adapter = new HttpTransportAdapter({
+      createServer: () =>
+        createMcpServer(rt, { version: VERSION, redact: [TOKEN, OTHER] }),
+      info: { version: VERSION, toolCount: rt.tools.length },
+      port: 0,
+      auth: new BearerTokenAuth([TOKEN, OTHER]),
+    });
+    open.push(adapter);
+    const url = await adapter.listen();
+    const post = (name: string) =>
+      fetch(url, {
+        method: "POST",
+        headers: { ...HEADERS, authorization: `Bearer ${TOKEN}` },
+        body: rpc("tools/call", { name, arguments: { petId: OTHER } }),
+      }).then((res) => res.text());
+    const result = await post("showPetById");
+    expect(result).toContain("[REDACTED]");
+    expect(result).not.toContain(OTHER);
+    const unknown = await post(`no-such-${TOKEN}`);
+    expect(unknown).toContain("unknown tool");
+    expect(unknown).not.toContain(TOKEN);
   });
 });
 

@@ -40,6 +40,10 @@ server:
   transport: stdio # or http
   host: 127.0.0.1
   port: 3000
+  # Optional, no default. Who may call the http transport.
+  auth:
+    type: bearer
+    env: INSTANT_MCP_SERVER_TOKEN # the variable that holds the token
 ```
 
 ## Fields
@@ -61,8 +65,10 @@ server:
 | `http.maxResponseBytes`    | no       | Integer from 1 to 104857600 (100 MiB). Default 5242880 (5 MiB).                                                                                                                                                             |
 | `http.allowPrivateNetwork` | no       | Default `false`. Set `true` only for a legitimate private API. It allows upstream addresses that are private, loopback, or link-local.                                                                                      |
 | `server.transport`         | no       | `stdio` (default) or `http`. The `--transport` option of `serve` overrides it. See [Serving over HTTP](#serving-over-http).                                                                                                  |
-| `server.host`              | no       | Address the HTTP transport listens on. Default `127.0.0.1`. Must be a loopback address (`127.0.0.1`, `::1`, or `localhost`); anything else stops `serve`. The `--host` option overrides it.                                 |
+| `server.host`              | no       | Address the HTTP transport listens on. Default `127.0.0.1`. Without `server.auth` it must be a loopback address (`127.0.0.1`, `::1`, or `localhost`); anything else stops `serve`. The `--host` option overrides it.        |
 | `server.port`              | no       | Port the HTTP transport listens on. Integer from 0 to 65535; `0` picks a free port. Default `3000`. The `PORT` environment variable overrides it, and the `--port` option overrides both.                                    |
+| `server.auth.type`         | with `server.auth` | `bearer`: callers of `/mcp` must send `Authorization: Bearer <token>`. See [Inbound authentication](#inbound-authentication).                                                                                  |
+| `server.auth.env`          | with `server.auth` | Name of the environment variable holding the token, or a list of names. A caller is accepted with the value of any of them. Each value must be at least 32 characters. Read when `serve` starts the HTTP transport. |
 
 Fields not listed above are rejected. Because of that, a secret placed inline (for example `credentials.value` or `token`) causes an error instead of being ignored.
 
@@ -83,7 +89,7 @@ These variables replace the matching value in the file. The result is then valid
 | `INSTANT_MCP_HTTP_TIMEOUT_MS`         | `http.timeoutMs`        |
 | `INSTANT_MCP_HTTP_MAX_RESPONSE_BYTES` | `http.maxResponseBytes` |
 
-The operation allowlist, `allowWrite`, credentials, `allowPrivateNetwork`, `api.openapi`, and `api.source` cannot be overridden from the environment. They change what an agent can reach, so they have to be set in the reviewed configuration file.
+The operation allowlist, `allowWrite`, credentials, `allowPrivateNetwork`, `api.openapi`, `api.source`, and `server.auth` cannot be overridden from the environment. They change what an agent can reach, so they have to be set in the reviewed configuration file.
 
 ## How upstream requests are made
 
@@ -115,25 +121,63 @@ The command line wins over the environment, which wins over the file. `--host` a
 
 | Request        | Answer                                                                                                                                                                  |
 | -------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `POST /mcp`    | MCP. Each request is answered with one JSON response.                                                                                                                   |
-| `GET /healthz` | `200` with `{"status":"ok","version":"...","tools":N}`. It is answered from memory and never contacts the upstream API, so it stays `200` when the API is unreachable. |
+| `POST /mcp`    | MCP. Each request is answered with one JSON response. With `server.auth`, `401` unless the request carries the token.                                                  |
+| `GET /healthz` | `200` with `{"status":"ok","version":"...","tools":N}`. It is answered from memory and never contacts the upstream API, so it stays `200` when the API is unreachable. It needs no token and reveals nothing else. |
 | Anything else  | `404`. `GET` and `DELETE` on `/mcp` are `405`.                                                                                                                          |
 
 The server is stateless. It keeps no session between requests and opens no server-to-client stream, so any request can be answered by any instance, and an instance can be stopped between requests. The legacy HTTP+SSE transport is not supported.
 
-### Loopback only
+### Loopback only without authentication
 
-**The HTTP transport has no inbound authentication yet, so it only listens on a loopback address.** The process holds the upstream credential; anyone who can reach the port can call the tools with it. `serve` therefore refuses any other address, including `0.0.0.0`, and exits 1:
+**Without `server.auth` the HTTP transport accepts every caller, so it only listens on a loopback address.** The process holds the upstream credential; anyone who can reach the port can call the tools with it. `serve` therefore refuses any other address, including `0.0.0.0`, and exits 1:
 
 ```text
-instant-mcp serve: refusing to listen on 0.0.0.0: without inbound authentication the HTTP transport only binds to a loopback address (127.0.0.1, ::1 or localhost), because anyone who can reach the port could use the upstream credential. There is no option to turn this off.
+instant-mcp serve: refusing to listen on 0.0.0.0: without inbound authentication the HTTP transport only binds to a loopback address (127.0.0.1, ::1 or localhost), because anyone who can reach the port could use the upstream credential. Set server.auth to listen on another address.
 ```
 
-There is no option that turns this off. Inbound authentication is tracked in [#33](https://github.com/AIProductLabs/instant-mcp/issues/33) and [#34](https://github.com/AIProductLabs/instant-mcp/issues/34); until then the HTTP transport is for clients on the same machine. The server does not terminate TLS. When it can be exposed, put it behind a reverse proxy or a host that provides HTTPS.
+Configuring [inbound authentication](#inbound-authentication) is the only way to listen on another address. There is no option that turns the rule off by itself.
+
+### Inbound authentication
+
+`server.auth` makes every request to `/mcp` present a shared secret as a bearer token. With it, `--host` and `server.host` may be any address.
+
+```yaml
+server:
+  transport: http
+  host: 0.0.0.0
+  auth:
+    type: bearer
+    env: INSTANT_MCP_SERVER_TOKEN
+```
+
+```sh
+export INSTANT_MCP_SERVER_TOKEN="$(npx instant-mcp token)"
+npx instant-mcp serve --config instant-mcp.yaml
+# instant-mcp serve: serving 3 tool(s) over http at http://0.0.0.0:3000/mcp
+# instant-mcp serve: callers of /mcp must send a bearer token (1 accepted)
+```
+
+- **The file names a variable; it never contains the token.** This is the same rule as for `credentials`. The variable is read once, when `serve` starts the HTTP transport. `validate`, and `serve` over stdio, do not read it.
+- **Minimum strength.** A token shorter than 32 characters stops `serve` with a message that names the variable and does not print the value. A token must also be visible ASCII without spaces, so that it can be sent in a header. `instant-mcp token` prints a new random one (43 characters); it is not saved anywhere.
+- **The check.** Every request to `/mcp`, whatever its method, must carry `Authorization: Bearer <token>`. The token is compared in constant time, before the request body is read. Otherwise the answer is `401` with a `WWW-Authenticate: Bearer` header, no tool runs, and no upstream request is made. Only the header counts: a token in the query string (`?token=`, `?access_token=`) or in another header is ignored. `/healthz` stays open.
+- **Rotation.** `env` may be a list. A caller is accepted with the value of any listed variable, and a listed variable that is unset or empty is skipped (at least one must be set). To rotate: set the new token in the second variable and restart, move the clients to the new token, then unset the old variable and restart.
+
+  ```yaml
+  server:
+    auth:
+      type: bearer
+      env: [INSTANT_MCP_SERVER_TOKEN, INSTANT_MCP_SERVER_TOKEN_NEXT]
+  ```
+
+- **Never logged or returned.** Request headers are not logged. If a caller passes the token as a tool argument, the log line and the tool result show `[REDACTED]` in its place, as for the upstream credential. The token is never sent to the upstream API; the upstream gets only the credential named in `credentials`.
+- **A shared token identifies the deployment, not a person.** Everyone who holds it can call every tool the configuration exposes, with the same upstream credential, and the log cannot tell callers apart. Give it only to clients that may do all of that, and rotate it when someone who knew it should no longer have access. Per-user identity needs OAuth, which is tracked in [#34](https://github.com/AIProductLabs/instant-mcp/issues/34).
+- **Use HTTPS.** The server does not terminate TLS, and a bearer token sent over plain HTTP can be read on the network. When the server listens beyond loopback, put it behind a reverse proxy or a host that provides HTTPS.
+
+[Require a token over HTTP](how-to/require-a-token.md) shows how to pass the header from Claude Code, Cursor, VS Code, and a script.
 
 ### Request checks and limits
 
-- **`Host` and `Origin`.** A web page on another site can make a browser send requests to `127.0.0.1` (DNS rebinding). Every request, including `/healthz`, must carry a `Host` header naming `localhost`, `127.0.0.1`, `[::1]`, or the address the server listens on, with any port. If an `Origin` header is present it must name one of those hosts too. Anything else is answered `403`.
+- **`Host` and `Origin`.** A web page on another site can make a browser send requests to `127.0.0.1` (DNS rebinding). While the server listens on a loopback address, every request, including `/healthz`, must carry a `Host` header naming `localhost`, `127.0.0.1`, `[::1]`, or the address the server listens on, with any port. If an `Origin` header is present it must name one of those hosts too. Anything else is answered `403`. On any other address (possible only with `server.auth`) the server is reached by names it cannot know, such as a proxy's, so these headers are not checked; the token protects `/mcp` there.
 - **Body size.** A request body larger than 4 MiB is answered `413`.
 - **Time.** A request that has no response after `http.timeoutMs` plus 5 seconds is answered `504`. The time is counted from the arrival of the request, so it includes the time its body takes to arrive. A tool call that is running at that point is cancelled, and so is one whose client disconnects. A client that takes more than 30 seconds to send its request is disconnected.
 
