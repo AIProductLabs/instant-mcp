@@ -142,7 +142,8 @@ file's own directory, so they can stay relative.)
 
 In releases after 0.3.0, `instant-mcp install` writes the entry for you, for Claude Desktop, Claude
 Code, Cursor, and VS Code: see [Add the server to an MCP client](how-to/connect-a-client.md). The
-rest of this step does the same by hand.
+rest of this step does the same by hand. `instant-mcp connect --config <path>` prints the exact
+entry or command for each client; [Clients](clients.md) lists which clients have been checked.
 
 Most clients, including Claude Desktop and Cursor, use this JSON shape (Claude Desktop reads it from
 `claude_desktop_config.json`; check your client's documentation for the file location):
@@ -198,6 +199,7 @@ npx instant-mcp serve --config instant-mcp/examples/nws/instant-mcp.yaml --trans
 
 ```text
 instant-mcp serve: serving 3 tool(s) over http at http://127.0.0.1:3000/mcp
+instant-mcp serve: for the steps to add it to a client, run: instant-mcp connect --config /path/to/instant-mcp.yaml --url http://127.0.0.1:3000/mcp
 ```
 
 Then give the client that URL. With Claude Code:

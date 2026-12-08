@@ -1,6 +1,8 @@
 // What a client is told to start, and the name it is listed under.
 import type { ServerCommand } from "./clients.js";
 
+export { quoteArg } from "../clients/index.js";
+
 /** A server name is a JSON field name and a command argument: keep it plain. */
 const SERVER_NAME = /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/;
 
@@ -88,13 +90,4 @@ export function serveCommand(options: ServeCommandOptions): ServerCommand {
     if (character !== undefined) throw new UnsafeCommandError(arg, character);
   }
   return { command: "cmd", args: ["/c", "npx", ...npx], env: options.env };
-}
-
-/** One argument, quoted for display in a command the user can paste. */
-export function quoteArg(arg: string, platform: NodeJS.Platform): string {
-  if (/^[A-Za-z0-9_@+=:,./-]+$/.test(arg)) return arg;
-  return platform === "win32"
-    ? // cmd and PowerShell both read a doubled quote inside quotes as one.
-      `"${arg.replace(/"/g, '""')}"`
-    : `'${arg.replace(/'/g, "'\\''")}'`;
 }

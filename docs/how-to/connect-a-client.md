@@ -138,5 +138,22 @@ A backup is a copy of the file as it was before the change. To undo a change, co
 the file. Backups are not deleted; remove the ones you do not need, and remember that a backup of a
 file that held a token still holds it.
 
-Clients that only connect to a server by URL (ChatGPT, Claude on the web) are not covered: they need
-the HTTP transport. See [Require a token over HTTP](require-a-token.md).
+## Do it by hand, or connect to a server by URL
+
+`install` writes an entry that starts the server over stdio. For everything else, `connect` prints
+the steps and changes nothing:
+
+```sh
+npx instant-mcp connect --config instant-mcp.yaml                  # every client
+npx instant-mcp connect --config instant-mcp.yaml --client cursor  # one client
+npx instant-mcp connect --url https://mcp.example.com/mcp --auth oauth
+```
+
+It prints the command, the entry and the file it goes in, or the settings screen and the values to
+enter. It covers the clients above and the ones that only connect to a server by URL (Claude on the
+web, ChatGPT), which need the HTTP transport at a public `https` address. `install` and `connect`
+read the same description of each client, so the entry `connect` prints is the entry `install`
+writes.
+
+[Clients](../clients.md) has the details, and a table of which client has been checked with which
+transport and authentication.

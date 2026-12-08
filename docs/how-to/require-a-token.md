@@ -52,6 +52,7 @@ npx instant-mcp serve --config instant-mcp.yaml
 
 ```text
 instant-mcp serve: serving 3 tool(s) over http at http://0.0.0.0:3000/mcp
+instant-mcp serve: for the steps to add it to a client, run: instant-mcp connect --config /path/to/instant-mcp.yaml --url http://127.0.0.1:3000/mcp
 instant-mcp serve: callers of /mcp must send a bearer token (1 accepted)
 ```
 
@@ -109,8 +110,8 @@ Or in a project's `.mcp.json`, which expands environment variables:
   "inputs": [
     {
       "type": "promptString",
-      "id": "instant-mcp-token",
-      "description": "Instant MCP server token",
+      "id": "weather-token",
+      "description": "Token for the MCP server weather",
       "password": true
     }
   ],
@@ -118,7 +119,7 @@ Or in a project's `.mcp.json`, which expands environment variables:
     "weather": {
       "type": "http",
       "url": "https://mcp.example.com/mcp",
-      "headers": { "Authorization": "Bearer ${input:instant-mcp-token}" }
+      "headers": { "Authorization": "Bearer ${input:weather-token}" }
     }
   }
 }

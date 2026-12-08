@@ -189,19 +189,25 @@ A release is made by merging a pull request. Two workflows do the work:
 
 To release:
 
-1. Open the release pull request (titled `chore(main): release X.Y.Z`). Check the version and read
+1. **Before a minor release (X.Y.0), go through the client table.** Open
+   [`docs/clients.md`](docs/clients.md) and follow
+   [Re-verify before a minor release](docs/clients.md#re-verify-before-a-minor-release): check each
+   cell again with the current version of the client, or mark it `Stale`. A patch release does not
+   need this. The change to `docs/clients.md` is an ordinary pull request, merged before the
+   release pull request.
+2. Open the release pull request (titled `chore(main): release X.Y.Z`). Check the version and read
    the changelog section; edit the section in the pull request if an entry is unclear. Check that
    its diff of `README.md` changes the link under "Which version this page describes" to
    `tree/vX.Y.Z/docs`, and that its diff of `server.json` changes both `version` fields to
    `X.Y.Z` (the CI job `check` fails if they differ from `package.json`).
-2. Merge it. Release Please tags the merge commit as `vX.Y.Z`.
-3. The Release workflow runs `verify` and then waits. Nothing is published until a required
+3. Merge it. Release Please tags the merge commit as `vX.Y.Z`.
+4. The Release workflow runs `verify` and then waits. Nothing is published until a required
    reviewer of the `npm` environment approves the `publish` job (Actions, the run, "Review
    deployments").
-4. The workflow then runs `npx instant-mcp@X.Y.Z --version` and the smoke checks against npm,
+5. The workflow then runs `npx instant-mcp@X.Y.Z --version` and the smoke checks against npm,
    and ends by pushing the container image `ghcr.io/aiproductlabs/instant-mcp:X.Y.Z` and, for a
    stable version, publishing the version to the MCP Registry.
-5. Open the [npm package page](https://www.npmjs.com/package/instant-mcp) and check that it shows
+6. Open the [npm package page](https://www.npmjs.com/package/instant-mcp) and check that it shows
    the new version's README and that the link to the documentation for version X.Y.Z opens.
 
 Merge the release pull request soon after a `feat:` commit reaches `main`: until then the

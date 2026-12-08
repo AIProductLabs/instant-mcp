@@ -45,7 +45,20 @@ import {
   DEFAULT_MAX_SELECTED_OPERATIONS,
   normalizeBaseUrl,
 } from "../init/index.js";
+import {
+  AUTH_MODES,
+  commandLine,
+  CONNECT_CLIENT_IDS,
+  isAuthMode,
+  isConnectClientId,
+} from "../clients/index.js";
 import { CLIENT_IDS, isClientId, isServerName } from "../install/index.js";
+import {
+  connectCommand,
+  PUBLIC_URL_ENV,
+  publicUrl,
+  reachableUrl,
+} from "./connect.js";
 import { fetchCommand, refreshCommand } from "./fetch.js";
 import { initCommand } from "./init.js";
 import {
@@ -103,6 +116,8 @@ Commands:
   install          Add a configuration to an MCP client (Claude Desktop,
                    Claude Code, Cursor, VS Code)
   uninstall        Remove it from an MCP client
+  connect          Print the steps to add a server to each MCP client, for a
+                   configuration or the URL of a running server
 
 Options:
   -h, --help       Show help
@@ -332,6 +347,47 @@ Options:
   -h, --help                      Show help
 `;
 
+const CONNECT_HELP = `Usage: instant-mcp connect --config <path> [--client <name>] [--name <name>]
+                           [--transport stdio|http] [--url <url>]
+       instant-mcp connect --url <url> [--auth none|bearer|oauth]
+                           [--client <name>] [--name <name>]
+
+Print what to do in each MCP client to add a server: the command to run, the
+entry to put in the client's file, or the settings screen and the values to
+enter, and an install link for a client that has them. Nothing is changed, and
+no token is read or printed.
+
+With --config, the steps are for that configuration. If it serves over stdio,
+they make the client start "npx -y instant-mcp@<this version> serve --config
+<absolute path>". If it serves over http, they give the client the server's
+URL and say which authentication it will use, from server.auth. The URL is
+--url, then ${PUBLIC_URL_ENV}, then server.auth.resource (OAuth),
+then the address the server listens on, which only this machine reaches.
+
+With --url alone, the steps are for a server that is already running there.
+
+Clients: ${CONNECT_CLIENT_IDS.join(", ")}.
+claude-web and chatgpt connect from their vendor's servers: they need an https
+URL on the public internet, and OAuth or no authentication. Which clients have
+been checked against which transport and authentication is in docs/clients.md.
+
+Options:
+  -c, --config <path>             Configuration file (YAML or JSON)
+      --url <url>                 The server's MCP URL as clients reach it,
+                                  such as https://mcp.example.com/mcp
+                                  (default: ${PUBLIC_URL_ENV})
+      --auth <mode>               ${AUTH_MODES.join(", ")}: what the server at
+                                  --url requires (default none). Not with
+                                  --config, which states it
+      --client <name>             Print the steps for one client
+      --name <name>               Name of the server in the client (letters,
+                                  digits, - and _). Default: from the API's
+                                  title, or instant-mcp
+      --transport <name>          stdio or http: print the steps for this
+                                  transport, whatever server.transport is
+  -h, --help                      Show help
+`;
+
 type OptionName =
   | "config"
   | "max-document-bytes"
@@ -355,7 +411,10 @@ type OptionName =
   | "json"
   | "api"
   | "refresh"
-  | "print-config";
+  | "print-config"
+  | "client"
+  | "url"
+  | "auth";
 
 /** What `serve` takes with --api and refuses with --config. */
 const API_ONLY_OPTIONS = [
@@ -432,6 +491,11 @@ const COMMANDS: Readonly<Record<string, CommandSpec>> = {
     options: ["name", "dry-run"],
     positional: "client",
   },
+  connect: {
+    help: CONNECT_HELP,
+    options: ["config", "url", "auth", "client", "name", "transport"],
+    checksOwnArguments: true,
+  },
 };
 
 /** Runs the CLI with the given arguments (excluding node and script path) and resolves to an exit code. */
@@ -472,6 +536,9 @@ export async function run(
         api: { type: "string" },
         refresh: { type: "boolean" },
         "print-config": { type: "boolean" },
+        client: { type: "string" },
+        url: { type: "string" },
+        auth: { type: "string" },
       },
     });
   } catch (err) {
@@ -631,6 +698,45 @@ export async function run(
         dryRun,
         copyEnv: values["copy-env"] ?? false,
         force: values.force ?? false,
+      },
+      io,
+      deps,
+    );
+  }
+
+  if (command === "connect") {
+    const client = values.client;
+    if (client !== undefined && !isConnectClientId(client))
+      return usage(
+        `unknown client '${client}'; the clients are ${CONNECT_CLIENT_IDS.join(", ")}`,
+      );
+    const name = values.name;
+    if (name !== undefined && !isServerName(name))
+      return usage(
+        "--name must be 1 to 64 letters, digits, - or _, and start with a letter or digit",
+      );
+    const auth = values.auth;
+    if (auth !== undefined && !isAuthMode(auth))
+      return usage(`--auth must be one of ${AUTH_MODES.join(", ")}`);
+    if (values.config === "") return usage("--config must not be empty");
+    const env = deps.env ?? process.env;
+    const fromEnv = Object.hasOwn(env, PUBLIC_URL_ENV)
+      ? env[PUBLIC_URL_ENV]
+      : undefined;
+    if (
+      values.config === undefined &&
+      values.url === undefined &&
+      (fromEnv === undefined || fromEnv === "")
+    )
+      return usage("--config or --url is required");
+    return connectCommand(
+      {
+        ...(client !== undefined && { client }),
+        ...(values.config !== undefined && { config: values.config }),
+        ...(values.url !== undefined && { url: values.url }),
+        ...(auth !== undefined && { auth }),
+        ...(name !== undefined && { name }),
+        ...(transport !== undefined && { transport }),
       },
       io,
       deps,
@@ -989,6 +1095,43 @@ async function serveHttp(
   }
   io.stderr(
     `instant-mcp serve: serving ${runtime.tools.length} tool(s) over http at ${url}\n`,
+  );
+  // The address clients are given, when a proxy or a host puts another one
+  // in front of this listener.
+  const env = deps.env ?? process.env;
+  const announced = Object.hasOwn(env, PUBLIC_URL_ENV)
+    ? env[PUBLIC_URL_ENV]
+    : undefined;
+  let reached: string | undefined;
+  if (announced !== undefined && announced !== "") {
+    reached = publicUrl(announced);
+    io.stderr(
+      reached === undefined
+        ? `instant-mcp serve: warning: ${PUBLIC_URL_ENV} is not an http(s) URL and is ignored\n`
+        : `instant-mcp serve: clients reach it at ${reached} (${PUBLIC_URL_ENV})\n`,
+    );
+  }
+  // The command names the address of this server as it runs: --port, PORT,
+  // --transport and a port of 0 are not in the configuration. The
+  // authentication is, and connect reads it from there.
+  const connectUrl =
+    reached ??
+    (config.server.auth?.type === "oauth"
+      ? publicUrl(config.server.auth.resource)
+      : undefined) ??
+    reachableUrl(url);
+  io.stderr(
+    `instant-mcp serve: for the steps to add it to a client, run: ${commandLine(
+      [
+        "instant-mcp",
+        "connect",
+        "--config",
+        config.source,
+        "--url",
+        connectUrl,
+      ],
+      deps.platform ?? process.platform,
+    )}\n`,
   );
   if (auth !== undefined) io.stderr(`instant-mcp serve: ${auth.notice}\n`);
   if (auth?.warning !== undefined)

@@ -1,8 +1,9 @@
-// End-to-end: spawn the built CLI (`instant-mcp serve`) and talk to it with
+// End-to-end: spawn the built CLI (`instant-mcp serve`, built by
+// test/global-setup.ts) and talk to it with
 // the official MCP SDK client, against a local mock HTTP API. The same
 // assertions run over stdio and over Streamable HTTP; the HTTP-only rules
 // (loopback binding, Origin check, health endpoint, shutdown) follow.
-import { execFileSync, spawn, type ChildProcess } from "node:child_process";
+import { spawn, type ChildProcess } from "node:child_process";
 import { once } from "node:events";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -106,16 +107,6 @@ async function call(
 }
 
 beforeAll(async () => {
-  execFileSync(
-    process.execPath,
-    [
-      join(ROOT, "node_modules/typescript/bin/tsc"),
-      "-p",
-      "tsconfig.build.json",
-    ],
-    { cwd: ROOT, stdio: "inherit" },
-  );
-
   upstream = await startServer((req, res) => {
     res.setHeader("content-type", "application/json");
     res.end(JSON.stringify({ method: req.method, url: req.url }));

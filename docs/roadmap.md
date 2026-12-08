@@ -15,6 +15,7 @@ Each item is marked **Shipped** (in a release; the [changelog](../CHANGELOG.md) 
 
 - **Shipped:** TypeScript CLI with `validate`, `serve`, `init`, `fetch`, `refresh`, and `token` commands
 - **Shipped:** `install` and `uninstall`: write the server entry into the configuration of Claude Desktop, Claude Code, Cursor, or VS Code
+- **Shipped:** `connect`: print the steps to add a server to each client, over stdio or by URL, and a [table of clients](clients.md) with what was verified and when
 - **Shipped:** Local configuration file and environment-variable loading
 - **Shipped:** OpenAPI import from a local file, and `fetch`/`refresh` to download a description and pin it by hash
 - **Shipped:** `init`, which creates a configuration from an API URL

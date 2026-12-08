@@ -128,6 +128,8 @@ These variables replace the matching value in the file. The result is then valid
 | `INSTANT_MCP_HTTP_TIMEOUT_MS`         | `http.timeoutMs`        |
 | `INSTANT_MCP_HTTP_MAX_RESPONSE_BYTES` | `http.maxResponseBytes` |
 
+`INSTANT_MCP_PUBLIC_URL` is not an override: it changes nothing the server does. It is the server's MCP URL as clients reach it, for a server behind a proxy or on a host that gives it another address. `serve` prints it at startup over HTTP, and [`connect`](clients.md#print-the-steps-for-a-client) uses it in the steps it prints.
+
 The operation allowlist, `allowWrite`, credentials, `allowPrivateNetwork`, `api.openapi`, `api.source`, `server.auth`, and `server.cors` cannot be overridden from the environment. They change what an agent can reach, so they have to be set in the reviewed configuration file.
 
 The one exception is [`serve --api`](#instant-mcp-serve---api-url-or-file), which runs without a configuration file: there, the arguments of the command decide what is exposed, and they are refused when `--config` is given.
@@ -148,6 +150,7 @@ The one exception is [`serve --api`](#instant-mcp-serve---api-url-or-file), whic
 ```sh
 instant-mcp serve --config instant-mcp.yaml --transport http
 # instant-mcp serve: serving 3 tool(s) over http at http://127.0.0.1:3000/mcp
+# instant-mcp serve: for the steps to add it to a client, run: instant-mcp connect --config /path/to/instant-mcp.yaml --url http://127.0.0.1:3000/mcp
 ```
 
 | Setting   | Command line  | Environment | File               | Default     |
@@ -198,6 +201,7 @@ server:
 export INSTANT_MCP_SERVER_TOKEN="$(npx instant-mcp token)"
 npx instant-mcp serve --config instant-mcp.yaml
 # instant-mcp serve: serving 3 tool(s) over http at http://0.0.0.0:3000/mcp
+# instant-mcp serve: for the steps to add it to a client, run: instant-mcp connect --config /path/to/instant-mcp.yaml --url http://127.0.0.1:3000/mcp
 # instant-mcp serve: callers of /mcp must send a bearer token (1 accepted)
 ```
 
