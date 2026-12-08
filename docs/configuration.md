@@ -388,9 +388,41 @@ server:
 
 Logs go to stderr, as over stdio: one JSON line per tool call, with the same fields plus `requestId`. The same id is returned to the client in the `X-Request-Id` response header. Request headers and bodies are never logged. See [Read the logs](how-to/read-the-logs.md).
 
+With `--log-file <path>`, over either transport, each tool-call line is also appended to that file, byte for byte as on stderr. See [Usage report](#usage-report).
+
 ### Shutdown
 
 On `SIGTERM` or `SIGINT` the server stops accepting connections and lets requests in flight finish. Requests still running after 10 seconds are closed and their upstream requests are cancelled, so nothing keeps the process running. The process then exits 0.
+
+## Usage report
+
+### `instant-mcp serve --log-file <path>`
+
+Appends the JSON line of each tool call to a file, in addition to stderr. The file has those lines and nothing else, and each is identical to the line on stderr.
+
+| Option                  | Meaning                                                                                                                                         |
+| ----------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------- |
+| `--log-file <path>`     | The file. A relative path is from the directory the server is started in. It is created readable by its owner only, and appended to if it exists. |
+| `--log-max-bytes <n>`   | The size at which the file is rotated, from 1024 to 1073741824. Default 10485760 (10 MiB).                                                      |
+
+A line that would take the file past the limit moves the file to `<path>.1` first, replacing the previous `<path>.1`, so at most two files exist. A file that cannot be created stops startup with exit status 1. A write that fails later is reported once on stderr and the server keeps serving. Both options are for `serve` with `--config`, with `--api`, and from the environment; there is no environment variable for them.
+
+### `instant-mcp stats --config <path> --log <file>`
+
+Prints, for each operation in `operations`, what the log says: calls, calls that succeeded, errors by kind (HTTP error, invalid arguments, timeout, other), the median duration, and the median response size. Operations with no call are listed as unused. Names that were called and are not tools of the server are listed with their counts, and so are operations the log has and the configuration does not. In search mode, the searches and descriptions are counted apart.
+
+| Option          | Meaning                                                                                    |
+| --------------- | ------------------------------------------------------------------------------------------ |
+| `--config`      | The configuration whose allowlist is reported on.                                          |
+| `--log <file>`  | A log: the file `--log-file` writes, or a saved stderr. May be repeated; give the oldest first. |
+| `--json`        | Print the report as JSON.                                                                  |
+
+- **It reads the configuration file and the logs, and nothing else.** The OpenAPI document is not loaded, the credential's variable may be unset, and no network request is made, so a log and a configuration from another machine can be read.
+- **It suggests and never changes.** The report may suggest removing operations that were never called, shaping a response of 8 KiB or more, or looking at an operation whose calls all failed. The configuration is not written, and nothing is added to or removed from the allowlist.
+- **The log is untrusted input.** Lines that are not tool calls, and lines longer than 16 KiB, are skipped. Names are made printable and cut to 120 characters, and at most 1000 distinct names are kept per list; calls to further names are counted together.
+- **Nothing leaves the machine.** The log holds operation ids, methods, paths, statuses, sizes and durations, and no arguments other than those in the path, no headers, and no bodies. A path can contain an identifier, such as a customer number.
+
+See [See which tools are used](how-to/see-which-tools-are-used.md).
 
 ## Downloading and pinning a description
 

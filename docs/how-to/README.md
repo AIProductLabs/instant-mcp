@@ -26,6 +26,7 @@ with [Getting started](../getting-started.md). Every field is described in the
 | Connect a client that runs in a web page            | [Connect a client that runs in a browser](connect-from-a-browser.md) |
 | Understand an error message                         | [Fix common errors](fix-common-errors.md)                |
 | See what the agent called                           | [Read the logs](read-the-logs.md)                        |
+| Find the tools an agent never uses                  | [See which tools are used](see-which-tools-are-used.md)  |
 
 ## Before you start
 
