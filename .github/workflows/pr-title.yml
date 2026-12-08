@@ -16,10 +16,10 @@ on:
 permissions:
   contents: read
 
-# Only the newest title matters.
-concurrency:
-  group: pr-title-${{ github.event.pull_request.number }}
-  cancel-in-progress: true
+# No concurrency group: Release Please pushes a commit and edits its pull
+# request at the same moment, and cancelling one of the two runs left a
+# cancelled (red) pr-title check on the release pull request. The job takes
+# seconds, and each run checks the title as of its own event.
 
 jobs:
   pr-title:
