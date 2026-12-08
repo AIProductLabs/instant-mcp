@@ -18,6 +18,8 @@ flowchart LR
 
 The runtime reads validated configuration, builds the current tool list from the configured API description, checks each invocation against policy, and makes requests only to the configured upstream origin. Tool arguments must never choose an arbitrary destination URL.
 
+The catalog holds one entry per allowlisted operation that policy allows. How those entries are presented is a separate, later step (`src/search`): by default each is a tool, and with `tools.mode: search` the read operations are reached through three fixed tools that search, describe, and call them. That step only chooses among catalog entries, so it cannot expose an operation the allowlist does not select, and a call through `call_operation` takes the same path from the policy check on.
+
 ## CLI and MCP surfaces
 
 The CLI is the operator interface; MCP is the agent interface. Both use the same configuration schema and runtime services.

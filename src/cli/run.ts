@@ -90,7 +90,7 @@ import {
 } from "./serve-env.js";
 import { URL_SCHEME } from "./init.js";
 import { DEFAULT_SERVER_TOKEN_ENV } from "./connect.js";
-import { summaryJson, summaryLines } from "./summary.js";
+import { modeCosts, summaryJson, summaryLines } from "./summary.js";
 import { readVersion } from "./version.js";
 
 export interface CliIo {
@@ -1174,13 +1174,16 @@ function validate(
   maxToolTokens: number,
   json: boolean,
 ): number {
-  const size = toolListSize(runtime.catalog.tools);
+  const size = toolListSize(runtime.tools);
+  const modes = modeCosts(runtime.catalog, runtime.exposure, config.tools);
   const summary = {
     source: config.source,
     description: runtime.description,
     baseUrl: config.api.baseUrl,
     catalog: runtime.catalog,
     size,
+    exposure: runtime.exposure,
+    modes,
   };
   io.stdout(
     json
@@ -1188,9 +1191,24 @@ function validate(
       : `${summaryLines(summary).join("\n")}\n`,
   );
   const warning = toolListWarning(size, maxToolTokens, "--max-tool-tokens");
-  if (warning !== undefined)
+  if (warning !== undefined) {
     io.stderr(`instant-mcp validate: warning: ${warning}\n`);
+    // The other way to shrink the list, when it would.
+    const search = modes.find((m) => m.mode === "search" && !m.inUse)?.size;
+    if (search !== undefined && search.approxTokens < size.approxTokens)
+      io.stderr(
+        `instant-mcp validate: with tools.mode: search the list would be ${search.tools} tool(s), about ${search.approxTokens} tokens\n`,
+      );
+  }
   return 0;
+}
+
+/** In search mode, how many operations are behind the three tools. */
+function searchNote(runtime: Runtime): string {
+  const { mode, searchable } = runtime.exposure;
+  return mode === "search"
+    ? ` (search mode: ${searchable.length} operation(s) through call_operation)`
+    : "";
 }
 
 async function serve(
@@ -1201,7 +1219,7 @@ async function serve(
   const server = createMcpServer(runtime, { version: readVersion() });
   const adapter = (deps.transport ?? (() => new StdioTransportAdapter()))();
   io.stderr(
-    `instant-mcp serve: serving ${runtime.tools.length} tool(s) over stdio\n`,
+    `instant-mcp serve: serving ${runtime.tools.length} tool(s) over stdio${searchNote(runtime)}\n`,
   );
   await adapter.serve(server);
   return 0;
@@ -1257,7 +1275,7 @@ async function serveHttp(
     return 1;
   }
   io.stderr(
-    `instant-mcp serve: serving ${runtime.tools.length} tool(s) over http at ${url}\n`,
+    `instant-mcp serve: serving ${runtime.tools.length} tool(s) over http at ${url}${searchNote(runtime)}\n`,
   );
   // The address clients are given, when a proxy or a host puts another one
   // in front of this listener.

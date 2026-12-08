@@ -303,6 +303,33 @@
         }
       },
       "additionalProperties": false
+    },
+    "tools": {
+      "title": "tools",
+      "description": "How the allowlist is presented to the client: one tool per operation (the default), or three fixed tools that search, describe and call the read operations.",
+      "type": "object",
+      "properties": {
+        "mode": {
+          "default": "direct",
+          "description": "direct: one tool per allowlisted operation. search: read operations are reached through three fixed tools (search_operations, describe_operation, call_operation), so the tool list stays small for a large allowlist. Write operations stay tools of their own in both modes.",
+          "type": "string",
+          "enum": [
+            "direct",
+            "search"
+          ]
+        },
+        "direct": {
+          "default": [],
+          "description": "With mode: search, operationIds from operations that stay tools of their own beside the three search tools. With mode: direct every operation is already its own tool and the list has no effect.",
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "uniqueItems": true
+        }
+      },
+      "additionalProperties": false
     }
   },
   "required": [

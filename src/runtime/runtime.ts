@@ -2,10 +2,10 @@ import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import {
   buildToolCatalog,
   type ArgumentBinding,
-  type CatalogTool,
+  type ListedTool,
   type ToolCatalog,
 } from "../catalog/index.js";
-import type { RuntimeConfig } from "../config/index.js";
+import type { RuntimeConfig, ToolSettings } from "../config/index.js";
 import { ApiExecutor, errorResult, noopLogger } from "../executor/index.js";
 import { emptyRecord, setOwn } from "../executor/own.js";
 import type {
@@ -29,6 +29,17 @@ import {
   authorizeInvocation,
   type PolicyProvider,
 } from "../policy/index.js";
+import {
+  CALL_TOOL,
+  DEFAULT_SEARCH_LIMIT,
+  DESCRIBE_TOOL,
+  exposeTools,
+  MAX_QUERY_LENGTH,
+  MAX_SEARCH_LIMIT,
+  operationDescription,
+  SEARCH_TOOL,
+  type ToolExposure,
+} from "../search/index.js";
 
 /** Runs one operation upstream. {@link ApiExecutor} is the default. */
 export interface OperationExecutor {
@@ -58,7 +69,11 @@ export interface RuntimeOptions {
   readonly credentialProvider?: CredentialProvider;
 }
 
-/** Raised by {@link Runtime.callTool} for a name that is not in the catalog. */
+/**
+ * Raised by {@link Runtime.callTool} for a name that is not a listed tool,
+ * and by `describe_operation` and `call_operation` for an operation that
+ * cannot be reached through them.
+ */
 export class UnknownToolError extends Error {
   override readonly name = "UnknownToolError";
   constructor(readonly toolName: string) {
@@ -76,33 +91,49 @@ export class Runtime {
   readonly #policy: PolicyProvider;
   readonly #executor: OperationExecutor;
   readonly #logger: ExecutionLogger;
+  readonly #exposure: ToolExposure;
 
+  /** Throws `CatalogError` when `tools` cannot be applied to the catalog. */
   constructor(
     readonly description: ApiDescription,
     catalog: ToolCatalog,
     policy: PolicyProvider,
     executor: OperationExecutor,
     logger: ExecutionLogger = noopLogger,
+    /** Default: one tool per catalog tool. */
+    tools?: ToolSettings,
   ) {
     this.#catalog = catalog;
     this.#policy = policy;
     this.#executor = executor;
     this.#logger = logger;
+    this.#exposure = exposeTools(catalog, tools);
   }
 
+  /** Every allowlisted operation policy allows, however it is presented. */
   get catalog(): ToolCatalog {
     return this.#catalog;
   }
 
-  get tools(): readonly CatalogTool[] {
-    return this.#catalog.tools;
+  /** How the catalog is presented: which tools are listed and which are searched. */
+  get exposure(): ToolExposure {
+    return this.#exposure;
+  }
+
+  /** The tools a client is given: what `tools/list` returns. */
+  get tools(): readonly ListedTool[] {
+    return this.#exposure.listed;
   }
 
   /**
    * Invoke a tool. Throws {@link UnknownToolError} for a name that is not
-   * in the catalog. Policy is evaluated again on every call, so a tool that
+   * listed. Policy is evaluated again on every call, so a tool that
    * policy no longer allows is refused even though it was listed. Aborting
    * `options.signal` cancels the upstream request.
+   *
+   * In search mode, `call_operation` runs an operation through the same
+   * steps as a tool of its own: the policy check, the argument mapping and
+   * the executor.
    */
   async callTool(
     name: string,
@@ -115,15 +146,76 @@ export class Runtime {
     const log = (entry: Omit<ExecutionLogEntry, "durationMs">) =>
       this.#logger.log({ ...entry, durationMs: Date.now() - started });
 
-    const tool = this.#catalog.get(name);
-    if (tool === undefined) {
+    const unknown = (requested: string) => {
       log({
-        tool: sanitizeLine(name, 120) ?? "",
+        tool: sanitizeLine(requested, 120) ?? "",
         outcome: "rejected",
         errorCode: "unknown-tool",
       });
-      throw new UnknownToolError(name);
+      return new UnknownToolError(requested);
+    };
+
+    let tool = this.#exposure.direct.get(name);
+    let toolArgs = args;
+    if (tool === undefined && this.#exposure.mode === "search") {
+      if (name !== SEARCH_TOOL && name !== DESCRIBE_TOOL && name !== CALL_TOOL)
+        throw unknown(name);
+      // The three tools read the catalog; only call_operation goes upstream.
+      const invalid = (message: string) => {
+        log({
+          tool: name,
+          outcome: "rejected",
+          errorCode: "invalid-arguments",
+        });
+        return errorResult(
+          "invalid-arguments",
+          `invalid arguments: ${message}`,
+        );
+      };
+      const answer = (value: unknown) => {
+        log({ tool: name, outcome: "ok" });
+        return {
+          content: [{ type: "text" as const, text: JSON.stringify(value) }],
+        };
+      };
+      if (name === SEARCH_TOOL) {
+        const request = searchRequest(args);
+        if (!request.ok) return invalid(request.message);
+        const found = this.#exposure.search(request.query, MAX_RESULTS);
+        // Policy is asked again here, as it is on a call.
+        const allowed = found.operations.filter((match) => {
+          const target = this.#exposure.searchableTool(match.id);
+          return (
+            target !== undefined &&
+            this.#policy.evaluate(target.operation).allowed
+          );
+        });
+        return answer({
+          total: allowed.length,
+          operations: allowed.slice(0, request.limit),
+        });
+      }
+      const request = operationRequest(args, name === CALL_TOOL);
+      if (!request.ok) return invalid(request.message);
+      const target = this.#exposure.searchableTool(request.operation);
+      if (target === undefined) {
+        if (this.#exposure.direct.has(request.operation))
+          return invalid(
+            `${quote(request.operation)} is a tool of its own; call that tool`,
+          );
+        // Not allowlisted, a write without allowWrite, or not in the API:
+        // the same answer as for a tool that does not exist.
+        throw unknown(request.operation);
+      }
+      if (name === DESCRIBE_TOOL) {
+        if (!this.#policy.evaluate(target.operation).allowed)
+          throw unknown(request.operation);
+        return answer(operationDescription(target));
+      }
+      tool = target;
+      toolArgs = request.arguments;
     }
+    if (tool === undefined) throw unknown(name);
 
     const { operationId, method } = tool.operation;
     const reject = (code: ExecutorErrorCode, message: string) => {
@@ -145,7 +237,7 @@ export class Runtime {
       throw error;
     }
 
-    const grouped = groupArguments(tool.bindings, args);
+    const grouped = groupArguments(tool.bindings, toolArgs);
     if (!grouped.ok) return reject("invalid-arguments", grouped.message);
     return this.#executor.execute(tool.operation, grouped.args, options);
   }
@@ -191,7 +283,96 @@ export async function createRuntime(options: RuntimeOptions): Promise<Runtime> {
       }),
       ...(options.logger !== undefined && { logger: options.logger }),
     });
-  return new Runtime(description, catalog, policy, executor, options.logger);
+  return new Runtime(
+    description,
+    catalog,
+    policy,
+    executor,
+    options.logger,
+    config.tools,
+  );
+}
+
+/** Enough to rank every searchable operation before policy filters the list. */
+const MAX_RESULTS = Number.MAX_SAFE_INTEGER;
+
+type Checked<T> =
+  | ({ readonly ok: true } & T)
+  | { readonly ok: false; readonly message: string };
+
+function argumentObject(
+  args: unknown,
+  allowed: readonly string[],
+): Checked<{ readonly value: Record<string, unknown> }> {
+  if (typeof args !== "object" || args === null || Array.isArray(args))
+    return { ok: false, message: "arguments must be an object" };
+  const extra = Object.keys(args).filter((key) => !allowed.includes(key));
+  if (extra.length > 0)
+    return {
+      ok: false,
+      message: `unknown argument${extra.length > 1 ? "s" : ""} ${extra
+        .slice(0, 5)
+        .map((key) => quote(key))
+        .join(", ")}`,
+    };
+  return { ok: true, value: args as Record<string, unknown> };
+}
+
+/** The arguments of `search_operations`. */
+function searchRequest(
+  args: unknown,
+): Checked<{ readonly query: string; readonly limit: number }> {
+  const checked = argumentObject(args, ["query", "limit"]);
+  if (!checked.ok) return checked;
+  const query = Object.hasOwn(checked.value, "query")
+    ? checked.value["query"]
+    : undefined;
+  const limit = Object.hasOwn(checked.value, "limit")
+    ? checked.value["limit"]
+    : undefined;
+  if (typeof query !== "string" || !/[\p{L}\p{N}]/u.test(query))
+    return { ok: false, message: "query must be a string with a word in it" };
+  if (query.length > MAX_QUERY_LENGTH)
+    return {
+      ok: false,
+      message: `query must be at most ${MAX_QUERY_LENGTH} characters`,
+    };
+  if (
+    limit !== undefined &&
+    (typeof limit !== "number" ||
+      !Number.isInteger(limit) ||
+      limit < 1 ||
+      limit > MAX_SEARCH_LIMIT)
+  )
+    return {
+      ok: false,
+      message: `limit must be an integer from 1 to ${MAX_SEARCH_LIMIT}`,
+    };
+  return { ok: true, query, limit: limit ?? DEFAULT_SEARCH_LIMIT };
+}
+
+/** The arguments of `describe_operation`, and of `call_operation` when `callable`. */
+function operationRequest(
+  args: unknown,
+  callable: boolean,
+): Checked<{ readonly operation: string; readonly arguments: unknown }> {
+  const checked = argumentObject(
+    args,
+    callable ? ["operation", "arguments"] : ["operation"],
+  );
+  if (!checked.ok) return checked;
+  const operation = Object.hasOwn(checked.value, "operation")
+    ? checked.value["operation"]
+    : undefined;
+  if (typeof operation !== "string" || operation === "")
+    return { ok: false, message: "operation must be an operation's id" };
+  return {
+    ok: true,
+    operation,
+    arguments: Object.hasOwn(checked.value, "arguments")
+      ? checked.value["arguments"]
+      : undefined,
+  };
 }
 
 type Grouped =

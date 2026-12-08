@@ -141,6 +141,20 @@ export function parseConfig(
     }
   }
 
+  // An operation named here must be one the allowlist selects: the list
+  // chooses how an allowlisted operation is presented, never what is exposed.
+  const notListed = parsed.tools.direct.flatMap((id, index) =>
+    parsed.operations.has(id)
+      ? []
+      : [
+          {
+            path: `tools.direct[${index}]`,
+            message: "must be an operationId listed under operations",
+          },
+        ],
+  );
+  if (notListed.length > 0) throw new ConfigError(source, notListed);
+
   const config: RuntimeConfig = {
     version: parsed.version,
     source,
@@ -160,6 +174,7 @@ export function parseConfig(
     operations: parsed.operations,
     http: parsed.http,
     server: parsed.server,
+    tools: parsed.tools,
     ...(parsed.credentials ? { credentials: parsed.credentials } : {}),
   };
   return config;

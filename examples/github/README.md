@@ -108,6 +108,10 @@ Tools (4):                                                                  byte
   repos_get                        read   GET /repos/{owner}/{repo}          1551             388
   search_issues-and-pull-requests  read   GET /search/issues                 4586            1147
                                                                      total  13934            3485
+
+Tool list by mode (tools.mode):
+  direct  4 tool(s)  13934 bytes  approx. 3485 tokens  (in use)
+  search  3 tool(s)   1992 bytes  approx.  499 tokens
 ```
 
 The two warnings are about operations that are not allowlisted and can be ignored. The allowlist
