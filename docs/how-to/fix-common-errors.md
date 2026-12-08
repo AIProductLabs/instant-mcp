@@ -48,6 +48,7 @@ These follow `Invalid configuration in <file>:`, one per line, each starting wit
 | `operations.<id>.allowWrite: must be true or false`        | Write `true` or `false`, without quotes.                                                                                                                                                                |
 | `tools.mode: must be 'direct' or 'search'`                 | Write one of the two. Without `tools`, the mode is `direct`.                                                                              |
 | `tools.direct[N]: must be an operationId listed under operations` | The entry at that position (counted from 0) names an operation the allowlist does not select. `tools.direct` chooses how an allowlisted operation is presented; add the operation under `operations`, or remove it from the list. |
+| `operations.<id>.response.select[N]: is not a valid path: ... at character N` (also `.omit[N]`) | The path at that position in the list (counted from 0) is not written as the [path syntax](../configuration.md#response-shaping) requires: keys joined by `.`, with `[]` after a key for an array. The message gives the rule and the character; it does not repeat the path. |
 | `credentials.env: environment variable NAME is not set`    | The variable is missing or empty in the environment of the process. In a client, set it in the server's `env`: [Add an API key or token](add-credentials.md#2-pass-the-variable-from-your-client).      |
 | `INSTANT_MCP_HTTP_TIMEOUT_MS: must be a positive integer` (also `INSTANT_MCP_HTTP_MAX_RESPONSE_BYTES`) | An override variable is set to something that is not a whole number. Fix or unset it.                                                                           |
 
@@ -142,6 +143,11 @@ These follow `Cannot build the tool catalog:`.
   (--max-tool-tokens)` means the tools are valid but take a lot of room in every conversation.
   Remove operations the agent does not need, starting with the ones the warning names. See
   [What the tool list costs the agent](check-a-configuration.md#what-the-tool-list-costs-the-agent).
+- `warning: operations.<id>.response.select[N]: path "..." matches nothing in the response the
+  OpenAPI document describes for this operation; check its spelling` comes from `validate`. The
+  path is valid, but the description has no such field in a successful JSON response of that
+  operation, so the path will probably keep (or drop) nothing. See
+  [Return only the fields an agent needs](shape-a-response.md#3-check-the-paths).
 
 ## Tool errors
 

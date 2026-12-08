@@ -91,6 +91,7 @@ import {
 import { URL_SCHEME } from "./init.js";
 import { DEFAULT_SERVER_TOKEN_ENV } from "./connect.js";
 import { modeCosts, summaryJson, summaryLines } from "./summary.js";
+import { responsePathWarnings } from "./response-check.js";
 import { readVersion } from "./version.js";
 
 export interface CliIo {
@@ -252,6 +253,10 @@ client receives, in bytes, and the approximate number of tokens that takes in
 the agent's context (bytes divided by 4, rounded up; an estimate, not a
 tokenizer). A total above --max-tool-tokens prints a warning on stderr; the
 exit status stays 0.
+
+A response.select or response.omit path that matches nothing in the response
+the OpenAPI document describes for its operation prints a warning on stderr
+too.
 
 Options:
   -c, --config <path>             Configuration file (YAML or JSON)
@@ -453,9 +458,9 @@ the local OpenAPI document, so the hosted server stops if the document it
 downloads is another one.
 
 A configuration that says something no variable can say is refused, and
-nothing is printed: an operation with allowWrite: true, server.cors, several
-server.auth tokens, OAuth requiredScopes or resource, or a credential sent
-another way than the OpenAPI document declares.
+nothing is printed: an operation with allowWrite: true or a response section,
+server.cors, several server.auth tokens, OAuth requiredScopes or resource, or
+a credential sent another way than the OpenAPI document declares.
 
 Options:
   -c, --config <path>             Configuration file (YAML or JSON)
@@ -1200,6 +1205,8 @@ function validate(
         `instant-mcp validate: with tools.mode: search the list would be ${search.tools} tool(s), about ${search.approxTokens} tokens\n`,
       );
   }
+  for (const line of responsePathWarnings(config, runtime.description))
+    io.stderr(`instant-mcp validate: warning: ${line}\n`);
   return 0;
 }
 

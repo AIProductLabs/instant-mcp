@@ -1,7 +1,12 @@
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
-import type { CredentialsRef, HttpSettings } from "../config/index.js";
+import type {
+  CredentialsRef,
+  HttpSettings,
+  ResponseOptions,
+} from "../config/index.js";
 import type { HttpMethod, NormalizedOperation } from "../openapi/index.js";
 import { readVersion } from "../cli/version.js";
+import { ResponseShaper } from "../response/index.js";
 import { ArgumentValidator } from "./arguments.js";
 import { EnvCredentialProvider, noopLogger } from "./defaults.js";
 import { NodeHttpClient } from "./node-http-client.js";
@@ -14,7 +19,7 @@ import {
 import {
   errorResult,
   redactPath,
-  responseResult,
+  renderResponse,
   type ExecutorErrorCode,
 } from "./result.js";
 import {
@@ -37,6 +42,11 @@ export interface ApiExecutorOptions {
   readonly baseUrl: string;
   readonly http: HttpSettings;
   readonly credentials?: CredentialsRef;
+  /**
+   * The `response` section of each operation that has one, by operationId.
+   * It shapes that operation's successful JSON results.
+   */
+  readonly responses?: ReadonlyMap<string, ResponseOptions>;
   /** Default: {@link NodeHttpClient} honoring `http.allowPrivateNetwork`. */
   readonly httpClient?: HttpClient;
   /** Default: {@link EnvCredentialProvider} on `process.env`. */
@@ -60,6 +70,7 @@ export class ApiExecutor {
   private readonly logger: ExecutionLogger;
   private readonly maxRedirects: number;
   private readonly userAgent = `instant-mcp/${readVersion()}`;
+  private readonly shapers = new Map<string, ResponseShaper>();
 
   constructor(private readonly options: ApiExecutorOptions) {
     this.base = new URL(options.baseUrl);
@@ -72,6 +83,10 @@ export class ApiExecutor {
       options.credentialProvider ?? new EnvCredentialProvider();
     this.logger = options.logger ?? noopLogger;
     this.maxRedirects = options.maxRedirects ?? DEFAULT_MAX_REDIRECTS;
+    for (const [operationId, response] of options.responses ?? []) {
+      const shaper = new ResponseShaper(response);
+      if (shaper.active) this.shapers.set(operationId, shaper);
+    }
   }
 
   async execute(
@@ -238,6 +253,13 @@ export class ApiExecutor {
     }
 
     const ok = response.status >= 200 && response.status < 300;
+    // An error response is never shaped: the agent sees what the API said.
+    const rendered = renderResponse(
+      response,
+      this.options.http.maxResponseBytes,
+      secrets,
+      ok ? this.shapers.get(operation.operationId) : undefined,
+    );
     log({
       method,
       path: url.pathname,
@@ -245,11 +267,10 @@ export class ApiExecutor {
       outcome: ok ? "ok" : "http-error",
       responseBytes: response.body.byteLength,
       truncated: response.truncated,
+      ...(rendered.returnedBytes !== undefined && {
+        returnedBytes: rendered.returnedBytes,
+      }),
     });
-    return responseResult(
-      response,
-      this.options.http.maxResponseBytes,
-      secrets,
-    );
+    return rendered.result;
   }
 }

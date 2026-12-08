@@ -3,6 +3,11 @@ import {
   DEFAULT_MAX_DOCUMENT_BYTES,
   MAX_DOCUMENT_BYTES_LIMIT,
 } from "../openapi/parse.js";
+import {
+  MAX_PATH_LENGTH,
+  parsePath,
+  type ResponseOptions,
+} from "../response/index.js";
 
 export { DEFAULT_MAX_DOCUMENT_BYTES, MAX_DOCUMENT_BYTES_LIMIT };
 
@@ -140,6 +145,56 @@ const apiSource = z.strictObject(
   { error: "must be a mapping with url and, optionally, sha256" },
 );
 
+const positiveInt = (max: number, label: string) =>
+  z
+    .number({ error: "must be a number" })
+    .int({ error: "must be an integer" })
+    .positive({ error: "must be greater than 0" })
+    .max(max, { error: `must be at most ${max} ${label}` });
+
+/** Most paths in one `select` or `omit` list. */
+export const MAX_RESPONSE_PATHS = 200;
+
+// The message gives the rule and the position, never the path's text.
+const responsePath = z
+  .string({ error: "must be a path string" })
+  .superRefine((value, ctx) => {
+    const parsed = parsePath(value);
+    if (!parsed.ok) ctx.addIssue({ code: "custom", message: parsed.problem });
+  })
+  .meta({ minLength: 1, maxLength: MAX_PATH_LENGTH });
+
+const responsePaths = z
+  .array(responsePath, { error: "must be a list of paths" })
+  .min(1, { error: "must list at least one path" })
+  .max(MAX_RESPONSE_PATHS, {
+    error: `must list at most ${MAX_RESPONSE_PATHS} paths`,
+  });
+
+/** How one operation's successful JSON results are cut down. */
+const operationResponse = z
+  .strictObject(
+    {
+      select: responsePaths
+        .optional()
+        .describe(
+          "Keep only these paths of a successful JSON response. A path is object keys joined by '.', with '[]' after a key for every element of an array: properties.periods[].name. A path that matches nothing is not an error.",
+        ),
+      omit: responsePaths
+        .optional()
+        .describe(
+          "Drop these paths from a successful JSON response. Same path syntax as select. With both, select applies first.",
+        ),
+      maxBytes: positiveInt(MAX_RESPONSE_BYTES_LIMIT, "bytes")
+        .optional()
+        .describe(
+          "Cut this operation's successful JSON result to its first maxBytes bytes, after select and omit.",
+        ),
+    },
+    { error: "must be a mapping with select, omit, or maxBytes" },
+  )
+  .optional();
+
 const operationPolicy = z
   .strictObject({
     allowWrite: z
@@ -149,9 +204,33 @@ const operationPolicy = z
       .describe(
         "true lets the operation use methods other than GET, HEAD, and OPTIONS. Without it, a write operation is not exposed.",
       ),
+    response: operationResponse.meta({
+      title: "operations.<id>.response",
+      description:
+        "Return only part of this operation's successful JSON responses. Error responses and responses that are not JSON are returned as they are.",
+    }),
   })
   .nullable()
-  .transform((v) => ({ allowWrite: v?.allowWrite ?? false }))
+  .transform((v): OperationPolicy => {
+    const response = v?.response;
+    const shaped =
+      response !== undefined &&
+      (response.select !== undefined ||
+        response.omit !== undefined ||
+        response.maxBytes !== undefined);
+    return {
+      allowWrite: v?.allowWrite ?? false,
+      ...(shaped && {
+        response: {
+          ...(response.select !== undefined && { select: response.select }),
+          ...(response.omit !== undefined && { omit: response.omit }),
+          ...(response.maxBytes !== undefined && {
+            maxBytes: response.maxBytes,
+          }),
+        },
+      }),
+    };
+  })
   .describe(
     "Options for this operation. An empty entry or {} means read access only.",
   );
@@ -216,13 +295,6 @@ const credentials = z.discriminatedUnion(
   ],
   { error: "type must be 'bearer' or 'header'" },
 );
-
-const positiveInt = (max: number, label: string) =>
-  z
-    .number({ error: "must be a number" })
-    .int({ error: "must be an integer" })
-    .positive({ error: "must be greater than 0" })
-    .max(max, { error: `must be at most ${max} ${label}` });
 
 const http = z
   .strictObject({
@@ -638,6 +710,8 @@ export const configDocumentSchema = z.strictObject({
 export interface OperationPolicy {
   /** True only when the operator opted this operation in to non-safe methods. */
   readonly allowWrite: boolean;
+  /** How the operation's successful JSON results are cut down, when set. */
+  readonly response?: ResponseOptions;
 }
 
 export type ToolMode = (typeof TOOL_MODES)[number];
@@ -652,6 +726,8 @@ export interface ToolSettings {
   /** operationIds that stay tools of their own in `search` mode. */
   readonly direct: readonly string[];
 }
+
+export type { ResponseOptions };
 
 export type CredentialsRef =
   | { readonly type: "bearer"; readonly env: string }

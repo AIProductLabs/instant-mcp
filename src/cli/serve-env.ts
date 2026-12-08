@@ -284,6 +284,10 @@ export async function envCommand(
       problems.push(
         `operations: ${JSON.stringify(id)} has allowWrite: true, and a write operation needs a configuration file`,
       );
+    } else if (policy.response !== undefined) {
+      problems.push(
+        `operations: ${JSON.stringify(id)} has a response section, and response shaping needs a configuration file`,
+      );
     } else if (op === undefined) {
       problems.push(
         `operations: ${JSON.stringify(id)} is not in the OpenAPI document`,

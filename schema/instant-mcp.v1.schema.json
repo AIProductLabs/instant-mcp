@@ -80,6 +80,42 @@
                 "default": false,
                 "description": "true lets the operation use methods other than GET, HEAD, and OPTIONS. Without it, a write operation is not exposed.",
                 "type": "boolean"
+              },
+              "response": {
+                "title": "operations.<id>.response",
+                "description": "Return only part of this operation's successful JSON responses. Error responses and responses that are not JSON are returned as they are.",
+                "type": "object",
+                "properties": {
+                  "select": {
+                    "description": "Keep only these paths of a successful JSON response. A path is object keys joined by '.', with '[]' after a key for every element of an array: properties.periods[].name. A path that matches nothing is not an error.",
+                    "minItems": 1,
+                    "maxItems": 200,
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 1000
+                    }
+                  },
+                  "omit": {
+                    "description": "Drop these paths from a successful JSON response. Same path syntax as select. With both, select applies first.",
+                    "minItems": 1,
+                    "maxItems": 200,
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 1000
+                    }
+                  },
+                  "maxBytes": {
+                    "description": "Cut this operation's successful JSON result to its first maxBytes bytes, after select and omit.",
+                    "type": "integer",
+                    "exclusiveMinimum": 0,
+                    "maximum": 104857600
+                  }
+                },
+                "additionalProperties": false
               }
             },
             "additionalProperties": false

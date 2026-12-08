@@ -105,6 +105,11 @@ export interface ExecutionLogEntry {
   readonly durationMs: number;
   readonly responseBytes?: number;
   readonly truncated?: boolean;
+  /**
+   * Size of the body the agent was given, when the operation's `response`
+   * section applied to this result. `responseBytes` is the size before it.
+   */
+  readonly returnedBytes?: number;
 }
 
 /** Per-call options for running an operation. */

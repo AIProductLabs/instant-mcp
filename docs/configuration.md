@@ -23,6 +23,13 @@ operations:
   getPet: {}
   createPet:
     allowWrite: true # explicit opt-in for a non-safe operation
+  searchPets:
+    # Optional. Return only part of this operation's successful JSON results.
+    response:
+      select: # keep only these paths
+        - results[].id
+        - results[].name
+      maxBytes: 4000 # then cut the result to this many bytes
 
 # Optional. A reference to the secret, never the secret itself.
 credentials:
@@ -63,6 +70,9 @@ tools:
 | `api.source.sha256`        | no       | SHA-256 of the local document, as 64 hexadecimal characters. When set, `serve` and `validate` hash the file at `api.openapi` and stop if it differs. See [Downloading and pinning a description](#downloading-and-pinning-a-description). |
 | `operations`               | yes      | Mapping of operationId to options; at least one entry. An empty entry (`listPets:`) or `{}` means read access only.                                                                                                         |
 | `operations.<id>.allowWrite` | no     | `true` lets the operation use non-safe methods. Default `false`.                                                                                                                                                            |
+| `operations.<id>.response.select` | no | List of paths to keep in a successful JSON result; everything else is left out. See [Response shaping](#response-shaping). |
+| `operations.<id>.response.omit` | no  | List of paths to leave out of a successful JSON result. With `select` as well, `select` applies first. |
+| `operations.<id>.response.maxBytes` | no | Cut the operation's successful JSON result to its first `maxBytes` bytes, after `select` and `omit`. Integer from 1 to 104857600. |
 | `credentials.type`         | no       | `bearer` (sends `Authorization: Bearer <value>`) or `header` (sends the value in `credentials.header`).                                                                                                                     |
 | `credentials.env`          | with `credentials` | Name of the environment variable holding the secret. The variable must be set and non-empty when the configuration loads. Its value is read again when a request is made and never stored in the loaded configuration. |
 | `credentials.header`       | with `type: header` | Header name, for example `X-API-Key`. Headers the HTTP client manages (`Host`, `Content-Length`, `Connection`, `Cookie`, and similar) are rejected.                                                       |
@@ -134,6 +144,54 @@ What it costs:
 - **Some clients already load tool definitions only when needed.** With those, direct mode may cost less than `validate` estimates. See [Clients that load tools on demand](clients.md#clients-that-load-tools-on-demand).
 
 `validate` prints what the tool list costs in each mode for the same allowlist, so the choice can be made on figures: see [Serve a large API through three tools](how-to/serve-a-large-api.md). The mode is fixed when `serve` starts; the tool list does not change during a session. No environment variable selects it, and `serve --api` and a server configured from the environment use direct mode.
+
+### Response shaping
+
+A result is often larger than the agent needs, and it stays in the agent's context for the rest of the conversation. The `response` section of an operation returns only part of that operation's results. [Return only the fields an agent needs](how-to/shape-a-response.md) is the guide.
+
+```yaml
+operations:
+  gridpoint_forecast:
+    response:
+      select:
+        - properties.periods[].name
+        - properties.periods[].detailedForecast
+```
+
+**Paths.** `select` and `omit` take lists of paths. A path is one or more object keys joined by `.`. `[]` after a key stands for every element of the array at that key, and `[]` may be repeated for an array of arrays. A response that is itself an array starts with `[]`: `[].id`. In a key, write `\.`, `\[`, `\]` and `\\` for those four characters. There are no indexes, wildcards, or expressions. A path is at most 1000 characters and a list at most 200 paths.
+
+| Path | Refers to |
+| --- | --- |
+| `id` | The member `id` of the response object. |
+| `properties.periods` | The whole of `periods` inside `properties`. |
+| `properties.periods[].name` | `name` in every element of the array `periods`. |
+| `[].id` | `id` in every element of a response that is an array. |
+| `geo\.lat` | The member named `geo.lat`. |
+
+- **`select`** keeps what the paths refer to and the objects and arrays on the way there, in the order of the response. A path that ends at an object or an array keeps all of it. An array element that a path cannot apply to (a number where the path expects an object) is left out.
+- **`omit`** leaves out what the paths refer to and keeps the rest. With both, `select` applies first and `omit` then removes from what was kept.
+- **A path that matches nothing is not an error at call time.** The field is not in the result. With `select`, a response in which no path matches gives `{}`. A key applies to objects only and `[]` to arrays only: `periods.name` does not look inside the array.
+- **`maxBytes`** cuts the result to its first `maxBytes` bytes of UTF-8, never inside a character. It applies after `select` and `omit`, and on its own.
+- **A malformed path stops startup.** The error names the operation and the path's position in its list (`operations.gridpoint_forecast.response.select[0]`), the rule, and the character. Like every configuration error, it does not repeat the value.
+- **`validate` warns about a path the description rules out.** If the OpenAPI document describes the operation's successful JSON responses and none of them has anything at the path, `validate` prints a warning on stderr and still exits 0. A description that does not say enough (no response schema, an open object) gives no warning.
+
+**What is shaped.** Only a response with a 2xx status, a `Content-Type` of `application/json` or one ending in `+json`, and a body. It is shaped after `http.maxResponseBytes` and after the credential is redacted, and the result is redacted again.
+
+- An error response (any other status) is returned as the API sent it.
+- A response that is not JSON passes through unchanged.
+- A body that does not parse as JSON, which includes one cut off by `http.maxResponseBytes`, keeps all its fields; `maxBytes` still applies, and the result says the body was not shaped.
+- Numbers are written back as the API wrote them, so a 64-bit id or `1.10` is not rounded. Other values are written without the API's whitespace.
+- An operation without a `response` section behaves exactly as it did before.
+
+**The result says it was shaped.** A shaped result ends with one line, so the agent knows the result is not the whole response:
+
+```text
+[response shaped by the server configuration: fields were left out; 1483 of 12891 bytes returned]
+```
+
+The log line of the call carries `responseBytes`, the size of the body the API sent, and `returnedBytes`, the size of the body the agent was given. `maxBytes` alone adds the line only when it cut something.
+
+Values are never transformed, renamed, or summarized, and results of several calls are never joined. `serve --api`, `serve` from the environment, and `env --config` have no way to state a `response` section; it needs a configuration file.
 
 ### Swagger 2.0 descriptions
 
@@ -403,7 +461,7 @@ Rules:
 
 Prints, as `NAME=value` lines on stdout, the variables that make `serve` from the environment expose what a read-only configuration exposes. `INSTANT_MCP_API` is `api.source.url`, or the path of the local document when the file records no URL; `INSTANT_MCP_API_SHA256` is the hash of the local document; `INSTANT_MCP_BASE_URL` is `api.baseUrl`. No secret is read or printed: stderr names the variables to set them in.
 
-A configuration that says something no variable can say is refused with exit status 1, and nothing is printed: an operation with `allowWrite: true`, `server.cors`, more than one `server.auth` token, OAuth `requiredScopes`, a `resource` that differs from the audience, or `allowPrivateNetwork`, and a credential sent another way than the OpenAPI document declares for the selected operations. A write operation listed without `allowWrite` is not exposed by the file and is left out.
+A configuration that says something no variable can say is refused with exit status 1, and nothing is printed: an operation with `allowWrite: true` or a `response` section, `server.cors`, more than one `server.auth` token, OAuth `requiredScopes`, a `resource` that differs from the audience, or `allowPrivateNetwork`, and a credential sent another way than the OpenAPI document declares for the selected operations. A write operation listed without `allowWrite` is not exposed by the file and is left out.
 
 ### `instant-mcp fetch <url>`
 
