@@ -405,7 +405,7 @@ Appends the JSON line of each tool call to a file, in addition to stderr. The fi
 | `--log-file <path>`     | The file. A relative path is from the directory the server is started in. It is created readable by its owner only, and appended to if it exists. |
 | `--log-max-bytes <n>`   | The size at which the file is rotated, from 1024 to 1073741824. Default 10485760 (10 MiB).                                                      |
 
-A line that would take the file past the limit moves the file to `<path>.1` first, replacing the previous `<path>.1`, so at most two files exist. A file that cannot be created stops startup with exit status 1. A write that fails later is reported once on stderr and the server keeps serving. Both options are for `serve` with `--config`, with `--api`, and from the environment; there is no environment variable for them.
+A line that would take the file past the limit moves the file to `<path>.1` first, replacing the previous `<path>.1`, so at most two files exist. Servers that share a file rotate it one at a time: the one that rotates holds `<path>.lock` for that moment, and the others append without waiting, so with several servers the file can pass the limit by a few lines. A file that cannot be created stops startup with exit status 1. A write that fails later is reported once on stderr and the server keeps serving. Both options are for `serve` with `--config`, with `--api`, and from the environment; there is no environment variable for them.
 
 ### `instant-mcp stats --config <path> --log <file>`
 

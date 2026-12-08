@@ -1,4 +1,11 @@
-import { appendFileSync, renameSync, statSync } from "node:fs";
+import {
+  appendFileSync,
+  closeSync,
+  openSync,
+  renameSync,
+  rmSync,
+  statSync,
+} from "node:fs";
 
 /** Size at which the log file is rotated when `--log-max-bytes` is not given. */
 export const DEFAULT_LOG_MAX_BYTES = 10 * 1024 * 1024;
@@ -28,6 +35,79 @@ export function rotatedPath(path: string): string {
   return `${path}.1`;
 }
 
+/** The file that exists while one process is rotating the log. */
+export function lockPath(path: string): string {
+  return `${path}.lock`;
+}
+
+/**
+ * How old a lock must be before it is taken to be left by a process that
+ * was killed while rotating. Rotating takes well under a millisecond.
+ */
+export const STALE_LOCK_MS = 30_000;
+
+function sizeOf(path: string): number {
+  try {
+    return statSync(path).size;
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return 0;
+    throw error;
+  }
+}
+
+function isFull(path: string, maxBytes: number, lineBytes: number): boolean {
+  const size = sizeOf(path);
+  return size > 0 && size + lineBytes > maxBytes;
+}
+
+/** Creates the lock file. False when another process holds it. */
+function acquire(lock: string): boolean {
+  for (const attempt of [1, 2]) {
+    try {
+      closeSync(openSync(lock, "wx", 0o600));
+      return true;
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
+    }
+    if (attempt === 2) break;
+    let age: number;
+    try {
+      age = Date.now() - statSync(lock).mtimeMs;
+    } catch (error) {
+      // Released since the attempt above: try once more.
+      if ((error as NodeJS.ErrnoException).code === "ENOENT") continue;
+      throw error;
+    }
+    if (age < STALE_LOCK_MS) break;
+    rmSync(lock, { force: true });
+  }
+  return false;
+}
+
+/**
+ * Moves the log to `<path>.1` if a line of `lineBytes` would take it past
+ * `maxBytes`. Servers sharing the file do this one at a time, and each reads
+ * the size again once it is its turn: a server that saw a full file just
+ * before another one rotated it finds the new, short file and leaves it
+ * alone, where it would otherwise move that over the full one and lose it.
+ *
+ * When another server is rotating right now, this one does not wait: its
+ * line goes to whichever file the path names, and nothing is lost.
+ */
+export function rotateIfFull(
+  path: string,
+  maxBytes: number,
+  lineBytes: number,
+): void {
+  const lock = lockPath(path);
+  if (!acquire(lock)) return;
+  try {
+    if (isFull(path, maxBytes, lineBytes)) renameSync(path, rotatedPath(path));
+  } finally {
+    rmSync(lock, { force: true });
+  }
+}
+
 /**
  * Appends log lines to a file and rotates it by size: a line that would take
  * the file past `maxBytes` moves the file to `<path>.1` first, replacing the
@@ -35,8 +115,10 @@ export function rotatedPath(path: string): string {
  *
  * Writes are synchronous: a line is a few hundred bytes, and a line that was
  * logged is in the file even when the process is killed right after. The
- * size is read from the file on every write, so several servers started
- * from one client entry can share a file.
+ * size is read from the file on every write and rotation is serialized with
+ * a lock file (see {@link rotateIfFull}), so several servers started from
+ * one client entry can share a file. With several writers the file can pass
+ * `maxBytes` by the lines written while one of them was rotating.
  */
 export class RotatingLogFile {
   readonly #path: string;
@@ -66,23 +148,15 @@ export class RotatingLogFile {
 
   write(line: string): void {
     try {
-      const size = this.#size();
-      if (size > 0 && size + Buffer.byteLength(line) > this.#maxBytes)
-        renameSync(this.#path, rotatedPath(this.#path));
+      const bytes = Buffer.byteLength(line);
+      // Checked without the lock first: nearly every write finds room.
+      if (isFull(this.#path, this.#maxBytes, bytes))
+        rotateIfFull(this.#path, this.#maxBytes, bytes);
       appendFileSync(this.#path, line, { mode: 0o600 });
     } catch (error) {
       if (this.#failed) return;
       this.#failed = true;
       this.#onError(reason(error));
-    }
-  }
-
-  #size(): number {
-    try {
-      return statSync(this.#path).size;
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code === "ENOENT") return 0;
-      throw error;
     }
   }
 }

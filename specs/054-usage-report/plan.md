@@ -65,8 +65,12 @@ No deviations.
   lines never interleave, and there is no queue to flush at shutdown.
 - **Rotation keeps one file.** `<path>.1` is replaced at each rotation, so disk use is bounded at
   about twice the limit with nothing to configure. The size is read from the file at every write,
-  not counted in memory, so several servers started from one client entry can share a file. Two
-  of them rotating at the same moment can lose the older file's lines; that is accepted.
+  not counted in memory, so several servers started from one client entry can share a file.
+  They rotate one at a time: the server that rotates holds `<path>.lock` and reads the size again
+  under it, so a server that saw a full file just before another rotated it does not move the new
+  file over the full one. A server that finds the lock held does not wait; it appends, and the
+  file may pass the limit by those lines. A lock older than 30 seconds was left by a killed
+  process and is taken over.
 - **A line longer than the limit** is written to a file of its own rather than dropped.
 - **The file is opened just before the server starts**, after the configuration loaded and the
   options were checked, so `--print-config` and a failed start create nothing.

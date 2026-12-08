@@ -7,6 +7,7 @@ import {
   readFileSync,
   rmSync,
   statSync,
+  utimesSync,
   writeFileSync,
 } from "node:fs";
 import net from "node:net";
@@ -16,9 +17,12 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
+  lockPath,
   LogFileError,
+  rotateIfFull,
   RotatingLogFile,
   rotatedPath,
+  STALE_LOCK_MS,
 } from "../src/cli/log-file.js";
 import { run, type CliIo } from "../src/cli/run.js";
 import {
@@ -357,6 +361,58 @@ describe("RotatingLogFile", () => {
     const b = new RotatingLogFile(path, 1024, () => undefined);
     for (let i = 0; i < 20; i += 1) (i % 2 === 0 ? a : b).write(`line ${i}\n`);
     expect(readFileSync(path, "utf8").split("\n")).toHaveLength(21);
+  });
+
+  it("does not rotate a file another server has just rotated", () => {
+    const path = join(tempDir(), "calls.log");
+    const full = `${"a".repeat(1020)}\n`;
+    writeFileSync(path, full);
+    // Two servers see the 1021-byte file as full for their next line. The
+    // first rotates it and writes.
+    new RotatingLogFile(path, 1024, () => undefined).write("first\n");
+    expect(readFileSync(rotatedPath(path), "utf8")).toBe(full);
+    // The second acts on what it saw: it must find the new file and keep
+    // the full one.
+    rotateIfFull(path, 1024, Buffer.byteLength("second\n"));
+    new RotatingLogFile(path, 1024, () => undefined).write("second\n");
+    expect(readFileSync(rotatedPath(path), "utf8")).toBe(full);
+    expect(readFileSync(path, "utf8")).toBe("first\nsecond\n");
+    expect(existsSync(lockPath(path))).toBe(false);
+  });
+
+  it("writes without rotating while another server rotates", () => {
+    const path = join(tempDir(), "calls.log");
+    const full = `${"a".repeat(1020)}\n`;
+    writeFileSync(path, full);
+    writeFileSync(rotatedPath(path), "earlier\n");
+    writeFileSync(lockPath(path), "");
+    const problems: string[] = [];
+    const file = new RotatingLogFile(path, 1024, (r) => problems.push(r));
+    file.write("line\n");
+    expect(readFileSync(path, "utf8")).toBe(`${full}line\n`);
+    expect(readFileSync(rotatedPath(path), "utf8")).toBe("earlier\n");
+    // The lock belongs to the other server: it is still there.
+    expect(existsSync(lockPath(path))).toBe(true);
+    expect(problems).toEqual([]);
+
+    // Released: the next write rotates.
+    rmSync(lockPath(path));
+    file.write("next\n");
+    expect(readFileSync(rotatedPath(path), "utf8")).toBe(`${full}line\n`);
+    expect(readFileSync(path, "utf8")).toBe("next\n");
+  });
+
+  it("takes over a lock left by a server that was killed", () => {
+    const path = join(tempDir(), "calls.log");
+    const full = `${"a".repeat(1020)}\n`;
+    writeFileSync(path, full);
+    writeFileSync(lockPath(path), "");
+    const old = new Date(Date.now() - STALE_LOCK_MS - 1000);
+    utimesSync(lockPath(path), old, old);
+    new RotatingLogFile(path, 1024, () => undefined).write("line\n");
+    expect(readFileSync(rotatedPath(path), "utf8")).toBe(full);
+    expect(readFileSync(path, "utf8")).toBe("line\n");
+    expect(existsSync(lockPath(path))).toBe(false);
   });
 
   it("refuses a path it cannot append to", () => {

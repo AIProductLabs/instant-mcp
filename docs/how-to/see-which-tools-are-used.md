@@ -50,6 +50,9 @@ instant-mcp serve: tool calls are also logged to /path/to/instant-mcp-calls.log 
   to `<path>.1` first, replacing the previous `.1`, and starts a new one. So at most two files
   exist, together about twice the limit. `--log-max-bytes <n>` sets another limit, from 1024 bytes
   to 1 GiB.
+- **Several servers can write to one file**, for example two clients started from the same
+  entry. They rotate it one at a time; a `<path>.lock` file exists for the moment one of them
+  does.
 - **If the file cannot be created**, the server does not start and says why. If a write fails
   later (a full disk), the server says so once on stderr and keeps serving.
 
