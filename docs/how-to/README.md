@@ -11,6 +11,7 @@ with [Getting started](../getting-started.md). Every field is described in the
 | Pick the operations an agent may use                | [Choose which operations to expose](choose-operations.md) |
 | Call an API that needs a key or token               | [Add an API key or token](add-credentials.md)            |
 | Let the agent create, change, or delete something   | [Allow a write operation safely](allow-a-write.md)       |
+| Make a large result smaller                         | [Return only the fields an agent needs](shape-a-response.md) |
 | Get completion and error marks while I edit the file | [Get completion in your editor](editor-completion.md)   |
 | Review a configuration before an agent uses it      | [Check a configuration](check-a-configuration.md)        |
 | Add the server to Claude, Cursor, or VS Code        | [Add the server to an MCP client](connect-a-client.md)   |

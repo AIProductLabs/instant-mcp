@@ -33,8 +33,9 @@ export {
   errorResult,
   redact,
   redactPath,
-  responseResult,
+  renderResponse,
   type ExecutorErrorCode,
+  type RenderedResponse,
 } from "./result.js";
 export {
   HttpClientError,

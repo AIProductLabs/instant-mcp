@@ -847,6 +847,11 @@ describe("env --config", () => {
       '"createPet" has allowWrite: true',
     ],
     [
+      "an operation with a response section",
+      ["operations:", "  listPets:", "    response:", "      maxBytes: 4000"],
+      '"listPets" has a response section',
+    ],
+    [
       "server.cors",
       ["server:", "  cors:", "    allowedOrigins: [https://app.example.com]"],
       "server.cors",

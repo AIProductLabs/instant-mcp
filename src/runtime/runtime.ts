@@ -175,11 +175,17 @@ export async function createRuntime(options: RuntimeOptions): Promise<Runtime> {
     operations: config.operations,
     policy,
   });
+  const responses = new Map(
+    [...config.operations].flatMap(([id, policy]) =>
+      policy.response === undefined ? [] : [[id, policy.response] as const],
+    ),
+  );
   const executor =
     options.executor ??
     new ApiExecutor({
       baseUrl: config.api.baseUrl,
       http: config.http,
+      ...(responses.size > 0 && { responses }),
       ...(config.credentials !== undefined && {
         credentials: config.credentials,
       }),
