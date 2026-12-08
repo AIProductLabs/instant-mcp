@@ -31,6 +31,10 @@ Tools (2):                               bytes  approx. tokens
 
 Not exposed (1):
   deletePet: write operation; set allowWrite: true to expose it
+
+Tool list by mode (tools.mode):
+  direct  2 tool(s)   787 bytes  approx. 198 tokens  (in use)
+  search  3 tool(s)  1992 bytes  approx. 499 tokens
 ```
 
 ### 2. Read the output
@@ -42,6 +46,7 @@ Not exposed (1):
 | `Tools`         | The complete list the agent will see. `read` is GET, HEAD, or OPTIONS. `write` is anything else, and appears only for an entry with `allowWrite: true`. Anything you did not expect here should come out of the allowlist. |
 | `bytes`, `approx. tokens`, `total` | What the tool costs the agent's context. See [What the tool list costs the agent](#what-the-tool-list-costs-the-agent). |
 | `Not exposed`   | Operations that are in the allowlist but are not served. Today the one reason is a write without `allowWrite: true`. Remove the entry, or opt in on purpose: [Allow a write operation safely](allow-a-write.md).           |
+| `Tool list by mode` | What the tool list costs with `tools.mode: direct` and with `tools.mode: search`, for this allowlist. `(in use)` marks the one the file selects. With `search`, a section `Reached through call_operation` lists the operations behind the three tools. See [Serve a large API through three tools](serve-a-large-api.md). |
 | `warning:`      | Printed to stderr; they do not fail the check. They name parts of the description that were skipped, such as an operation with no `operationId`. A skipped operation cannot be allowlisted.                                |
 
 If anything is invalid, `validate` prints the problems to stderr instead and exits with status 1.
@@ -72,6 +77,13 @@ three largest tools. The exit status stays 0:
 
 ```text
 instant-mcp validate: warning: the tool list takes about 12480 tokens of the agent's context, more than 10000 (--max-tool-tokens). Largest: searchOrders (4210), listInvoices (3105), getCustomer (1874). Remove operations the agent does not need from the allowlist
+```
+
+When the list would be smaller with [`tools.mode: search`](serve-a-large-api.md), a second line
+says so:
+
+```text
+instant-mcp validate: with tools.mode: search the list would be 3 tool(s), about 499 tokens
 ```
 
 Take out the operations the agent does not need, starting with the ones named. To use another
@@ -115,6 +127,26 @@ PETSTORE_TOKEN=example-token npx instant-mcp validate --json --config instant-mc
       "approxTokens": 98
     }
   ],
+  "toolMode": "direct",
+  "searchable": [],
+  "modes": [
+    {
+      "mode": "direct",
+      "inUse": true,
+      "available": true,
+      "tools": 2,
+      "bytes": 787,
+      "approxTokens": 198
+    },
+    {
+      "mode": "search",
+      "inUse": false,
+      "available": true,
+      "tools": 3,
+      "bytes": 1992,
+      "approxTokens": 499
+    }
+  ],
   "toolList": {
     "bytes": 787,
     "approxTokens": 198,
@@ -130,7 +162,9 @@ PETSTORE_TOKEN=example-token npx instant-mcp validate --json --config instant-mc
 }
 ```
 
-`toolList.overLimit` is `true` when the estimate is above `maxToolTokens`. Warnings and errors still
+`toolList.overLimit` is `true` when the estimate is above `maxToolTokens`. `modes` has the size of
+the list in each mode; with `tools.mode: search`, `searchable` lists the operations behind
+`call_operation`, and a search tool's entry in `tools` has no `operationId`, `method`, or `path`. Warnings and errors still
 go to stderr as text. If the configuration is invalid, stdout is empty and the exit status is 1.
 
 For example, to fail a CI job when the list grows past a budget (with [jq](https://jqlang.org/)):

@@ -51,6 +51,11 @@ server:
   auth:
     type: bearer # or oauth; see "OAuth" below
     env: INSTANT_MCP_SERVER_TOKEN # the variable that holds the token
+
+# Optional. Defaults shown. How the allowlist is presented as tools.
+tools:
+  mode: direct # or search; see "Search mode" below
+  direct: [] # with mode: search, operations that stay tools of their own
 ```
 
 ## Fields
@@ -85,6 +90,8 @@ server:
 | `server.auth.requiredScopes` | no     | With `type: oauth`: a list of scopes every token must carry. Default: none; `serve` then prints a line saying that every token for the audience is accepted.                                                                                                                                          |
 | `server.auth.allowPrivateNetwork` | no | With `type: oauth`: default `false`. Set `true` only for an identity provider on your own network or a local one. It allows the issuer to use plain http and a private, loopback, or link-local address.               |
 | `server.cors.allowedOrigins` | no     | Origins of the web pages that may call `/mcp` from a browser, for example `https://inspector.example.com`. Each is matched exactly; `*` is rejected. Default: none. See [Clients in a browser page](#clients-in-a-browser-page-cors). |
+| `tools.mode`               | no       | `direct` (default): one tool per allowlisted operation. `search`: read operations are reached through three fixed tools, so the tool list stays small for a large allowlist. See [Search mode](#search-mode). |
+| `tools.direct`             | no       | With `mode: search`: a list of operationIds that stay tools of their own beside the three search tools. Each must be listed under `operations`, and none twice. Default: none. With `mode: direct` it has no effect. |
 
 Fields not listed above are rejected. Because of that, a secret placed inline (for example `credentials.value` or `token`) causes an error instead of being ignored.
 
@@ -105,6 +112,38 @@ The rules in the table are published as a JSON Schema,
 - An allowlisted operation becomes one MCP tool named after its operationId. Allowlist entries use the operationId exactly as the document writes it. The tool name is the operationId with every character outside `A-Z a-z 0-9 _ - .` replaced by `_`, cut to 128 characters: `repos/list-for-org` becomes the tool `repos_list-for-org`. If two allowlisted operationIds give the same tool name, startup fails with an error naming both; allowlist only one of them. Its arguments are the operation's path, query, and header parameters, plus `body` for a JSON request body. When two parameters in different locations share a name, both are renamed `<in>.<name>` (for example `path.id` and `query.id`). There is never an argument for the upstream URL or host.
 - Write operations (any method other than GET, HEAD, or OPTIONS) are left out unless their entry sets `allowWrite: true`. The same check runs again on every call, so a write cannot be invoked by naming it directly.
 - Tool annotations such as `readOnlyHint` and `destructiveHint` come from the HTTP method. They are hints for clients and do not grant or deny anything.
+
+### Search mode
+
+With one tool per operation, every tool's definition is sent to the agent before it does anything. That is right for a handful of operations. For a few hundred it fills much of the agent's context, and many clients cap the number of tools. `tools.mode: search` serves the same allowlist through three tools, whatever its size:
+
+```yaml
+tools:
+  mode: search
+  direct: [point] # optional: operations used all the time
+```
+
+| Tool                 | Arguments                                   | What it does |
+| -------------------- | ------------------------------------------- | ------------ |
+| `search_operations`  | `query`, and `limit` (1 to 50, default 10)  | Searches the allowlisted read operations and returns the best matches: `id`, `summary`, `method`, `path`, and `tags`, with `total`, the number that matched. |
+| `describe_operation` | `operation`: an id from the search          | Returns that operation's description and the JSON Schema of its arguments: what its own tool would have carried. |
+| `call_operation`     | `operation`, and `arguments` for it         | Calls the operation. |
+
+- **The allowlist is unchanged and is still the boundary.** The three tools know only the operations under `operations`. An operation that is not allowlisted is not in any search result, and `describe_operation` and `call_operation` answer it with the error an unknown tool gets (`unknown tool "<id>"`), so the answer does not say whether the API has such an operation.
+- **A call is the same call.** `call_operation` runs the operation through the steps its own tool would: the policy check, the argument validation, and the same upstream request. The result is the same.
+- **Writes stay tools of their own.** An operation that is a write (any method other than GET, HEAD, or OPTIONS, with `allowWrite: true`) is listed by its own name in both modes, so a client that asks for approval per tool still asks for every write. `call_operation` refuses it, and so it is marked read-only.
+- **`tools.direct` keeps named reads as tools too**, for the few an agent uses all the time. They are not in the search results; the agent already has them.
+- **An operation's id is its tool name**: the name it has in direct mode (see above), so `repos/list-for-org` is `repos_list-for-org`.
+- **The search is plain text matching**, done in the server with no model and no network call. The query is split into words; an operation matches when a word matches its name, summary, tags, path, or description. Operations that match more of the words come first, then those that match in the name, then in the summary or tags, the path, and the description. The same query on the same configuration always gives the same list.
+- **Reserved names.** With `mode: search`, an allowlisted operation whose tool name is `search_operations`, `describe_operation`, or `call_operation` stops startup with an error.
+
+What it costs:
+
+- **The client no longer sees each read operation.** It lists and approves one `call_operation` tool, not `listInvoices` and `getCustomer` separately. An allow-once or always-allow choice in the client covers every read in the allowlist. Review the allowlist with `validate`, which prints the operations behind `call_operation`.
+- **The agent needs an extra step or two**: a search, and usually a description, before the first call of an operation. For a small allowlist that is slower and costs more than listing the tools. The three tools take about 500 tokens themselves.
+- **Some clients already load tool definitions only when needed.** With those, direct mode may cost less than `validate` estimates. See [Clients that load tools on demand](clients.md#clients-that-load-tools-on-demand).
+
+`validate` prints what the tool list costs in each mode for the same allowlist, so the choice can be made on figures: see [Serve a large API through three tools](how-to/serve-a-large-api.md). The mode is fixed when `serve` starts; the tool list does not change during a session. No environment variable selects it, and `serve --api` and a server configured from the environment use direct mode.
 
 ### Response shaping
 

@@ -1,6 +1,6 @@
 // What the tool list costs an agent: the size of each `tools/list` entry as
 // it is sent, and an estimate of the tokens it takes in the agent's context.
-import type { CatalogTool } from "../catalog/index.js";
+import type { ListedTool } from "../catalog/index.js";
 import { toMcpTool } from "./server.js";
 
 /**
@@ -23,7 +23,7 @@ export interface ToolSize {
 }
 
 export interface ToolListSize {
-  /** In catalog order. */
+  /** In the order given. */
   readonly tools: readonly ToolSize[];
   /** Sum of the entries' bytes. */
   readonly bytes: number;
@@ -36,7 +36,7 @@ export interface ToolListSize {
  * `tools` array the client receives is the entries joined by commas inside
  * brackets, so it is `bytes` plus one byte per tool plus one.
  */
-export function toolListSize(tools: readonly CatalogTool[]): ToolListSize {
+export function toolListSize(tools: readonly ListedTool[]): ToolListSize {
   const sizes = tools.map((tool) => {
     const bytes = Buffer.byteLength(JSON.stringify(toMcpTool(tool)), "utf8");
     return {

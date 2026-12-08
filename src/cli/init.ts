@@ -59,7 +59,8 @@ import {
   toolListSize,
   toolListWarning,
 } from "../transport/index.js";
-import { summaryLines } from "./summary.js";
+import { exposeTools } from "../search/index.js";
+import { modeCosts, summaryLines } from "./summary.js";
 
 /** What decides the content of a generated configuration. */
 export interface BuildArgs {
@@ -596,6 +597,7 @@ export function buildConfiguration(
         baseUrl: config.api.baseUrl,
         catalog,
         size,
+        modes: modeCosts(catalog, exposeTools(catalog), config.tools),
       });
     } catch (error) {
       if (!(error instanceof CatalogError)) throw error;

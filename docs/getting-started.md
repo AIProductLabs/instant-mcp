@@ -111,6 +111,10 @@ Tools (3):                                                           bytes  appr
   gridpoint_forecast  read   GET /gridpoints/{wfo}/{x},{y}/forecast   1835             459
   point               read   GET /points/{latitude},{longitude}        509             128
                                                               total   4173            1045
+
+Tool list by mode (tools.mode):
+  direct  3 tool(s)  4173 bytes  approx. 1045 tokens  (in use)
+  search  3 tool(s)  1992 bytes  approx.  499 tokens
 ```
 
 `validate` loads everything `serve` would load and prints the tools an agent will see, with the

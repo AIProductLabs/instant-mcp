@@ -88,11 +88,14 @@ export interface CachedResult {
  * strings, or credential values.
  */
 export interface ExecutionLogEntry {
-  /** Absent only when the call named a tool that is not in the catalog. */
+  /** Absent when the call ran no operation: an unknown tool, or a search or a description in search mode. */
   readonly operationId?: string;
-  /** Absent only when the call named a tool that is not in the catalog. */
+  /** Absent when the call ran no operation. */
   readonly method?: HttpMethod;
-  /** The requested tool name (sanitized), set only when it is not in the catalog. */
+  /**
+   * Set when the call ran no operation: the requested name (sanitized) when
+   * it is not a tool, or the search tool that answered or refused.
+   */
   readonly tool?: string;
   /** Path only, without the query string. */
   readonly path?: string;

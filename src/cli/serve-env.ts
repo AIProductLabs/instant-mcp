@@ -308,6 +308,11 @@ export async function envCommand(
   if (operations.length === 0 && problems.length === 0)
     problems.push("operations: the file exposes no read operation");
 
+  if (config.tools?.mode === "search")
+    problems.push(
+      "tools.mode: no variable selects search mode; from the environment every operation is a tool of its own",
+    );
+
   const { server } = config;
   if (server.cors !== undefined)
     problems.push(

@@ -1,6 +1,65 @@
-import type { ToolCatalog } from "../catalog/index.js";
+import { CatalogError, type ToolCatalog } from "../catalog/index.js";
+import {
+  TOOL_MODES,
+  type ToolMode,
+  type ToolSettings,
+} from "../config/index.js";
 import type { ApiDescription } from "../openapi/index.js";
-import type { ToolListSize } from "../transport/index.js";
+import {
+  CALL_TOOL,
+  DESCRIBE_TOOL,
+  DIRECT_TOOLS,
+  exposeTools,
+  SEARCH_TOOL,
+  type ToolExposure,
+} from "../search/index.js";
+import { toolListSize, type ToolListSize } from "../transport/index.js";
+
+/** What the tool list costs in one mode, for the same allowlist. */
+export interface ModeCost {
+  readonly mode: ToolMode;
+  /** The mode the configuration selects. */
+  readonly inUse: boolean;
+  /** Absent when the mode cannot be used with this allowlist. */
+  readonly size?: {
+    readonly tools: number;
+    readonly bytes: number;
+    readonly approxTokens: number;
+  };
+}
+
+/**
+ * The size of the tool list in each mode. `exposure` is the one in use; the
+ * other mode is worked out from the same catalog and the same `tools.direct`.
+ */
+export function modeCosts(
+  catalog: ToolCatalog,
+  exposure: ToolExposure,
+  settings: ToolSettings = DIRECT_TOOLS,
+): ModeCost[] {
+  return TOOL_MODES.map((mode) => {
+    const inUse = mode === exposure.mode;
+    let listed;
+    try {
+      listed = (inUse ? exposure : exposeTools(catalog, { ...settings, mode }))
+        .listed;
+    } catch (error) {
+      // An operation has the name of a search tool: search mode cannot be used.
+      if (error instanceof CatalogError) return { mode, inUse };
+      throw error;
+    }
+    const size = toolListSize(listed);
+    return {
+      mode,
+      inUse,
+      size: {
+        tools: listed.length,
+        bytes: size.bytes,
+        approxTokens: size.approxTokens,
+      },
+    };
+  });
+}
 
 export interface SummaryInput {
   /** Absolute path of the configuration file. */
@@ -8,9 +67,20 @@ export interface SummaryInput {
   readonly description: ApiDescription;
   readonly baseUrl: string;
   readonly catalog: ToolCatalog;
-  /** Size of the catalog's tools, in the catalog's order. */
+  /** Size of the listed tools, in their order. */
   readonly size: ToolListSize;
+  /** How the catalog is presented. Default: one tool per catalog tool. */
+  readonly exposure?: ToolExposure;
+  /** When given, the summary ends with the cost of the tool list in each mode. */
+  readonly modes?: readonly ModeCost[];
 }
+
+// What the summary says in the place of a method and path.
+const SEARCH_TOOL_ROLES: Readonly<Record<string, string>> = {
+  [SEARCH_TOOL]: "searches the operations reached through call_operation",
+  [DESCRIBE_TOOL]: "describes one of them",
+  [CALL_TOOL]: "calls one of them",
+};
 
 const TOKENS_HEADING = "approx. tokens";
 const BYTES_HEADING = "bytes";
@@ -18,6 +88,8 @@ const BYTES_HEADING = "bytes";
 /** What `validate` prints for a configuration that loads; `init` prints the same. */
 export function summaryLines(input: SummaryInput): string[] {
   const { description, catalog, size } = input;
+  const exposure = input.exposure ?? exposeTools(catalog);
+  const listed = exposure.listed;
   const lines = [
     `Configuration: ${input.source}`,
     `API: ${description.title} ${description.version}`,
@@ -25,9 +97,12 @@ export function summaryLines(input: SummaryInput): string[] {
     `Upstream: ${input.baseUrl}`,
     "",
   ];
-  const heading = `Tools (${catalog.tools.length}):`;
-  const width = Math.max(0, ...catalog.tools.map((t) => t.name.length));
-  const rows = catalog.tools.map((tool) => {
+  const heading = `Tools (${listed.length}):`;
+  const width = Math.max(0, ...listed.map((t) => t.name.length));
+  const rows = listed.map((listedTool) => {
+    const tool = exposure.direct.get(listedTool.name);
+    if (tool === undefined)
+      return `  ${listedTool.name.padEnd(width)}  read   ${SEARCH_TOOL_ROLES[listedTool.name] ?? ""}`;
     const { method, pathTemplate, isWrite } = tool.operation;
     return `  ${tool.name.padEnd(width)}  ${isWrite ? "write" : "read "}  ${method} ${pathTemplate}`;
   });
@@ -61,6 +136,15 @@ export function summaryLines(input: SummaryInput): string[] {
       ),
     );
   }
+  if (exposure.mode === "search") {
+    const searchable = exposure.searchable;
+    lines.push("", `Reached through ${CALL_TOOL} (${searchable.length}):`);
+    const idWidth = Math.max(0, ...searchable.map((t) => t.name.length));
+    for (const tool of searchable)
+      lines.push(
+        `  ${tool.name.padEnd(idWidth)}  ${tool.operation.method} ${tool.operation.pathTemplate}`,
+      );
+  }
   const excluded = catalog.excluded;
   if (excluded.length > 0) {
     lines.push("", `Not exposed (${excluded.length}):`);
@@ -69,6 +153,32 @@ export function summaryLines(input: SummaryInput): string[] {
         e.reason === "write-not-allowed"
           ? `  ${e.operationId}: write operation; set allowWrite: true to expose it`
           : `  ${e.operationId}: ${e.reason}`,
+      );
+    }
+  }
+  const modes = input.modes;
+  if (modes !== undefined) {
+    lines.push("", "Tool list by mode (tools.mode):");
+    // Each figure is right-aligned under the one above it.
+    const width = (pick: (size: NonNullable<ModeCost["size"]>) => number) =>
+      Math.max(
+        0,
+        ...modes.map((m) =>
+          m.size === undefined ? 0 : String(pick(m.size)).length,
+        ),
+      );
+    const tools = width((s) => s.tools);
+    const bytes = width((s) => s.bytes);
+    const tokens = width((s) => s.approxTokens);
+    for (const m of modes) {
+      const figures =
+        m.size === undefined
+          ? "cannot be used: an operation has the name of one of its tools"
+          : `${String(m.size.tools).padStart(tools)} tool(s)  ` +
+            `${String(m.size.bytes).padStart(bytes)} bytes  ` +
+            `approx. ${String(m.size.approxTokens).padStart(tokens)} tokens`;
+      lines.push(
+        `  ${m.mode.padEnd(6)}  ${figures}${m.inUse ? "  (in use)" : ""}`,
       );
     }
   }
@@ -81,6 +191,7 @@ export function summaryJson(
   maxToolTokens: number,
 ): Record<string, unknown> {
   const { description, catalog, size } = input;
+  const exposure = input.exposure ?? exposeTools(catalog);
   return {
     configuration: input.source,
     api: {
@@ -89,15 +200,39 @@ export function summaryJson(
       format: description.format,
     },
     upstream: input.baseUrl,
-    tools: catalog.tools.map((tool, index) => ({
-      name: tool.name,
+    tools: exposure.listed.map((listedTool, index) => {
+      const tool = exposure.direct.get(listedTool.name);
+      return {
+        name: listedTool.name,
+        // A search tool stands for no single operation.
+        ...(tool === undefined
+          ? { access: "read" }
+          : {
+              operationId: tool.operation.operationId,
+              access: tool.operation.isWrite ? "write" : "read",
+              method: tool.operation.method,
+              path: tool.operation.pathTemplate,
+            }),
+        bytes: size.tools[index]?.bytes ?? 0,
+        approxTokens: size.tools[index]?.approxTokens ?? 0,
+      };
+    }),
+    toolMode: exposure.mode,
+    // The operations reached through call_operation. Empty in direct mode.
+    searchable: exposure.searchable.map((tool) => ({
+      id: tool.name,
       operationId: tool.operation.operationId,
-      access: tool.operation.isWrite ? "write" : "read",
       method: tool.operation.method,
       path: tool.operation.pathTemplate,
-      bytes: size.tools[index]?.bytes ?? 0,
-      approxTokens: size.tools[index]?.approxTokens ?? 0,
     })),
+    ...(input.modes !== undefined && {
+      modes: input.modes.map((m) => ({
+        mode: m.mode,
+        inUse: m.inUse,
+        available: m.size !== undefined,
+        ...m.size,
+      })),
+    }),
     toolList: {
       bytes: size.bytes,
       approxTokens: size.approxTokens,

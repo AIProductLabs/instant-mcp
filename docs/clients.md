@@ -186,6 +186,32 @@ Other clients (Grok, and any client that speaks MCP over stdio or Streamable HTT
 because nobody has recorded a check. They are added to the table, and to `connect`, when someone
 has verified them.
 
+## Clients that load tools on demand
+
+By default Instant MCP lists one tool per allowlisted operation, and what that costs depends on the
+client. Most clients send every tool definition to the model in every conversation. Some keep the
+definitions back and let the model look up the ones it needs, and some cap the number of tools.
+[`tools.mode: search`](configuration.md#search-mode) makes the server do the keeping back: three
+tools, whatever the size of the allowlist. It helps most where the client does neither.
+
+Recorded on 2026-12-07 from each client's own documentation, not checked by hand with Instant MCP.
+The behaviour depends on the client's version and settings, so check yours before relying on a row.
+
+| Client            | What its documentation says about many tools                                                                                                                              | Search mode                                              |
+| ----------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------- |
+| Claude Code       | Has tool search: MCP tool definitions can be withheld from the request and loaded when the model searches for them (the `ENABLE_TOOL_SEARCH` setting).                     | Seldom needed while tool search is on                    |
+| Claude Desktop, Claude on the web | Tool access per conversation can be set to load connectors' tools on demand, which the documentation suggests with many connectors.                       | Useful when tools are loaded up front                    |
+| VS Code           | A chat request can have at most 128 tools. Above a threshold, tools can be grouped into virtual tools that the agent expands (`github.copilot.chat.virtualTools.threshold`). | Useful for an allowlist near or above the limit          |
+| Cursor            | Has limited the number of tools (40 in earlier versions) and describes loading only the tools a task needs in the editor.                                                  | Useful for a large allowlist; check your version's limit |
+| ChatGPT           | Nothing found.                                                                                                                                                             | Unknown                                                  |
+
+Whatever the client does, compare the two figures `validate` prints under `Tool list by mode` for
+your allowlist: see [Serve a large API through three tools](how-to/serve-a-large-api.md). A client
+that loads tools on demand makes direct mode cheaper than the figure says; it does not make search
+mode dearer.
+
+To correct a row, open an issue with the client's version and where its documentation says so.
+
 ### What is tested automatically
 
 Hosted chat clients cannot be driven by a test. What can be automated is the server's side of the

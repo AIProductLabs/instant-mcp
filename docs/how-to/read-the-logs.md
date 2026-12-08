@@ -56,7 +56,7 @@ Then follow it with `tail -f /path/to/instant-mcp.log`.
 | --------------- | ------------------------------------------------------------------------------------------------------------------- |
 | `event`         | Always `tool-call`.                                                                                                 |
 | `operationId`   | The operation that was called.                                                                                      |
-| `tool`          | Present instead of `operationId` when the name is not one of the server's tools.                                    |
+| `tool`          | Present instead of `operationId` when no operation ran: the name that was asked for, when it is not one of the server's tools, or `search_operations` or `describe_operation` in [search mode](serve-a-large-api.md). |
 | `method`        | The operation's HTTP method.                                                                                        |
 | `path`          | The request path, with path arguments filled in and without the query string. Absent if no request was sent.        |
 | `status`        | The HTTP status of the response. Absent if there was no response.                                                   |
@@ -85,6 +85,13 @@ Examples:
 {"event":"tool-call","operationId":"alerts_active_area","method":"GET","outcome":"rejected","errorCode":"invalid-arguments","durationMs":0}
 {"event":"tool-call","tool":"alerts_query","outcome":"rejected","errorCode":"unknown-tool","durationMs":0}
 {"event":"tool-call","operationId":"listPets","durationMs":1024,"method":"GET","path":"/v1/pets","outcome":"failed","errorCode":"timeout"}
+```
+
+In search mode a call through `call_operation` is logged as the operation it ran, like a call to
+the operation's own tool. A search and a description each log one line, without the query:
+
+```text
+{"event":"tool-call","tool":"search_operations","outcome":"ok","durationMs":1}
 ```
 
 ### What is never logged

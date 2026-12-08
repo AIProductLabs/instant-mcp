@@ -88,6 +88,12 @@ export interface CatalogTool {
   readonly bindings: readonly ArgumentBinding[];
 }
 
+/** What `tools/list` reports for a tool: a catalog tool, or one of the search tools. */
+export type ListedTool = Pick<
+  CatalogTool,
+  "name" | "title" | "description" | "inputSchema" | "annotations"
+>;
+
 /** An allowlisted operation that policy kept out of the catalog. */
 export interface ExcludedOperation {
   readonly operationId: string;

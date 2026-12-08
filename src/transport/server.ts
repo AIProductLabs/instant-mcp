@@ -6,9 +6,10 @@ import {
   McpError,
   type Tool,
 } from "@modelcontextprotocol/sdk/types.js";
-import type { CatalogTool } from "../catalog/index.js";
+import type { ListedTool } from "../catalog/index.js";
 import { encodedForms, redact } from "../executor/index.js";
 import { UnknownToolError, type Runtime } from "../runtime/index.js";
+import { CALL_TOOL, DESCRIBE_TOOL } from "../search/index.js";
 
 export interface McpServerOptions {
   readonly name?: string;
@@ -23,8 +24,37 @@ export interface McpServerOptions {
   readonly redact?: readonly string[];
 }
 
-/** The MCP `tools/list` entry for a catalog tool. */
-export function toMcpTool(tool: CatalogTool): Tool {
+/**
+ * In search mode `describe_operation` and `call_operation` name an operation
+ * in their `operation` argument, and an unknown one is logged and reported
+ * like an unknown tool name, so it is redacted for the same reason the tool
+ * name is. Only those two tools' own argument is touched: the arguments of
+ * an operation (a direct tool's, or the ones nested under `call_operation`'s
+ * `arguments`) are values for the upstream API and are passed on as sent.
+ */
+function searchArguments(
+  runtime: Runtime,
+  name: string,
+  args: Record<string, unknown> | undefined,
+  secrets: readonly string[],
+): Record<string, unknown> | undefined {
+  if (
+    secrets.length === 0 ||
+    args === undefined ||
+    runtime.exposure.mode !== "search" ||
+    (name !== DESCRIBE_TOOL && name !== CALL_TOOL)
+  )
+    return args;
+  const operation = Object.hasOwn(args, "operation")
+    ? args["operation"]
+    : undefined;
+  if (typeof operation !== "string") return args;
+  const redacted = redact(operation, secrets);
+  return redacted === operation ? args : { ...args, operation: redacted };
+}
+
+/** The MCP `tools/list` entry for a tool. */
+export function toMcpTool(tool: ListedTool): Tool {
   return {
     name: tool.name,
     ...(tool.title !== undefined && { title: tool.title }),
@@ -35,7 +65,7 @@ export function toMcpTool(tool: CatalogTool): Tool {
 }
 
 /**
- * An MCP server exposing the runtime's catalog. It is transport-agnostic:
+ * An MCP server exposing the runtime's tools. It is transport-agnostic:
  * connect it with a {@link TransportAdapter}.
  */
 export function createMcpServer(
@@ -59,9 +89,12 @@ export function createMcpServer(
       // Redacted before the lookup, which is before the name is quoted,
       // cut to length, or logged. A name that held a token then contains
       // "[" and "]", which no tool name does, so it is reported as unknown.
-      const result = await runtime.callTool(redact(name, secrets), args, {
-        signal: extra.signal,
-      });
+      const toolName = redact(name, secrets);
+      const result = await runtime.callTool(
+        toolName,
+        searchArguments(runtime, toolName, args, secrets),
+        { signal: extra.signal },
+      );
       if (secrets.length === 0) return result;
       return {
         ...result,

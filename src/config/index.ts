@@ -29,6 +29,7 @@ export {
   MAX_RESPONSE_PATHS,
   MIN_SERVER_TOKEN_LENGTH,
   SERVER_TRANSPORTS,
+  TOOL_MODES,
   type ApiSourcePin,
   type BearerAuthRef,
   type CredentialsRef,
@@ -41,4 +42,6 @@ export {
   type ServerCors,
   type ServerSettings,
   type ServerTransport,
+  type ToolMode,
+  type ToolSettings,
 } from "./schema.js";

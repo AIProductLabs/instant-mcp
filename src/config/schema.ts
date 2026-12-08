@@ -606,6 +606,44 @@ const server = z
       }),
   }));
 
+export const TOOL_MODES = ["direct", "search"] as const;
+
+/** How the allowlist is presented to the client as tools. */
+const tools = z
+  .strictObject(
+    {
+      mode: z
+        .enum(TOOL_MODES, { error: "must be 'direct' or 'search'" })
+        .optional()
+        .default("direct")
+        .describe(
+          "direct: one tool per allowlisted operation. search: read operations are reached through three fixed tools (search_operations, describe_operation, call_operation), so the tool list stays small for a large allowlist. Write operations stay tools of their own in both modes.",
+        ),
+      direct: z
+        .array(
+          z
+            .string({ error: "must be an operationId" })
+            .min(1, { error: "operationId must not be empty" }),
+          { error: "must be a list of operationIds" },
+        )
+        .refine((v) => new Set(v).size === v.length, {
+          error: "must not name the same operationId twice",
+        })
+        .meta({ uniqueItems: true })
+        .optional()
+        .default([])
+        .describe(
+          "With mode: search, operationIds from operations that stay tools of their own beside the three search tools. With mode: direct every operation is already its own tool and the list has no effect.",
+        ),
+    },
+    { error: "must be a mapping with mode and, optionally, direct" },
+  )
+  .optional()
+  .transform((v): ToolSettings => ({
+    mode: v?.mode ?? "direct",
+    direct: v?.direct ?? [],
+  }));
+
 /** Zod schema for a version 1 configuration document (before path resolution). */
 export const configDocumentSchema = z.strictObject({
   version: z
@@ -662,6 +700,11 @@ export const configDocumentSchema = z.strictObject({
     description:
       "How serve is reached. Command-line options override these settings.",
   }),
+  tools: tools.meta({
+    title: "tools",
+    description:
+      "How the allowlist is presented to the client: one tool per operation (the default), or three fixed tools that search, describe and call the read operations.",
+  }),
 });
 
 export interface OperationPolicy {
@@ -669,6 +712,19 @@ export interface OperationPolicy {
   readonly allowWrite: boolean;
   /** How the operation's successful JSON results are cut down, when set. */
   readonly response?: ResponseOptions;
+}
+
+export type ToolMode = (typeof TOOL_MODES)[number];
+
+/** The `tools` section: how allowlisted operations are presented as tools. */
+export interface ToolSettings {
+  /**
+   * `direct`: one tool per operation. `search`: read operations are reached
+   * through three fixed tools; writes and `direct` stay tools of their own.
+   */
+  readonly mode: ToolMode;
+  /** operationIds that stay tools of their own in `search` mode. */
+  readonly direct: readonly string[];
 }
 
 export type { ResponseOptions };
@@ -768,4 +824,6 @@ export interface RuntimeConfig {
   readonly credentials?: CredentialsRef;
   readonly http: HttpSettings;
   readonly server: ServerSettings;
+  /** Absent means `direct` mode: one tool per operation. */
+  readonly tools?: ToolSettings;
 }

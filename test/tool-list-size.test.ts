@@ -67,6 +67,10 @@ interface JsonSummary {
     readonly bytes: number;
     readonly approxTokens: number;
   }[];
+  readonly modes: readonly {
+    readonly mode: string;
+    readonly approxTokens: number;
+  }[];
   readonly toolList: {
     readonly bytes: number;
     readonly approxTokens: number;
@@ -172,8 +176,6 @@ describe("the size of the tool list", () => {
           idempotentHint: true,
           openWorldHint: true,
         },
-        operation: {} as never,
-        bindings: [],
       },
     ]);
     const ascii = toolListSize([
@@ -191,8 +193,6 @@ describe("the size of the tool list", () => {
           idempotentHint: true,
           openWorldHint: true,
         },
-        operation: {} as never,
-        bindings: [],
       },
     ]);
     expect(size.bytes).toBe(ascii.bytes + 1);
@@ -243,7 +243,9 @@ describe("validate", () => {
       0,
     );
     expect(
-      io.out.split("\n").filter((line) => !/\d+ +\d+$|tokens$/.test(line)),
+      io.out
+        .split("\n")
+        .filter((line) => !/\d+ +\d+$|tokens( {2}\(in use\))?$/.test(line)),
     ).toEqual([
       `Configuration: ${config}`,
       "API: Petstore 1.0.0",
@@ -253,6 +255,8 @@ describe("validate", () => {
       "",
       "Not exposed (1):",
       "  deletePet: write operation; set allowWrite: true to expose it",
+      "",
+      "Tool list by mode (tools.mode):",
       "",
     ]);
   });
@@ -300,6 +304,8 @@ describe("validate", () => {
   it("warns above --max-tool-tokens and names the largest tools", async () => {
     const { summary } = await validateJson(NWS);
     const total = summary.toolList.approxTokens;
+    const searchTokens =
+      summary.modes.find((m) => m.mode === "search")?.approxTokens ?? 0;
     const largest = [...summary.tools]
       .sort((a, b) => b.approxTokens - a.approxTokens)
       .map((tool) => `${tool.name} (${tool.approxTokens})`);
@@ -314,8 +320,11 @@ describe("validate", () => {
     expect(io.err).toBe(
       `instant-mcp validate: warning: the tool list takes about ${total} tokens of the agent's context, ` +
         `more than ${total - 1} (--max-tool-tokens). Largest: ${largest.join(", ")}. ` +
-        "Remove operations the agent does not need from the allowlist\n",
+        "Remove operations the agent does not need from the allowlist\n" +
+        // Three small tools replace three large ones.
+        `instant-mcp validate: with tools.mode: search the list would be 3 tool(s), about ${searchTokens} tokens\n`,
     );
+    expect(searchTokens).toBeLessThan(total);
     expect(io.out).toContain("Tools (3):");
 
     const over = await validateJson(

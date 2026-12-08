@@ -9,6 +9,7 @@ with [Getting started](../getting-started.md). Every field is described in the
 | Create a configuration for my own API               | [Start from an API URL](start-from-an-api-url.md)        |
 | Add an API to a client with no configuration file   | [Run from an API URL](run-from-an-api-url.md)            |
 | Pick the operations an agent may use                | [Choose which operations to expose](choose-operations.md) |
+| Give an agent hundreds of operations without filling its context | [Serve a large API through three tools](serve-a-large-api.md) |
 | Call an API that needs a key or token               | [Add an API key or token](add-credentials.md)            |
 | Let the agent create, change, or delete something   | [Allow a write operation safely](allow-a-write.md)       |
 | Make a large result smaller                         | [Return only the fields an agent needs](shape-a-response.md) |
