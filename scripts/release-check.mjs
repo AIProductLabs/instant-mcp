@@ -7,6 +7,10 @@
 //
 // Always checked:
 //   - package.json and package-lock.json agree on the version
+//   - server.json (the MCP Registry listing) agrees with package.json: the
+//     server name is package.json's mcpName, which is how the registry checks
+//     who owns the npm package; both versions are the package version; the
+//     package is the npm package; and the description is the same text
 //   - CHANGELOG.md has a section for the version, with content. Two heading
 //     forms are accepted:
 //       "## [<version>](<url>) (<date>)"   written by Release Please
@@ -18,7 +22,7 @@
 //   - the CHANGELOG section has a release date, not "Unreleased"
 //
 // --notes-out <file> writes the CHANGELOG section body (the release notes).
-// --root <dir> reads the three files from another directory (used by tests).
+// --root <dir> reads the four files from another directory (used by tests).
 // When GITHUB_OUTPUT is set, writes version, dist_tag and prerelease to it.
 import { appendFileSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -96,11 +100,57 @@ function findChangelogSection(changelog, version) {
   return { date, linkInHeading, body };
 }
 
+/**
+ * What must be true of server.json for the MCP Registry to accept it as this
+ * package's listing. The registry reads mcpName from the package on npm and
+ * refuses a server.json whose name differs.
+ */
+function checkServerJson(server, pkg) {
+  const problems = [];
+  const version = pkg.version;
+  if (typeof pkg.mcpName !== "string" || pkg.mcpName.length === 0) {
+    problems.push("package.json has no mcpName (the MCP Registry server name)");
+  } else if (server.name !== pkg.mcpName) {
+    problems.push(
+      `server.json name "${server.name}" is not package.json mcpName "${pkg.mcpName}"`,
+    );
+  }
+  if (server.version !== version) {
+    problems.push(
+      `server.json version "${server.version}" is not the package.json version ${version}`,
+    );
+  }
+  if (server.description !== pkg.description) {
+    problems.push(
+      "server.json description is not the package.json description; they must be the same text",
+    );
+  }
+  const packages = Array.isArray(server.packages) ? server.packages : [];
+  const npmPackages = packages.filter((entry) => entry?.registryType === "npm");
+  if (npmPackages.length !== 1 || packages.length !== 1) {
+    problems.push("server.json must list exactly one package, the npm package");
+  }
+  for (const entry of npmPackages) {
+    if (entry.identifier !== pkg.name) {
+      problems.push(
+        `server.json package identifier "${entry.identifier}" is not the package.json name "${pkg.name}"`,
+      );
+    }
+    if (entry.version !== version) {
+      problems.push(
+        `server.json package version "${entry.version}" is not the package.json version ${version}`,
+      );
+    }
+  }
+  return problems;
+}
+
 function check(options) {
   const problems = [];
   const pkg = readJson(join(options.root, "package.json"));
   const lock = readJson(join(options.root, "package-lock.json"));
   const changelog = readFileSync(join(options.root, "CHANGELOG.md"), "utf8");
+  const server = readJson(join(options.root, "server.json"));
   const version = pkg.version;
 
   if (typeof version !== "string" || !VERSION_PATTERN.test(version)) {
@@ -115,6 +165,8 @@ function check(options) {
       `package-lock.json does not say version ${version}; run "npm install --package-lock-only"`,
     );
   }
+
+  problems.push(...checkServerJson(server, pkg));
 
   const section = findChangelogSection(changelog, version);
   if (section === undefined) {

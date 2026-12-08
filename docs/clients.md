@@ -5,7 +5,7 @@ client does that differently: a command, an entry in a JSON file, a settings scr
 page shows how to get the exact steps for your client, and records which clients have been checked
 against which transport and authentication.
 
-`connect` is in releases after 0.3.0.
+`connect` is in releases after 0.4.0.
 
 ## Print the steps for a client
 

@@ -35,10 +35,10 @@ is not in the version on npm yet. `npx instant-mcp --version` prints the version
 
 <!-- x-release-please-start-version -->
 
-The documentation as it was for version 0.3.0 is in
+The documentation as it was for version 0.4.0 is in
 [`docs/` at that version's tag][released-docs].
 
-[released-docs]: https://github.com/AIProductLabs/instant-mcp/tree/v0.3.0/docs
+[released-docs]: https://github.com/AIProductLabs/instant-mcp/tree/v0.4.0/docs
 
 <!-- x-release-please-end -->
 
@@ -126,7 +126,7 @@ Until 1.0 the configuration schema may still change.
 | `fetch` and `refresh`: download a description and pin it by hash         | Available                                                               |
 | `init`: create a configuration from an API URL                           | Available                                                               |
 | `install` and `uninstall`: add the server to Claude Desktop, Claude Code, Cursor, or VS Code | Available after 0.3.0                               |
-| `connect`: print the steps to add a server to each client; [client compatibility table](docs/clients.md) | Available after 0.3.0                    |
+| `connect`: print the steps to add a server to each client; [client compatibility table](docs/clients.md) | Available after 0.4.0                    |
 | `serve --api`: run from an API URL with no configuration file            | Available                                                               |
 | `serve --transport http`: Streamable HTTP on loopback, `/healthz`        | Available                                                               |
 | `server.auth`: bearer token for the HTTP transport, `token` command      | Available                                                               |
