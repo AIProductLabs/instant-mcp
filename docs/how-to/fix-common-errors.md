@@ -65,6 +65,7 @@ These come from `instant-mcp serve --transport http`.
 | The client gets `401`                                      | The request has no `Authorization: Bearer <token>` header, or the token is not the server's. A token in the URL is ignored. See [Require a token over HTTP](require-a-token.md#3-give-the-token-to-the-client). |
 | `cannot listen on <host>:<port>: the port is already in use` | Another process has the port. Pick another with `--port`, `PORT`, or `server.port`.                                                                                                                    |
 | `PORT must be an integer from 0 to 65535`                  | The `PORT` environment variable is set to something else. Fix or unset it, or pass `--port`.                                                                                                            |
+| `--config or --api is required, or the environment variable INSTANT_MCP_API` | `serve` needs one source: a configuration file, an API URL, or `INSTANT_MCP_API` for [a server configured from the environment](configure-from-environment.md).                         |
 | `--port is only used with --transport http`                | Add `--transport http`, or set `server.transport: http` in the file.                                                                                                                                    |
 | The client gets `403`                                      | The server listens on a loopback address and the request's `Host` or `Origin` header names a host other than `localhost` or `127.0.0.1`. Connect to `http://127.0.0.1:<port>/mcp` directly rather than through another name. |
 
@@ -85,6 +86,26 @@ These come from `instant-mcp serve --api`. See [Run from an API URL](run-from-an
 | `the cached description <file> changed since it was downloaded` | The file in the cache is not the one that was pinned. Run once with `--refresh`.                                                                   |
 | `cannot write the cache directory <dir> (...)`             | Set `INSTANT_MCP_CACHE_DIR` to a directory the process can write to.                                                                                    |
 | `no credential is sent: ...`, `INSTANT_MCP_TOKEN is set but not sent: ...` | Not errors: the server started. The line says why no credential goes upstream and how to send one.                                      |
+
+### `serve` from the environment
+
+A server started with neither `--config` nor `--api` reads environment variables. The messages
+under [Running from an API URL](#running-from-an-api-url) apply too, naming the variable where they would name an
+option.
+
+| Message                                                    | What to do                                                                                                                                              |
+| ---------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `--config and the environment variable INSTANT_MCP_API cannot be used together` (also `--api`) | A server is configured by a file, by its arguments, or by the environment, never by two of them. Unset `INSTANT_MCP_API`, or start with `serve` alone. |
+| `warning: INSTANT_MCP_OPERATIONS ... set and not read: with --config, the file decides` | Not an error. The variables listed configure a server only when there is no file; with one, they change nothing. Unset them, or drop `--config`. |
+| `the API description does not match INSTANT_MCP_API_SHA256: expected SHA-256 <hash>, actual <hash>` | The API published a different description than the one you pinned. Review it (`instant-mcp fetch <url>`), then set the variable to the actual hash. |
+| `INSTANT_MCP_API_SHA256 must be a SHA-256 hash: 64 hexadecimal characters` | Copy the hash from the line `API description: ... (SHA-256 <hash>; ...)` in the startup log.                                            |
+| `the description is not pinned: it is downloaded at every start` | Not an error. Set `INSTANT_MCP_API_SHA256` to the hash in the message so that a changed description stops startup.                              |
+| `INSTANT_MCP_OPERATIONS names a write operation: ...`      | No variable exposes a write. Remove it from the list, or use a configuration file with `allowWrite: true`.                                              |
+| `set INSTANT_MCP_SERVER_TOKEN for a shared token, or INSTANT_MCP_OAUTH_ISSUER and INSTANT_MCP_OAUTH_AUDIENCE for OAuth, not both` | Unset the ones you do not use.                              |
+| `INSTANT_MCP_OAUTH_AUDIENCE is not set: OAuth needs both ...` (also `..._ISSUER`) | Set the other variable, or unset the one that is set.                                                                        |
+| `refusing to listen on <host>: ... From the environment, that is INSTANT_MCP_SERVER_TOKEN, or ...` | `INSTANT_MCP_HOST` is not a loopback address and no inbound authentication is set. Set the token or the two OAuth variables. |
+| `the document has no absolute servers entry, so the base URL is unknown; set INSTANT_MCP_BASE_URL to it` | `INSTANT_MCP_API` is a local file that does not say where the API is served.                                    |
+| `<file> cannot be expressed in environment variables: ...` | From `env --config`. The file says something no variable can say; each line names it. Keep the configuration file for that server.                     |
 
 ### The API description
 

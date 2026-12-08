@@ -29,6 +29,7 @@ import {
   type CredentialPlan,
   type SchemeChoice,
   type Selection,
+  type SelectionNames,
 } from "../init/index.js";
 import {
   formatForPath,
@@ -72,6 +73,8 @@ export interface BuildArgs {
   readonly operations: readonly string[];
   readonly tags: readonly string[];
   readonly maxOperations: number;
+  /** What selection messages call the lists. Default: the options. */
+  readonly selectionNames?: SelectionNames;
 }
 
 export interface InitArgs extends BuildArgs {
@@ -517,6 +520,7 @@ export function buildConfiguration(
     operations: args.operations,
     tags: args.tags,
     maxOperations: args.maxOperations,
+    ...(args.selectionNames !== undefined && { names: args.selectionNames }),
   });
   if (!selection.ok) return fail(selection.message);
   const selected = new Set(selection.selected.map((op) => op.operationId));

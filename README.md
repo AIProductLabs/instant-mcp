@@ -95,7 +95,9 @@ For your own API, `npx instant-mcp init <api-url>` writes the configuration for 
 be `serve --api <api-url>` alone, which exposes read operations only: see
 [Run from an API URL](docs/how-to/run-from-an-api-url.md). To serve a client that connects by
 URL instead of starting the server itself, run `serve --transport http`: see
-[Serving over HTTP](docs/configuration.md#serving-over-http).
+[Serving over HTTP](docs/configuration.md#serving-over-http). On a host that configures a service
+with environment variables and mounts no file, set `INSTANT_MCP_API` and run `serve` alone: see
+[Configure a hosted server from environment variables](docs/how-to/configure-from-environment.md).
 
 ## What keeps it safe
 
@@ -128,6 +130,7 @@ Until 1.0 the configuration schema may still change.
 | `install` and `uninstall`: add the server to Claude Desktop, Claude Code, Cursor, or VS Code | Available after 0.3.0                               |
 | `connect`: print the steps to add a server to each client; [client compatibility table](docs/clients.md) | Available after 0.4.0                    |
 | `serve --api`: run from an API URL with no configuration file            | Available                                                               |
+| `serve` from environment variables alone, and `env` to print them for a configuration | Available after 0.4.0; see [Configure a hosted server from environment variables](docs/how-to/configure-from-environment.md) |
 | `serve --transport http`: Streamable HTTP on loopback, `/healthz`        | Available                                                               |
 | `server.auth`: bearer token for the HTTP transport, `token` command      | Available                                                               |
 | `server.auth.type: oauth`: people sign in through your identity provider | Preview: not yet verified with real clients ([#88](https://github.com/AIProductLabs/instant-mcp/issues/88)) |

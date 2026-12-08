@@ -1,0 +1,463 @@
+// `serve` with no --config and no --api, configured from environment
+// variables alone (see specs/035-env-only-config), and `env --config <file>`,
+// which prints the variables equivalent to a read-only configuration.
+//
+// It is `serve --api` with its arguments read from the environment: the same
+// code builds the configuration (prepareApi), so only read operations are
+// ever exposed. Two things differ. The description is downloaded at every
+// start, because a host's disk may not persist, and INSTANT_MCP_API_SHA256
+// pins it. And the HTTP transport and its inbound authentication can be
+// set, because a hosted server has no file to state them in.
+//
+// The variables are read only here, and only when no configuration file is
+// given. With --config, none of them changes anything.
+import {
+  ConfigError,
+  DEFAULT_MAX_DOCUMENT_BYTES,
+  DEFAULT_MAX_RESPONSE_BYTES,
+  DEFAULT_TIMEOUT_MS,
+  LocalFileConfigProvider,
+  MAX_DOCUMENT_BYTES_LIMIT,
+  type RuntimeConfig,
+  type ServerSettings,
+} from "../config/index.js";
+import {
+  configDocumentSchema,
+  DEFAULT_SERVER_HOST,
+  DEFAULT_SERVER_PORT,
+} from "../config/schema.js";
+import {
+  DEFAULT_MAX_SELECTED_OPERATIONS,
+  normalizeBaseUrl,
+} from "../init/index.js";
+import { sha256Hex } from "../openapi/index.js";
+import { DEFAULT_SERVER_TOKEN_ENV } from "./connect.js";
+import { buildConfiguration, locateFile, type Outcome } from "./init.js";
+import type { CliDeps, CliIo } from "./run.js";
+import {
+  ALLOW_PRIVATE_NETWORK_ENV,
+  API_ENV,
+  API_SHA256_ENV,
+  BASE_URL_ENV,
+  DEFAULT_TOKEN_ENV,
+  MAX_DOCUMENT_BYTES_ENV,
+  OPERATIONS_ENV,
+  TAGS_ENV,
+} from "./serve-api.js";
+
+export const TRANSPORT_ENV = "INSTANT_MCP_TRANSPORT";
+export const HOST_ENV = "INSTANT_MCP_HOST";
+export const OAUTH_ISSUER_ENV = "INSTANT_MCP_OAUTH_ISSUER";
+export const OAUTH_AUDIENCE_ENV = "INSTANT_MCP_OAUTH_AUDIENCE";
+const HTTP_TIMEOUT_ENV = "INSTANT_MCP_HTTP_TIMEOUT_MS";
+const HTTP_MAX_RESPONSE_ENV = "INSTANT_MCP_HTTP_MAX_RESPONSE_BYTES";
+
+/**
+ * The variables that are read only without a configuration file and are
+ * never the name of a credential a file could refer to. `serve --config` and
+ * `serve --api` say so when one of them is set.
+ */
+export const ENV_ONLY_VARIABLES = [
+  OPERATIONS_ENV,
+  TAGS_ENV,
+  API_SHA256_ENV,
+  ALLOW_PRIVATE_NETWORK_ENV,
+  MAX_DOCUMENT_BYTES_ENV,
+  TRANSPORT_ENV,
+  HOST_ENV,
+  OAUTH_ISSUER_ENV,
+  OAUTH_AUDIENCE_ENV,
+] as const;
+
+type Env = Readonly<Record<string, string | undefined>>;
+
+/** A variable's value; unset and empty are the same, as hosts write both. */
+export function envValue(env: Env, name: string): string | undefined {
+  if (!Object.hasOwn(env, name)) return undefined;
+  const value = env[name];
+  return typeof value === "string" && value !== "" ? value : undefined;
+}
+
+/** What the environment says to serve. Holds no secret value. */
+export interface ServeEnv {
+  /** INSTANT_MCP_API: what `serve --api` takes. */
+  readonly source: string;
+  readonly operations: readonly string[];
+  readonly tags: readonly string[];
+  /**
+   * INSTANT_MCP_BASE_URL, normalized. It is the override a file also takes;
+   * here it is also what `--base-url` is to `serve --api`, so that a
+   * description with no servers entry has an address.
+   */
+  readonly baseUrl?: string;
+  /** INSTANT_MCP_API_SHA256, in lower case. */
+  readonly sha256?: string;
+  readonly allowPrivateNetwork: boolean;
+  readonly maxDocumentBytes?: number;
+  /** Transport, address and inbound authentication. PORT is read by serve. */
+  readonly server: ServerSettings;
+}
+
+function list(text: string | undefined): string[] {
+  return (text ?? "")
+    .split(",")
+    .map((item) => item.trim())
+    .filter((item) => item !== "");
+}
+
+/** Which variable a problem in the `server` section is about. */
+const SERVER_VARIABLES: Readonly<Record<string, string>> = {
+  transport: TRANSPORT_ENV,
+  host: HOST_ENV,
+  "auth.issuer": OAUTH_ISSUER_ENV,
+  "auth.audience": OAUTH_AUDIENCE_ENV,
+};
+
+/**
+ * Read and check the variables. Messages name the variable and never its
+ * value: a secret pasted into the wrong one must not reach the log.
+ */
+export function readServeEnv(env: Env): Outcome<ServeEnv> {
+  const fail = (message: string) => ({ ok: false as const, message });
+  const source = envValue(env, API_ENV);
+  if (source === undefined) return fail(`${API_ENV} is not set`);
+
+  const operations = list(envValue(env, OPERATIONS_ENV));
+  if (envValue(env, OPERATIONS_ENV) !== undefined && operations.length === 0)
+    return fail(`${OPERATIONS_ENV} needs at least one operationId`);
+  const tags = list(envValue(env, TAGS_ENV));
+  if (envValue(env, TAGS_ENV) !== undefined && tags.length === 0)
+    return fail(`${TAGS_ENV} needs at least one tag`);
+
+  const rawBaseUrl = envValue(env, BASE_URL_ENV);
+  const baseUrl =
+    rawBaseUrl === undefined ? undefined : normalizeBaseUrl(rawBaseUrl);
+  if (rawBaseUrl !== undefined && baseUrl === undefined)
+    return fail(
+      `${BASE_URL_ENV} must be an http(s) URL without credentials, query, or fragment`,
+    );
+
+  const rawHash = envValue(env, API_SHA256_ENV);
+  if (rawHash !== undefined && !/^[0-9a-fA-F]{64}$/.test(rawHash))
+    return fail(
+      `${API_SHA256_ENV} must be a SHA-256 hash: 64 hexadecimal characters`,
+    );
+
+  const rawPrivate = envValue(env, ALLOW_PRIVATE_NETWORK_ENV);
+  if (
+    rawPrivate !== undefined &&
+    rawPrivate !== "true" &&
+    rawPrivate !== "false"
+  )
+    return fail(`${ALLOW_PRIVATE_NETWORK_ENV} must be true or false`);
+
+  let maxDocumentBytes: number | undefined;
+  const rawMax = envValue(env, MAX_DOCUMENT_BYTES_ENV);
+  if (rawMax !== undefined) {
+    maxDocumentBytes = /^[0-9]+$/.test(rawMax) ? Number(rawMax) : NaN;
+    if (
+      !Number.isSafeInteger(maxDocumentBytes) ||
+      maxDocumentBytes < 1 ||
+      maxDocumentBytes > MAX_DOCUMENT_BYTES_LIMIT
+    )
+      return fail(
+        `${MAX_DOCUMENT_BYTES_ENV} must be an integer from 1 to ${MAX_DOCUMENT_BYTES_LIMIT}`,
+      );
+  }
+
+  // Inbound authentication: a shared token, or OAuth, never both.
+  const hasToken = envValue(env, DEFAULT_SERVER_TOKEN_ENV) !== undefined;
+  const issuer = envValue(env, OAUTH_ISSUER_ENV);
+  const audience = envValue(env, OAUTH_AUDIENCE_ENV);
+  let auth: unknown;
+  if (issuer !== undefined || audience !== undefined) {
+    if (hasToken)
+      return fail(
+        `set ${DEFAULT_SERVER_TOKEN_ENV} for a shared token, or ${OAUTH_ISSUER_ENV} and ${OAUTH_AUDIENCE_ENV} for OAuth, not both`,
+      );
+    if (issuer === undefined || audience === undefined)
+      return fail(
+        `${issuer === undefined ? OAUTH_ISSUER_ENV : OAUTH_AUDIENCE_ENV} is not set: OAuth needs both ${OAUTH_ISSUER_ENV} and ${OAUTH_AUDIENCE_ENV}`,
+      );
+    auth = { type: "oauth", issuer, audience };
+  } else if (hasToken) {
+    auth = { type: "bearer", env: DEFAULT_SERVER_TOKEN_ENV };
+  }
+
+  // The rules of the `server` section of a file, applied to the same values.
+  const transport = envValue(env, TRANSPORT_ENV);
+  const host = envValue(env, HOST_ENV);
+  const parsed = configDocumentSchema.shape.server.safeParse({
+    ...(transport !== undefined && { transport }),
+    ...(host !== undefined && { host }),
+    ...(auth !== undefined && { auth }),
+  });
+  if (!parsed.success) {
+    const issue = parsed.error.issues[0];
+    const path = (issue?.path ?? []).join(".");
+    const variable = SERVER_VARIABLES[path] ?? "the server settings";
+    // The file's rules name the file's fields; these are what a variable
+    // cannot state.
+    const message = (issue?.message ?? "is not valid")
+      .replace(", or set resource to this server's URL", "")
+      .replace(
+        "; plain http is accepted only with allowPrivateNetwork: true",
+        "; an identity provider on plain http needs a configuration file",
+      );
+    return fail(`${variable}: ${message}`);
+  }
+
+  return {
+    ok: true,
+    value: {
+      source,
+      operations,
+      tags,
+      ...(baseUrl !== undefined && { baseUrl }),
+      ...(rawHash !== undefined && { sha256: rawHash.toLowerCase() }),
+      allowPrivateNetwork: rawPrivate === "true",
+      ...(maxDocumentBytes !== undefined && { maxDocumentBytes }),
+      server: parsed.data,
+    },
+  };
+}
+
+export interface EnvArgs {
+  readonly config: string;
+}
+
+/**
+ * `instant-mcp env --config <file>`: print, as NAME=value lines, the
+ * variables that make `serve` expose what the file exposes. A file that
+ * says something no variable can say is refused, so the output never
+ * exposes more, or checks callers less, than the file does. Secrets are
+ * never read or printed; stderr says which variables to set them in.
+ */
+export async function envCommand(
+  args: EnvArgs,
+  io: CliIo,
+  deps: CliDeps,
+): Promise<number> {
+  const fail = (message: string) => {
+    io.stderr(`instant-mcp env: ${message}\n`);
+    return 1;
+  };
+  let config: RuntimeConfig;
+  try {
+    config = await new LocalFileConfigProvider({
+      path: args.config,
+      ...(deps.env !== undefined && { env: deps.env }),
+      ...(deps.cwd !== undefined && { cwd: deps.cwd }),
+      // Nothing is called, and the credential's value is not needed.
+      requireCredentialEnv: false,
+    }).load();
+  } catch (error) {
+    if (!(error instanceof ConfigError)) throw error;
+    return fail(error.message);
+  }
+
+  const located = await locateFile(config.api.openapi, {
+    allowPrivateNetwork: config.http.allowPrivateNetwork,
+    ...(config.api.maxDocumentBytes !== undefined && {
+      maxDocumentBytes: config.api.maxDocumentBytes,
+    }),
+  });
+  if (!located.ok) return fail(located.message);
+  const { bytes, description } = located.value;
+  const hash = sha256Hex(bytes);
+  const pin = config.api.source?.sha256;
+  if (pin !== undefined && pin !== hash)
+    return fail(
+      `${config.api.openapi} does not match api.source.sha256: expected ${pin}, actual ${hash}. Run instant-mcp refresh --config ${args.config}`,
+    );
+
+  // Everything the file says that no variable can say.
+  const problems: string[] = [];
+  const notes: string[] = [];
+  const byId = new Map(
+    description.operations.map((op) => [op.operationId, op]),
+  );
+  const operations: string[] = [];
+  for (const [id, policy] of config.operations) {
+    const op = byId.get(id);
+    if (policy.allowWrite) {
+      problems.push(
+        `operations: ${JSON.stringify(id)} has allowWrite: true, and a write operation needs a configuration file`,
+      );
+    } else if (op === undefined) {
+      problems.push(
+        `operations: ${JSON.stringify(id)} is not in the OpenAPI document`,
+      );
+    } else if (op.isWrite) {
+      // The file does not expose it either: a write without allowWrite.
+      notes.push(
+        `${JSON.stringify(id)} is a write operation without allowWrite, which the file does not expose; it is left out`,
+      );
+    } else if (id !== id.trim() || id.includes(",") || /[\r\n]/.test(id)) {
+      problems.push(
+        `operations: ${JSON.stringify(id)} contains a comma, a line break, or a space at either end, which ${OPERATIONS_ENV} cannot carry`,
+      );
+    } else {
+      operations.push(id);
+    }
+  }
+  if (operations.length === 0 && problems.length === 0)
+    problems.push("operations: the file exposes no read operation");
+
+  const { server } = config;
+  if (server.cors !== undefined)
+    problems.push(
+      "server.cors: no variable lists the web pages that may call the server",
+    );
+  if (server.auth?.type === "bearer" && server.auth.env.length > 1)
+    problems.push(
+      `server.auth.env names ${server.auth.env.length} variables; from the environment one token is read, from ${DEFAULT_SERVER_TOKEN_ENV}`,
+    );
+  if (server.auth?.type === "oauth") {
+    if (server.auth.requiredScopes.length > 0)
+      problems.push(
+        "server.auth.requiredScopes: no variable states the scopes a token must carry",
+      );
+    if (server.auth.resource !== server.auth.audience)
+      problems.push(
+        "server.auth.resource: no variable states a resource that differs from the audience",
+      );
+    if (server.auth.allowPrivateNetwork)
+      problems.push(
+        "server.auth.allowPrivateNetwork: no variable allows an identity provider on plain http or a private address",
+      );
+  }
+
+  // The credential: from the environment it is sent the way the description
+  // declares, so the same code decides, and the result is compared with what
+  // the file says.
+  if (operations.length > 0) {
+    const built = buildConfiguration(
+      located.value,
+      {
+        source: config.api.source?.url ?? config.api.openapi,
+        allowPrivateNetwork: config.http.allowPrivateNetwork,
+        baseUrl: config.api.baseUrl,
+        operations,
+        tags: [],
+        maxOperations: DEFAULT_MAX_SELECTED_OPERATIONS,
+        selectionNames: { operations: OPERATIONS_ENV, tag: TAGS_ENV },
+      },
+      {
+        configPath: config.source,
+        openapi: config.api.openapi,
+        defaultToken: {
+          env: DEFAULT_TOKEN_ENV,
+          present: config.credentials !== undefined,
+        },
+      },
+    );
+    if (!built.ok) {
+      problems.push(built.message);
+    } else {
+      const plan = built.value.credentials;
+      const fromEnvironment =
+        plan.state === "written" ? how(plan.proposal) : "no credential";
+      const fromFile =
+        config.credentials === undefined
+          ? "no credential"
+          : how(config.credentials);
+      if (fromEnvironment !== fromFile)
+        problems.push(
+          `credentials: the file sends ${fromFile}, and a server configured from the environment sends ${fromEnvironment}, as the OpenAPI document declares for these operations`,
+        );
+    }
+  }
+
+  if (problems.length > 0)
+    return fail(
+      [
+        `${config.source} cannot be expressed in environment variables:`,
+        ...problems.map((problem) => `  - ${problem}`),
+        "Keep the configuration file for this server.",
+      ].join("\n"),
+    );
+
+  const sourceUrl = config.api.source?.url;
+  const lines: [string, string][] = [
+    [API_ENV, sourceUrl ?? config.api.openapi],
+    [API_SHA256_ENV, hash],
+    [BASE_URL_ENV, config.api.baseUrl],
+    [OPERATIONS_ENV, operations.join(",")],
+  ];
+  if (config.http.allowPrivateNetwork)
+    lines.push([ALLOW_PRIVATE_NETWORK_ENV, "true"]);
+  const maxDocumentBytes = config.api.maxDocumentBytes;
+  if (
+    maxDocumentBytes !== undefined &&
+    maxDocumentBytes !== DEFAULT_MAX_DOCUMENT_BYTES
+  )
+    lines.push([MAX_DOCUMENT_BYTES_ENV, String(maxDocumentBytes)]);
+  if (config.http.timeoutMs !== DEFAULT_TIMEOUT_MS)
+    lines.push([HTTP_TIMEOUT_ENV, String(config.http.timeoutMs)]);
+  if (config.http.maxResponseBytes !== DEFAULT_MAX_RESPONSE_BYTES)
+    lines.push([HTTP_MAX_RESPONSE_ENV, String(config.http.maxResponseBytes)]);
+  if (server.transport === "http") {
+    lines.push([TRANSPORT_ENV, "http"]);
+    if (server.host !== DEFAULT_SERVER_HOST)
+      lines.push([HOST_ENV, server.host]);
+    if (server.port !== DEFAULT_SERVER_PORT)
+      lines.push(["PORT", String(server.port)]);
+    if (server.auth?.type === "oauth")
+      lines.push(
+        [OAUTH_ISSUER_ENV, server.auth.issuer],
+        [OAUTH_AUDIENCE_ENV, server.auth.audience],
+      );
+  }
+  const unprintable = lines.find(([, value]) => /[\r\n]/.test(value));
+  if (unprintable !== undefined)
+    return fail(`the value for ${unprintable[0]} contains a line break`);
+
+  io.stdout(lines.map(([name, value]) => `${name}=${value}\n`).join(""));
+
+  if (sourceUrl === undefined)
+    notes.push(
+      `the file records no api.source.url, so ${API_ENV} is the path of the local document: put the document at that path on the host, or set ${API_ENV} to its URL`,
+    );
+  else
+    notes.push(
+      `the description is downloaded from ${API_ENV} at every start, and startup stops if it is not the document with the hash in ${API_SHA256_ENV}, which is the hash of ${config.api.openapi}`,
+    );
+  if (config.credentials !== undefined)
+    notes.push(
+      `not printed: the API's credential. Set ${DEFAULT_TOKEN_ENV} to it, as a secret` +
+        (config.credentials.env === DEFAULT_TOKEN_ENV
+          ? ""
+          : ` (the file reads it from ${config.credentials.env})`),
+    );
+  if (server.transport === "http" && server.auth?.type === "bearer") {
+    const name = server.auth.env[0] ?? DEFAULT_SERVER_TOKEN_ENV;
+    notes.push(
+      `not printed: the token callers send. Set ${DEFAULT_SERVER_TOKEN_ENV} to it, as a secret` +
+        (name === DEFAULT_SERVER_TOKEN_ENV
+          ? ""
+          : ` (the file reads it from ${name})`),
+    );
+  }
+  if (server.transport === "http" && server.auth === undefined)
+    notes.push(
+      `the file has no server.auth, so the server listens on a loopback address only. To listen on another address, set ${DEFAULT_SERVER_TOKEN_ENV}, or ${OAUTH_ISSUER_ENV} and ${OAUTH_AUDIENCE_ENV}`,
+    );
+  if (server.transport === "stdio" && server.auth !== undefined)
+    notes.push(
+      `server.transport is stdio, so server.auth is not used and is left out; set ${TRANSPORT_ENV}=http to serve over HTTP`,
+    );
+  for (const note of notes) io.stderr(`instant-mcp env: ${note}\n`);
+  return 0;
+}
+
+/** How a credential is sent, for comparing a file with the description. */
+function how(
+  credential:
+    | { readonly type: "bearer" }
+    | { readonly type: "header"; readonly header: string },
+): string {
+  return credential.type === "bearer"
+    ? "a bearer token"
+    : `the ${credential.header.toLowerCase()} header`;
+}

@@ -177,6 +177,7 @@ must be allowed to write there.
 | Where the configuration is  | Mount it at `/config/instant-mcp.yaml`, or give the whole command with another `--config` path.                                                                      |
 | The API's address           | `INSTANT_MCP_BASE_URL`, and the other variables in [Environment-variable overrides](../configuration.md#environment-variable-overrides).                                               |
 | Secrets                     | Environment variables named by the configuration (`credentials.env`, `server.auth.env`). The values never go in the file or the image.                               |
+| No configuration file at all | Give the command `serve` and set `INSTANT_MCP_API` and the other variables in [Configure a hosted server from environment variables](configure-from-environment.md). Read operations only. |
 
 The configuration must be readable by user id 1000, or by everyone. Nothing in the image needs to
 write to disk, so the container can run with a read-only file system (`--read-only`) and without
