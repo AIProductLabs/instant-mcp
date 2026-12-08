@@ -54,6 +54,7 @@ loads hold the token and can call every tool the configuration exposes.
 
 ```text
 instant-mcp serve: serving 3 tool(s) over http at http://127.0.0.1:3000/mcp
+instant-mcp serve: for the steps to add it to a client, run: instant-mcp connect --config /path/to/instant-mcp.yaml
 instant-mcp serve: callers of /mcp must send a bearer token (1 accepted)
 instant-mcp serve: browser pages on https://inspector.example.com may call /mcp
 ```

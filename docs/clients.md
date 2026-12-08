@@ -1,0 +1,202 @@
+# Clients
+
+Running the server is half of the setup. The other half is adding it to an MCP client, and each
+client does that differently: a command, an entry in a JSON file, a settings screen, a link. This
+page shows how to get the exact steps for your client, and records which clients have been checked
+against which transport and authentication.
+
+`connect` is in releases after 0.3.0.
+
+## Print the steps for a client
+
+```sh
+npx instant-mcp connect --config instant-mcp.yaml
+```
+
+`connect` reads the configuration and prints, for each client, what to do: the command to run, the
+entry and the file it goes in, or the settings screen and the values to enter. For Cursor and VS
+Code it also prints an install link. It changes nothing, and it never reads or prints a token.
+
+| You have                                             | Run                                                                    |
+| ---------------------------------------------------- | ---------------------------------------------------------------------- |
+| A configuration that serves over stdio (the default) | `instant-mcp connect --config instant-mcp.yaml`                        |
+| A configuration with `server.transport: http`        | The same. The steps give the client the server's URL                   |
+| A server that is already running somewhere           | `instant-mcp connect --url https://mcp.example.com/mcp --auth bearer` |
+| One client only                                      | Add `--client claude-code`                                             |
+
+The clients are `claude-code`, `claude-desktop`, `claude-web`, `chatgpt`, `cursor` and `vscode`.
+
+For Claude Code, the output is a command to paste:
+
+```sh
+npx instant-mcp connect --config instant-mcp.yaml --client claude-code --name weather
+```
+
+```text
+"weather" over stdio: the client starts npx -y instant-mcp@0.3.0 serve --config /home/you/weather/instant-mcp.yaml
+
+Claude Code (claude-code)
+  Run:
+
+    claude mcp add weather -- npx -y instant-mcp@0.3.0 serve --config /home/you/weather/instant-mcp.yaml
+
+  Start a new Claude Code session to load the server.
+```
+
+`--name` is the name the client lists the server under. Without it, the name comes from the API's
+title.
+
+### A server on another machine
+
+Over HTTP, a client needs the server's URL as the client reaches it, which is not the address the
+server listens on when a proxy or a host is in front of it. `connect` takes it from the first of
+these that is set:
+
+1. `--url`
+2. the environment variable `INSTANT_MCP_PUBLIC_URL`
+3. `server.auth.resource` (or `audience`), when `server.auth.type` is `oauth`
+4. the address in the configuration, `http://127.0.0.1:<port>/mcp`. Only this machine reaches it,
+   and the output says so.
+
+A URL with no path gets `/mcp`, the path the server answers on.
+
+The steps say which authentication the client will use. With `--config` that comes from
+`server.auth`. With `--url` alone, say it with `--auth none`, `--auth bearer` or `--auth oauth`
+(default `none`); `connect` does not contact the server to find out.
+
+```sh
+npx instant-mcp connect --config instant-mcp.yaml --url https://mcp.example.com/mcp --client claude-code
+```
+
+```text
+"weather-gov-api" over http at https://mcp.example.com/mcp (from --url)
+Authentication: a bearer token. A client sends "Authorization: Bearer <token>" with a token the server accepts. The server reads the tokens it accepts from INSTANT_MCP_SERVER_TOKEN.
+
+Claude Code (claude-code)
+  With the token in INSTANT_MCP_SERVER_TOKEN in this shell, run:
+
+    claude mcp add --transport http weather-gov-api https://mcp.example.com/mcp --header "Authorization: Bearer $INSTANT_MCP_SERVER_TOKEN"
+
+  Start a new Claude Code session to load the server.
+```
+
+The token is never in the output. The command reads it from an environment variable of your shell
+(on Windows, where shells differ, it has `<token>` for you to replace), the Cursor entry refers to
+`${env:NAME}`, and the VS Code entry makes VS Code ask for it.
+
+When `serve` starts over HTTP it prints the URL it listens on, the public URL if
+`INSTANT_MCP_PUBLIC_URL` is set, and the `connect` command for its configuration:
+
+```text
+instant-mcp serve: serving 3 tool(s) over http at http://0.0.0.0:3000/mcp
+instant-mcp serve: clients reach it at https://mcp.example.com/mcp (INSTANT_MCP_PUBLIC_URL)
+instant-mcp serve: for the steps to add it to a client, run: instant-mcp connect --config /srv/weather/instant-mcp.yaml
+```
+
+### What a client cannot do
+
+`connect` says so instead of printing steps that would not work. With `--client`, it exits with
+status 1.
+
+- **Claude on the web and ChatGPT** run on their vendor's servers. They cannot start a process on
+  your machine, so they need the HTTP transport, at an `https` URL on the public internet. A
+  `localhost` address does not work for them.
+- **Claude on the web, ChatGPT, and Claude Desktop's connectors** offer OAuth or no authentication.
+  They have no field for a bearer token. Use [`server.auth.type: oauth`](how-to/sign-in-with-oauth.md)
+  for them.
+- **Claude Desktop** starts servers listed in `claude_desktop_config.json` over stdio. A server at a
+  URL is added as a connector in its settings, and is called from Anthropic's servers, under the
+  same two limits.
+
+### `install` and `connect`
+
+[`install`](how-to/connect-a-client.md) writes the stdio entry into the client's configuration for
+you. `connect` prints the steps and leaves the writing to you, and also covers servers reached by
+URL. Both read the same description of each client (one file per client in
+[`src/clients/`](../src/clients)), so the entry `connect` prints is the entry `install` writes.
+
+## Which clients have been checked
+
+A cell says what was checked and when. Nothing is assumed: a combination nobody has tried is
+**Unverified**, even where there is no reason to expect a problem.
+
+| Mark                  | Meaning                                                                                                                                                                 |
+| --------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Verified `date`       | A person followed the steps `connect` prints, with the versions named in the notes below the table, and the client connected. The note says how far the check went.      |
+| Stale `date`          | Verified on that date, and not checked again before a later minor release.                                                                                              |
+| Unverified            | Nobody has recorded a check. The steps `connect` prints come from the client's documentation.                                                                           |
+| Not supported         | The client has no way to do this. `connect` says so.                                                                                                                    |
+
+| Client                               | stdio                   | HTTP, no authentication | HTTP, bearer token      | HTTP, OAuth   |
+| ------------------------------------ | ----------------------- | ----------------------- | ----------------------- | ------------- |
+| Claude Code (`claude-code`)          | Verified 2026-12-07 [1] | Verified 2026-12-07 [2] | Verified 2026-12-07 [2] | Unverified    |
+| Claude Desktop (`claude-desktop`)    | Unverified              | Unverified              | Not supported [3]       | Unverified    |
+| Claude on the web (`claude-web`)     | Not supported           | Unverified              | Not supported [3]       | Unverified    |
+| ChatGPT (`chatgpt`)                  | Not supported           | Unverified              | Not supported [3]       | Unverified    |
+| Cursor (`cursor`)                    | Unverified              | Unverified              | Unverified              | Unverified    |
+| VS Code (`vscode`)                   | Unverified              | Unverified              | Unverified              | Unverified    |
+
+Notes:
+
+1. Claude Code 2.1.339 on Linux, with instant-mcp 0.3.0 from npm and `examples/nws`. The command
+   printed by `connect --client claude-code` was pasted unchanged; `claude mcp list` then reported
+   the server as connected, which means Claude Code started the process and completed `initialize`
+   with it. No tool was called from a Claude Code session.
+2. Claude Code 2.1.339 on Linux, with instant-mcp built from `main` after 0.3.0, serving
+   `examples/nws` on a loopback address, once without `server.auth` and once with
+   `server.auth.type: bearer`. The commands printed by `connect --client claude-code` were pasted
+   unchanged, the bearer one with the token in the environment variable it names; `claude mcp list`
+   reported both servers as connected. No tool was called from a Claude Code session.
+3. From the client's settings screen as its documentation describes it: a URL, and OAuth or
+   nothing. Not confirmed by hand.
+
+OAuth support in Instant MCP is a preview: no client has yet been connected through a real identity
+provider ([#88](https://github.com/AIProductLabs/instant-mcp/issues/88)), which is why that column
+is unverified throughout.
+
+Other clients (Grok, and any client that speaks MCP over stdio or Streamable HTTP) are not listed
+because nobody has recorded a check. They are added to the table, and to `connect`, when someone
+has verified them.
+
+### What is tested automatically
+
+Hosted chat clients cannot be driven by a test. What can be automated is the server's side of the
+conversation: [`test/e2e/conformance.test.ts`](../test/e2e/conformance.test.ts) starts the built
+`instant-mcp serve` as a process and drives it with the client from the official MCP SDK
+(`@modelcontextprotocol/sdk`), in four modes.
+
+| Mode                        | What the test checks                                                                                           |
+| --------------------------- | -------------------------------------------------------------------------------------------------------------- |
+| stdio                       | `initialize`, `ping`, `tools/list`, a tool call, a call with invalid arguments, a call to an unlisted tool      |
+| HTTP, no authentication     | The same, and that a caller that sends nothing is accepted                                                      |
+| HTTP, bearer token          | The same, and that a caller with no token or a wrong one gets `401` with a `WWW-Authenticate: Bearer` challenge |
+| HTTP, OAuth                 | The same as bearer, with a signed access token, and that the challenge names the protected resource metadata    |
+
+It also checks that the four modes list the same tools and return the same result for the same
+call. The OAuth mode uses an authorization server that the test starts; it signs tokens but does
+not take a person through a sign-in page. The test runs with `npm test` and in CI on every pull
+request.
+
+A passing conformance test says the server follows the protocol as the SDK client speaks it. It
+does not say a particular client works: clients differ in which protocol version they ask for, how
+they register with an identity provider, and what their settings screens accept. That is what the
+table above is for.
+
+### Re-verify before a minor release
+
+Before a minor release (X.Y.0), for each cell of the table:
+
+1. Run `instant-mcp connect` for the client and the combination, and follow the steps it prints
+   with the current version of the client.
+2. If the client connects and lists the tools, write `Verified` with today's date, and update the
+   note with the client's version, the operating system, the instant-mcp version, and how far the
+   check went (connected, listed tools, called a tool).
+3. If you cannot check it, change `Verified` to `Stale` and keep the old date.
+4. If it does not work, open an issue, write `Unverified`, and link the issue in a note. If the
+   steps `connect` prints are wrong, fix the client's file in `src/clients/`.
+
+A test (`test/connect.test.ts`) fails if a client `connect` knows has no row, or if a cell is
+neither `Verified` or `Stale` with a date, `Unverified`, nor `Not supported`.
+
+To report a check of a client that is not listed, or a result that differs, open an issue with the
+client's name and version, the operating system, and the `connect` output you followed.

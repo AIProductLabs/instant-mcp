@@ -78,6 +78,7 @@ docker logs instant-mcp
 
 ```text
 instant-mcp serve: serving 3 tool(s) over http at http://0.0.0.0:3000/mcp
+instant-mcp serve: for the steps to add it to a client, run: instant-mcp connect --config /config/instant-mcp.yaml
 instant-mcp serve: callers of /mcp must send a bearer token (1 accepted)
 ```
 

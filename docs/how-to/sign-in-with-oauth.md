@@ -79,6 +79,7 @@ npx instant-mcp serve --config instant-mcp.yaml
 
 ```text
 instant-mcp serve: serving 3 tool(s) over http at http://0.0.0.0:3000/mcp
+instant-mcp serve: for the steps to add it to a client, run: instant-mcp connect --config /path/to/instant-mcp.yaml
 instant-mcp serve: callers of /mcp must send an access token from https://auth.example.com/
 ```
 
