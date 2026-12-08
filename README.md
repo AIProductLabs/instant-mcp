@@ -18,6 +18,19 @@ Agents need to call real APIs, and the two common ways to let them both cost som
 | Let the agent call the API directly | Give the agent credentials and docs               | No filtering: the agent can call everything the credentials allow                     |
 | **Instant MCP**                     | One runtime, an API description and a configuration | One codebase for many APIs; the configuration decides what the agent can see and call |
 
+## Install
+
+**Claude Desktop, without a terminal.** Download
+[`instant-mcp.mcpb`](https://github.com/AIProductLabs/instant-mcp/releases/latest/download/instant-mcp.mcpb)
+from the latest release and open it with Claude Desktop. Claude Desktop asks for the API's URL
+and, if the API needs one, its token, then offers the API's read operations as tools. The steps
+are in [Install the Claude Desktop extension](docs/how-to/install-in-claude-desktop.md). The file
+is attached to each release after 0.4.0.
+
+**Everything else.** Instant MCP runs with `npx`, as the quick start below shows, or from the
+[container image](docs/how-to/run-with-docker.md). `instant-mcp install` adds it to
+[Claude Desktop, Claude Code, Cursor, or VS Code](docs/how-to/connect-a-client.md).
+
 ## Quick start
 
 Instant MCP is on npm as [`instant-mcp`](https://www.npmjs.com/package/instant-mcp). With Node.js
@@ -132,6 +145,7 @@ Until 1.0 the configuration schema may still change.
 | `server.auth`: bearer token for the HTTP transport, `token` command      | Available                                                               |
 | `server.auth.type: oauth`: people sign in through your identity provider | Preview: not yet verified with real clients ([#88](https://github.com/AIProductLabs/instant-mcp/issues/88)) |
 | OAuth client credentials                                                 | Planned ([#41](https://github.com/AIProductLabs/instant-mcp/issues/41)) |
+| [Claude Desktop extension](docs/how-to/install-in-claude-desktop.md) (`instant-mcp.mcpb`): install from a file, with a form | Attached to each release after 0.4.0; not yet installed by hand in Claude Desktop |
 | Container image `ghcr.io/aiproductlabs/instant-mcp` (amd64 and arm64)    | Published from the first release after 0.3.0; see [Run with Docker](docs/how-to/run-with-docker.md) |
 
 ## Links

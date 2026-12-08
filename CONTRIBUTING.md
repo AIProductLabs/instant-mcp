@@ -64,6 +64,7 @@ npm run lint
 npm run typecheck
 npm test
 npm run smoke:pack
+npm run smoke:extension
 ```
 
 `npm run smoke:pack` builds, packs the package, installs the tarball into an empty temporary
@@ -73,6 +74,10 @@ directory, and runs the installed `instant-mcp`: `--help`, `--version`, `validat
 It also fails if the tarball contains anything other than `dist/`, `README.md`, `LICENSE`,
 `package.json`, and `schema/instant-mcp.v1.schema.json`. CI runs the same checks. After a release, `node scripts/published-smoke.mjs <version>`
 runs them against the version installed from npm.
+
+`npm run smoke:extension` builds the [Claude Desktop extension](#claude-desktop-extension) from the
+checkout, validates its manifest with the packaging tool, and starts the packed server. It
+downloads the packaging tool from npm, and calls no API.
 
 A change to the `Dockerfile`, to `examples/docker/` or to the image's smoke test also runs the
 `Docker` workflow, which builds the image and starts it: see [Container image](#container-image).
@@ -175,7 +180,8 @@ A release is made by merging a pull request. Two workflows do the work:
   worked out from the [conventional commits](https://www.conventionalcommits.org/) merged since the
   last release (see [Pull request titles](#pull-request-titles)). Merging that pull request creates the version tag and the GitHub Release.
 - [`release.yml`](.github/workflows/release.yml) runs when a version tag is created. It publishes to
-  npm, completes the release, publishes the container image, and lists a stable version in the
+  npm, completes the release, publishes the container image, attaches the
+  [Claude Desktop extension](#claude-desktop-extension), and lists a stable version in the
   [MCP Registry](#mcp-registry):
 
 | Job | What it does |
@@ -185,6 +191,7 @@ A release is made by merging a pull request. Two workflows do the work:
 | `github-release` | Attaches the tarball to the GitHub Release. |
 | `verify-published` | Waits, for up to 20 minutes, until npm lists the version and serves its tarball (`scripts/wait-for-npm.mjs`). Runs it with `npx`, then installs it into an empty directory and runs the packed-tarball smoke checks against it: the job fails if the published package cannot list its tools over stdio or HTTP. |
 | `publish-image` | Builds the [container image](#container-image) from the version on npm, runs it (`scripts/docker-smoke.mjs`), then builds it for `linux/amd64` and `linux/arm64` and pushes it to `ghcr.io/aiproductlabs/instant-mcp` with build provenance and an SBOM. Skipped if the version's image tag already exists. |
+| `publish-extension` | Builds the [Claude Desktop extension](#claude-desktop-extension) `instant-mcp.mcpb` from the version on npm, validates its manifest, starts the packed server (`scripts/build-extension.mjs`), and attaches the file to the GitHub Release. A re-run replaces the file. |
 | `publish-registry` | Publishes [`server.json`](server.json) to the official [MCP Registry](#mcp-registry), so the listing shows the new version. Runs for a stable version only. Publishes nothing if the registry already lists the version. |
 
 To release:
@@ -205,8 +212,9 @@ To release:
    reviewer of the `npm` environment approves the `publish` job (Actions, the run, "Review
    deployments").
 5. The workflow then runs `npx instant-mcp@X.Y.Z --version` and the smoke checks against npm,
-   and ends by pushing the container image `ghcr.io/aiproductlabs/instant-mcp:X.Y.Z` and, for a
-   stable version, publishing the version to the MCP Registry.
+   and ends by pushing the container image `ghcr.io/aiproductlabs/instant-mcp:X.Y.Z`, attaching
+   `instant-mcp.mcpb` to the GitHub Release and, for a stable version, publishing the version to
+   the MCP Registry.
 6. Open the [npm package page](https://www.npmjs.com/package/instant-mcp) and check that it shows
    the new version's README and that the link to the documentation for version X.Y.Z opens.
 
@@ -337,6 +345,17 @@ version to return to the stable track.
 - **In `publish-image`:** the version is on npm and no image tag was moved unless the step "Build
   for both architectures and push" succeeded. Re-run the failed jobs. If the push is refused with
   `denied` or `403`, see "Container registry" under [One-time setup](#one-time-setup-maintainer).
+- **In `publish-extension`:** the version is on npm, and the image and the registry listing are
+  not affected. The release has no `instant-mcp.mcpb`, so the README's download link still gives
+  the previous version's file. Read the failed step, then re-run the failed jobs.
+  - _"Build and run the extension" fails with `is not the package that was pinned`:_ npm served a
+    different `@anthropic-ai/mcpb` than the one pinned in `scripts/build-extension.mjs`. Do not
+    re-run. Compare `MCPB_INTEGRITY` with `npm view @anthropic-ai/mcpb@<version> dist.integrity`.
+  - _It fails on validation or when the packed server is started:_ fix `extension/` in a pull
+    request. The file can then be built from that commit for the version that is already on npm,
+    and attached by a maintainer:
+    `node scripts/build-extension.mjs --package instant-mcp@X.Y.Z --out out` and
+    `gh release upload vX.Y.Z out/instant-mcp.mcpb --clobber`.
 - **In `publish-registry`:** the version is on npm and the image is not affected. Read the failed
   step, then re-run the failed jobs; a version the registry already lists is not published again.
   - _"Check whether the registry already lists this version" fails with a status other than 200
@@ -402,6 +421,49 @@ To withdraw a version from the listing, a maintainer runs
 "MCP Registry" under [One-time setup](#one-time-setup-maintainer).
 
 [mcp-publisher]: https://github.com/modelcontextprotocol/registry/blob/main/docs/reference/cli/commands.md
+
+### Claude Desktop extension
+
+`instant-mcp.mcpb` is an [MCP Bundle](https://github.com/modelcontextprotocol/mcpb) (MCPB, the
+format of Claude Desktop extensions): a zip file with a manifest, a server entry and the
+`instant-mcp` package with its runtime dependencies. Users read about it in
+[Install the Claude Desktop extension](docs/how-to/install-in-claude-desktop.md).
+
+- **[`extension/manifest.json`](extension/manifest.json)** declares the settings form (`user_config`:
+  the API URL, an optional operations list, and an optional token marked `sensitive`, which the
+  client keeps in the operating system's secure store) and how to start the server. Its
+  `version` is `0.0.0` in the repository: the build writes the version of the package it
+  installed, so the bundle's version is always the version inside. Release Please does not touch
+  the file.
+- **[`extension/server/`](extension/server)** is the server entry. The client puts each setting in
+  an environment variable; `launch.js` turns them into `serve --api=<url>
+  [--operations=<list>]` and `INSTANT_MCP_TOKEN`, and `index.js` runs the packed CLI with that.
+  A setting left empty must be left out. The packaging tool's own substitution code leaves the
+  placeholder (`${user_config.api_token}`) as written when it has no value, so the entry treats
+  an empty value and an unfilled placeholder alike. This is why the manifest does not pass the
+  settings to `instant-mcp` directly: the placeholder would be sent to the API as its token.
+  `test/extension.test.ts` covers the mapping. When a setting is added, add it to the manifest,
+  to `launch.js` and to that test.
+- **One build path.** [`scripts/build-extension.mjs`](scripts/build-extension.mjs) installs the
+  package into the bundle, from npm with `--package instant-mcp@X.Y.Z` (the Release workflow) or
+  else from a tarball packed from the checkout (`npm run smoke:extension`, in CI). It validates
+  the manifest with `mcpb validate`, packs with `mcpb pack`, unpacks the result and starts its
+  server.
+- **The packaging tool** is `@anthropic-ai/mcpb`, pinned in the script by version and by the
+  integrity hash npm records for it (`MCPB_VERSION`, `MCPB_INTEGRITY`). It is installed into a
+  temporary directory with `--ignore-scripts` and is not a dependency of this package, so
+  Dependabot does not update the two values, and the tool's own dependencies are not pinned. To
+  upgrade, change both; `npm view @anthropic-ai/mcpb@<version> dist.integrity` prints the hash.
+- **The manifest format.** `manifest_version` is `0.3`, the current version in the format's
+  specification (`MANIFEST.md` in the `mcpb` repository) when this was written. Read that file
+  before changing the manifest; do not rely on a remembered format.
+- **One file name.** The file is `instant-mcp.mcpb` in every release, so
+  `https://github.com/AIProductLabs/instant-mcp/releases/latest/download/instant-mcp.mcpb`, which
+  the README links, is the newest stable version. A pre-release also gets the file, on its own
+  release page.
+- **Not signed.** `mcpb sign` needs a code-signing certificate, which the project does not have.
+- **Not checked by a test:** Claude Desktop itself. Installing the file by hand is recorded in
+  [`docs/clients.md`](docs/clients.md#the-claude-desktop-extension).
 
 ### Container image
 

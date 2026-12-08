@@ -23,7 +23,8 @@
     "format": "prettier --write .",
     "prepack": "npm run build",
     "schema": "npm run build && node scripts/generate-schema.mjs",
-    "smoke:pack": "node scripts/pack-smoke.mjs"
+    "smoke:pack": "node scripts/pack-smoke.mjs",
+    "smoke:extension": "node scripts/build-extension.mjs"
   },
   "dependencies": {
     "@modelcontextprotocol/sdk": "^1.32.2",
