@@ -25,7 +25,7 @@ Agents need to call real APIs, and the two common ways to let them both cost som
 from the latest release and open it with Claude Desktop. Claude Desktop asks for the API's URL
 and, if the API needs one, its token, then offers the API's read operations as tools. The steps
 are in [Install the Claude Desktop extension](docs/how-to/install-in-claude-desktop.md). The file
-is attached to each release after 0.4.0.
+is attached to each release since 0.5.0.
 
 **Everything else.** Instant MCP runs with `npx`, as the quick start below shows, or from the
 [container image](docs/how-to/run-with-docker.md). `instant-mcp install` adds it to
@@ -112,6 +112,26 @@ URL instead of starting the server itself, run `serve --transport http`: see
 with environment variables and mounts no file, set `INSTANT_MCP_API` and run `serve` alone: see
 [Configure a hosted server from environment variables](docs/how-to/configure-from-environment.md).
 
+## Large APIs and large results
+
+Two settings, both in releases since 0.5.0, keep a large API from filling an agent's context.
+
+**Search mode.** By default every allowlisted operation is a tool, and a client sends every tool's
+definition to the model before the agent does anything. When the allowlist is too large for one
+tool per operation, a few hundred operations or more tools than your client accepts,
+`tools.mode: search` serves the same allowlist through three tools: one searches the operations,
+one describes an operation, and one calls it. The allowlist is still the boundary. The client then
+approves one `call_operation` tool instead of each read operation, and for a handful of operations
+the default is smaller and one step shorter. `validate` prints the size of the tool list in each
+mode. See [Serve a large API through three tools](docs/how-to/serve-a-large-api.md) and
+[Search mode](docs/configuration.md#search-mode) in the configuration reference.
+
+**Response shaping.** A result can cost more context than the whole tool list. A `response` section
+on an operation lists the fields of its JSON results to keep (`select`) or to leave out (`omit`),
+and can cut the result to a size (`maxBytes`). Errors and responses that are not JSON are returned
+as the API sent them. See [Return only the fields an agent needs](docs/how-to/shape-a-response.md)
+and [Response shaping](docs/configuration.md#response-shaping) in the configuration reference.
+
 ## What keeps it safe
 
 - **Allowlist.** Only the operations listed in the configuration become tools. The rest of the API
@@ -136,20 +156,22 @@ Until 1.0 the configuration schema may still change.
 | `validate`: check a configuration and list the tools it exposes          | Available                                                               |
 | `serve`: MCP server over stdio                                           | Available                                                               |
 | OpenAPI 3.0 and 3.1 descriptions, from a local JSON or YAML file         | Available                                                               |
-| Swagger 2.0 (OpenAPI 2.0) descriptions                                   | Available after 0.3.0; see [Swagger 2.0 descriptions](docs/configuration.md#swagger-20-descriptions) |
+| Swagger 2.0 (OpenAPI 2.0) descriptions                                   | Available since 0.4.0; see [Swagger 2.0 descriptions](docs/configuration.md#swagger-20-descriptions) |
 | Bearer and header credentials                                            | Available                                                               |
 | `fetch` and `refresh`: download a description and pin it by hash         | Available                                                               |
 | `init`: create a configuration from an API URL                           | Available                                                               |
-| `install` and `uninstall`: add the server to Claude Desktop, Claude Code, Cursor, or VS Code | Available after 0.3.0                               |
-| `connect`: print the steps to add a server to each client; [client compatibility table](docs/clients.md) | Available after 0.4.0                    |
+| `install` and `uninstall`: add the server to Claude Desktop, Claude Code, Cursor, or VS Code | Available since 0.4.0 |
+| `connect`: print the steps to add a server to each client; [client compatibility table](docs/clients.md) | Available since 0.5.0 |
 | `serve --api`: run from an API URL with no configuration file            | Available                                                               |
-| `serve` from environment variables alone, and `env` to print them for a configuration | Available after 0.4.0; see [Configure a hosted server from environment variables](docs/how-to/configure-from-environment.md) |
+| `serve` from environment variables alone, and `env` to print them for a configuration | Available since 0.5.0; see [Configure a hosted server from environment variables](docs/how-to/configure-from-environment.md) |
 | `serve --transport http`: Streamable HTTP on loopback, `/healthz`        | Available                                                               |
 | `server.auth`: bearer token for the HTTP transport, `token` command      | Available                                                               |
+| `tools.mode: search`: serve a large allowlist through three tools | Available since 0.5.0; see [Serve a large API through three tools](docs/how-to/serve-a-large-api.md) |
+| `response`: return only the fields of a result that an agent needs | Available since 0.5.0; see [Return only the fields an agent needs](docs/how-to/shape-a-response.md) |
 | `server.auth.type: oauth`: people sign in through your identity provider | Preview: not yet verified with real clients ([#88](https://github.com/AIProductLabs/instant-mcp/issues/88)) |
 | OAuth client credentials                                                 | Planned ([#41](https://github.com/AIProductLabs/instant-mcp/issues/41)) |
-| [Claude Desktop extension](docs/how-to/install-in-claude-desktop.md) (`instant-mcp.mcpb`): install from a file, with a form | Attached to each release after 0.4.0; not yet installed by hand in Claude Desktop |
-| Container image `ghcr.io/aiproductlabs/instant-mcp` (amd64 and arm64)    | Published from the first release after 0.3.0; see [Run with Docker](docs/how-to/run-with-docker.md) |
+| [Claude Desktop extension](docs/how-to/install-in-claude-desktop.md) (`instant-mcp.mcpb`): install from a file, with a form | Attached to each release since 0.5.0; not yet installed by hand in Claude Desktop |
+| Container image `ghcr.io/aiproductlabs/instant-mcp` (amd64 and arm64)    | Published with each release since 0.4.0; see [Run with Docker](docs/how-to/run-with-docker.md) |
 
 ## Links
 
