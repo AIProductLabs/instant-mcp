@@ -103,6 +103,7 @@ npx instant-mcp validate --config instant-mcp/examples/nws/instant-mcp.yaml
 ```text
 Configuration: /path/to/instant-mcp/examples/nws/instant-mcp.yaml
 API: weather.gov API 3.12.2
+Description format: OpenAPI 3.1
 Upstream: https://api.weather.gov
 
 Tools (3):                                                           bytes  approx. tokens

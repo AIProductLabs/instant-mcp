@@ -21,6 +21,7 @@ export function summaryLines(input: SummaryInput): string[] {
   const lines = [
     `Configuration: ${input.source}`,
     `API: ${description.title} ${description.version}`,
+    `Description format: ${description.format}`,
     `Upstream: ${input.baseUrl}`,
     "",
   ];
@@ -82,7 +83,11 @@ export function summaryJson(
   const { description, catalog, size } = input;
   return {
     configuration: input.source,
-    api: { title: description.title, version: description.version },
+    api: {
+      title: description.title,
+      version: description.version,
+      format: description.format,
+    },
     upstream: input.baseUrl,
     tools: catalog.tools.map((tool, index) => ({
       name: tool.name,

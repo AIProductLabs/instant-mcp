@@ -33,6 +33,7 @@ import {
 import {
   formatForPath,
   normalizeOpenApiDocument,
+  openApi3View,
   OpenApiLoadError,
   parseDocumentText,
   readBoundedBytes,
@@ -101,6 +102,12 @@ export interface Located {
   readonly download?: {
     /** The URL that answered with the document, as `api.source.url` takes it. */
     readonly url: string;
+    /**
+     * The origin that answered after any redirect. A Swagger 2.0 document
+     * without `host` or `schemes` is served from it. Absent when unknown:
+     * `url` then stands in.
+     */
+    readonly origin?: string;
     readonly fileName: string;
     /** False when the argument was itself the document's URL. */
     readonly probed: boolean;
@@ -113,13 +120,26 @@ export type Outcome<T> =
   | { readonly ok: true; readonly value: T }
   | { readonly ok: false; readonly message: string };
 
-/** Parse and normalize a document; the file name only decides JSON or YAML. */
-export function parseDescription(bytes: Uint8Array, fileName: string) {
+/**
+ * Parse and normalize a document; the file name only decides JSON or YAML.
+ * The returned document is the OpenAPI 3 view, so a Swagger 2.0 document's
+ * server and security schemes are read the same way. `sourceUrl` is the URL
+ * that answered with the document, after any redirect: a Swagger 2.0
+ * document that declares no `host` is served by that URL's host.
+ */
+export function parseDescription(
+  bytes: Uint8Array,
+  fileName: string,
+  sourceUrl?: string,
+) {
   const document = parseDocumentText(
     decodeDocument(bytes),
     formatForPath(fileName),
   );
-  return { document, description: normalizeOpenApiDocument(document) };
+  return {
+    document: openApi3View(document, sourceUrl),
+    description: normalizeOpenApiDocument(document),
+  };
 }
 
 /** `origin + path`, for messages: a query string may carry a token. */
@@ -178,8 +198,9 @@ export async function locateByUrl(
     }
     const limitMs = Math.min(timeoutMs, remainingMs);
     let bytes: Uint8Array;
+    let finalUrl: URL;
     try {
-      ({ bytes } = await downloadDescription(attempt.url, {
+      ({ bytes, finalUrl } = await downloadDescription(attempt.url, {
         maxBytes: args.maxDocumentBytes ?? DEFAULT_MAX_DOCUMENT_BYTES,
         timeoutMs: limitMs,
         allowPrivateNetwork: args.allowPrivateNetwork,
@@ -215,9 +236,10 @@ export async function locateByUrl(
         ok: true,
         value: {
           bytes,
-          ...parseDescription(bytes, fileName),
+          ...parseDescription(bytes, fileName, finalUrl.origin),
           download: {
             url: pinUrl(attempt.url),
+            origin: finalUrl.origin,
             fileName,
             probed: attempt.probed,
           },
@@ -226,7 +248,7 @@ export async function locateByUrl(
     } catch (error) {
       if (!(error instanceof OpenApiLoadError)) throw error;
       tried.push(
-        `${shown}: not an OpenAPI 3 document (${sanitizeLine(error.message, 120) ?? "does not load"})`,
+        `${shown}: not an OpenAPI or Swagger 2.0 document (${sanitizeLine(error.message, 120) ?? "does not load"})`,
       );
     }
   }

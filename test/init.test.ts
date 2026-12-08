@@ -12,7 +12,7 @@ import {
 } from "node:fs";
 import type { ServerResponse } from "node:http";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { Ajv } from "ajv";
 import { afterEach, describe, expect, it } from "vitest";
 import { parse as parseYaml } from "yaml";
@@ -228,6 +228,115 @@ describe("init from an API base URL", () => {
     expect(io.out).toContain(checked.io.out.trimEnd());
   });
 
+  it("starts from a Swagger 2.0 description", async () => {
+    const body = readFileSync(
+      resolve(__dirname, "openapi/fixtures/swagger2-small.yaml"),
+      "utf8",
+    );
+    const server = await serveFiles({ "/swagger.yaml": body });
+    const dir = tempDir();
+    const { code, io } = await init(
+      [
+        `${server.origin}/swagger.yaml`,
+        "--allow-private-network",
+        "--token-env",
+        "ORDERS_KEY",
+        "--out",
+        dir,
+      ],
+      { ORDERS_KEY: "k" },
+    );
+    expect(io.err).toBe("");
+    expect(code).toBe(0);
+    const doc = parsed(dir);
+    // host, basePath and schemes give the base URL, HTTPS first.
+    expect(doc.api.baseUrl).toBe("https://orders.example.com/v2");
+    expect(Object.keys(doc.operations ?? {}).sort()).toEqual([
+      "getOrder",
+      "listOrders",
+    ]);
+    // securityDefinitions give the credential.
+    expect(doc.credentials).toEqual({
+      type: "header",
+      header: "X-Api-Key",
+      env: "ORDERS_KEY",
+    });
+    expect(io.out).toContain("Description format: Swagger 2.0");
+
+    const checked = await validate(dir, { ORDERS_KEY: "k" });
+    expect(checked.io.err).toBe("");
+    expect(checked.code).toBe(0);
+    expect(checked.io.out).toContain("Description format: Swagger 2.0");
+    expect(checked.io.out).toContain("Tools (2):");
+  });
+
+  it("keeps the basePath of a Swagger 2.0 description that names no host", async () => {
+    const body = JSON.stringify({
+      swagger: "2.0",
+      info: { title: "Pets", version: "1" },
+      basePath: "/v2",
+      paths: { "/pets": { get: { operationId: "listPets" } } },
+    });
+    const server = await serveFiles({ "/docs/swagger.json": body });
+    const dir = tempDir();
+    const { code, io } = await init([
+      `${server.origin}/docs/swagger.json`,
+      "--allow-private-network",
+      "--out",
+      dir,
+    ]);
+    expect(io.err).toBe("");
+    expect(code).toBe(0);
+    // The host is the one the document was downloaded from.
+    expect(parsed(dir).api.baseUrl).toBe(`${server.origin}/v2`);
+    expect(io.out).toContain(`Base URL: ${server.origin}/v2 (from`);
+  });
+
+  it("serves a Swagger 2.0 description that names no host from the origin a redirect led to", async () => {
+    const body = JSON.stringify({
+      swagger: "2.0",
+      info: { title: "Pets", version: "1" },
+      basePath: "/v2",
+      paths: { "/pets": { get: { operationId: "listPets" } } },
+    });
+    const api = await serveFiles({ "/swagger.json": body });
+    const docs = await serve((_req, res) => {
+      res.writeHead(302, { location: `${api.origin}/swagger.json` });
+      res.end();
+    });
+    const dir = tempDir();
+    const { code, io } = await init([
+      `${docs.origin}/swagger.json`,
+      "--allow-private-network",
+      "--out",
+      dir,
+    ]);
+    expect(io.err).toBe("");
+    expect(code).toBe(0);
+    expect(parsed(dir).api.baseUrl).toBe(`${api.origin}/v2`);
+    // The pinned source is still the URL that was asked for.
+    expect(parsed(dir).api.source?.["url"]).toBe(`${docs.origin}/swagger.json`);
+  });
+
+  it("roots a found Swagger 2.0 description without a basePath at the host, not at the argument's path", async () => {
+    const body = JSON.stringify({
+      swagger: "2.0",
+      info: { title: "Pets", version: "1" },
+      paths: { "/pets": { get: { operationId: "listPets" } } },
+    });
+    const server = await serveFiles({ "/api/swagger.json": body });
+    const dir = tempDir();
+    const { code, io } = await init([
+      `${server.origin}/api`,
+      "--allow-private-network",
+      "--out",
+      dir,
+    ]);
+    expect(io.err).toBe("");
+    expect(code).toBe(0);
+    expect(parsed(dir).api.baseUrl).toBe(server.origin);
+  });
+
   it("tries the common paths at the root of the origin too", async () => {
     const server = await serveFiles({ "/v3/api-docs": document(PETS) });
     const dir = tempDir();
@@ -287,7 +396,7 @@ describe("init from an API base URL", () => {
 
   it("says what was tried when no description is found", async () => {
     const server = await serveFiles({
-      "/swagger.json": JSON.stringify({ swagger: "2.0", info: {}, paths: {} }),
+      "/swagger.json": JSON.stringify({ swagger: "1.2", info: {}, paths: {} }),
     });
     const dir = tempDir();
     const { code, io } = await init([
@@ -302,9 +411,9 @@ describe("init from an API base URL", () => {
     for (const path of ["/openapi.json", "/openapi.yaml", "/api-docs"])
       expect(io.err).toContain(`${server.origin}${path}: answered HTTP 404`);
     expect(io.err).toContain(
-      `${server.origin}/swagger.json: not an OpenAPI 3 document`,
+      `${server.origin}/swagger.json: not an OpenAPI or Swagger 2.0 document`,
     );
-    expect(io.err).toContain("Swagger 2.0 is not supported");
+    expect(io.err).toContain('Swagger version "1.2" is not supported');
     expect(io.err).toContain("--base-url");
     expect(readdirSync(dir)).toEqual([]);
   });

@@ -604,6 +604,49 @@ describe("serve --api: the cache", () => {
     expect(source.requests).toHaveLength(2);
   });
 
+  it("keeps the origin a redirect led to for a Swagger 2.0 description without a host", async () => {
+    const target = await api({
+      "/swagger.json": JSON.stringify({
+        swagger: "2.0",
+        info: { title: "Cache Test", version: "1" },
+        basePath: "/v2",
+        paths: { "/one": { get: { operationId: "one" } } },
+      }),
+    });
+    const docs = await server((_req, res) => {
+      res.writeHead(302, { location: `${target.origin}/swagger.json` });
+      res.end();
+    });
+    const env = { INSTANT_MCP_CACHE_DIR: tempDir() };
+    const args = [
+      "--api",
+      `${docs.origin}/swagger.json`,
+      "--allow-private-network",
+      "--print-config",
+    ];
+    const baseUrl = async () => {
+      const printed = await start(args, env, undefined, tempDir());
+      expect(printed.code).toBe(0);
+      return (parseYaml(printed.io.out) as { api: { baseUrl: string } }).api
+        .baseUrl;
+    };
+    expect(await baseUrl()).toBe(`${target.origin}/v2`);
+    // The second start reads the cache, and finds the same origin there.
+    expect(await baseUrl()).toBe(`${target.origin}/v2`);
+    expect(docs.requests).toHaveLength(1);
+
+    // An entry written before the origin was recorded uses the document's URL.
+    const meta = filesUnder(env.INSTANT_MCP_CACHE_DIR).find((f) =>
+      f.path.endsWith("meta.json"),
+    );
+    const record = JSON.parse(meta?.text ?? "{}") as Record<string, unknown>;
+    expect(record["origin"]).toBe(target.origin);
+    delete record["origin"];
+    writeFileSync(meta?.path ?? "", JSON.stringify(record));
+    expect(await baseUrl()).toBe(`${docs.origin}/v2`);
+    expect(docs.requests).toHaveLength(1);
+  });
+
   it("keeps one entry per URL", async () => {
     const a = await api({ "/openapi.json": doc(["a"]) });
     const b = await api({ "/openapi.json": doc(["b"]) });

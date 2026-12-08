@@ -21,6 +21,7 @@ PETSTORE_TOKEN=example-token npx instant-mcp validate --config instant-mcp/examp
 instant-mcp validate: warning: GET /health skipped: no operationId
 Configuration: /path/to/instant-mcp/examples/petstore/instant-mcp.yaml
 API: Petstore 1.0.0
+Description format: OpenAPI 3.0
 Upstream: http://127.0.0.1:4010/v1
 
 Tools (2):                               bytes  approx. tokens
@@ -90,7 +91,8 @@ PETSTORE_TOKEN=example-token npx instant-mcp validate --json --config instant-mc
   "configuration": "/path/to/instant-mcp/examples/petstore/instant-mcp.yaml",
   "api": {
     "title": "Petstore",
-    "version": "1.0.0"
+    "version": "1.0.0",
+    "format": "OpenAPI 3.0"
   },
   "upstream": "http://127.0.0.1:4010/v1",
   "tools": [

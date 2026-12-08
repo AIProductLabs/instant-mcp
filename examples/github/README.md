@@ -99,6 +99,7 @@ instant-mcp validate: warning: POST /markdown/raw: optional requestBody has no a
 instant-mcp validate: warning: POST /repos/{owner}/{repo}/releases/{release_id}/assets: optional requestBody has no application/json media type and was ignored
 Configuration: /path/to/instant-mcp/examples/github/instant-mcp.yaml
 API: GitHub v3 REST API 1.1.4
+Description format: OpenAPI 3.0
 Upstream: https://api.github.com
 
 Tools (4):                                                                  bytes  approx. tokens

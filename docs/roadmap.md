@@ -50,7 +50,9 @@ Not built.
 
 ## 4. Additional API description formats
 
-Not built. OpenAPI 3.0 and 3.1 are the only supported formats.
+- **Shipped:** Swagger 2.0 (OpenAPI 2.0), next to OpenAPI 3.0 and 3.1. A 2.0 document is read into the same normalized operations, so the catalog, the policy and the executor are the same for all three. See [Swagger 2.0 descriptions](configuration.md#swagger-20-descriptions).
+
+Not built: the formats below.
 
 - Evaluate GraphQL introspection, Postman collections, and other structured API descriptions
 - Add a format when it can be validated, represented in the common configuration model, and maintained without weakening safety controls

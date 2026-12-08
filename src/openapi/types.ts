@@ -81,7 +81,12 @@ export interface LoadWarning {
   readonly operation?: string;
 }
 
+/** The description format a document declares, as shown to an operator. */
+export type DescriptionFormat = "OpenAPI 3.0" | "OpenAPI 3.1" | "Swagger 2.0";
+
 export interface ApiDescription {
+  /** Detected from the document's `openapi` or `swagger` field. */
+  readonly format: DescriptionFormat;
   readonly title: string;
   readonly version: string;
   /** Sorted by path template, then method. */

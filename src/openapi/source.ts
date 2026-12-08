@@ -42,7 +42,7 @@ export function loadOpenApiBytes(
   return normalizeOpenApiDocument(document, options);
 }
 
-/** Loads an OpenAPI 3.0/3.1 document (JSON or YAML) from a local file. */
+/** Loads an OpenAPI 3.0/3.1 or Swagger 2.0 document (JSON or YAML) from a local file. */
 export class OpenApiFileSource implements ApiDescriptionSource {
   constructor(
     private readonly path: string,
