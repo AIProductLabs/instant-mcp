@@ -131,9 +131,10 @@ npx instant-mcp serve --config instant-mcp/examples/nws/instant-mcp.yaml
 ```
 
 `serve` speaks MCP on stdin and stdout, so you normally do not run it yourself: your MCP client
-starts it. stdout carries only protocol messages. Logs go to stderr: a start line, then one JSON
-line per tool call (operation, method, path, status, duration). Logs never contain credentials,
-request headers, or bodies. The server exits when the client closes the connection.
+starts it. stdout carries only protocol messages. Logs go to stderr: any warnings from
+loading the configuration (the pet store example prints `warning: GET /health skipped: no
+operationId`), then a start line, then one JSON line per tool call (operation, method, path, status,
+duration). Logs never contain credentials, request headers, or bodies. The server exits when the client closes the connection.
 
 For a client that connects by URL instead, see [Connect over HTTP](#connect-over-http).
 
@@ -229,7 +230,8 @@ Restart or reload the client so it starts the server, then ask:
 
 The agent can only see three tools: `point`, `gridpoint_forecast`, and `alerts_active_area`. The
 other 66 NWS operations are not listed, and a call to any of them by name is rejected before a
-request is made. A typical run:
+request is made. The client receives an MCP error (`-32602`, `unknown tool "<name>"`), not a tool
+result with `isError`. A typical run:
 
 1. `point` with `{ "latitude": 39.7456, "longitude": -97.0892 }`. The result is the NWS GeoJSON
    for that location, including `gridId` (`TOP`), `gridX` (`32`), `gridY` (`81`), and the state
@@ -241,7 +243,9 @@ request is made. A typical run:
 
 Each tool result is text: the HTTP status line, the `Content-Type` (NWS answers with
 `application/geo+json`), and the response body. A non-2xx response is returned as a tool error, so
-the agent can see what went wrong. Your client's server log shows the one-line JSON record for each
+the agent can see what went wrong. Arguments that do not match the operation's schema are also
+rejected as a tool error, one that starts `Error (invalid-arguments)`: it is produced locally, and
+the upstream API was not called. Your client's server log shows the one-line JSON record for each
 call.
 
 ## Offline example: pet store
