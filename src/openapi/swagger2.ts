@@ -245,8 +245,9 @@ function sourceOrigin(
 }
 
 /**
- * `host`, `basePath` and `schemes` as one server URL, HTTPS when the document
- * offers it or names no scheme.
+ * `host`, `basePath` and `schemes` as one server URL. The scheme is HTTPS
+ * when the document offers it; with no `schemes`, the one the document was
+ * downloaded with, and HTTPS for a document that was not downloaded.
  *
  * Swagger 2.0 says a document without `host` is served by the host it was
  * downloaded from, and one without `schemes` over the scheme it was
@@ -280,12 +281,12 @@ export function serverUrl(
           : null;
   if (declaredScheme === null) return undefined;
 
+  const source = sourceOrigin(sourceUrl);
   const host = root["host"];
   if (typeof host === "string" && host !== "")
-    return `${declaredScheme ?? "https"}://${host}${path}`;
+    return `${declaredScheme ?? source?.scheme ?? "https"}://${host}${path}`;
   // A host that is present but unusable is not replaced.
   if (host !== undefined) return undefined;
-  const source = sourceOrigin(sourceUrl);
   if (source === undefined) return undefined;
   const scheme = declaredScheme ?? source.scheme;
   if (path === "" && scheme === source.scheme) return undefined;

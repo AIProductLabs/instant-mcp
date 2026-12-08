@@ -652,6 +652,34 @@ describe("Swagger 2.0: what init reads", () => {
     [{ schemes: ["ws"] }, "https://example.com/swagger.json", undefined],
     [{ schemes: ["http"] }, undefined, undefined],
     [{ host: "", schemes: ["http"] }, "https://example.com/a.json", undefined],
+    // A declared host with no schemes: the scheme it was downloaded with.
+    [
+      { host: "api.example.com:8080", basePath: "/v2" },
+      "http://docs.example.com/swagger.json",
+      "http://api.example.com:8080/v2",
+    ],
+    [
+      { host: "api.example.com" },
+      "http://docs.example.com/swagger.json",
+      "http://api.example.com",
+    ],
+    // Declared schemes win over the source's, with a host as without one.
+    [
+      { host: "api.example.com", schemes: ["https"] },
+      "http://docs.example.com/swagger.json",
+      "https://api.example.com",
+    ],
+    [
+      { host: "api.example.com", schemes: ["http"] },
+      "https://docs.example.com/swagger.json",
+      "http://api.example.com",
+    ],
+    // A source that is not an HTTP URL lends no scheme.
+    [
+      { host: "api.example.com" },
+      "file:///tmp/swagger.json",
+      "https://api.example.com",
+    ],
     // Nothing to preserve: the caller falls back to what it was given.
     [{}, "https://example.com/swagger.json", undefined],
     [
