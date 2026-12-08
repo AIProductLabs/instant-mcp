@@ -155,6 +155,29 @@ Notes:
 3. From the client's settings screen as its documentation describes it: a URL, and OAuth or
    nothing. Not confirmed by hand.
 
+### The Claude Desktop extension
+
+Claude Desktop can also install Instant MCP from a file, `instant-mcp.mcpb`, which is attached to
+each release after 0.4.0: see
+[Install the Claude Desktop extension](how-to/install-in-claude-desktop.md). The extension runs
+`serve --api` over stdio, so it belongs to the stdio cell of the Claude Desktop row, and it is a
+second way in that has to be checked on its own.
+
+| Way in                                  | Status     |
+| --------------------------------------- | ---------- |
+| `instant-mcp.mcpb` opened in Claude Desktop | Unverified |
+
+Nobody has recorded installing the file in Claude Desktop, filling in the form and calling a tool.
+What is known comes from the packaging tool and from tests: the manifest is valid, and the packed
+server starts with the form's values and lists the tools. Two things only a check by hand can
+show: that the Node.js Claude Desktop ships is 22.12 or later, which Instant MCP needs, and what
+Claude Desktop passes for a setting left empty (the server entry accepts an empty value and an
+unfilled placeholder alike).
+
+To record a check, follow [Re-verify before a minor release](#re-verify-before-a-minor-release)
+with the guide's steps in place of `connect`, and note the Claude Desktop version and the
+operating system.
+
 OAuth support in Instant MCP is a preview: no client has yet been connected through a real identity
 provider ([#88](https://github.com/AIProductLabs/instant-mcp/issues/88)), which is why that column
 is unverified throughout.

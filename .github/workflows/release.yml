@@ -2,8 +2,8 @@ name: Release
 
 # Publishes a version to npm when a version tag (vX.Y.Z) is created, then
 # completes the GitHub Release, checks the published package, publishes the
-# container image built from it, and lists a stable version in the MCP
-# Registry. The tag is
+# container image built from it, attaches the Claude Desktop extension built
+# from it, and lists a stable version in the MCP Registry. The tag is
 # normally created by merging the Release Please pull request (see
 # release-please.yml); an admin can also push one by hand. See "Releasing" in
 # CONTRIBUTING.md.
@@ -17,13 +17,17 @@ name: Release
 #   publish-image     builds the container image from the version on npm,
 #                     runs it, and pushes it to GitHub Container Registry for
 #                     linux/amd64 and linux/arm64
+#   publish-extension builds the Claude Desktop extension (instant-mcp.mcpb)
+#                     from the version on npm, runs it, and attaches it to
+#                     the GitHub Release
 #   publish-registry  publishes server.json to the official MCP Registry, for
 #                     a stable version only
 #
 # Re-running a failed run is safe: a version that is already on npm is not
 # published again, an existing GitHub Release keeps its notes, an image whose
-# version tag exists is not pushed again, and a version that the MCP Registry
-# already lists is not published to it again.
+# version tag exists is not pushed again, the extension is built again from
+# the same version and replaces the attached file, and a version that the MCP
+# Registry already lists is not published to it again.
 
 on:
   push:
@@ -342,6 +346,49 @@ jobs:
             echo "::error::Pre-release $VERSION became the latest image tag."
             exit 1
           fi
+
+  publish-extension:
+    # Builds the Claude Desktop extension, instant-mcp.mcpb, and attaches it
+    # to the GitHub Release. After verify-published, so the bundle holds the
+    # package that is on npm and has been run; after github-release, so the
+    # release exists. See "Claude Desktop extension" in CONTRIBUTING.md.
+    needs: [verify, verify-published, github-release]
+    if: ${{ !cancelled() && needs.verify.result == 'success' && needs.verify-published.result == 'success' && needs.github-release.result == 'success' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write # attach the bundle to the GitHub Release
+    env:
+      VERSION: ${{ needs.verify.outputs.version }}
+    steps:
+      # The tag's checkout supplies the manifest, the server entry and the
+      # build script. instant-mcp itself is installed from npm. The token is
+      # not left in the checkout: only the last step uses one.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+
+      # Installs the version from npm into the bundle, validates the manifest
+      # with the pinned packaging tool, packs, then unpacks the file and
+      # starts its server. No dependencies of this repository are installed.
+      - name: Build and run the extension
+        timeout-minutes: 10
+        run: |
+          node scripts/build-extension.mjs --package "instant-mcp@$VERSION" --out release
+
+      # One file name for every version, so that
+      # releases/latest/download/instant-mcp.mcpb is always the newest stable
+      # one. --clobber: a re-run replaces the file.
+      - name: Attach the extension to the GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ github.ref_name }}
+        run: gh release upload "$TAG" release/instant-mcp.mcpb --clobber
 
   publish-registry:
     # Lists the version in the official MCP Registry

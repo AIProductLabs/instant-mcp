@@ -14,6 +14,7 @@ with [Getting started](../getting-started.md). Every field is described in the
 | Get completion and error marks while I edit the file | [Get completion in your editor](editor-completion.md)   |
 | Review a configuration before an agent uses it      | [Check a configuration](check-a-configuration.md)        |
 | Add the server to Claude, Cursor, or VS Code        | [Add the server to an MCP client](connect-a-client.md)   |
+| Add an API to Claude Desktop without a terminal     | [Install the Claude Desktop extension](install-in-claude-desktop.md) |
 | See the exact steps for my client, or whether it is known to work | [Clients](../clients.md)                   |
 | Reach an API on my machine or my company's network  | [Use an API on your own network](private-network.md)     |
 | Let a client on another machine connect             | [Require a token over HTTP](require-a-token.md)          |

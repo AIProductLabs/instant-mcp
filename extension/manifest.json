@@ -1,0 +1,61 @@
+{
+  "manifest_version": "0.3",
+  "name": "instant-mcp",
+  "display_name": "Instant MCP",
+  "version": "0.0.0",
+  "description": "Turn an API you already have into a small, safe set of tools for an AI agent.",
+  "long_description": "Give Instant MCP the address of an API that publishes an OpenAPI description. It serves the API's read operations (GET, HEAD, OPTIONS) as tools. Nothing can be created, changed or deleted through it.\n\nIf the API has more than 20 read operations, list the ones you want in the Operations setting. If the API needs a key or token, enter it in the API token setting; it is kept in your operating system's secure storage.",
+  "author": {
+    "name": "AIProductLabs",
+    "url": "https://github.com/AIProductLabs"
+  },
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/AIProductLabs/instant-mcp"
+  },
+  "homepage": "https://github.com/AIProductLabs/instant-mcp#readme",
+  "documentation": "https://github.com/AIProductLabs/instant-mcp/blob/main/docs/how-to/install-in-claude-desktop.md",
+  "support": "https://github.com/AIProductLabs/instant-mcp/issues",
+  "license": "Apache-2.0",
+  "keywords": ["mcp", "openapi", "api", "tools"],
+  "server": {
+    "type": "node",
+    "entry_point": "server/index.js",
+    "mcp_config": {
+      "command": "node",
+      "args": ["${__dirname}/server/index.js"],
+      "env": {
+        "INSTANT_MCP_EXTENSION_API": "${user_config.api_url}",
+        "INSTANT_MCP_EXTENSION_OPERATIONS": "${user_config.operations}",
+        "INSTANT_MCP_EXTENSION_TOKEN": "${user_config.api_token}"
+      }
+    }
+  },
+  "tools_generated": true,
+  "compatibility": {
+    "runtimes": {
+      "node": ">=22.12.0"
+    }
+  },
+  "user_config": {
+    "api_url": {
+      "type": "string",
+      "title": "API URL",
+      "description": "The address of the API, or of its OpenAPI description. For example https://api.weather.gov",
+      "required": true
+    },
+    "operations": {
+      "type": "string",
+      "title": "Operations (optional)",
+      "description": "The operations to offer as tools, as operationIds separated by commas. For example point,gridpoint_forecast. Leave empty to offer every read operation. Needed when the API has more than 20.",
+      "required": false
+    },
+    "api_token": {
+      "type": "string",
+      "title": "API token (optional)",
+      "description": "The API's key or bearer token, if it needs one. Leave empty for an API that needs none.",
+      "sensitive": true,
+      "required": false
+    }
+  }
+}

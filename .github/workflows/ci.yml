@@ -35,6 +35,10 @@ jobs:
         run: node dist/cli/main.js --help
       - name: Smoke test the packed tarball
         run: npm run smoke:pack
+      # Builds the Claude Desktop extension from this code, validates its
+      # manifest with the packaging tool, and starts the packed server.
+      - name: Build and run the Claude Desktop extension
+        run: npm run smoke:extension
 
   # Fails a pull request that adds a dependency (npm package or action) with a
   # known high-severity vulnerability, or with a license outside the list.
