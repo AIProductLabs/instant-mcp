@@ -4,5 +4,42 @@ export default defineConfig({
   test: {
     include: ["test/**/*.test.ts"],
     globalSetup: ["test/global-setup.ts"],
+    // Measured by "npm run test:coverage"; "npm test" does not measure.
+    coverage: {
+      provider: "v8",
+      include: ["src/**/*.ts"],
+      // text: the table in the CI log. html: uploaded as a workflow artifact.
+      reporter: ["text", "html", "json-summary"],
+      // Floors, not targets: each is the measured figure rounded down to a
+      // whole percent after taking half a point off, so a different Node.js
+      // version does not fail the build. See "Coverage" in CONTRIBUTING.md
+      // for the baseline and for when to raise them.
+      thresholds: {
+        statements: 93,
+        branches: 87,
+        functions: 95,
+        lines: 94,
+        // The modules that enforce the safety rules are held higher than the
+        // total. Vitest counts all the files a pattern matches together.
+        "src/policy/**": {
+          statements: 100,
+          branches: 100,
+          functions: 100,
+          lines: 100,
+        },
+        "src/executor/**": {
+          statements: 96,
+          branches: 91,
+          functions: 99,
+          lines: 97,
+        },
+        "src/openapi/**": {
+          statements: 97,
+          branches: 94,
+          functions: 98,
+          lines: 97,
+        },
+      },
+    },
   },
 });

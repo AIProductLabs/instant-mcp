@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   ArgumentError,
   buildRequest,
+  OriginPinError,
   type ToolArguments,
 } from "../../src/executor/index.js";
 import { operation, param } from "./helpers.js";
@@ -182,5 +183,49 @@ describe("buildRequest: header parameter named hasOwnProperty", () => {
     expect(Object.getPrototypeOf(headers)).toBeNull();
     expect(Object.entries(headers)).toEqual([["hasownproperty", "v"]]);
     expect("hasOwnProperty" in headers).toBe(false);
+  });
+});
+
+// Arguments are encoded before they reach the URL, so only a path template
+// the normalizer would never produce gets this far. The check is the last
+// line of defence if one ever does.
+describe("buildRequest: origin and base path pin", () => {
+  it.each([
+    ["missing", {}],
+    ["null", { path: { id: null } }],
+  ])("refuses a %s path argument", (_name, args) => {
+    expect(() => buildRequest(BASE, getItem, args)).toThrow(ArgumentError);
+  });
+
+  it("refuses a template variable that no parameter fills", () => {
+    const op = operation({ pathTemplate: "/items/{id}", parameters: [] });
+    expect(() => buildRequest(BASE, op, {})).toThrow(OriginPinError);
+  });
+
+  it.each([
+    ["dot segments that leave the base path", "/../admin"],
+    ["dot segments inside the base path", "/items/../other"],
+    ["a query string", "/items?admin=true"],
+    ["a fragment", "/items#top"],
+    ["a backslash", "/items\\..\\..\\admin"],
+    ["characters the URL parser encodes", "/items/a b"],
+  ])("refuses a path template with %s", (_name, pathTemplate) => {
+    expect(() => buildRequest(BASE, operation({ pathTemplate }), {})).toThrow(
+      OriginPinError,
+    );
+  });
+
+  it("serializes an object-valued header parameter", () => {
+    const op = (explode: boolean) =>
+      operation({
+        parameters: [param("X-Filter", "header", { explode })],
+      });
+    const args = { header: { "X-Filter": { a: "1", b: "2" } } };
+    expect(buildRequest(BASE, op(false), args).headers["x-filter"]).toBe(
+      "a,1,b,2",
+    );
+    expect(buildRequest(BASE, op(true), args).headers["x-filter"]).toBe(
+      "a=1,b=2",
+    );
   });
 });

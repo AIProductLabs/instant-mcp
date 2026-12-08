@@ -113,6 +113,14 @@ describe("normalizeOpenApiDocument: operations", () => {
     });
   });
 
+  it("keeps at most 32 tags of an operation", () => {
+    const tags = Array.from({ length: 40 }, (_, i) => `tag-${i}`);
+    const { operations } = normalizeOpenApiDocument(
+      doc({ "/a": { get: { operationId: "a", tags } } }),
+    );
+    expect(operations[0]?.tags).toEqual(tags.slice(0, 32));
+  });
+
   it("keeps tags as single lines without duplicates", () => {
     const { operations } = normalizeOpenApiDocument({
       openapi: "3.1.0",
@@ -447,6 +455,57 @@ describe("normalizeOpenApiDocument: $ref handling", () => {
     );
     expect(api.operations).toEqual([]);
     expect(api.warnings[0]?.message).toMatch(/does not resolve/);
+  });
+
+  it.each<[string, string, boolean]>([
+    ["the first item", "#/components/x-list/0", true],
+    ["the last item", "#/components/x-list/1", true],
+    ["an index past the end", "#/components/x-list/2", false],
+    ["an index with a leading zero", "#/components/x-list/01", false],
+    ["a negative index", "#/components/x-list/-1", false],
+    [
+      "an array member that is not an index",
+      "#/components/x-list/length",
+      false,
+    ],
+  ])("resolves a $ref into an array: %s", (_name, $ref, resolves) => {
+    const api = normalizeOpenApiDocument(
+      doc(
+        {
+          "/a": {
+            get: op("a", {
+              parameters: [{ name: "q", in: "query", schema: { $ref } }],
+            }),
+          },
+        },
+        {
+          components: { "x-list": [{ type: "string" }, { type: "integer" }] },
+        },
+      ),
+    );
+    if (resolves) {
+      expect(api.warnings).toEqual([]);
+      expect(api.operations).toHaveLength(1);
+    } else {
+      expect(api.operations).toEqual([]);
+      expect(api.warnings[0]?.message).toMatch(/does not resolve/);
+    }
+  });
+
+  it.each<[string, Json, RegExp]>([
+    ["is not an object", "nope", /path item must be an object/],
+    [
+      "has a $ref that is not a string",
+      { $ref: 7 },
+      /"\$ref" must be a string/,
+    ],
+  ])("skips a path item that %s", (_name, pathItem, message) => {
+    const api = normalizeOpenApiDocument(
+      doc({ "/a": pathItem, "/b": { get: op("b") } }),
+    );
+    expect(api.operations.map((o) => o.operationId)).toEqual(["b"]);
+    expect(api.warnings[0]?.code).toBe("unsupported-construct");
+    expect(api.warnings[0]?.message).toMatch(message);
   });
 
   it("refuses an unresolvable path item $ref", () => {
@@ -855,6 +914,58 @@ const querySchema = (schema: Json, openapi = "3.1.0") =>
     ),
   );
 
+describe("normalizeOpenApiDocument: malformed operations", () => {
+  const body = (requestBody: Json): Json =>
+    ({ operationId: "bad", requestBody }) as Json;
+
+  it.each<[string, Json, RegExp]>([
+    ["is not an object", "nope", /operation must be an object/],
+    [
+      "has parameters that are not a list",
+      op("bad", { parameters: { name: "q", in: "query" } }),
+      /"parameters" must be an array/,
+    ],
+    [
+      "has a parameter that is not an object",
+      op("bad", { parameters: ["q"] }),
+      /each parameter needs string "name" and "in"/,
+    ],
+    [
+      "has a parameter without a string name",
+      op("bad", { parameters: [{ name: 7, in: "query" }] }),
+      /each parameter needs string "name" and "in"/,
+    ],
+    [
+      "has a parameter in an unknown location",
+      op("bad", { parameters: [{ name: "q", in: "body", schema: {} }] }),
+      /unknown location/,
+    ],
+    [
+      "has a request body without content",
+      body({ required: true }),
+      /requestBody needs a "content" object/,
+    ],
+    [
+      "has a request body that is not an object",
+      body("nope"),
+      /requestBody needs a "content" object/,
+    ],
+    [
+      "has a JSON media type that is not an object",
+      body({ content: { "application/json": "nope" } }),
+      /media type must be an object/,
+    ],
+  ])("skips an operation that %s", (_name, operation, message) => {
+    const api = normalizeOpenApiDocument(
+      doc({ "/a": { post: operation, get: op("good") } }),
+    );
+    expect(api.operations.map((o) => o.operationId)).toEqual(["good"]);
+    expect(api.warnings).toHaveLength(1);
+    expect(api.warnings[0]?.code).toBe("invalid-operation");
+    expect(api.warnings[0]?.message).toMatch(message);
+  });
+});
+
 describe("normalizeOpenApiDocument: review fixes", () => {
   it.each(["3.0.3", "3.1.0"])(
     "keeps boolean additionalProperties in %s",
@@ -865,6 +976,33 @@ describe("normalizeOpenApiDocument: review fixes", () => {
       expect(api.operations[0]?.parameters[0]?.schema).toEqual(schema);
     },
   );
+
+  it("keeps standalone boolean schemas in 3.1", () => {
+    const schema = { type: "array", items: true };
+    const api = querySchema(schema);
+    expect(api.warnings).toEqual([]);
+    expect(api.operations[0]?.parameters[0]?.schema).toEqual(schema);
+  });
+
+  it.each<[string, Json, string, RegExp]>([
+    ["a schema that is not an object", "string", "3.1.0", /schema must be/],
+    [
+      "a subschema that is not an object",
+      { type: "array", items: 3 },
+      "3.1.0",
+      /schema must be an object/,
+    ],
+    [
+      "3.0 nullable next to a type list",
+      { type: ["string", "integer"], nullable: true },
+      "3.0.3",
+      /"nullable" with non-string "type"/,
+    ],
+  ])("rejects %s", (_name, schema, openapi, message) => {
+    const api = querySchema(schema, openapi);
+    expect(api.operations).toEqual([]);
+    expect(api.warnings[0]?.message).toMatch(message);
+  });
 
   it("still rejects standalone boolean schemas in 3.0", () => {
     const api = querySchema({ type: "array", items: true }, "3.0.3");
