@@ -40,7 +40,9 @@ No deviations.
 - **Order: size limit, redaction, shaping, redaction.** The issue asks for shaping after the size
   limit and redaction. Parsing and re-serializing turns `s` back into `s`, so a credential the
   upstream echoed in escaped form would appear in clear text after shaping; the second redaction
-  removes it.
+  removes it. That second redaction runs inside the shaper, before `maxBytes` is applied and
+  before the returned size is measured, so the limit and `returnedBytes` describe the body the
+  agent is given.
 - **A body that does not parse** (invalid JSON, or cut off by `http.maxResponseBytes`) keeps its
   text, and the note says it was not shaped. Returning nothing would hide data; failing the call
   would turn a successful response into an error.
@@ -62,7 +64,9 @@ No deviations.
   schema budget. A path is checked one step at a time against the raw document, resolving `$ref`
   as it goes, so recursion is no problem and nothing is charged for operations without a
   `response` section. `allOf` members are put together; a path is accepted if any `anyOf`/`oneOf`
-  option, any JSON media type, or any 2xx response has it. Anything unclear (no schema, an open
+  option, any JSON media type, or any 2xx response has it. A successful response that may carry
+  JSON (a JSON type, `*/*` or `application/*`) but has no readable schema counts as an undescribed
+  alternative, so it cannot become a miss because another response is described. Anything unclear (no schema, an open
   object, an unresolved reference, too many alternatives) is "unknown" and gives no warning.
 - **`documentedResponse` on `NormalizedOperation`** holds the raw schemas and the document they
   resolve against. Collecting it never fails or skips an operation.

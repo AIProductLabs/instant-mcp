@@ -23,11 +23,25 @@ export interface DocumentedResponse {
 /** `application/json` and every `+json` type, as the executor treats them. */
 export const JSON_RESPONSE_TYPE = /^application\/(json|[^;\s]*\+json)\s*(;|$)/i;
 
+// A media type range a JSON response falls under: any type, or any
+// application type.
+const JSON_RESPONSE_RANGE = /^(\*|application)\/\*\s*(;|$)/i;
+
+/**
+ * Stands for a successful JSON response the description does not describe.
+ * It keeps the path check from concluding `miss` from the other responses.
+ */
+const UNDESCRIBED: Json = true;
+
 const SUCCESS_STATUS = /^2(\d\d|XX)$/i;
 
 /**
- * Collect the schemas of the 2xx JSON responses of one operation. Anything
- * malformed is left out: this only feeds a warning, so it never fails.
+ * Collect the schemas of the 2xx JSON responses of one operation. This only
+ * feeds a warning, so it never fails. A response that may carry JSON and
+ * whose schema is missing or cannot be read is kept as {@link UNDESCRIBED},
+ * not left out: what the description does not say must not count as "the
+ * path is not there". A response with no body, or with no JSON media type,
+ * is left out.
  */
 export function documentedResponse(
   document: Json,
@@ -43,26 +57,41 @@ export function documentedResponse(
     try {
       response = derefObject(document, raw);
     } catch {
+      schemas.push(UNDESCRIBED);
       continue;
     }
-    if (!isObject(response)) continue;
+    if (!isObject(response)) {
+      schemas.push(UNDESCRIBED);
+      continue;
+    }
     if (swagger2) {
       // Swagger 2.0 gives one schema per response, whatever `produces` says.
+      // A response without one has no body.
       if (response["schema"] !== undefined) schemas.push(response["schema"]);
       continue;
     }
     const content = response["content"];
-    if (!isObject(content)) continue;
+    // Without `content` the response has no body.
+    if (content === undefined) continue;
+    if (!isObject(content)) {
+      schemas.push(UNDESCRIBED);
+      continue;
+    }
     for (const [type, media] of Object.entries(content)) {
-      if (!JSON_RESPONSE_TYPE.test(type)) continue;
+      if (!JSON_RESPONSE_TYPE.test(type) && !JSON_RESPONSE_RANGE.test(type))
+        continue;
       let resolved: Json;
       try {
         resolved = derefObject(document, media);
       } catch {
+        schemas.push(UNDESCRIBED);
         continue;
       }
-      if (isObject(resolved) && resolved["schema"] !== undefined)
-        schemas.push(resolved["schema"]);
+      schemas.push(
+        isObject(resolved) && resolved["schema"] !== undefined
+          ? resolved["schema"]
+          : UNDESCRIBED,
+      );
     }
   }
   return schemas.length === 0 ? undefined : { document, schemas };

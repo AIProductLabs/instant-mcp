@@ -202,16 +202,91 @@ describe("documentedResponse", () => {
   });
 
   it("does not skip an operation whose responses are malformed", () => {
-    const api = normalizeOpenApiDocument(
-      doc({
-        "200": { $ref: "#/components/responses/Gone" },
-        "201": "nonsense",
-        "202": { description: "x", content: { "application/json": 3 } },
-      }),
-    );
+    const document = doc({
+      "200": { $ref: "#/components/responses/Gone" },
+      "201": "nonsense",
+      "202": { description: "x", content: { "application/json": 3 } },
+      "203": { description: "x", content: "nonsense" },
+    });
+    const api = normalizeOpenApiDocument(document);
     expect(api.operations.map((op) => op.operationId)).toEqual(["op"]);
     expect(api.warnings).toEqual([]);
-    expect(api.operations[0]?.documentedResponse).toBeUndefined();
+    expect(match(document, "anything")).toBe("unknown");
+  });
+
+  // What the description leaves out must not turn into "the path is not
+  // there" because another response happens to be described.
+  describe("next to a described response without the path", () => {
+    const described: Json = {
+      description: "ok",
+      content: {
+        "application/json": {
+          schema: { type: "object", properties: { id: { type: "integer" } } },
+        },
+      },
+    };
+    const jsonContent = (media: Json): Json => ({
+      description: "made",
+      content: { "application/json": media },
+    });
+
+    it.each<[string, Json]>([
+      ["a JSON media type with no schema", jsonContent({})],
+      [
+        "a +json media type with no schema",
+        { description: "made", content: { "application/hal+json": {} } },
+      ],
+      ["a media type that is not an object", jsonContent(3)],
+      [
+        "a media type reference that does not resolve",
+        jsonContent({ $ref: "#/components/mediaTypes/Gone" }),
+      ],
+      [
+        "a response reference that does not resolve",
+        { $ref: "#/components/responses/Gone" },
+      ],
+      ["a response that is not an object", "nonsense"],
+      ["content that is not an object", { description: "x", content: 3 }],
+      [
+        "a */* media type with no schema",
+        { description: "made", content: { "*/*": {} } },
+      ],
+      [
+        "an application/* media type with no schema",
+        { description: "made", content: { "application/*": {} } },
+      ],
+    ])("%s keeps the answer unknown", (_what, second) => {
+      const document = doc({ "200": described, "201": second });
+      expect(match(document, "name")).toBe("unknown");
+      expect(match(document, "id")).toBe("match");
+    });
+
+    it("reads the schema of a */* media type", () => {
+      const document = doc({
+        "200": described,
+        "201": {
+          description: "made",
+          content: {
+            "*/*": {
+              schema: { type: "object", properties: { name: {} } },
+            },
+          },
+        },
+      });
+      expect(match(document, "name")).toBe("match");
+      expect(match(document, "nme")).toBe("miss");
+    });
+
+    it.each<[string, Json]>([
+      ["a response with no body", { description: "none" }],
+      [
+        "a response that is not JSON",
+        { description: "text", content: { "text/plain": {} } },
+      ],
+    ])("%s does not hide a miss", (_what, second) => {
+      const document = doc({ "200": described, "204": second });
+      expect(match(document, "name")).toBe("miss");
+    });
   });
 
   it("reads the schema of a Swagger 2.0 response", () => {

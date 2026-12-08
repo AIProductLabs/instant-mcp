@@ -191,4 +191,41 @@ describe("ApiExecutor: response shaping", () => {
     expect(text).not.toContain(secret);
     expect(text).toContain('{"plain":"[REDACTED]","escaped":"[REDACTED]"}');
   });
+
+  // The credential arrives escaped, so it is only found after the body has
+  // been written back; the limit and the size are those of what is returned.
+  const ESCAPED = `{"x":"${"\\u0061bc123".repeat(10)}","dropped":1}`;
+  const withKey = {
+    credentials: { type: "header", header: "X-Api-Key", env: "KEY" },
+    credentialProvider: new EnvCredentialProvider({ KEY: "abc123" }),
+  } as const;
+
+  it("holds maxBytes, and logs the size, of the redacted body", async () => {
+    const s = await respond(200, "application/json", ESCAPED);
+    const { executor, entries } = setup(s.origin, {
+      ...withKey,
+      responses: new Map([["forecast", { select: ["x"], maxBytes: 70 }]]),
+    });
+    const text = textOf(await executor.execute(getForecast, {}));
+    const [, body = "", note = ""] = text.split("\n\n");
+    expect(body).toBe(`{"x":"${"[REDACTED]".repeat(6)}[RED`);
+    expect(Buffer.byteLength(body)).toBe(70);
+    expect(note).toContain(
+      `the result was cut to its first 70 bytes; 70 of ${ESCAPED.length} bytes returned`,
+    );
+    expect(entries[0]).toMatchObject({ returnedBytes: 70 });
+  });
+
+  it("logs the size of the redacted body when nothing is cut", async () => {
+    const s = await respond(200, "application/json", ESCAPED);
+    const { executor, entries } = setup(s.origin, {
+      ...withKey,
+      responses: new Map([["forecast", { select: ["x"] }]]),
+    });
+    const text = textOf(await executor.execute(getForecast, {}));
+    const [, body = "", note = ""] = text.split("\n\n");
+    expect(body).toBe(`{"x":"${"[REDACTED]".repeat(10)}"}`);
+    expect(note).toContain(`108 of ${ESCAPED.length} bytes returned`);
+    expect(entries[0]).toMatchObject({ returnedBytes: 108 });
+  });
 });

@@ -215,6 +215,36 @@ describe("maxBytes", () => {
   });
 });
 
+describe("redaction of the rewritten text", () => {
+  const redact = (text: string) => text.split("abc123").join("[REDACTED]");
+  // Each copy is escaped, so it is only found once the body is written back.
+  const body = `{"x":"${"\\u0061bc123".repeat(10)}","y":1}`;
+
+  it("comes before maxBytes and before the size is measured", () => {
+    const shaper = new ResponseShaper({ select: ["x"], maxBytes: 70 });
+    expect(shaper.shape(body)).toMatchObject({ bytes: 68, cut: false });
+    const out = shaper.shape(body, redact);
+    expect(out.text).toBe(`{"x":"${"[REDACTED]".repeat(6)}[RED`);
+    expect(out).toMatchObject({ bytes: 70, cut: true, filtered: true });
+  });
+
+  it("is counted in the size when nothing is cut", () => {
+    const out = new ResponseShaper({ select: ["x"] }).shape(body, redact);
+    expect(out.text).toBe(`{"x":"${"[REDACTED]".repeat(10)}"}`);
+    expect(out).toMatchObject({ bytes: 108, cut: false });
+  });
+
+  it("is not applied to a body that was not rewritten", () => {
+    const untouched = new ResponseShaper({ maxBytes: 500 }).shape(body, redact);
+    expect(untouched.text).toBe(body);
+    const invalid = new ResponseShaper({ select: ["x"] }).shape(
+      "abc123 {",
+      redact,
+    );
+    expect(invalid).toMatchObject({ text: "abc123 {", notJson: true });
+  });
+});
+
 describe("a body that is not JSON", () => {
   it("is returned as it is, and says so", () => {
     const out = shape({ select: ["a"] }, '{"a": 1, "b"');

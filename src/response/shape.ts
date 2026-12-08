@@ -203,8 +203,17 @@ export class ResponseShaper {
   /**
    * Shape a JSON body. A body that does not parse (for example one cut off
    * by the response size limit) keeps its text; `maxBytes` still applies.
+   *
+   * `redact` is applied to the text once it has been written back, before
+   * `maxBytes` and before the size is measured. Writing JSON back can change
+   * what a redaction finds (an escaped character becomes the character), so
+   * the byte limit and the reported size have to be those of the redacted
+   * text, which is what the agent is given.
    */
-  shape(body: string): ShapedBody {
+  shape(
+    body: string,
+    redact: (text: string) => string = (text) => text,
+  ): ShapedBody {
     let text = body;
     let filtered = false;
     let notJson = false;
@@ -222,7 +231,7 @@ export class ResponseShaper {
           if (value === NOTHING) value = {};
         }
         if (this.#omit !== undefined) value = omit(value, this.#omit);
-        text = JSON.stringify(value);
+        text = redact(JSON.stringify(value));
         filtered = true;
       }
     }

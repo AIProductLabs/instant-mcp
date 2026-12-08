@@ -131,9 +131,12 @@ export function renderResponse(
       contentType !== undefined &&
       JSON_RESPONSE_TYPE.test(contentType)
     ) {
-      // Redacted first, so a secret is gone before the body is rewritten;
-      // the whole result is redacted again below.
-      const shaped = shaper.shape(redact(body, secrets));
+      // Redacted first, so a secret is gone before the body is rewritten,
+      // and again on the rewritten text, before the byte limit and the size
+      // are taken: both then describe the body the agent is given.
+      const shaped = shaper.shape(redact(body, secrets), (text) =>
+        redact(text, secrets),
+      );
       body = shaped.text;
       returnedBytes = shaped.bytes;
       note = shapingNote(shaped, response.body.byteLength, shaper.maxBytes);
