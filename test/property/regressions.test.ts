@@ -99,6 +99,23 @@ describe("request builder: an encoded separator in a path value is refused", () 
     expect(() => build({ [id]: "ok" })).toThrow(ArgumentError);
   });
 
+  // Found in review: decoding round by round rescanned the value once per
+  // level of encoding, so "%" + "25" repeated 100,000 times + "2f" took
+  // seconds on the event loop. The value is now read in one pass.
+  it("refuses a separator under any number of encodings without a round per level", () => {
+    for (const levels of [1, 50, 200_000]) {
+      const started = performance.now();
+      expect(() => build(`%${"25".repeat(levels)}2f`)).toThrow(ArgumentError);
+      expect(() => build(`a%${"25".repeat(levels)}2E.`)).toThrow(ArgumentError);
+      // Round by round, 200,000 levels took over ten seconds.
+      expect(performance.now() - started).toBeLessThan(2_000);
+    }
+    // An escaped "%" that leads to no separator is sent, encoded once more.
+    expect(build(`%${"25".repeat(3)}20`).url.pathname).toBe(
+      "/v1/items/%2525252520",
+    );
+  });
+
   it.each([
     ["100%", "100%25"],
     ["a%20b", "a%2520b"],
@@ -232,6 +249,36 @@ describe("loader: YAML nested too deeply is refused before it is composed", () =
     );
     expect(error.message).toBe(
       "invalid YAML: the file holds more than one YAML document",
+    );
+  });
+
+  // Found in review: every document of the file was composed before the
+  // second one was refused. Reading now stops once the second is seen. The
+  // composer reads one document ahead, so what comes after the third is
+  // never looked at, however much or however malformed it is.
+  it("stops reading at the second document", () => {
+    const tooDeep = "[".repeat(MAX_YAML_DEPTH + 10);
+    for (const rest of [
+      "---\na: b\n".repeat(200_000),
+      `---\na: ${tooDeep}\n`,
+      "---\na: [\n---\n\t!!bad {\n",
+    ]) {
+      const error = loadError(() =>
+        loadOpenApiBytes(
+          bytes(`${header}1\n---\na: b\n---\na: b\n${rest}`),
+          "yaml",
+        ),
+      );
+      expect(error.message).toBe(
+        "invalid YAML: the file holds more than one YAML document",
+      );
+    }
+    // A document that is read and nests too deeply is still refused for that.
+    const error = loadError(() =>
+      loadOpenApiBytes(bytes(`${header}1\n---\na: ${tooDeep}\n`), "yaml"),
+    );
+    expect(error.message).toBe(
+      `invalid YAML: the document nests deeper than ${MAX_YAML_DEPTH} levels`,
     );
   });
 

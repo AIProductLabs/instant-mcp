@@ -406,6 +406,85 @@ describe("buildRequest: properties", () => {
   );
 
   /**
+   * Decoding round by round, the plain way to say what a server that decodes
+   * any number of times would read. The builder must agree with it, without
+   * taking a round per level of encoding.
+   */
+  function decodedRoundByRound(raw: string): string {
+    let text = raw;
+    for (;;) {
+      const next = text.replace(/%(25|2e|2f|5c)/gi, (_match, hex: string) =>
+        String.fromCharCode(parseInt(hex, 16)),
+      );
+      if (next === text) return text;
+      text = next;
+    }
+  }
+
+  it(
+    "refuses a path value exactly when decoding it any number of times gives a separator",
+    () => {
+      const item = load({
+        template: "/items/{id}/detail",
+        params: [{ name: "id", in: "path", kind: "any", explode: undefined }],
+      });
+      expect(item).toBeDefined();
+      if (item === undefined) return;
+      // Short strings over the characters escapes are made of, so that most
+      // of them hold escapes, nested and broken ones included.
+      const piece = fc.constantFrom(
+        "%",
+        "25",
+        "2",
+        "5",
+        "2e",
+        "2E",
+        "2f",
+        "2F",
+        "5c",
+        "5C",
+        "%25",
+        "%2e",
+        "%2f",
+        ".",
+        "x",
+      );
+      let refused = 0;
+      let built = 0;
+      check(
+        fc.property(
+          fc.array(piece, { minLength: 1, maxLength: 12 }),
+          (pieces) => {
+            const id = pieces.join("");
+            const decoded = decodedRoundByRound(id);
+            const expected =
+              decoded.includes("/") ||
+              decoded.includes("\\") ||
+              decoded.includes("..") ||
+              decoded === ".";
+            let error: unknown;
+            try {
+              buildRequest(BASES[0], item, { path: { id } });
+            } catch (caught) {
+              error = caught;
+            }
+            if (expected) {
+              refused++;
+              expect(error, id).toBeInstanceOf(ArgumentError);
+            } else {
+              built++;
+              expect(error, id).toBeUndefined();
+            }
+          },
+        ),
+      );
+      expect(refused).toBeGreaterThan(RUNS / 10);
+      expect(built).toBeGreaterThan(RUNS / 10);
+    },
+    TIMEOUT_MS,
+  );
+
+  /**
    * A separator hidden in a path value: "/", "\" or "..", as written or
    * percent-encoded one to three times, in either letter case.
    */

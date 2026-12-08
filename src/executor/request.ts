@@ -82,21 +82,27 @@ function encode(param: NormalizedParameter, raw: string): string {
 const CONTROL = /[\u0000-\u001f\u007f]/;
 
 /**
+ * An escape of ".", "/" or "\" whose "%" is itself escaped any number of
+ * times ("%2f", "%252f", "%25252f", ...), or an escaped "%" that leads to
+ * none of them.
+ */
+const NESTED_ESCAPE = /%(?:25)*(2e|2f|5c)|%(?:25)+/gi;
+
+/**
  * A path value as a server that percent-decodes it once, twice or more
  * would read it: "%2f", "%252f" and so on all end as "/". Only the escapes
  * of ".", "/", "\" and of "%" itself are decoded, since those are the ones
  * that can change a path.
+ *
+ * One pass over the value, whatever the nesting: decoding round by round
+ * would rescan it once per level, and the value is as long as a caller makes
+ * it. The decoded characters are not hex digits, so an escape can only gain
+ * its "%" from decoding, never its digits; that is the pattern above.
  */
 function decodedPathForm(raw: string): string {
-  let text = raw;
-  for (;;) {
-    const next = text.replace(/%(25|2e|2f|5c)/gi, (_match, hex: string) =>
-      String.fromCharCode(parseInt(hex, 16)),
-    );
-    // Every round that changes the text shortens it, so this ends.
-    if (next === text) return text;
-    text = next;
-  }
+  return raw.replace(NESTED_ESCAPE, (_match, hex: string | undefined) =>
+    hex === undefined ? "%" : String.fromCharCode(parseInt(hex, 16)),
+  );
 }
 
 /**

@@ -174,13 +174,13 @@ function nestedTokens(token: CST.Token): CST.Token[] {
   return out;
 }
 
-/** True when anything in `tokens` is nested more than `max` levels. Does not recurse. */
-function nestsDeeperThan(tokens: readonly CST.Token[], max: number): boolean {
-  const pending = tokens.map((token) => ({ token, depth: 0 }));
+/** True when anything in `token` is nested more than `max` levels. Does not recurse. */
+function nestsDeeperThan(token: CST.Token, max: number): boolean {
+  const pending = [{ token, depth: 0 }];
   for (let next = pending.pop(); next !== undefined; next = pending.pop()) {
     if (next.depth > max) return true;
-    for (const token of nestedTokens(next.token))
-      pending.push({ token, depth: next.depth + 1 });
+    for (const nested of nestedTokens(next.token))
+      pending.push({ token: nested, depth: next.depth + 1 });
   }
   return false;
 }
@@ -191,34 +191,41 @@ function tooDeep(): Error {
 }
 
 /**
- * Tokenize YAML text, stopping at the first token nested past the limit.
- * The tokenizer keeps the tokens still open on a stack, each one inside the
- * one before it, starting with the document: a stack longer than the limit
- * plus that document means a token deeper than the limit. Stopping there
- * keeps the work on a deeply nested document proportional to the limit, not
- * to the size of the text.
+ * The tokens of `text`, one top-level token at a time, as the consumer asks
+ * for them, and never one nested past the limit.
+ *
+ * The depth is checked twice. While a token is being read, the tokenizer
+ * keeps the tokens still open on a stack, each one inside the one before it,
+ * starting with the document: a stack longer than the limit plus that
+ * document means a token deeper than the limit, and reading stops there, so
+ * the work on a deeply nested document is proportional to the limit, not to
+ * the size of the text. A finished token is walked once more before it is
+ * handed on, since closing a token can move it one level down. The tokenizer
+ * keeps its own stack, so it reads any depth without recursing.
  */
-function tokenizeYaml(text: string): CST.Token[] {
+function* shallowTokens(text: string): Generator<CST.Token> {
   const parser = new Parser();
-  const tokens: CST.Token[] = [];
+  function* checked(tokens: Iterable<CST.Token>): Generator<CST.Token> {
+    for (const token of tokens) {
+      if (nestsDeeperThan(token, MAX_YAML_DEPTH)) throw tooDeep();
+      yield token;
+    }
+  }
   for (const lexeme of new Lexer().lex(text)) {
-    tokens.push(...parser.next(lexeme));
+    yield* checked(parser.next(lexeme));
     if (parser.stack.length > MAX_YAML_DEPTH + 1) throw tooDeep();
   }
-  tokens.push(...parser.end());
-  return tokens;
+  yield* checked(parser.end());
 }
 
 /**
  * What `parseDocument` of the yaml package does, with one step added: the
- * tokens are checked for depth before they are composed, while they are read
- * and once more when all are there, since closing a token can move it one
- * level down. The tokenizer keeps its own stack, so it reads any depth
- * without recursing.
+ * tokens are checked for depth before they are composed. Tokens are read and
+ * composed one document at a time, and reading stops when a second document
+ * appears. The composer reads one document ahead, so a file of many
+ * documents costs no more than its first three.
  */
 function composeYaml(text: string): Document.Parsed {
-  const tokens = tokenizeYaml(text);
-  if (nestsDeeperThan(tokens, MAX_YAML_DEPTH)) throw tooDeep();
   const composer = new Composer({
     uniqueKeys: true,
     merge: false,
@@ -226,11 +233,14 @@ function composeYaml(text: string): Document.Parsed {
     prettyErrors: false,
     stringKeys: true,
   });
-  // The composer always yields a document, an empty one for empty text.
-  const [doc, extra] = [...composer.compose(tokens, true, text.length)];
-  if (doc === undefined) throw new Error("the document is empty");
-  if (extra !== undefined) {
-    throw new Error("the file holds more than one YAML document");
+  let first: Document.Parsed | undefined;
+  for (const doc of composer.compose(shallowTokens(text), true, text.length)) {
+    if (first !== undefined) {
+      throw new Error("the file holds more than one YAML document");
+    }
+    first = doc;
   }
-  return doc;
+  // The composer always yields a document, an empty one for empty text.
+  if (first === undefined) throw new Error("the document is empty");
+  return first;
 }
