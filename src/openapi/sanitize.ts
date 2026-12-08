@@ -49,7 +49,12 @@ export function sanitizeLine(
   maxLength: number,
 ): string | undefined {
   if (typeof value !== "string") return undefined;
-  return sanitizeText(value.replace(/\s+/g, " "), maxLength);
+  // Hidden characters go first: one between two spaces would otherwise leave
+  // both spaces behind.
+  return sanitizeText(
+    value.replace(UNSAFE_CHARS, "").replace(/\s+/g, " "),
+    maxLength,
+  );
 }
 
 /**

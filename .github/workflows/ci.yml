@@ -30,7 +30,9 @@ jobs:
       - run: npm run lint
       - run: npm run typecheck
       # The tests, with coverage: prints the table and fails below the floors
-      # in vitest.config.ts (see "Coverage" in CONTRIBUTING.md).
+      # in vitest.config.ts (see "Coverage" in CONTRIBUTING.md). The property
+      # tests are among them: 200 cases each from a fixed seed, which a
+      # failure prints with the command that repeats it ("Property tests").
       - name: Test with coverage
         run: npm run test:coverage
       - name: Upload the HTML coverage report

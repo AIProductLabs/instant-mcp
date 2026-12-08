@@ -118,6 +118,44 @@ Locally the report is `coverage/index.html`. Coverage is measured by V8 over eve
   safety rule needs a test that asserts the refusal, whatever the figure (constitution,
   principle VI).
 
+## Property tests
+
+The tests under [`test/property/`](test/property) state rules that must hold for every input, and
+check them on generated input with [fast-check](https://fast-check.dev). They cover the three
+places that take input an attacker can influence:
+
+| File | What is generated | What must hold |
+| --- | --- | --- |
+| `request.property.test.ts` | An OpenAPI operation (path template, parameters) and tool arguments for it | The request URL has the configured origin, starts with the base path and has the path segments of the template; a path value with `/`, `\`, `..` or an encoded form of them is refused; no header value has a line break; the credential is in its header and nowhere else. |
+| `loader.property.test.ts` | Whole documents, real documents with a subtree or some bytes changed, documents nested to any depth, rings of references, YAML anchors, prototype names as keys | Loading ends within 5 seconds with a description or an `OpenApiLoadError`, never another error; every name, summary, description, warning and tool description satisfies the sanitizer's rules; no schema is larger than the limits; `Object.prototype` is unchanged. |
+| `address.property.test.ts` | Addresses in every private, loopback, link-local, metadata and reserved range, in IPv4, IPv6, IPv4-mapped, NAT64, decimal, octal and hexadecimal forms | The address is refused. A public address is allowed. |
+| `regressions.test.ts` | Nothing: fixed examples | One example for each failure the properties found. |
+
+`npm test` and CI run them with the other tests: 200 cases of each property from a fixed seed, so
+the same cases run every time and a failure comes from the change, not from the draw. They take
+under ten seconds.
+
+```sh
+npm run test:property                                        # the property tests alone
+PROPERTY_RUNS=5000 npm run test:property                     # more cases
+PROPERTY_SEED=12345 PROPERTY_RUNS=5000 npm run test:property # other cases
+```
+
+- **A failure prints the case and how to repeat it**: the smallest input fast-check could reduce
+  the failure to, and a line `Reproduce with: PROPERTY_SEED=... PROPERTY_RUNS=... npm run
+  test:property`. The same seed and count generate the same cases on any machine.
+- **The [`Property tests`](.github/workflows/property.yml) workflow** runs 5,000 cases of each
+  property every night with a new seed, printed in the log and in the run summary. It can be
+  started by hand with a seed and a count.
+- **When a property fails, the code is wrong or the property is.** Fix the code, and add the
+  failing input to `regressions.test.ts` with a line saying which property found it: the next
+  draw will not generate it again. Do not narrow a generator to make a failure go away.
+- **A new rule about untrusted input gets a property**, next to its example tests. The examples
+  say what the rule means; the property checks nobody forgot a case.
+- **The memory budget is checked by size, not by measurement**: what the loader emits is counted
+  and compared with `maxSchemaNodes` and `maxTotalSchemaNodes`. Heap use differs between runs too
+  much to assert on.
+
 ## The configuration's JSON Schema
 
 [`schema/instant-mcp.v1.schema.json`](schema/instant-mcp.v1.schema.json) is generated from the Zod

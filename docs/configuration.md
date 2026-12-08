@@ -233,7 +233,7 @@ There are two exceptions, and both run without a configuration file. With [`serv
 
 ## How upstream requests are made
 
-- Every request goes to `api.baseUrl` plus the operation's path template. Tool arguments fill in path, query, and header parameters and the JSON body; they cannot change the scheme, host, port, or base path. Path values containing `/`, `\`, or `..` are rejected.
+- Every request goes to `api.baseUrl` plus the operation's path template. Tool arguments fill in path, query, and header parameters and the JSON body; they cannot change the scheme, host, port, or base path. Path values containing `/`, `\`, or `..` are rejected, also when percent-encoded (`%2f`, `%5c`, `%2e%2e`, `%252f`).
 - `http.timeoutMs` covers the whole exchange, including reading the body. A body longer than `http.maxResponseBytes` is cut off and the tool result says so.
 - Before connecting, the runtime resolves the host name and refuses private, loopback, link-local, cloud-metadata, and other reserved addresses unless `http.allowPrivateNetwork` is `true`. This is checked for every connection, including after a redirect.
 - Redirects are followed (at most 5) only when they stay on the same origin and under the base path. Any other redirect is refused.

@@ -119,6 +119,7 @@ These follow `cannot load the OpenAPI document:`.
 | `OpenAPI document not found: <path>`                | `api.openapi` points at a file that does not exist. A relative path is resolved from the configuration file's directory.                         |
 | `OpenAPI document is N bytes; the limit is N`       | The description is larger than the limit (5 MiB by default). Raise `api.maxDocumentBytes`, or pass `--max-document-bytes`.                       |
 | `invalid JSON: ...`, `invalid YAML: ...`            | The description does not parse. A `.json` file is read as JSON and anything else as YAML. Download it again; a saved error page is a common cause. |
+| `invalid YAML: the document nests deeper than 256 levels` | A YAML description may nest 256 levels at most. No real description comes close; the file is damaged or was written to exhaust the parser. |
 | `missing "openapi" version field ...`               | The file is not an OpenAPI 3.0 or 3.1 or a Swagger 2.0 description: it has neither an `openapi` nor a `swagger` field.                           |
 | `Swagger version "..." is not supported`            | Only Swagger 2.0 is read. Convert an older description (1.x) to OpenAPI 3 first.                                                                 |
 
