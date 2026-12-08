@@ -239,6 +239,8 @@ describe.each(["stdio", "http"] as const)(
         { petId: "1", url: "http://evil.test/pets/1" },
         { petId: "../../admin" },
         { petId: "a/b" },
+        // A separator that is already percent-encoded is refused as well.
+        { petId: "http:%2F%2Fevil.test" },
       ]) {
         const result = await call("showPetById", args);
         expect(result.isError).toBe(true);
@@ -248,7 +250,7 @@ describe.each(["stdio", "http"] as const)(
 
       // Values that look like a destination are encoded into the path.
       for (const petId of [
-        "http:%2F%2Fevil.test",
+        "http:evil.test",
         "@evil.test:80",
         "evil.test?x=1#y",
       ]) {

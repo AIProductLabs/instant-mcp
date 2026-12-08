@@ -1,0 +1,46 @@
+name: Property tests
+
+# The longer run of the property tests (see "Property tests" in
+# CONTRIBUTING.md). CI runs 200 cases of each property from a fixed seed, so
+# that a pull request fails only for what it changed. This run draws a new
+# seed every night and runs many more cases, to find what the fixed seed
+# never generates.
+on:
+  schedule:
+    - cron: "17 3 * * *"
+  workflow_dispatch:
+    inputs:
+      seed:
+        description: Seed to run (an integer). Empty for a new one.
+        required: false
+        type: string
+      runs:
+        description: Cases per property.
+        required: false
+        default: "5000"
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  property:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: lts/*
+          cache: npm
+      - run: npm ci --ignore-scripts
+      # The run id is different for every run, so every night tries new cases.
+      # The inputs are passed through the environment, never into the script.
+      - name: Run the property tests
+        env:
+          PROPERTY_SEED: ${{ inputs.seed || github.run_id }}
+          PROPERTY_RUNS: ${{ inputs.runs || '5000' }}
+        run: |
+          echo "Seed $PROPERTY_SEED, $PROPERTY_RUNS cases per property."
+          echo "Repeat with: PROPERTY_SEED=$PROPERTY_SEED PROPERTY_RUNS=$PROPERTY_RUNS npm run test:property" | tee -a "$GITHUB_STEP_SUMMARY"
+          npm run test:property

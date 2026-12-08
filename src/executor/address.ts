@@ -1,4 +1,4 @@
-import { BlockList, isIP, isIPv4 } from "node:net";
+import { BlockList, isIP } from "node:net";
 
 /**
  * Addresses that are not on the public internet: private, loopback,
@@ -29,6 +29,8 @@ const BLOCKED_V6: readonly [string, number][] = [
   ["::1", 128],
   // IPv4-compatible (deprecated) and IPv4-mapped; checked by embedded address below too.
   ["::", 96],
+  // Local-use NAT64 (RFC 8215): translated inside one network, never public.
+  ["64:ff9b:1::", 48],
   ["100::", 64],
   ["2001::", 23],
   ["2001:db8::", 32],
@@ -44,19 +46,49 @@ const blocked = new BlockList();
 for (const [net, prefix] of BLOCKED_V4) blocked.addSubnet(net, prefix, "ipv4");
 for (const [net, prefix] of BLOCKED_V6) blocked.addSubnet(net, prefix, "ipv6");
 
-/** IPv4 address embedded in an IPv4-mapped (::ffff:a.b.c.d) or NAT64 (64:ff9b::) address. */
+/**
+ * The eight 16-bit groups of an IPv6 address that `isIP` accepted, whatever
+ * its spelling: compressed or not, any letter case, leading zeros, and a
+ * dotted IPv4 tail.
+ */
+function groupsOf(address: string): number[] {
+  const parse = (text: string): number[] =>
+    text === ""
+      ? []
+      : text.split(":").flatMap((part) => {
+          if (!part.includes(".")) return [parseInt(part, 16)];
+          const [a = 0, b = 0, c = 0, d = 0] = part.split(".").map(Number);
+          return [a * 256 + b, c * 256 + d];
+        });
+  // At most one "::", which stands for the groups that are all zero.
+  const [head = "", tail] = address.split("::");
+  const left = parse(head);
+  if (tail === undefined) return left;
+  const right = parse(tail);
+  const zeros = Math.max(0, 8 - left.length - right.length);
+  return [...left, ...new Array<number>(zeros).fill(0), ...right];
+}
+
+/**
+ * IPv4 address embedded in an IPv4-mapped (::ffff:a.b.c.d), IPv4-translated
+ * (::ffff:0:a.b.c.d) or NAT64 (64:ff9b::a.b.c.d) address. The groups are
+ * compared, not the text, so 64:ff9b:0:0:0:0:7f00:1 is read like
+ * 64:ff9b::7f00:1.
+ */
 function embeddedV4(address: string): string | undefined {
-  const lower = address.toLowerCase();
-  const mapped = /^(?:::ffff:|64:ff9b::)(?:0:)?(.+)$/.exec(lower);
-  if (!mapped?.[1]) return undefined;
-  const tail = mapped[1];
-  if (isIPv4(tail)) return tail;
-  // Hex form, e.g. ::ffff:7f00:1. With one group the upper half is zero:
-  // 64:ff9b::1 embeds 0.0.0.1.
-  const hex = /^(?:([0-9a-f]{1,4}):)?([0-9a-f]{1,4})$/.exec(tail);
-  if (!hex?.[2]) return undefined;
-  const hi = hex[1] === undefined ? 0 : parseInt(hex[1], 16);
-  const lo = parseInt(hex[2], 16);
+  const [g0, g1, g2, g3, g4, g5, hi = 0, lo = 0] = groupsOf(address);
+  const mapped =
+    g0 === 0 && g1 === 0 && g2 === 0 && g3 === 0 && g4 === 0 && g5 === 0xffff;
+  const translated =
+    g0 === 0 && g1 === 0 && g2 === 0 && g3 === 0 && g4 === 0xffff && g5 === 0;
+  const nat64 =
+    g0 === 0x64 &&
+    g1 === 0xff9b &&
+    g2 === 0 &&
+    g3 === 0 &&
+    g4 === 0 &&
+    g5 === 0;
+  if (!mapped && !translated && !nat64) return undefined;
   return `${hi >> 8}.${hi & 255}.${lo >> 8}.${lo & 255}`;
 }
 

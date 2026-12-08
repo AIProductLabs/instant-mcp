@@ -82,20 +82,40 @@ function encode(param: NormalizedParameter, raw: string): string {
 const CONTROL = /[\u0000-\u001f\u007f]/;
 
 /**
+ * A path value as a server that percent-decodes it once, twice or more
+ * would read it: "%2f", "%252f" and so on all end as "/". Only the escapes
+ * of ".", "/", "\" and of "%" itself are decoded, since those are the ones
+ * that can change a path.
+ */
+function decodedPathForm(raw: string): string {
+  let text = raw;
+  for (;;) {
+    const next = text.replace(/%(25|2e|2f|5c)/gi, (_match, hex: string) =>
+      String.fromCharCode(parseInt(hex, 16)),
+    );
+    // Every round that changes the text shortens it, so this ends.
+    if (next === text) return text;
+    text = next;
+  }
+}
+
+/**
  * Path values are percent-encoded, so "/", ":", "@", "?" and "#" cannot change
  * the path or origin. Values that a server might still decode into a path
- * change ("/", "\", dot segments) are rejected outright.
+ * change ("/", "\", dot segments) are rejected outright, as written and in
+ * their percent-encoded forms.
  */
 function checkPathPiece(param: NormalizedParameter, raw: string): string {
+  const decoded = decodedPathForm(raw);
   if (
-    raw.includes("/") ||
-    raw.includes("\\") ||
-    raw.includes("..") ||
-    raw === "." ||
+    decoded.includes("/") ||
+    decoded.includes("\\") ||
+    decoded.includes("..") ||
+    decoded === "." ||
     CONTROL.test(raw)
   ) {
     throw new ArgumentError(
-      `${label(param)} must not contain "/", "\\", "..", or control characters`,
+      `${label(param)} must not contain "/", "\\", "..", their percent-encoded forms, or control characters`,
     );
   }
   return encode(param, raw);

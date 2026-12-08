@@ -404,9 +404,19 @@ function normalizeOperation(ctx: OperationContext): NormalizedOperation {
       "path template has characters outside an RFC 3986 path",
     );
   }
+  // A brace outside a "{name}" variable would be sent as written, and a URL
+  // parser percent-encodes it, so the request would never match its template.
+  if (/[{}]/.test(pathTemplate.replace(PATH_TEMPLATE_PARAM, ""))) {
+    throw new OperationSkip(
+      "invalid-operation",
+      'path template has a "{" or "}" that is not part of a "{name}" variable',
+    );
+  }
+  // A URL parser reads "%2e" as "." when it removes dot segments.
   if (
     pathTemplate
       .split("/")
+      .map((segment) => segment.replace(/%2e/gi, "."))
       .some((segment) => segment === "." || segment === "..")
   ) {
     throw new OperationSkip(
