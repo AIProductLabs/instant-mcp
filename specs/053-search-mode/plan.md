@@ -17,7 +17,7 @@ dependency is added.
 | --- | --- |
 | I. Explicit, allowlisted exposure | Compliant. The three tools choose among catalog entries only, and policy is asked again on every search, description and call. Writes stay per-tool and still need `allowWrite`. Tool annotations are not used to decide anything. |
 | II. Fixed, validated upstream destinations | Compliant. `call_operation` takes an operation id and that operation's arguments; the request is built by the same executor. No argument names a destination. |
-| III. Secrets out of config, logs, output | Compliant. The search tools log their own name and outcome, never the query or arguments. Results are redacted by the transport as before, and so is the `operation` argument, which an unknown id would otherwise carry into the log. |
+| III. Secrets out of config, logs, output | Compliant. The search tools log their own name and outcome, never the query or arguments. Results are redacted by the transport as before, and so is the `operation` argument of `describe_operation` and `call_operation`, which an unknown id would otherwise carry into the log. An operation's own arguments are passed on as sent. |
 | IV. Small internal interfaces | Compliant. One module with one function (`exposeTools`) between the catalog and the runtime; a working default (direct mode) with no configuration. |
 | V. Portable core | Compliant. The same over stdio and HTTP; the search is in-process. |
 | VI. Safety boundaries are tested | Compliant. `test/search-mode.test.ts` covers the allowed and the rejected path for the allowlist, writes, direct tools and policy changes. |

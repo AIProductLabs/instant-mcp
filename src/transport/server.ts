@@ -9,6 +9,7 @@ import {
 import type { ListedTool } from "../catalog/index.js";
 import { encodedForms, redact } from "../executor/index.js";
 import { UnknownToolError, type Runtime } from "../runtime/index.js";
+import { CALL_TOOL, DESCRIBE_TOOL } from "../search/index.js";
 
 export interface McpServerOptions {
   readonly name?: string;
@@ -25,16 +26,25 @@ export interface McpServerOptions {
 
 /**
  * In search mode `describe_operation` and `call_operation` name an operation
- * in an argument, and an unknown one is logged and reported like an unknown
- * tool name. It is redacted for the same reason the tool name is. A direct
- * tool's argument of that name is a value for the upstream API and has no
- * secret of this server to lose: the result is redacted either way.
+ * in their `operation` argument, and an unknown one is logged and reported
+ * like an unknown tool name, so it is redacted for the same reason the tool
+ * name is. Only those two tools' own argument is touched: the arguments of
+ * an operation (a direct tool's, or the ones nested under `call_operation`'s
+ * `arguments`) are values for the upstream API and are passed on as sent.
  */
-function withOperationRedacted(
+function searchArguments(
+  runtime: Runtime,
+  name: string,
   args: Record<string, unknown> | undefined,
   secrets: readonly string[],
 ): Record<string, unknown> | undefined {
-  if (secrets.length === 0 || args === undefined) return args;
+  if (
+    secrets.length === 0 ||
+    args === undefined ||
+    runtime.exposure.mode !== "search" ||
+    (name !== DESCRIBE_TOOL && name !== CALL_TOOL)
+  )
+    return args;
   const operation = Object.hasOwn(args, "operation")
     ? args["operation"]
     : undefined;
@@ -79,9 +89,10 @@ export function createMcpServer(
       // Redacted before the lookup, which is before the name is quoted,
       // cut to length, or logged. A name that held a token then contains
       // "[" and "]", which no tool name does, so it is reported as unknown.
+      const toolName = redact(name, secrets);
       const result = await runtime.callTool(
-        redact(name, secrets),
-        withOperationRedacted(args, secrets),
+        toolName,
+        searchArguments(runtime, toolName, args, secrets),
         { signal: extra.signal },
       );
       if (secrets.length === 0) return result;

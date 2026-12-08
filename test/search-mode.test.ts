@@ -656,6 +656,74 @@ describe("a caller's token in search mode", () => {
   });
 });
 
+describe("an operation's own argument named operation", () => {
+  // An API whose operations take a parameter called `operation`.
+  const api: ApiDescription = {
+    format: "OpenAPI 3.1",
+    title: "Jobs",
+    version: "1",
+    warnings: [],
+    operations: ["inspect", "audit"].map((operationId) =>
+      operation({
+        operationId,
+        pathTemplate: `/${operationId}`,
+        parameters: [param("operation", "query")],
+      }),
+    ),
+  };
+  const token = "caller-token-0123456789abcdef0123456789";
+  const value = `inspect-${token}`;
+
+  async function received(
+    tools: ToolSettings | undefined,
+    call: { name: string; arguments: Record<string, unknown> },
+  ) {
+    const executor = new RecordingExecutor();
+    const runtime = await createRuntime({
+      config: {
+        ...config({}, tools),
+        operations: new Map([
+          ["inspect", { allowWrite: false }],
+          ["audit", { allowWrite: false }],
+        ]),
+      },
+      source: { load: () => Promise.resolve(api) },
+      executor,
+    });
+    const server = createMcpServer(runtime, { version: "0", redact: [token] });
+    const [clientSide, serverSide] = InMemoryTransport.createLinkedPair();
+    await server.connect(serverSide);
+    const client = new Client({ name: "test", version: "0" });
+    await client.connect(clientSide);
+    try {
+      await client.callTool(call);
+    } finally {
+      await client.close();
+    }
+    return executor.calls;
+  }
+  const sent = [
+    { operationId: "inspect", args: { query: { operation: value } } },
+  ];
+
+  it("reaches the executor as sent when the tool is direct, in either mode", async () => {
+    const call = { name: "inspect", arguments: { operation: value } };
+    expect(await received(undefined, call)).toEqual(sent);
+    expect(
+      await received({ mode: "search", direct: ["inspect"] }, call),
+    ).toEqual(sent);
+  });
+
+  it("reaches the executor as sent through call_operation", async () => {
+    expect(
+      await received(SEARCH, {
+        name: CALL_TOOL,
+        arguments: { operation: "inspect", arguments: { operation: value } },
+      }),
+    ).toEqual(sent);
+  });
+});
+
 describe("the commands in search mode", () => {
   const dirs: string[] = [];
   afterEach(() => {
