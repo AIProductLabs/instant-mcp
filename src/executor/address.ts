@@ -51,10 +51,11 @@ function embeddedV4(address: string): string | undefined {
   if (!mapped?.[1]) return undefined;
   const tail = mapped[1];
   if (isIPv4(tail)) return tail;
-  // Hex form, e.g. ::ffff:7f00:1
-  const hex = /^([0-9a-f]{1,4}):([0-9a-f]{1,4})$/.exec(tail);
-  if (!hex?.[1] || !hex[2]) return undefined;
-  const hi = parseInt(hex[1], 16);
+  // Hex form, e.g. ::ffff:7f00:1. With one group the upper half is zero:
+  // 64:ff9b::1 embeds 0.0.0.1.
+  const hex = /^(?:([0-9a-f]{1,4}):)?([0-9a-f]{1,4})$/.exec(tail);
+  if (!hex?.[2]) return undefined;
+  const hi = hex[1] === undefined ? 0 : parseInt(hex[1], 16);
   const lo = parseInt(hex[2], 16);
   return `${hi >> 8}.${hi & 255}.${lo >> 8}.${lo & 255}`;
 }

@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { mkdtemp, mkdir, writeFile } from "node:fs/promises";
+import { mkdtemp, mkdir, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -10,6 +10,7 @@ import {
   OpenApiLoadError,
   type ApiDescriptionSource,
 } from "../../src/openapi/index.js";
+import { readBoundedBytes } from "../../src/openapi/parse.js";
 
 const fixture = (name: string) =>
   fileURLToPath(new URL(`./fixtures/${name}`, import.meta.url));
@@ -176,6 +177,32 @@ describe("OpenApiFileSource", () => {
     );
     expect(error.code).toBe("too-large");
   });
+
+  // A file can hold more than its size said when it was opened: it grew, or,
+  // like the files under /proc, it never reported a size. The limit is
+  // applied to the bytes read, not only to that size.
+  describe.skipIf(process.platform !== "linux")(
+    "a file larger than its reported size",
+    () => {
+      const path = "/proc/self/status";
+
+      it("is refused over the size limit", async () => {
+        expect((await stat(path)).size).toBe(0);
+        const error = await readBoundedBytes(path, 16).then(
+          () => undefined,
+          (e: unknown) => e,
+        );
+        expect(error).toBeInstanceOf(OpenApiLoadError);
+        expect((error as OpenApiLoadError).code).toBe("too-large");
+        expect((error as OpenApiLoadError).message).toContain("16-byte limit");
+      });
+
+      it("is read whole under the size limit", async () => {
+        const bytes = await readBoundedBytes(path, 1024 * 1024);
+        expect(Buffer.from(bytes).toString("utf8")).toMatch(/^Name:/);
+      });
+    },
+  );
 
   it("accepts documents at the size limit", async () => {
     const doc = JSON.stringify({

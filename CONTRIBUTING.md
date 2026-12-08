@@ -62,9 +62,11 @@ npm ci --ignore-scripts
 npm audit --omit=dev --audit-level=high
 npm run lint
 npm run typecheck
-npm test
+npm run test:coverage
 npm run smoke:pack
 ```
+
+`npm test` runs the tests without measuring coverage, which is quicker while working on a change.
 
 `npm run smoke:pack` builds, packs the package, installs the tarball into an empty temporary
 directory, and runs the installed `instant-mcp`: `--help`, `--version`, `validate` against
@@ -76,6 +78,40 @@ runs them against the version installed from npm.
 
 A change to the `Dockerfile`, to `examples/docker/` or to the image's smoke test also runs the
 `Docker` workflow, which builds the image and starts it: see [Container image](#container-image).
+
+## Coverage
+
+`npm run test:coverage` runs the tests, prints a coverage table and fails when coverage is below
+the floors in [`vitest.config.ts`](vitest.config.ts). CI runs it in place of `npm test`, and
+uploads the HTML report as the `coverage-report` artifact of the workflow run (kept 14 days).
+Locally the report is `coverage/index.html`. Coverage is measured by V8 over every file under
+`src/`, including files no test imports. No coverage service is used.
+
+| Files | Statements | Branches | Functions | Lines |
+| --- | --- | --- | --- | --- |
+| All of `src/` | 93 | 87 | 95 | 94 |
+| `src/policy` | 100 | 100 | 100 | 100 |
+| `src/executor` | 96 | 91 | 99 | 97 |
+| `src/openapi` | 97 | 94 | 98 | 97 |
+
+- **The floors come from a measurement, not from a target.** Each is the figure measured when the
+  floor was set, less half a point, rounded down to a whole percent. The margin is there because
+  the figures can differ a little between Node.js versions. `src/policy` is small and fully
+  covered, so it has no margin.
+- **The safety-critical modules are held higher than the total**: `src/policy` (which operations
+  may run), `src/executor` (request building, address checks, redaction) and `src/openapi`
+  (sanitizing, reference resolution). The floor of a directory applies to its files taken
+  together, not to each file.
+- **When a floor fails**, add tests for what the change left uncovered. Lower a floor only when
+  the uncovered code cannot reasonably be tested, and say why in the pull request.
+- **Raise the floors** when coverage has risen by a point or more: measure, apply the same rule,
+  and change the table above together with `vitest.config.ts`.
+- **What the figures leave out.** The CLI entry point (`src/cli/main.ts`) and the stdio transport
+  (`src/transport/stdio.ts`) are run by tests only in a child process, which is not measured, so
+  they show as uncovered.
+- A percentage says which lines ran, not that their results were checked. A branch that guards a
+  safety rule needs a test that asserts the refusal, whatever the figure (constitution,
+  principle VI).
 
 ## The configuration's JSON Schema
 

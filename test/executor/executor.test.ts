@@ -265,6 +265,30 @@ describe("ApiExecutor: redirects", () => {
     expect(s.requests.length).toBeLessThanOrEqual(3);
   });
 
+  it("does not follow a redirect once the timeout budget is spent", async () => {
+    const sent: string[] = [];
+    const result = await executor("http://api.test", {
+      http: httpSettings({ timeoutMs: 20 }),
+      httpClient: {
+        async send(request) {
+          sent.push(request.url.pathname);
+          // The response arrives in time, but uses up the whole budget.
+          await new Promise((resolve) => setTimeout(resolve, 40));
+          return {
+            status: 302,
+            statusText: "Found",
+            headers: { location: "/items/next" },
+            body: new Uint8Array(),
+            truncated: false,
+          };
+        },
+      },
+    }).execute(getItem, { path: { id: "1" } });
+    expect(textOf(result)).toContain("Error (timeout)");
+    expect(textOf(result)).toContain("within 20 ms");
+    expect(sent).toEqual(["/items/1"]);
+  });
+
   it("stops after too many redirects", async () => {
     const s = await server((_req, res) => {
       res.writeHead(302, { location: "/items/1" });
@@ -294,6 +318,23 @@ describe("ApiExecutor: redirects", () => {
 });
 
 describe("ApiExecutor: destination safety", () => {
+  it.each([
+    ["rewritten by the URL parser", "/items/../../admin"],
+    ["with an unbound variable", "/items/{missing}"],
+  ])("sends nothing for a request URL %s", async (_name, pathTemplate) => {
+    const s = await server((_req, res) => res.end());
+    const logs: ExecutionLogEntry[] = [];
+    const result = await executor(`${s.origin}/v1`, {
+      logger: { log: (entry) => logs.push(entry) },
+    }).execute(operation({ pathTemplate }), {});
+    expect(result.isError).toBe(true);
+    expect(textOf(result)).toContain("Error (request-rejected)");
+    expect(s.requests).toHaveLength(0);
+    expect(logs).toMatchObject([
+      { outcome: "failed", errorCode: "request-rejected" },
+    ]);
+  });
+
   it.each(["127.0.0.1", "localhost"])(
     "blocks %s unless allowPrivateNetwork is set",
     async (host) => {

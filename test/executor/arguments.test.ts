@@ -69,6 +69,20 @@ describe("ArgumentValidator", () => {
     expect(validator.check(op, args)).toEqual({ ok: true, args });
   });
 
+  it("reports at most five problems and counts the rest", () => {
+    const query = Object.fromEntries(
+      Array.from({ length: 7 }, (_, i) => [`extra${i}`, "x"]),
+    );
+    const result = validator.check(
+      operation({ parameters: [param("limit", "query")] }),
+      { query },
+    );
+    expect(result.ok).toBe(false);
+    if (result.ok) return;
+    expect(result.message.match(/has unknown property/g)).toHaveLength(5);
+    expect(result.message).toMatch(/; and 2 more$/);
+  });
+
   it("treats missing arguments as an empty object", () => {
     expect(validator.check(operation(), undefined)).toEqual({
       ok: true,
@@ -200,5 +214,31 @@ describe("parameter named __proto__", () => {
     const missing = validator.check(op, { query: {} });
     expect(missing.ok).toBe(false);
     if (!missing.ok) expect(missing.message).toContain("'__proto__'");
+  });
+
+  it("leaves the parameters next to it as they are", () => {
+    const op = operation({
+      parameters: [
+        param("__proto__", "query", { required: true }),
+        param("limit", "query", { required: true }),
+      ],
+    });
+    const validator = new ArgumentValidator();
+    expect(
+      validator.check(op, JSON.parse('{"query":{"__proto__":"x","limit":"5"}}'))
+        .ok,
+    ).toBe(true);
+    const missing = validator.check(
+      op,
+      JSON.parse('{"query":{"__proto__":"x"}}'),
+    );
+    expect(missing.ok).toBe(false);
+    if (!missing.ok) expect(missing.message).toContain("'limit'");
+    const extra = validator.check(
+      op,
+      JSON.parse('{"query":{"__proto__":"x","limit":"5","other":"1"}}'),
+    );
+    expect(extra.ok).toBe(false);
+    if (!extra.ok) expect(extra.message).toContain('"other"');
   });
 });
