@@ -1,4 +1,4 @@
-import { PassThrough } from "node:stream";
+import { Writable } from "node:stream";
 import { describe, expect, it } from "vitest";
 import {
   createStreamLogger,
@@ -7,7 +7,13 @@ import {
 
 describe("createStreamLogger", () => {
   it("writes one JSON line per call to the stream", () => {
-    const stream = new PassThrough();
+    const chunks: string[] = [];
+    const stream = new Writable({
+      write(chunk: Buffer, _encoding, done) {
+        chunks.push(chunk.toString("utf8"));
+        done();
+      },
+    });
     const logger = createStreamLogger(stream);
     logger.log({
       operationId: "getItem",
@@ -18,7 +24,7 @@ describe("createStreamLogger", () => {
       durationMs: 3,
     });
     logger.log({ tool: "nope", outcome: "rejected", durationMs: 0 });
-    const lines = (stream.read() as Buffer).toString("utf8").split("\n");
+    const lines = chunks.join("").split("\n");
     expect(lines).toHaveLength(3);
     expect(lines[2]).toBe("");
     expect(JSON.parse(lines[0] ?? "")).toEqual({
