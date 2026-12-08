@@ -24,6 +24,9 @@ import { run, type CliIo } from "../src/cli/run.js";
 import {
   LARGE_RESPONSE_BYTES,
   MAX_DISTINCT_NAMES,
+  MAX_EXACT_SAMPLES,
+  MEDIAN_RELATIVE_ERROR,
+  RunningMedian,
   MAX_LOG_LINE_LENGTH,
   parseLogLine,
   reportLines,
@@ -534,6 +537,82 @@ describe("UsageCollector", () => {
     );
   });
 
+  it("matches an operation by its id as logged, whatever its length or spacing", () => {
+    const long = "o".repeat(512);
+    const spaced = "list  all\tpets";
+    const collector = new UsageCollector([
+      { operationId: long, shaped: false },
+      { operationId: spaced, shaped: false },
+      { operationId: "o".repeat(120), shaped: false },
+    ]);
+    collector.add(line({ operationId: long, outcome: "ok", durationMs: 3 }));
+    collector.add(line({ operationId: spaced, outcome: "ok", durationMs: 4 }));
+    const report = collector.report();
+    expect(report.operations.map((op) => [op.operationId, op.calls])).toEqual([
+      [spaced, 1],
+      [long, 1],
+    ]);
+    // The id that the long one would be cut to is another operation.
+    expect(report.unused).toEqual(["o".repeat(120)]);
+    expect(report.notInConfiguration).toEqual([]);
+    // Longer than any operationId the loader accepts: not a call to count.
+    expect(
+      parseLogLine(line({ operationId: "o".repeat(513), outcome: "ok" })),
+    ).toBeUndefined();
+  });
+
+  it("prints a name from the log safely, and matches a code as logged", () => {
+    const report = collect([
+      line({
+        operationId: `old\u001b[31m  ${"x".repeat(300)}`,
+        outcome: "ok",
+        durationMs: 5,
+        responseBytes: 9,
+      }),
+      line({
+        operationId: "listPets",
+        outcome: "failed",
+        errorCode: "time\u200bout",
+      }),
+      line({
+        operationId: "listPets",
+        outcome: "failed",
+        errorCode: "timeout",
+      }),
+      line({
+        operationId: "listPets",
+        outcome: "failed",
+        errorCode: "__proto__",
+      }),
+      line({
+        operationId: "listPets",
+        outcome: "failed",
+        errorCode: "c".repeat(41),
+      }),
+    ]);
+    // Counts only, and no medians, for an operation that is not allowlisted.
+    expect(report.notInConfiguration).toEqual([
+      {
+        operationId: `old[31m ${"x".repeat(111)}\u2026`,
+        calls: 1,
+        ok: 1,
+        errors: { httpError: 0, invalidArguments: 0, timeout: 0, other: 0 },
+        errorCodes: {},
+      },
+    ]);
+    // Only the code the server writes is a timeout; both print the same.
+    expect(report.operations[0]?.errors).toEqual({
+      httpError: 0,
+      invalidArguments: 0,
+      timeout: 1,
+      other: 3,
+    });
+    expect(Object.entries(report.operations[0]?.errorCodes ?? {})).toEqual([
+      ["timeout", 2],
+      ["__proto__", 1],
+    ]);
+  });
+
   it("lists operations the configuration no longer has", () => {
     const report = collect([
       line({ operationId: "oldOperation", outcome: "ok", durationMs: 1 }),
@@ -657,6 +736,91 @@ describe("UsageCollector", () => {
     expect(text).toContain(
       `and ${MAX_DISTINCT_NAMES - 20} more, and 5 call(s) to other names`,
     );
+  });
+});
+
+describe("RunningMedian", () => {
+  function medianOf(values: number[]): number | undefined {
+    const running = new RunningMedian();
+    for (const value of values) running.add(value);
+    return running.median();
+  }
+
+  it("is exact up to the samples it keeps", () => {
+    expect(medianOf([])).toBeUndefined();
+    expect(medianOf([7])).toBe(7);
+    expect(medianOf([1, 9])).toBe(5);
+    expect(medianOf([5, 1, 3])).toBe(3);
+    const values = Array.from(
+      { length: MAX_EXACT_SAMPLES },
+      (_, i) => (i * 7919) % 100_003,
+    );
+    const sorted = [...values].sort((a, b) => a - b);
+    const middle = sorted.length / 2;
+    expect(medianOf(values)).toBe(
+      Math.round(((sorted[middle - 1] ?? 0) + (sorted[middle] ?? 0)) / 2),
+    );
+  });
+
+  it("stays within its error past that, whatever the values", () => {
+    for (const scale of [1, 250, 13_000, 5_000_000_000]) {
+      const values = Array.from(
+        { length: 50_001 },
+        (_, i) => ((i * 7919) % 50_001) * scale,
+      );
+      const truth = 25_000 * scale;
+      const got = medianOf(values) ?? NaN;
+      expect(Math.abs(got - truth)).toBeLessThanOrEqual(
+        truth * MEDIAN_RELATIVE_ERROR + 1,
+      );
+    }
+    expect(medianOf(new Array<number>(10_000).fill(0))).toBe(0);
+    expect(medianOf(new Array<number>(10_000).fill(1))).toBe(1);
+    expect(
+      medianOf([
+        ...new Array<number>(6_000).fill(0),
+        ...new Array<number>(5_000).fill(900),
+      ]),
+    ).toBe(0);
+    // A value no size or duration has is counted, not kept as it is.
+    expect(medianOf(new Array<number>(5_000).fill(1e300))).toBeGreaterThan(
+      Number.MAX_SAFE_INTEGER * 0.98,
+    );
+  });
+
+  it("counts half a million calls of one operation within its error", () => {
+    const collector = new UsageCollector([
+      { operationId: "listPets", shaped: false },
+    ]);
+    const durations: number[] = [];
+    const sizes: number[] = [];
+    let fed = 0;
+    const feed = (calls: number) => {
+      for (const end = fed + calls; fed < end; fed += 1)
+        collector.add(
+          `{"event":"tool-call","operationId":"listPets","outcome":"ok","durationMs":${fed % 9000},"responseBytes":${(fed * 31) % 2_000_000}}`,
+        );
+    };
+    // Heap use is not asserted: without a forced collection it is noise.
+    // The bound is that no array of samples exists past MAX_EXACT_SAMPLES.
+    feed(500_000);
+
+    for (let i = 0; i < fed; i += 1) {
+      durations.push(i % 9000);
+      sizes.push((i * 31) % 2_000_000);
+    }
+    const lowerMiddle = (values: number[]) =>
+      values.sort((a, b) => a - b)[(values.length - 1) >> 1] ?? NaN;
+    const [op] = collector.report().operations;
+    expect(op?.calls).toBe(500_000);
+    for (const [got, truth] of [
+      [op?.medianDurationMs, lowerMiddle(durations)],
+      [op?.medianResponseBytes, lowerMiddle(sizes)],
+      [op?.medianReturnedBytes, lowerMiddle(sizes)],
+    ] as const)
+      expect(Math.abs((got ?? NaN) - truth)).toBeLessThanOrEqual(
+        truth * MEDIAN_RELATIVE_ERROR + 1,
+      );
   });
 });
 

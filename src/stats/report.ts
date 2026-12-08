@@ -1,4 +1,6 @@
+import { MAX_OPERATION_ID_LENGTH } from "../openapi/normalize.js";
 import { sanitizeLine } from "../openapi/sanitize.js";
+import { RunningMedian } from "./median.js";
 
 /**
  * A log is untrusted input: it may come from another machine, and the names
@@ -9,6 +11,7 @@ export const MAX_LOG_LINE_LENGTH = 16 * 1024;
 export const MAX_DISTINCT_NAMES = 1000;
 const MAX_NAME_LENGTH = 120;
 const MAX_ERROR_CODES = 20;
+const MAX_ERROR_CODE_LENGTH = 40;
 
 /** A response the agent is given at this size or above earns a suggestion. */
 export const LARGE_RESPONSE_BYTES = 8 * 1024;
@@ -19,7 +22,16 @@ const LINE_START = '{"event":"tool-call"';
 const OUTCOMES = ["ok", "http-error", "rejected", "failed"] as const;
 type Outcome = (typeof OUTCOMES)[number];
 
-/** The fields of one `tool-call` log line the report reads. */
+/**
+ * The fields of one `tool-call` log line the report reads.
+ *
+ * `operationId` and `errorCode` are the text of the log, unchanged, because
+ * they are compared: an operationId with the configuration's, an errorCode
+ * with the codes the server writes. Changing them first would make a call
+ * miss its operation. They are bounded in length here and made printable
+ * with {@link printable} where they are shown. `tool` is only ever shown, so
+ * it is made printable here.
+ */
 export interface ToolCallRecord {
   readonly operationId?: string;
   readonly tool?: string;
@@ -30,8 +42,16 @@ export interface ToolCallRecord {
   readonly returnedBytes?: number;
 }
 
-function name(value: unknown, maxLength = MAX_NAME_LENGTH): string | undefined {
-  return sanitizeLine(value, maxLength);
+/** A name from a log, as it may be printed: one line, no control characters. */
+export function printable(value: string): string {
+  return sanitizeLine(value, MAX_NAME_LENGTH) ?? "(unprintable name)";
+}
+
+/** A string of the log that is compared, kept as it is when short enough. */
+function exact(value: unknown, maxLength: number): string | undefined {
+  return typeof value === "string" && value !== "" && value.length <= maxLength
+    ? value
+    : undefined;
 }
 
 function size(value: unknown): number | undefined {
@@ -64,10 +84,10 @@ export function parseLogLine(line: string): ToolCallRecord | undefined {
       : undefined;
   const outcome = get("outcome");
   if (!OUTCOMES.includes(outcome as Outcome)) return undefined;
-  const operationId = name(get("operationId"));
-  const tool = name(get("tool"));
+  const operationId = exact(get("operationId"), MAX_OPERATION_ID_LENGTH);
+  const tool = sanitizeLine(get("tool"), MAX_NAME_LENGTH);
   if (operationId === undefined && tool === undefined) return undefined;
-  const errorCode = name(get("errorCode"), 40);
+  const errorCode = exact(get("errorCode"), MAX_ERROR_CODE_LENGTH);
   const durationMs = size(get("durationMs"));
   const responseBytes = size(get("responseBytes"));
   const returnedBytes = size(get("returnedBytes"));
@@ -97,6 +117,10 @@ export interface OperationUsage {
   };
   /** Calls by `errorCode`, for the codes the log has. */
   readonly errorCodes: Readonly<Record<string, number>>;
+  /**
+   * The medians are exact up to 4096 calls and within 1% past that. They are
+   * absent for an operation that is not in the configuration.
+   */
   readonly medianDurationMs?: number;
   /** Median size of the response the API sent. */
   readonly medianResponseBytes?: number;
@@ -152,12 +176,15 @@ interface Tally {
   timeout: number;
   other: number;
   readonly errorCodes: Map<string, number>;
-  readonly durations: number[];
-  readonly responses: number[];
-  readonly returned: number[];
+  /** Absent for an operation that is not allowlisted: only its calls count. */
+  readonly medians?: {
+    readonly duration: RunningMedian;
+    readonly response: RunningMedian;
+    readonly returned: RunningMedian;
+  };
 }
 
-function emptyTally(): Tally {
+function emptyTally(medians: boolean): Tally {
   return {
     calls: 0,
     ok: 0,
@@ -166,25 +193,26 @@ function emptyTally(): Tally {
     timeout: 0,
     other: 0,
     errorCodes: new Map(),
-    durations: [],
-    responses: [],
-    returned: [],
+    ...(medians && {
+      medians: {
+        duration: new RunningMedian(),
+        response: new RunningMedian(),
+        returned: new RunningMedian(),
+      },
+    }),
   };
 }
 
-function median(values: number[]): number | undefined {
-  if (values.length === 0) return undefined;
-  const sorted = [...values].sort((a, b) => a - b);
-  const middle = sorted.length >> 1;
-  return sorted.length % 2 === 1
-    ? sorted[middle]
-    : Math.round(((sorted[middle - 1] ?? 0) + (sorted[middle] ?? 0)) / 2);
-}
-
 function usage(operationId: string, tally: Tally): OperationUsage {
-  const medianDurationMs = median(tally.durations);
-  const medianResponseBytes = median(tally.responses);
-  const medianReturnedBytes = median(tally.returned);
+  const medianDurationMs = tally.medians?.duration.median();
+  const medianResponseBytes = tally.medians?.response.median();
+  const medianReturnedBytes = tally.medians?.returned.median();
+  // Two codes that print alike are counted together.
+  const shownCodes = new Map<string, number>();
+  for (const [code, calls] of tally.errorCodes) {
+    const shown = printable(code);
+    shownCodes.set(shown, (shownCodes.get(shown) ?? 0) + calls);
+  }
   return {
     operationId,
     calls: tally.calls,
@@ -195,7 +223,7 @@ function usage(operationId: string, tally: Tally): OperationUsage {
       timeout: tally.timeout,
       other: tally.other,
     },
-    errorCodes: Object.fromEntries(tally.errorCodes),
+    errorCodes: Object.fromEntries(shownCodes),
     ...(medianDurationMs !== undefined && { medianDurationMs }),
     ...(medianResponseBytes !== undefined && { medianResponseBytes }),
     ...(medianReturnedBytes !== undefined && { medianReturnedBytes }),
@@ -246,7 +274,7 @@ export class UsageCollector {
     this.#operations = operations;
     this.#searchTools = searchTools;
     for (const { operationId } of operations)
-      this.#allowlisted.set(operationId, emptyTally());
+      this.#allowlisted.set(operationId, emptyTally(true));
   }
 
   add(line: string): void {
@@ -264,7 +292,8 @@ export class UsageCollector {
             this.#othersOverflow += 1;
             return;
           }
-          tally = emptyTally();
+          // No medians: a log can name 1000 such operations.
+          tally = emptyTally(false);
           this.#others.set(operationId, tally);
         }
       }
@@ -307,7 +336,7 @@ export class UsageCollector {
         .sort(byCalls((item) => item.name)),
       notExposedOverflow: this.#notExposedOverflow,
       notInConfiguration: [...this.#others]
-        .map(([id, tally]) => usage(id, tally))
+        .map(([id, tally]) => usage(printable(id), tally))
         .sort(byCalls((op) => op.operationId)),
       notInConfigurationOverflow: this.#othersOverflow,
       searchTools: this.#searchTools.flatMap((tool) => {
@@ -366,9 +395,11 @@ function count(tally: Tally, record: ToolCallRecord): void {
     (tally.errorCodes.has(errorCode) || tally.errorCodes.size < MAX_ERROR_CODES)
   )
     tally.errorCodes.set(errorCode, (tally.errorCodes.get(errorCode) ?? 0) + 1);
-  if (record.durationMs !== undefined) tally.durations.push(record.durationMs);
+  const { medians } = tally;
+  if (medians === undefined) return;
+  if (record.durationMs !== undefined) medians.duration.add(record.durationMs);
   if (record.responseBytes !== undefined) {
-    tally.responses.push(record.responseBytes);
-    tally.returned.push(record.returnedBytes ?? record.responseBytes);
+    medians.response.add(record.responseBytes);
+    medians.returned.add(record.returnedBytes ?? record.responseBytes);
   }
 }

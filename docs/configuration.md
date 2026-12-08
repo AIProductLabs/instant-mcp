@@ -419,7 +419,7 @@ Prints, for each operation in `operations`, what the log says: calls, calls that
 
 - **It reads the configuration file and the logs, and nothing else.** The OpenAPI document is not loaded, the credential's variable may be unset, and no network request is made, so a log and a configuration from another machine can be read.
 - **It suggests and never changes.** The report may suggest removing operations that were never called, shaping a response of 8 KiB or more, or looking at an operation whose calls all failed. The configuration is not written, and nothing is added to or removed from the allowlist.
-- **The log is untrusted input.** Lines that are not tool calls, and lines longer than 16 KiB, are skipped. Names are made printable and cut to 120 characters, and at most 1000 distinct names are kept per list; calls to further names are counted together.
+- **The log is untrusted input.** Lines that are not tool calls, and lines longer than 16 KiB, are skipped. An operation is matched to the allowlist by its operationId exactly as logged. Names are made printable and cut to 120 characters where they are printed, and at most 1000 distinct names are kept per list; calls to further names are counted together. Memory does not grow with the length of the log: a median is exact for an operation's first 4096 calls and within 1% of the true median past that. Operations that are not in the configuration get counts only.
 - **Nothing leaves the machine.** The log holds operation ids, methods, paths, statuses, sizes and durations, and no arguments other than those in the path, no headers, and no bodies. A path can contain an identifier, such as a customer number.
 
 See [See which tools are used](how-to/see-which-tools-are-used.md).

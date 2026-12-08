@@ -5,6 +5,7 @@
 ## Phase 1: The report
 
 - [x] T001 [US1] `src/stats/report.ts`: `parseLogLine`, `UsageCollector`, the suggestions
+- [x] T001a [US1] `src/stats/median.ts`: `RunningMedian`, a median in bounded memory
 - [x] T002 [US1] [US3] `src/stats/render.ts`: the report as text and as JSON
 
 ## Phase 2: The log file

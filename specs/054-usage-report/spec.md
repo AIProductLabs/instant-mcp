@@ -67,6 +67,9 @@ response, look at an operation whose calls all fail. The configuration is not wr
 - **FR-006**: The log is untrusted input. `stats` MUST skip lines that are not tool-call lines,
   MUST print names from the log without control or direction-changing characters and at a bounded
   length, and MUST bound the memory a log can take per distinct name.
+- **FR-006a**: An operation of the log MUST be matched to the allowlist by its operationId as
+  logged, whatever its length up to the loader's limit and whatever characters it has. The memory
+  `stats` uses MUST NOT grow with the number of calls in the log.
 - **FR-007**: `stats` MUST accept several `--log` files and a log with other lines in it,
   including a prefix before the JSON on a line.
 - **FR-008**: `serve --log-file <path>` MUST write each tool-call line to the file exactly as it

@@ -102,6 +102,9 @@ The lines after the table:
 - **Search mode**: with [`tools.mode: search`](serve-a-large-api.md), how often the agent searched
   and asked for a description. A call through `call_operation` is counted under its operation.
 
+The medians are exact for an operation with up to 4096 calls. Past that they are within 1% of the
+true median, so that a log of any length can be read in a fixed amount of memory.
+
 `--json` prints the same report as JSON, with the counts by error code and the median size after a
 `response` section (`medianReturnedBytes`).
 

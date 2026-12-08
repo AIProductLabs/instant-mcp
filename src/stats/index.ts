@@ -14,4 +14,9 @@ export {
   type ToolCallRecord,
   type UsageReport,
 } from "./report.js";
+export {
+  MAX_EXACT_SAMPLES,
+  MEDIAN_RELATIVE_ERROR,
+  RunningMedian,
+} from "./median.js";
 export { reportJson, reportLines } from "./render.js";

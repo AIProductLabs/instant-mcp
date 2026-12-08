@@ -44,8 +44,18 @@ No deviations.
   2,000 tokens.
 - **No suggestion from a log without a call.** Every operation is "unused" in an empty log;
   advising to remove them all would be wrong.
+- **Matching is exact; printing is sanitized.** An operationId of the log is compared with the
+  configuration's as it was logged, up to the 512 characters the OpenAPI loader accepts. Making it
+  printable first would cut an id longer than 120 characters, or one with two spaces in a row, and
+  report its calls under another name while the real operation showed as unused. The same holds
+  for `errorCode`. Sanitizing happens where a name from the log is printed.
+- **Medians in bounded memory.** Keeping every duration and size makes memory grow with the log.
+  Each median keeps its first 4096 values and is exact; past that the values are counted in
+  buckets whose width grows with the value (under 1,900 buckets for any whole number), and the
+  median is within 1%. A report that says "about 13 KB" does not need more. Operations that are
+  not in the configuration get counts only, since a log can name a thousand of them.
 - **Bounds on a log.** A log may come from another machine and its names from an agent. Names are
-  passed through the sanitizer used for API descriptions, lines over 16 KiB are skipped (and
+  passed through the sanitizer used for API descriptions where they are printed, lines over 16 KiB are skipped (and
   dropped while reading, so a file with no line end does not fill memory), and each list keeps at
   most 1000 distinct names, counting calls to further ones together.
 - **The file gets tool-call lines only.** The issue asks for "the same JSON lines". Start lines
