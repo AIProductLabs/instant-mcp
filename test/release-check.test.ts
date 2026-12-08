@@ -1,6 +1,7 @@
 // scripts/release-check.mjs gates every release: it decides whether the tag,
 // package.json, package-lock.json and CHANGELOG.md agree. These tests run the
-// script against small fixture directories.
+// script against small fixture directories. It also checks that server.json,
+// the MCP Registry listing, agrees with package.json.
 import { spawnSync } from "node:child_process";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -13,7 +14,15 @@ interface Fixture {
   version?: string;
   lockVersion?: string;
   changelog?: string;
+  /** Replaces fields of the fixture's server.json. */
+  server?: Record<string, unknown>;
+  /** The version of the npm package that server.json lists. */
+  serverPackageVersion?: string;
+  mcpName?: string | null;
 }
+
+const MCP_NAME = "io.github.example/thing";
+const DESCRIPTION = "Does a thing.";
 
 const dirs: string[] = [];
 
@@ -42,7 +51,32 @@ function fixture(options: Fixture = {}): string {
   const lockVersion = options.lockVersion ?? version;
   const dir = mkdtempSync(join(tmpdir(), "instant-mcp-release-check-"));
   dirs.push(dir);
-  writeFileSync(join(dir, "package.json"), JSON.stringify({ version }));
+  const mcpName = options.mcpName === undefined ? MCP_NAME : options.mcpName;
+  writeFileSync(
+    join(dir, "package.json"),
+    JSON.stringify({
+      name: "thing",
+      version,
+      description: DESCRIPTION,
+      ...(mcpName === null ? {} : { mcpName }),
+    }),
+  );
+  writeFileSync(
+    join(dir, "server.json"),
+    JSON.stringify({
+      name: MCP_NAME,
+      description: DESCRIPTION,
+      version,
+      packages: [
+        {
+          registryType: "npm",
+          identifier: "thing",
+          version: options.serverPackageVersion ?? version,
+        },
+      ],
+      ...options.server,
+    }),
+  );
   writeFileSync(
     join(dir, "package-lock.json"),
     JSON.stringify({
@@ -119,6 +153,62 @@ describe("release-check", () => {
     const result = runCheck(fixture({ lockVersion: "1.2.2" }));
     expect(result.status).toBe(1);
     expect(result.stderr).toContain("package-lock.json");
+  });
+
+  it("rejects a server.json with a different version", () => {
+    const result = runCheck(fixture({ server: { version: "1.2.2" } }));
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain(
+      'server.json version "1.2.2" is not the package.json version 1.2.3',
+    );
+  });
+
+  it("rejects a server.json that lists a different package version", () => {
+    const result = runCheck(fixture({ serverPackageVersion: "1.2.2" }));
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain(
+      'server.json package version "1.2.2" is not the package.json version 1.2.3',
+    );
+  });
+
+  it("rejects a server.json name that is not package.json mcpName", () => {
+    const result = runCheck(
+      fixture({ server: { name: "io.github.other/thing" } }),
+    );
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain(
+      `server.json name "io.github.other/thing" is not package.json mcpName "${MCP_NAME}"`,
+    );
+  });
+
+  it("rejects a package.json without mcpName", () => {
+    const result = runCheck(fixture({ mcpName: null }));
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain("package.json has no mcpName");
+  });
+
+  it("rejects a server.json description that differs from package.json", () => {
+    const result = runCheck(
+      fixture({ server: { description: "Does another thing." } }),
+    );
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain("server.json description");
+  });
+
+  it("rejects a server.json that lists another package", () => {
+    const result = runCheck(
+      fixture({
+        server: {
+          packages: [
+            { registryType: "npm", identifier: "other", version: "1.2.3" },
+          ],
+        },
+      }),
+    );
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain(
+      'server.json package identifier "other" is not the package.json name "thing"',
+    );
   });
 
   it("rejects a version with no changelog section", () => {

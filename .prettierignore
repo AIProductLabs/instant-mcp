@@ -15,3 +15,5 @@ examples/github/api.github.com.json
 schema/
 # A published document, committed as downloaded.
 test/openapi/fixtures/swagger2-petstore-published.json
+# The MCP Registry's published schema, committed as downloaded.
+test/fixtures/mcp-registry/

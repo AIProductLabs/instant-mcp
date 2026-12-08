@@ -1,8 +1,9 @@
 name: Release
 
 # Publishes a version to npm when a version tag (vX.Y.Z) is created, then
-# completes the GitHub Release, checks the published package, and publishes
-# the container image built from it. The tag is
+# completes the GitHub Release, checks the published package, publishes the
+# container image built from it, and lists a stable version in the MCP
+# Registry. The tag is
 # normally created by merging the Release Please pull request (see
 # release-please.yml); an admin can also push one by hand. See "Releasing" in
 # CONTRIBUTING.md.
@@ -16,10 +17,13 @@ name: Release
 #   publish-image     builds the container image from the version on npm,
 #                     runs it, and pushes it to GitHub Container Registry for
 #                     linux/amd64 and linux/arm64
+#   publish-registry  publishes server.json to the official MCP Registry, for
+#                     a stable version only
 #
 # Re-running a failed run is safe: a version that is already on npm is not
-# published again, an existing GitHub Release keeps its notes, and an image
-# whose version tag exists is not pushed again.
+# published again, an existing GitHub Release keeps its notes, an image whose
+# version tag exists is not pushed again, and a version that the MCP Registry
+# already lists is not published to it again.
 
 on:
   push:
@@ -338,3 +342,88 @@ jobs:
             echo "::error::Pre-release $VERSION became the latest image tag."
             exit 1
           fi
+
+  publish-registry:
+    # Lists the version in the official MCP Registry
+    # (https://registry.modelcontextprotocol.io) by publishing server.json.
+    # After verify-published: the registry checks who owns the npm package by
+    # reading mcpName from the version on npm, so that version must be served.
+    # A pre-release is not listed.
+    needs: [verify, verify-published]
+    if: ${{ !cancelled() && needs.verify.result == 'success' && needs.verify-published.result == 'success' && needs.verify.outputs.prerelease != 'true' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      id-token: write # proves to the registry that this run is in AIProductLabs
+    env:
+      VERSION: ${{ needs.verify.outputs.version }}
+      REGISTRY: https://registry.modelcontextprotocol.io
+      # The registry's publisher CLI, pinned to one release and to the SHA-256
+      # of its linux/amd64 archive. To upgrade, change both: the checksum is
+      # in registry_<version>_checksums.txt on the release page of
+      # https://github.com/modelcontextprotocol/registry.
+      MCP_PUBLISHER_VERSION: v1.8.23
+      MCP_PUBLISHER_SHA256: d338561760933e87af6dfce4673b0b9e76d2bb7b954f8d090a9285a77a2d449c
+    steps:
+      # The tag's checkout supplies server.json, which release-check.mjs has
+      # already compared with package.json in the verify job.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      # A version in the registry cannot be changed, and publishing it a
+      # second time is refused. So a re-run publishes nothing.
+      - name: Check whether the registry already lists this version
+        id: listing
+        run: |
+          name="$(jq -r .name server.json)"
+          listed="$(jq -r .version server.json)"
+          if [ "$listed" != "$VERSION" ]; then
+            echo "::error::server.json is version $listed, not $VERSION."
+            exit 1
+          fi
+          url="$REGISTRY/v0.1/servers/$(jq -rn --arg name "$name" '$name | @uri')/versions/$VERSION"
+          echo "url=$url" >> "$GITHUB_OUTPUT"
+          status="$(curl --silent --show-error --retry 3 --output /dev/null --write-out '%{http_code}' "$url")"
+          case "$status" in
+            200)
+              echo "already_listed=true" >> "$GITHUB_OUTPUT"
+              echo "::notice::$name $VERSION is already in the MCP Registry; it will not be published again."
+              ;;
+            404)
+              echo "already_listed=false" >> "$GITHUB_OUTPUT"
+              ;;
+            *)
+              echo "::error::$url answered $status; cannot tell whether $VERSION is listed."
+              exit 1
+              ;;
+          esac
+
+      - name: Download mcp-publisher
+        if: steps.listing.outputs.already_listed != 'true'
+        run: |
+          archive=mcp-publisher_linux_amd64.tar.gz
+          curl --fail --location --silent --show-error --retry 3 --output "$archive" \
+            "https://github.com/modelcontextprotocol/registry/releases/download/$MCP_PUBLISHER_VERSION/$archive"
+          echo "$MCP_PUBLISHER_SHA256  $archive" | sha256sum --check
+          tar xzf "$archive" mcp-publisher
+          rm "$archive"
+
+      # No account, token or secret: the registry accepts GitHub's OIDC token
+      # for this run and grants the namespace io.github.AIProductLabs/*.
+      - name: Log in to the MCP Registry
+        if: steps.listing.outputs.already_listed != 'true'
+        run: ./mcp-publisher login github-oidc --registry="$REGISTRY"
+
+      # Validates server.json against the registry's schema, then publishes.
+      - name: Publish server.json
+        if: steps.listing.outputs.already_listed != 'true'
+        run: ./mcp-publisher publish server.json
+
+      - name: Check the listing
+        env:
+          URL: ${{ steps.listing.outputs.url }}
+        run: |
+          curl --fail --silent --show-error --retry 5 --retry-delay 5 --retry-all-errors \
+            --output listing.json "$URL"
+          jq --exit-status --arg version "$VERSION" '.server.version == $version' listing.json >/dev/null
+          jq '{name: .server.name, version: .server.version, package: .server.packages[0].identifier}' listing.json
