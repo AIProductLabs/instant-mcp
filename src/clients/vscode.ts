@@ -2,8 +2,12 @@ import { join } from "node:path";
 import { appData, stdioEntry } from "./shared.js";
 import type { FileClient } from "./types.js";
 
-/** The id of the prompt VS Code shows for the token. */
-const TOKEN_INPUT = "instant-mcp-token";
+/**
+ * The id of the prompt VS Code shows for the token. Inputs are shared by the
+ * whole file and their values are kept, so each server has its own: two
+ * servers must not be sent each other's token.
+ */
+const tokenInput = (name: string) => `${name}-token`;
 
 export const vscode: FileClient = {
   kind: "file",
@@ -25,8 +29,8 @@ export const vscode: FileClient = {
         inputs: [
           {
             type: "promptString",
-            id: TOKEN_INPUT,
-            description: "Instant MCP server token",
+            id: tokenInput(name),
+            description: `Token for the MCP server ${name}`,
             password: true,
           },
         ],
@@ -34,7 +38,7 @@ export const vscode: FileClient = {
           [name]: {
             type: "http",
             url: server.url,
-            headers: { Authorization: `Bearer \${input:${TOKEN_INPUT}}` },
+            headers: { Authorization: `Bearer \${input:${tokenInput(name)}}` },
           },
         },
       };

@@ -57,6 +57,7 @@ export {
   appData,
   commandLine,
   entryText,
+  isLoopbackUrl,
   isPublicHttps,
   quoteArg,
 } from "./shared.js";

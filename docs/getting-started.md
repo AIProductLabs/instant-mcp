@@ -199,7 +199,7 @@ npx instant-mcp serve --config instant-mcp/examples/nws/instant-mcp.yaml --trans
 
 ```text
 instant-mcp serve: serving 3 tool(s) over http at http://127.0.0.1:3000/mcp
-instant-mcp serve: for the steps to add it to a client, run: instant-mcp connect --config /path/to/instant-mcp.yaml
+instant-mcp serve: for the steps to add it to a client, run: instant-mcp connect --config /path/to/instant-mcp.yaml --url http://127.0.0.1:3000/mcp
 ```
 
 Then give the client that URL. With Claude Code:

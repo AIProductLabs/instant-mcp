@@ -150,7 +150,7 @@ The one exception is [`serve --api`](#instant-mcp-serve---api-url-or-file), whic
 ```sh
 instant-mcp serve --config instant-mcp.yaml --transport http
 # instant-mcp serve: serving 3 tool(s) over http at http://127.0.0.1:3000/mcp
-# instant-mcp serve: for the steps to add it to a client, run: instant-mcp connect --config /path/to/instant-mcp.yaml
+# instant-mcp serve: for the steps to add it to a client, run: instant-mcp connect --config /path/to/instant-mcp.yaml --url http://127.0.0.1:3000/mcp
 ```
 
 | Setting   | Command line  | Environment | File               | Default     |
@@ -201,7 +201,7 @@ server:
 export INSTANT_MCP_SERVER_TOKEN="$(npx instant-mcp token)"
 npx instant-mcp serve --config instant-mcp.yaml
 # instant-mcp serve: serving 3 tool(s) over http at http://0.0.0.0:3000/mcp
-# instant-mcp serve: for the steps to add it to a client, run: instant-mcp connect --config /path/to/instant-mcp.yaml
+# instant-mcp serve: for the steps to add it to a client, run: instant-mcp connect --config /path/to/instant-mcp.yaml --url http://127.0.0.1:3000/mcp
 # instant-mcp serve: callers of /mcp must send a bearer token (1 accepted)
 ```
 

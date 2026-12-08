@@ -85,12 +85,15 @@ The token is never in the output. The command reads it from an environment varia
 `${env:NAME}`, and the VS Code entry makes VS Code ask for it.
 
 When `serve` starts over HTTP it prints the URL it listens on, the public URL if
-`INSTANT_MCP_PUBLIC_URL` is set, and the `connect` command for its configuration:
+`INSTANT_MCP_PUBLIC_URL` is set, and the `connect` command for the server as it runs. The command
+carries the address in `--url`: the public URL, or for OAuth `server.auth.resource`, or else the
+address it listens on as this machine reaches it (so a `--port`, a `PORT` variable or a port of 0
+is in it). The authentication comes from the configuration:
 
 ```text
 instant-mcp serve: serving 3 tool(s) over http at http://0.0.0.0:3000/mcp
 instant-mcp serve: clients reach it at https://mcp.example.com/mcp (INSTANT_MCP_PUBLIC_URL)
-instant-mcp serve: for the steps to add it to a client, run: instant-mcp connect --config /srv/weather/instant-mcp.yaml
+instant-mcp serve: for the steps to add it to a client, run: instant-mcp connect --config /srv/weather/instant-mcp.yaml --url https://mcp.example.com/mcp
 ```
 
 ### What a client cannot do
@@ -100,7 +103,9 @@ status 1.
 
 - **Claude on the web and ChatGPT** run on their vendor's servers. They cannot start a process on
   your machine, so they need the HTTP transport, at an `https` URL on the public internet. A
-  `localhost` address does not work for them.
+  `localhost` address does not work for them, nor does a private or link-local IP address
+  (`10.0.0.1`, `192.168.1.10`, `fd00::1`). `connect` does not resolve names, so it cannot tell
+  when a name leads to such an address.
 - **Claude on the web, ChatGPT, and Claude Desktop's connectors** offer OAuth or no authentication.
   They have no field for a bearer token. Use [`server.auth.type: oauth`](how-to/sign-in-with-oauth.md)
   for them.

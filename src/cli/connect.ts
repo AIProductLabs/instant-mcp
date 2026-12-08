@@ -15,6 +15,7 @@ import {
   CONNECT_CLIENT_IDS,
   CONNECT_CLIENTS,
   connectSteps,
+  isLoopbackUrl,
   type AuthMode,
   type ClientEnvironment,
   type ConnectClientId,
@@ -68,6 +69,17 @@ export function publicUrl(text: string): string | undefined {
   return url.href;
 }
 
+/**
+ * The address a server that listens on `listening` is reached at from this
+ * machine: an address that means "every interface" is not one to connect to.
+ */
+export function reachableUrl(listening: string): string {
+  const url = new URL(listening);
+  if (url.hostname === "0.0.0.0" || url.hostname === "[::]")
+    url.hostname = "127.0.0.1";
+  return url.href;
+}
+
 const URL_RULE =
   "must be an http(s) URL without credentials or a fragment, such as https://mcp.example.com/mcp";
 
@@ -96,14 +108,9 @@ function localUrl(
         "the port is 0, so it is chosen when the server starts; pass the address serve prints with --url",
     };
   const { host } = config.server;
-  // An address that means "every interface" is not one to connect to.
-  const reachable =
-    host === "0.0.0.0" || host === "::" || host === "[::]"
-      ? "127.0.0.1"
-      : host.includes(":") && !host.startsWith("[")
-        ? `[${host}]`
-        : host;
-  return `http://${reachable}:${port}/mcp`;
+  const literal =
+    host.includes(":") && !host.startsWith("[") ? `[${host}]` : host;
+  return reachableUrl(`http://${literal}:${port}/mcp`);
 }
 
 const AUTH_LINES: Readonly<Record<AuthMode, string>> = {
@@ -247,11 +254,11 @@ export async function connectCommand(
     );
   } else {
     let url = given;
-    let note: string | undefined;
+    let source: string | undefined = given === undefined ? undefined : givenBy;
     if (url === undefined && config?.server.auth?.type === "oauth") {
       // The address tokens are issued for is the address clients use.
       url = publicUrl(config.server.auth.resource);
-      givenBy = "server.auth.resource";
+      source = "server.auth.resource";
     }
     if (url === undefined) {
       // Reached only with a configuration: without one, a URL was given.
@@ -259,10 +266,13 @@ export async function connectCommand(
       const local = localUrl(config, where);
       if (typeof local !== "string") return fail(local.problem);
       url = local;
-      note =
-        "This is the address on this machine. For a server that other machines reach, " +
-        `pass its public address with --url, or set ${PUBLIC_URL_ENV}.`;
     }
+    // Wherever it came from: serve suggests --url with the address it
+    // listens on, which is as local as the one in the configuration.
+    const note = isLoopbackUrl(url)
+      ? "This is the address on this machine. For a server that other machines reach, " +
+        `pass its public address with --url, or set ${PUBLIC_URL_ENV}.`
+      : undefined;
     if (config !== undefined && args.auth !== undefined)
       return fail(
         "--auth is not used with --config: the configuration states it in server.auth",
@@ -281,7 +291,7 @@ export async function connectCommand(
       },
     };
     header.push(
-      `"${name}" over http at ${url}${note === undefined ? ` (from ${givenBy})` : ""}`,
+      `"${name}" over http at ${url}${source === undefined ? "" : ` (from ${source})`}`,
     );
     if (note !== undefined) header.push(note);
     header.push(

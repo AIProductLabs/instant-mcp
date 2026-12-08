@@ -1,5 +1,7 @@
 // Pieces several client files use.
 import { join } from "node:path";
+import { isIP } from "node:net";
+import { isBlockedAddress } from "../executor/address.js";
 import type {
   ClientEnvironment,
   RemoteServer,
@@ -52,16 +54,32 @@ export function entryText(name: string, entry: unknown): string {
   return JSON.stringify({ [name]: entry }, null, 2);
 }
 
-/** Whether the URL can be reached from a vendor's servers: https, not this machine. */
-export function isPublicHttps(url: string): boolean {
-  const { protocol, hostname } = new URL(url);
+/** The host of a URL, without the brackets of an IPv6 address. */
+function hostOf(url: string): string {
+  return new URL(url).hostname.replace(/^\[(.*)\]$/, "$1");
+}
+
+/** Whether the URL names this machine: localhost, or a loopback address. */
+export function isLoopbackUrl(url: string): boolean {
+  const host = hostOf(url);
   return (
-    protocol === "https:" &&
-    hostname !== "localhost" &&
-    !hostname.endsWith(".localhost") &&
-    !/^127\./.test(hostname) &&
-    hostname !== "[::1]"
+    host === "localhost" ||
+    host.endsWith(".localhost") ||
+    /^127\./.test(host) ||
+    host === "::1"
   );
+}
+
+/**
+ * Whether the URL can be reached from a vendor's servers: https, and not
+ * this machine or an address off the public internet (private, link-local,
+ * and the other ranges the executor refuses). A name is not resolved, so a
+ * name that leads to a private address is not detected.
+ */
+export function isPublicHttps(url: string): boolean {
+  if (new URL(url).protocol !== "https:" || isLoopbackUrl(url)) return false;
+  const host = hostOf(url);
+  return isIP(host) === 0 || !isBlockedAddress(host);
 }
 
 /**

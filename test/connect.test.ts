@@ -268,12 +268,15 @@ describe("connect: a server over http", () => {
       },
     });
     const vscode = JSON.parse(copied(out, "Add the input and the server")) as {
+      inputs: { id: string }[];
       servers: Record<string, unknown>;
     };
+    // The input is this server's own: another server's token is not reused.
+    expect(vscode.inputs.map((input) => input.id)).toEqual(["petstore-token"]);
     expect(vscode.servers["petstore"]).toEqual({
       type: "http",
       url: "https://mcp.example.com/mcp",
-      headers: { Authorization: "Bearer ${input:instant-mcp-token}" },
+      headers: { Authorization: "Bearer ${input:petstore-token}" },
     });
     // The hosted clients have no field for a token.
     expect(out).toContain("ChatGPT has no field for a bearer token");
@@ -370,6 +373,80 @@ describe("connect: a server over http", () => {
     expect(bearer.err).toContain("has no field for a bearer token");
   });
 
+  it("gives each server its own VS Code token input", async () => {
+    const { deps } = setup();
+    const ids = [];
+    for (const name of ["weather", "billing"]) {
+      const { out } = await connect(
+        ["--url", "https://mcp.example.com/mcp", "--auth", "bearer"].concat(
+          "--client",
+          "vscode",
+          "--name",
+          name,
+        ),
+        deps,
+      );
+      const document = JSON.parse(copied(out, "Add the input")) as {
+        inputs: { id: string }[];
+        servers: Record<string, { headers: { Authorization: string } }>;
+      };
+      const id = document.inputs[0]?.id ?? "";
+      expect(document.servers[name]?.headers.Authorization).toBe(
+        `Bearer \${input:${id}}`,
+      );
+      ids.push(id);
+    }
+    expect(ids).toEqual(["weather-token", "billing-token"]);
+  });
+
+  it.each([
+    "https://192.168.1.10/mcp",
+    "https://10.0.0.1/mcp",
+    "https://172.16.4.2/mcp",
+    "https://169.254.169.254/mcp",
+    "https://100.64.0.1/mcp",
+    "https://[fd00::1]/mcp",
+    "https://[fe80::1]/mcp",
+    "https://[::ffff:10.0.0.1]/mcp",
+    "https://127.0.0.1/mcp",
+    "https://[::1]/mcp",
+    "https://localhost/mcp",
+    "http://mcp.example.com/mcp",
+  ])("refuses %s for every hosted client", async (url) => {
+    const { deps } = setup();
+    for (const client of ["chatgpt", "claude-web", "claude-desktop"]) {
+      const { code, out, err } = await connect(
+        ["--url", url, "--auth", "oauth", "--client", client],
+        deps,
+      );
+      expect(code).toBe(1);
+      expect(out).toBe("");
+      expect(err).toContain("needs an https URL on the public internet");
+    }
+  });
+
+  it.each(["https://8.8.8.8/mcp", "https://[2606:4700::1111]/mcp"])(
+    "accepts the public address %s for a hosted client",
+    async (url) => {
+      const { deps } = setup();
+      const { code } = await connect(
+        ["--url", url, "--auth", "oauth", "--client", "chatgpt"],
+        deps,
+      );
+      expect(code).toBe(0);
+    },
+  );
+
+  it("says a loopback --url is this machine's, as it does for the configuration's address", async () => {
+    const { deps } = setup(HTTP);
+    const { out } = await connect(
+      ["--config", "instant-mcp.yaml", "--url", "http://127.0.0.1:9100/mcp"],
+      deps,
+    );
+    expect(out).toContain("http://127.0.0.1:9100/mcp (from --url)");
+    expect(out).toContain("This is the address on this machine.");
+  });
+
   it("quotes a URL the shell would read", async () => {
     const { deps } = setup();
     const { out } = await connect(
@@ -451,14 +528,17 @@ describe("connect: arguments", () => {
 });
 
 describe("serve over http points to connect", () => {
-  it("logs the connect command, and the public address when one is set", async () => {
-    const { path, deps } = setup(HTTP.replace("8123", "0"), {
-      env: { INSTANT_MCP_PUBLIC_URL: "https://public.example.com/mcp" },
-    });
+  /** Start `serve`, wait for the connect line, stop, and return stderr. */
+  async function served(
+    config: string,
+    args: string[] = [],
+    env: Record<string, string> = {},
+  ) {
+    const made = setup(config, { env });
     const io = capture();
     const stop = new AbortController();
-    const exit = run(["serve", "--config", "instant-mcp.yaml"], io, {
-      ...deps,
+    const exit = run(["serve", "--config", "instant-mcp.yaml", ...args], io, {
+      ...made.deps,
       signal: stop.signal,
     });
     await expect
@@ -468,12 +548,61 @@ describe("serve over http points to connect", () => {
       .toBe(true);
     stop.abort();
     expect(await exit).toBe(0);
-    expect(io.err).toMatch(/over http at http:\/\/127\.0\.0\.1:\d+\/mcp\n/);
-    expect(io.err).toContain(
+    const suggested =
+      /run: instant-mcp connect (.*)\n/.exec(io.err)?.[1]?.split(" ") ?? [];
+    return { ...made, err: io.err, suggested };
+  }
+
+  it("suggests a command with the address it listens on, which connect accepts", async () => {
+    // Port 0: the configuration does not say where the server is.
+    const { path, deps, err, suggested } = await served(
+      HTTP.replace("8123", "0"),
+    );
+    const url = /over http at (\S+)\n/.exec(err)?.[1] ?? "";
+    expect(url).toMatch(/^http:\/\/127\.0\.0\.1:[1-9]\d*\/mcp$/);
+    expect(suggested).toEqual(["--config", path, "--url", url]);
+    const { code, out } = await connect(
+      [...suggested, "--client", "claude-code"],
+      deps,
+    );
+    expect(code).toBe(0);
+    expect(copied(out, "Run:")).toBe(
+      `claude mcp add --transport http petstore ${url}`,
+    );
+  });
+
+  it("describes the running server when the command line changes the configuration", async () => {
+    // A stdio configuration served over http, on every interface.
+    const { deps, err, suggested } = await served(
+      `${PLAIN}server:\n  auth:\n    type: bearer\n    env: SERVER_TOKEN\n`,
+      ["--transport", "http", "--host", "0.0.0.0", "--port", "0"],
+      { SERVER_TOKEN: SECRET },
+    );
+    const port = /over http at http:\/\/0\.0\.0\.0:(\d+)\/mcp\n/.exec(err)?.[1];
+    expect(port).toBeDefined();
+    expect(suggested.slice(2)).toEqual([
+      "--url",
+      `http://127.0.0.1:${port}/mcp`,
+    ]);
+    const { out } = await connect(
+      [...suggested, "--client", "claude-code"],
+      deps,
+    );
+    // Over http, with the configured authentication, and no token printed.
+    expect(out).toContain("Authentication: a bearer token.");
+    expect(out).toContain('--header "Authorization: Bearer $SERVER_TOKEN"');
+    expect(out).not.toContain(SECRET);
+  });
+
+  it("suggests the public address when one is set", async () => {
+    const { path, err } = await served(HTTP.replace("8123", "0"), [], {
+      INSTANT_MCP_PUBLIC_URL: "https://public.example.com/mcp",
+    });
+    expect(err).toContain(
       "instant-mcp serve: clients reach it at https://public.example.com/mcp (INSTANT_MCP_PUBLIC_URL)\n",
     );
-    expect(io.err).toContain(
-      `instant-mcp serve: for the steps to add it to a client, run: instant-mcp connect --config ${path}\n`,
+    expect(err).toContain(
+      `instant-mcp serve: for the steps to add it to a client, run: instant-mcp connect --config ${path} --url https://public.example.com/mcp\n`,
     );
   });
 });

@@ -53,7 +53,12 @@ import {
   isConnectClientId,
 } from "../clients/index.js";
 import { CLIENT_IDS, isClientId, isServerName } from "../install/index.js";
-import { connectCommand, PUBLIC_URL_ENV, publicUrl } from "./connect.js";
+import {
+  connectCommand,
+  PUBLIC_URL_ENV,
+  publicUrl,
+  reachableUrl,
+} from "./connect.js";
 import { fetchCommand, refreshCommand } from "./fetch.js";
 import { initCommand } from "./init.js";
 import {
@@ -1097,17 +1102,34 @@ async function serveHttp(
   const announced = Object.hasOwn(env, PUBLIC_URL_ENV)
     ? env[PUBLIC_URL_ENV]
     : undefined;
+  let reached: string | undefined;
   if (announced !== undefined && announced !== "") {
-    const reached = publicUrl(announced);
+    reached = publicUrl(announced);
     io.stderr(
       reached === undefined
         ? `instant-mcp serve: warning: ${PUBLIC_URL_ENV} is not an http(s) URL and is ignored\n`
         : `instant-mcp serve: clients reach it at ${reached} (${PUBLIC_URL_ENV})\n`,
     );
   }
+  // The command names the address of this server as it runs: --port, PORT,
+  // --transport and a port of 0 are not in the configuration. The
+  // authentication is, and connect reads it from there.
+  const connectUrl =
+    reached ??
+    (config.server.auth?.type === "oauth"
+      ? publicUrl(config.server.auth.resource)
+      : undefined) ??
+    reachableUrl(url);
   io.stderr(
     `instant-mcp serve: for the steps to add it to a client, run: ${commandLine(
-      ["instant-mcp", "connect", "--config", config.source],
+      [
+        "instant-mcp",
+        "connect",
+        "--config",
+        config.source,
+        "--url",
+        connectUrl,
+      ],
       deps.platform ?? process.platform,
     )}\n`,
   );

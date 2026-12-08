@@ -52,11 +52,21 @@ No deviations.
   does not replace `server.auth.resource`: it is only printed. An invalid value is a warning at
   `serve` and an error at `connect`.
 - **Hosted clients are refused for a URL they cannot reach.** A URL that is not https, or is a
-  loopback name or address, cannot be called from a vendor's servers. The check is on the URL's
+  loopback name or address, cannot be called from a vendor's servers. A literal IP address is
+  checked against the ranges the executor refuses (`src/executor/address.ts`): private,
+  link-local, shared and reserved addresses are refused too. The check is on the URL's
   text and does not resolve names; a private address behind a public-looking name is not detected.
 - **A single client that cannot connect is exit status 1**, with the reason on stderr and nothing
   on stdout, so a script that captures the command does not capture a refusal. In the listing of
   all clients the reason is printed under the client and the status is 0.
+- **`serve` suggests `connect --config <path> --url <address>`.** The configuration alone does not
+  describe a running server: `--port`, `PORT`, `--transport http` and a port of 0 are outside it.
+  The address is `INSTANT_MCP_PUBLIC_URL`, then `server.auth.resource` for OAuth, then the address
+  the listener reports with `0.0.0.0` and `::` printed as `127.0.0.1`. `connect` prints the "this
+  machine only" line for any loopback URL, whichever way it was given.
+- **The VS Code token input is named after the server** (`<name>-token`). Inputs are shared by the
+  whole `mcp.json` and VS Code keeps their values, so one id for every server would send one
+  server's token to another.
 - **Install links.** Cursor: `cursor://anysphere.cursor-deeplink/mcp/install?name=&config=<base64
   of the entry>`. VS Code: `vscode:mcp/install?<URL-encoded JSON with name>`. The VS Code bearer
   entry needs an `inputs` declaration beside `servers`, which a link cannot carry, so no link is
