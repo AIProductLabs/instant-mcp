@@ -1,0 +1,129 @@
+// The `response` section of an operation: what loads, what is refused, and
+// that a refusal names the operation and the path without quoting it.
+import { describe, expect, it } from "vitest";
+import {
+  ConfigError,
+  MAX_RESPONSE_PATHS,
+  parseConfig,
+} from "../src/config/index.js";
+
+const SOURCE = "/etc/instant-mcp/config.yaml";
+
+function load(operations: Record<string, unknown>) {
+  return parseConfig(
+    {
+      version: 1,
+      api: { openapi: "./openapi.json", baseUrl: "https://api.example.com" },
+      operations,
+    },
+    { source: SOURCE, env: {} },
+  );
+}
+
+function issues(operations: Record<string, unknown>) {
+  try {
+    load(operations);
+  } catch (error) {
+    expect(error).toBeInstanceOf(ConfigError);
+    return (error as ConfigError).issues;
+  }
+  throw new Error("expected ConfigError");
+}
+
+describe("operations.<id>.response", () => {
+  it("loads select, omit, and maxBytes", () => {
+    const config = load({
+      gridpoint_forecast: {
+        response: {
+          select: [
+            "properties.periods[].name",
+            "properties.periods[].detailedForecast",
+          ],
+          omit: ["properties.periods[].icon"],
+          maxBytes: 4000,
+        },
+      },
+      point: null,
+    });
+    expect(config.operations.get("gridpoint_forecast")).toEqual({
+      allowWrite: false,
+      response: {
+        select: [
+          "properties.periods[].name",
+          "properties.periods[].detailedForecast",
+        ],
+        omit: ["properties.periods[].icon"],
+        maxBytes: 4000,
+      },
+    });
+    expect(config.operations.get("point")).toEqual({ allowWrite: false });
+  });
+
+  it("treats an empty section as no section", () => {
+    expect(load({ a: { response: {} } }).operations.get("a")).toEqual({
+      allowWrite: false,
+    });
+  });
+
+  it("keeps allowWrite next to response", () => {
+    expect(
+      load({
+        a: { allowWrite: true, response: { maxBytes: 10 } },
+      }).operations.get("a"),
+    ).toEqual({ allowWrite: true, response: { maxBytes: 10 } });
+  });
+
+  it("names the operation and the path of a malformed path", () => {
+    const found = issues({
+      gridpoint_forecast: {
+        response: { select: ["properties.periods[].name", "SENTINEL..name"] },
+      },
+    });
+    expect(found).toEqual([
+      {
+        path: "operations.gridpoint_forecast.response.select[1]",
+        message: "is not a valid path: a missing key at character 10",
+      },
+    ]);
+  });
+
+  it("reports every malformed path, in select and in omit", () => {
+    const found = issues({
+      "pets.list": { response: { select: ["a[0]"], omit: ["", "ok", "b."] } },
+    });
+    expect(found.map((i) => i.path)).toEqual([
+      'operations["pets.list"].response.select[0]',
+      'operations["pets.list"].response.omit[0]',
+      'operations["pets.list"].response.omit[2]',
+    ]);
+  });
+
+  it.each([
+    [{ select: [] }, "response.select", "must list at least one path"],
+    [{ omit: [] }, "response.omit", "must list at least one path"],
+    [{ select: "a.b" }, "response.select", "must be a list of paths"],
+    [{ select: [3] }, "response.select[0]", "must be a path string"],
+    [
+      { select: Array.from({ length: MAX_RESPONSE_PATHS + 1 }, () => "a") },
+      "response.select",
+      `must list at most ${MAX_RESPONSE_PATHS} paths`,
+    ],
+    [{ maxBytes: 0 }, "response.maxBytes", "must be greater than 0"],
+    [{ maxBytes: 1.5 }, "response.maxBytes", "must be an integer"],
+    [{ maxBytes: "4000" }, "response.maxBytes", "must be a number"],
+    [{ transform: "x" }, "response", "unknown field 'transform'"],
+  ])("rejects %j", (response, path, message) => {
+    expect(issues({ a: { response } })).toEqual([
+      { path: `operations.a.${path}`, message },
+    ]);
+  });
+
+  it("rejects a response section that is not a mapping", () => {
+    expect(issues({ a: { response: ["a"] } })).toEqual([
+      {
+        path: "operations.a.response",
+        message: "must be a mapping with select, omit, or maxBytes",
+      },
+    ]);
+  });
+});

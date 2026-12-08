@@ -22,6 +22,13 @@ export {
   type DocumentFormat,
 } from "./parse.js";
 export { requestSchema } from "./request-schema.js";
+export {
+  documentedResponse,
+  JSON_RESPONSE_TYPE,
+  matchResponsePath,
+  type DocumentedResponse,
+  type PathMatch,
+} from "./response-schema.js";
 export { detectFormat, isSwagger2, openApi3View } from "./swagger2.js";
 export { DEFAULT_RESOLVE_LIMITS, type ResolveLimits } from "./refs.js";
 export {

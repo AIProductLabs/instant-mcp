@@ -2,6 +2,7 @@
  * Types for the API-description boundary (see docs/architecture.md,
  * "Provider boundaries" -> "API descriptions").
  */
+import type { DocumentedResponse } from "./response-schema.js";
 
 /** A JSON Schema value as it will appear in generated tool metadata. */
 export type JsonSchema = boolean | { readonly [keyword: string]: unknown };
@@ -62,6 +63,11 @@ export interface NormalizedOperation {
   readonly requestBody?: NormalizedRequestBody;
   /** True for any method other than GET, HEAD, and OPTIONS. */
   readonly isWrite: boolean;
+  /**
+   * The schemas the description gives for a successful JSON response, when
+   * it gives any. Only `validate` reads them, to check response paths.
+   */
+  readonly documentedResponse?: DocumentedResponse;
 }
 
 export type LoadWarningCode =
