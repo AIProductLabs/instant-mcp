@@ -102,7 +102,7 @@ The rules in the table are published as a JSON Schema,
 
 | Swagger 2.0 | Read as |
 | --- | --- |
-| `host`, `basePath`, `schemes` | The server URL `init` proposes for `api.baseUrl`, with `https` when the document offers it. With no `schemes`, the scheme is the one the document was downloaded with, and `https` for a local file. A downloaded document with no `host` takes the host it was downloaded from, with its `basePath` and `schemes`. Requests always go to `api.baseUrl`. |
+| `host`, `basePath`, `schemes` | The server URL `init` proposes for `api.baseUrl`, with `https` when the document offers it. With no `schemes`, the scheme is the one the document was downloaded with, and `https` for a local file. A downloaded document with no `host` takes the host that answered with it, after any redirect, with its `schemes` and its `basePath`; with no `basePath` the API is at the root of that host. Requests always go to `api.baseUrl`. |
 | Path, query and header parameters (`type`, `format`, `items`, `enum`, ...) | The same parameter with those keywords as its schema. |
 | `collectionFormat: csv` (the default) | Values joined with commas. |
 | `collectionFormat: multi` (query only) | The name repeated once per value. |

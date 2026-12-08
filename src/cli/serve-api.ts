@@ -101,12 +101,31 @@ interface CacheMeta {
   readonly source: string;
   /** The URL that answered with the document. */
   readonly url: string;
+  /**
+   * The origin that answered after any redirect. Absent in an entry written
+   * before it was recorded: `url` then stands in.
+   */
+  readonly origin?: string;
   /** False when the argument was itself the document's URL. */
   readonly probed: boolean;
   /** The document's file in this directory. The name carries its hash. */
   readonly document: string;
   readonly sha256: string;
   readonly fetchedAt: string;
+}
+
+/** True for a string that is exactly an `http:` or `https:` origin. */
+function isHttpOrigin(value: unknown): value is string {
+  if (typeof value !== "string") return false;
+  try {
+    const url = new URL(value);
+    return (
+      (url.protocol === "http:" || url.protocol === "https:") &&
+      url.origin === value
+    );
+  } catch {
+    return false;
+  }
 }
 
 function readMeta(text: string, source: string): CacheMeta | undefined {
@@ -118,11 +137,12 @@ function readMeta(text: string, source: string): CacheMeta | undefined {
   }
   if (typeof raw !== "object" || raw === null) return undefined;
   const meta = raw as Record<string, unknown>;
-  const { url, probed, document, sha256, fetchedAt } = meta;
+  const { url, origin, probed, document, sha256, fetchedAt } = meta;
   if (
     meta["version"] !== 1 ||
     meta["source"] !== source ||
     typeof url !== "string" ||
+    (origin !== undefined && !isHttpOrigin(origin)) ||
     typeof probed !== "boolean" ||
     typeof document !== "string" ||
     !CACHED_DOCUMENT_NAME.test(document) ||
@@ -140,6 +160,7 @@ function readMeta(text: string, source: string): CacheMeta | undefined {
     version: 1,
     source,
     url,
+    ...(origin === undefined ? {} : { origin }),
     probed,
     document,
     sha256,
@@ -199,9 +220,10 @@ async function readCache(
         documentPath,
         located: {
           bytes,
-          ...parseDescription(bytes, meta.document, meta.url),
+          ...parseDescription(bytes, meta.document, meta.origin ?? meta.url),
           download: {
             url: meta.url,
+            ...(meta.origin === undefined ? {} : { origin: meta.origin }),
             fileName: meta.document,
             probed: meta.probed,
           },
@@ -247,6 +269,7 @@ async function writeCache(
     version: 1,
     source,
     url: download.url,
+    ...(download.origin === undefined ? {} : { origin: download.origin }),
     probed: download.probed,
     document,
     sha256,

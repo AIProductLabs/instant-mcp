@@ -292,6 +292,51 @@ describe("init from an API base URL", () => {
     expect(io.out).toContain(`Base URL: ${server.origin}/v2 (from`);
   });
 
+  it("serves a Swagger 2.0 description that names no host from the origin a redirect led to", async () => {
+    const body = JSON.stringify({
+      swagger: "2.0",
+      info: { title: "Pets", version: "1" },
+      basePath: "/v2",
+      paths: { "/pets": { get: { operationId: "listPets" } } },
+    });
+    const api = await serveFiles({ "/swagger.json": body });
+    const docs = await serve((_req, res) => {
+      res.writeHead(302, { location: `${api.origin}/swagger.json` });
+      res.end();
+    });
+    const dir = tempDir();
+    const { code, io } = await init([
+      `${docs.origin}/swagger.json`,
+      "--allow-private-network",
+      "--out",
+      dir,
+    ]);
+    expect(io.err).toBe("");
+    expect(code).toBe(0);
+    expect(parsed(dir).api.baseUrl).toBe(`${api.origin}/v2`);
+    // The pinned source is still the URL that was asked for.
+    expect(parsed(dir).api.source?.["url"]).toBe(`${docs.origin}/swagger.json`);
+  });
+
+  it("roots a found Swagger 2.0 description without a basePath at the host, not at the argument's path", async () => {
+    const body = JSON.stringify({
+      swagger: "2.0",
+      info: { title: "Pets", version: "1" },
+      paths: { "/pets": { get: { operationId: "listPets" } } },
+    });
+    const server = await serveFiles({ "/api/swagger.json": body });
+    const dir = tempDir();
+    const { code, io } = await init([
+      `${server.origin}/api`,
+      "--allow-private-network",
+      "--out",
+      dir,
+    ]);
+    expect(io.err).toBe("");
+    expect(code).toBe(0);
+    expect(parsed(dir).api.baseUrl).toBe(server.origin);
+  });
+
   it("tries the common paths at the root of the origin too", async () => {
     const server = await serveFiles({ "/v3/api-docs": document(PETS) });
     const dir = tempDir();

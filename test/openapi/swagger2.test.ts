@@ -646,9 +646,17 @@ describe("Swagger 2.0: what init reads", () => {
       "http://127.0.0.1:8080/swagger.json",
       "https://127.0.0.1:8080",
     ],
-    // The declared scheme is the one it was downloaded with: nothing differs.
-    [{ schemes: ["https"] }, "https://example.com/swagger.json", undefined],
-    [{ schemes: ["http", "https"] }, "https://example.com/a.json", undefined],
+    // The declared scheme is the one it was downloaded with.
+    [
+      { schemes: ["https"] },
+      "https://example.com/swagger.json",
+      "https://example.com",
+    ],
+    [
+      { schemes: ["http", "https"] },
+      "https://example.com/a.json",
+      "https://example.com",
+    ],
     [{ schemes: ["ws"] }, "https://example.com/swagger.json", undefined],
     [{ schemes: ["http"] }, undefined, undefined],
     [{ host: "", schemes: ["http"] }, "https://example.com/a.json", undefined],
@@ -680,14 +688,23 @@ describe("Swagger 2.0: what init reads", () => {
       "file:///tmp/swagger.json",
       "https://api.example.com",
     ],
-    // Nothing to preserve: the caller falls back to what it was given.
-    [{}, "https://example.com/swagger.json", undefined],
+    // No basePath is the root of the host, wherever the document sits.
+    [{}, "https://example.com/swagger.json", "https://example.com"],
+    [{}, "https://example.com/api/swagger.json", "https://example.com"],
+    [{}, "http://127.0.0.1:8080/api/swagger.json", "http://127.0.0.1:8080"],
     [
       { basePath: "/" },
       "https://example.com/swagger.json",
       "https://example.com",
     ],
-    [{ basePath: "v2" }, "https://example.com/swagger.json", undefined],
+    // A basePath that is not a path is no basePath.
+    [
+      { basePath: "v2" },
+      "https://example.com/swagger.json",
+      "https://example.com",
+    ],
+    // Only the origin of the source is read.
+    [{ basePath: "/v2" }, "https://example.com", "https://example.com/v2"],
     [
       { host: 3, basePath: "/v2" },
       "https://example.com/swagger.json",

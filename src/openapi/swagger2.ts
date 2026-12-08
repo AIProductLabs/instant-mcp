@@ -250,16 +250,14 @@ function sourceOrigin(
  * downloaded with, and HTTPS for a document that was not downloaded.
  *
  * Swagger 2.0 says a document without `host` is served by the host it was
- * downloaded from, and one without `schemes` over the scheme it was
- * downloaded with. So a document with no `host` takes the host of
- * `sourceUrl`, and with no `schemes` its scheme too, whenever what the
- * document does declare (`basePath`, `schemes`) places the API somewhere
- * other than the origin it was downloaded from.
+ * downloaded from, one without `schemes` over the scheme it was downloaded
+ * with, and one without `basePath` directly under the host. So a document
+ * with no `host` takes the host of `sourceUrl`, and with no `schemes` its
+ * scheme too. `sourceUrl` is the URL that answered with the document, after
+ * any redirect; only its scheme and host are read.
  *
- * Undefined when the only schemes are not HTTP ones; when there is no host
- * and no source URL; and when a document without a host declares nothing
- * that differs from its source's origin. The caller then decides from what
- * it was given.
+ * Undefined when the only schemes are not HTTP ones, and when there is no
+ * host and no source URL. The caller then decides from what it was given.
  */
 export function serverUrl(
   root: JsonObject,
@@ -288,9 +286,7 @@ export function serverUrl(
   // A host that is present but unusable is not replaced.
   if (host !== undefined) return undefined;
   if (source === undefined) return undefined;
-  const scheme = declaredScheme ?? source.scheme;
-  if (path === "" && scheme === source.scheme) return undefined;
-  return `${scheme}://${source.host}${path}`;
+  return `${declaredScheme ?? source.scheme}://${source.host}${path}`;
 }
 
 const OAUTH_FLOWS: Readonly<Record<string, string>> = {

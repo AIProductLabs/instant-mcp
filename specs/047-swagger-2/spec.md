@@ -72,7 +72,9 @@ one is skipped.
 - **FR-010**: For `init` and `serve --api`, `host`/`basePath`/`schemes` MUST give the proposed base
   URL. With no `schemes`, the scheme MUST be the one the document was downloaded with, whether or
   not `host` is declared, and HTTPS for a local file. A downloaded document with no `host` MUST
-  keep its `basePath` and its `schemes`, on the host it was downloaded from.
+  be served by the host that answered with it, after any redirect, with its `schemes` and its
+  `basePath`; with no `basePath` that is the root of the host, also when the document was found
+  by probing an API URL that has a path. `serve --api` MUST keep that origin in its cache.
   `securityDefinitions` MUST give the credential hints: `apiKey` in a header as a header credential,
   `oauth2` as a bearer token, `basic` as a scheme that cannot be sent.
 
