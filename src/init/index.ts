@@ -23,5 +23,6 @@ export {
   tagCounts,
   type SelectOptions,
   type Selection,
+  type SelectionNames,
   type TagCount,
 } from "./select.js";

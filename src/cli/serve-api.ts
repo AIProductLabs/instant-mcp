@@ -45,13 +45,31 @@ export interface ServeApiArgs extends BuildArgs {
   readonly refresh: boolean;
   /** The configuration is only printed, so no credential is needed. */
   readonly printConfig: boolean;
+  /**
+   * The SHA-256 the description must have (INSTANT_MCP_API_SHA256). A
+   * description with another hash stops startup and is not saved.
+   */
+  readonly expectedSha256?: string;
+  /**
+   * The arguments came from environment variables, not from options (see
+   * serve-env.ts), so the messages name the variables.
+   */
+  readonly fromEnv?: boolean;
 }
+
+/** The variables a server configured from the environment reads. */
+export const API_ENV = "INSTANT_MCP_API";
+export const OPERATIONS_ENV = "INSTANT_MCP_OPERATIONS";
+export const TAGS_ENV = "INSTANT_MCP_TAGS";
+export const API_SHA256_ENV = "INSTANT_MCP_API_SHA256";
+export const ALLOW_PRIVATE_NETWORK_ENV = "INSTANT_MCP_ALLOW_PRIVATE_NETWORK";
+export const MAX_DOCUMENT_BYTES_ENV = "INSTANT_MCP_MAX_DOCUMENT_BYTES";
 
 /** The variable a credential is read from when `--token-env` is not given. */
 export const DEFAULT_TOKEN_ENV = "INSTANT_MCP_TOKEN";
 
 /** The documented override of `api.baseUrl` (see ENV_OVERRIDES). */
-const BASE_URL_ENV =
+export const BASE_URL_ENV =
   "INSTANT_MCP_BASE_URL" satisfies keyof typeof ENV_OVERRIDES;
 
 /** Overrides where descriptions are cached. */
@@ -346,6 +364,19 @@ export async function prepareApi(
   const env = deps.env ?? process.env;
   const cwd = deps.cwd ?? process.cwd();
   const isUrl = URL_SCHEME.test(args.source);
+  const fromEnv = args.fromEnv ?? false;
+  const mode = fromEnv
+    ? "a server configured from the environment"
+    : "serve --api";
+  // The pin: checked before a download is saved, so a description that does
+  // not match is never the one a later start reads.
+  const pinned = (bytes: Uint8Array) => {
+    const actual = sha256Hex(bytes);
+    return args.expectedSha256 === undefined || actual === args.expectedSha256
+      ? undefined
+      : `the API description does not match ${API_SHA256_ENV}: expected SHA-256 ${args.expectedSha256}, actual ${actual}. ` +
+          `If the API's description changed and you have reviewed it, set ${API_SHA256_ENV} to the actual hash`;
+  };
   const maxBytes = args.maxDocumentBytes ?? DEFAULT_MAX_DOCUMENT_BYTES;
 
   // One cache entry per argument: the URL without its fragment, or the
@@ -355,7 +386,9 @@ export async function prepareApi(
     try {
       key = pinUrl(args.source);
     } catch {
-      return fail("--api must be an absolute https URL or a local file");
+      return fail(
+        `${fromEnv ? API_ENV : "--api"} must be an absolute https URL or a local file`,
+      );
     }
   } else {
     if (args.refresh)
@@ -376,6 +409,8 @@ export async function prepareApi(
   if (!isUrl) {
     const file = await locateFile(key, args);
     if (!file.ok) return fail(file.message);
+    const mismatch = pinned(file.value.bytes);
+    if (mismatch !== undefined) return fail(mismatch);
     located = file.value;
     documentPath = key;
     origin = "a local file, read on every start";
@@ -387,6 +422,8 @@ export async function prepareApi(
       cached = read.value;
     }
     if (cached !== undefined) {
+      const mismatch = pinned(cached.located.bytes);
+      if (mismatch !== undefined) return fail(mismatch);
       origin = `from the cache in ${entryDir}; --refresh downloads it again`;
     } else {
       const downloaded = await locateByUrl(
@@ -395,13 +432,35 @@ export async function prepareApi(
         deps.downloadTimeoutMs ?? DEFAULT_TIMEOUT_MS,
         "instant-mcp serve --api",
       );
-      if (!downloaded.ok) return fail(downloaded.message);
+      if (!downloaded.ok) {
+        // The advice at the end names options; here the variable is what to
+        // change.
+        if (!fromEnv) return fail(downloaded.message);
+        const advice = "\nPass the URL of the OpenAPI document";
+        const at = downloaded.message.indexOf(advice);
+        const message =
+          at === -1
+            ? downloaded.message
+            : `${downloaded.message.slice(0, at)}\nSet ${API_ENV} to the URL of the OpenAPI document.`;
+        return fail(
+          message
+            .replaceAll(
+              "--allow-private-network",
+              `${ALLOW_PRIVATE_NETWORK_ENV}=true`,
+            )
+            .replaceAll("--max-document-bytes", MAX_DOCUMENT_BYTES_ENV),
+        );
+      }
+      const mismatch = pinned(downloaded.value.bytes);
+      if (mismatch !== undefined) return fail(mismatch);
       // Saved before anything else can fail, so a start that stops below
       // (too many operations, a missing token) does not download again.
       const saved = await writeCache(entryDir, key, downloaded.value);
       if (!saved.ok) return fail(saved.message);
       cached = saved.value;
-      origin = `downloaded now and cached in ${entryDir}`;
+      origin = fromEnv
+        ? `downloaded now and saved in ${entryDir}`
+        : `downloaded now and cached in ${entryDir}`;
     }
     ({ located, documentPath } = cached);
   }
@@ -411,6 +470,14 @@ export async function prepareApi(
   const notes = [
     `API description: ${shown} (SHA-256 ${sha256Hex(located.bytes)}; ${origin})`,
   ];
+  // Without a cache that persists, the pin is the variable. The hash is
+  // always printed above so that it can be copied into it.
+  if (fromEnv)
+    notes.push(
+      args.expectedSha256 !== undefined
+        ? `the description matches ${API_SHA256_ENV}`
+        : `the description is not pinned: it is ${isUrl ? "downloaded" : "read"} at every start. Set ${API_SHA256_ENV}=${sha256Hex(located.bytes)} to stop startup when it changes`,
+    );
 
   // A printed configuration becomes a file of the operator's own, and a file
   // of their own must not point into the cache: `refresh --write` rewrites
@@ -422,34 +489,61 @@ export async function prepareApi(
       ? join(cwd, `openapi${extname(documentPath)}`)
       : undefined;
 
-  const built = buildConfiguration(located, args, {
-    configPath,
-    // Absolute, so the printed configuration works from any directory.
-    openapi: exportPath ?? documentPath,
-    defaultToken: {
-      env: DEFAULT_TOKEN_ENV,
-      present: envValue(env, DEFAULT_TOKEN_ENV) !== undefined,
+  const built = buildConfiguration(
+    located,
+    fromEnv
+      ? {
+          ...args,
+          selectionNames: { operations: OPERATIONS_ENV, tag: TAGS_ENV },
+        }
+      : args,
+    {
+      configPath,
+      // Absolute, so the printed configuration works from any directory.
+      openapi: exportPath ?? documentPath,
+      defaultToken: {
+        env: DEFAULT_TOKEN_ENV,
+        present: envValue(env, DEFAULT_TOKEN_ENV) !== undefined,
+      },
+      generatedBy: fromEnv
+        ? `instant-mcp serve with ${API_ENV}`
+        : "instant-mcp serve --api",
     },
-    generatedBy: "instant-mcp serve --api",
-  });
-  if (!built.ok) return fail(built.message);
+  );
+  if (!built.ok)
+    return fail(
+      fromEnv
+        ? built.message.replace(
+            "pass --base-url <url>",
+            `set ${BASE_URL_ENV} to it`,
+          )
+        : built.message,
+    );
   const { baseUrlFrom, selection, credentials, text } = built.value;
 
   if (selection.selected.length === 0) {
     const reads = description.operations.filter((op) => !op.isWrite).length;
     if (selection.how !== "over-limit")
       return fail(
-        "the API description has no read operations (GET, HEAD, OPTIONS), and serve --api never exposes a write. " +
+        `the API description has no read operations (GET, HEAD, OPTIONS), and ${mode} never exposes a write. ` +
           `To expose a write, create a configuration file: instant-mcp init ${args.source}`,
       );
     return fail(
       [
-        `the API has ${reads} read operations, more than the limit of ${args.maxOperations} (--max-operations), and serve --api does not pick a subset for you.`,
+        `the API has ${reads} read operations, more than the limit of ${args.maxOperations}${fromEnv ? "" : " (--max-operations)"}, and ${mode} does not pick a subset for you.`,
         ...choices(description),
         "",
-        "Narrow it in the arguments:",
-        "  --operations <id>,<id>,<id>",
-        "  --tag <name>              (may be repeated)",
+        ...(fromEnv
+          ? [
+              "Narrow it in the environment:",
+              `  ${OPERATIONS_ENV}=<id>,<id>,<id>`,
+              `  ${TAGS_ENV}=<name>,<name>`,
+            ]
+          : [
+              "Narrow it in the arguments:",
+              "  --operations <id>,<id>,<id>",
+              "  --tag <name>              (may be repeated)",
+            ]),
         "or create a configuration file you can edit:",
         `  instant-mcp init ${args.source}`,
       ].join("\n"),
@@ -492,7 +586,7 @@ export async function prepareApi(
         // Printing sends nothing anywhere; the file is what gets reviewed.
         if (credentials.state === "written" && !args.printConfig)
           return fail(
-            `the description from ${given} says the API is served at ${effectiveBaseUrl}, a different origin, and the credential in ${credentials.env} would be sent there. If that is right, pass --base-url ${effectiveBaseUrl}`,
+            `the description from ${given} says the API is served at ${effectiveBaseUrl}, a different origin, and the credential in ${credentials.env} would be sent there. If that is right, ${fromEnv ? `set ${BASE_URL_ENV}=` : "pass --base-url "}${effectiveBaseUrl}`,
           );
         notes.push(
           `the description says the API is served at ${effectiveBaseUrl}, a different origin from ${given}; calls${sent} go there`,
@@ -507,10 +601,13 @@ export async function prepareApi(
         (credentials.scheme !== undefined
           ? `the API description declares ${credentials.scheme.name} (${credentials.scheme.kind}), and`
           : "--token-env names a credential, and") +
-          ` the environment variable ${credentials.env} is not set. Set it in the client entry's "env"` +
-          (args.tokenEnv === undefined
-            ? ", or name another variable with --token-env <NAME>"
-            : ""),
+          ` the environment variable ${credentials.env} is not set. ` +
+          (fromEnv
+            ? "Set it in the service's environment, as a secret"
+            : 'Set it in the client entry\'s "env"' +
+              (args.tokenEnv === undefined
+                ? ", or name another variable with --token-env <NAME>"
+                : "")),
       );
   } else if (credentials.state === "commented") {
     notes.push(
@@ -525,7 +622,10 @@ export async function prepareApi(
       );
     if (envValue(env, DEFAULT_TOKEN_ENV) !== undefined)
       notes.push(
-        `${DEFAULT_TOKEN_ENV} is set but not sent: the description declares no bearer or header API-key security. Pass --token-env ${DEFAULT_TOKEN_ENV} to send it as a bearer token`,
+        `${DEFAULT_TOKEN_ENV} is set but not sent: the description declares no bearer or header API-key security. ` +
+          (fromEnv
+            ? "To send it anyway, use a configuration file with a credentials section"
+            : `Pass --token-env ${DEFAULT_TOKEN_ENV} to send it as a bearer token`),
       );
   }
 

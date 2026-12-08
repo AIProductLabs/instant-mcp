@@ -19,6 +19,7 @@ with [Getting started](../getting-started.md). Every field is described in the
 | Let a client on another machine connect             | [Require a token over HTTP](require-a-token.md)          |
 | Let people sign in from Claude or ChatGPT           | [Let people sign in with OAuth](sign-in-with-oauth.md)   |
 | Run it in a container, without Node.js              | [Run with Docker](run-with-docker.md)                    |
+| Run it on a host that takes variables, not files    | [Configure a hosted server from environment variables](configure-from-environment.md) |
 | Connect a client that runs in a web page            | [Connect a client that runs in a browser](connect-from-a-browser.md) |
 | Understand an error message                         | [Fix common errors](fix-common-errors.md)                |
 | See what the agent called                           | [Read the logs](read-the-logs.md)                        |

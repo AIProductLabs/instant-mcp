@@ -30,6 +30,7 @@ import {
   currentRequestToken,
   currentSubject,
   generateToken,
+  BindRefusedError,
   HttpListenError,
   HttpTransportAdapter,
   InboundAuthError,
@@ -67,7 +68,28 @@ import {
   uninstallCommand,
   type CommandRunner,
 } from "./install.js";
-import { DEFAULT_TOKEN_ENV, prepareApi } from "./serve-api.js";
+import {
+  ALLOW_PRIVATE_NETWORK_ENV,
+  API_ENV,
+  API_SHA256_ENV,
+  DEFAULT_TOKEN_ENV,
+  MAX_DOCUMENT_BYTES_ENV,
+  OPERATIONS_ENV,
+  prepareApi,
+  TAGS_ENV,
+} from "./serve-api.js";
+import {
+  ENV_ONLY_VARIABLES,
+  envCommand,
+  envValue,
+  HOST_ENV,
+  OAUTH_AUDIENCE_ENV,
+  OAUTH_ISSUER_ENV,
+  readServeEnv,
+  TRANSPORT_ENV,
+} from "./serve-env.js";
+import { URL_SCHEME } from "./init.js";
+import { DEFAULT_SERVER_TOKEN_ENV } from "./connect.js";
 import { summaryJson, summaryLines } from "./summary.js";
 import { readVersion } from "./version.js";
 
@@ -107,8 +129,8 @@ Turn an API you already have into a small, safe set of tools for an AI agent.
 
 Commands:
   init             Create a configuration from an API URL or an OpenAPI document
-  serve            Run the MCP server for a configuration, or straight from
-                   an API URL (--api)
+  serve            Run the MCP server for a configuration, straight from
+                   an API URL (--api), or from environment variables alone
   validate         Check a configuration and list the tools it exposes
   fetch            Download an OpenAPI document, check it, and print its SHA-256
   refresh          Download api.source.url again and show what changed
@@ -118,6 +140,8 @@ Commands:
   uninstall        Remove it from an MCP client
   connect          Print the steps to add a server to each MCP client, for a
                    configuration or the URL of a running server
+  env              Print the environment variables equivalent to a read-only
+                   configuration, to run it on a host with no file
 
 Options:
   -h, --help       Show help
@@ -131,9 +155,12 @@ const SERVE_HELP = `Usage: instant-mcp serve --config <path> [--transport stdio|
                          [--token-env <NAME>] [--base-url <url>] [--refresh]
                          [--print-config] [--allow-private-network]
                          [--max-document-bytes <n>]
+       ${API_ENV}=<url-or-file> instant-mcp serve [--transport stdio|http]
+                         [--host <host>] [--port <n>] [--max-document-bytes <n>]
 
 Run the MCP server for a configuration, or with --api for an API with no
-configuration file. Logs go to stderr.
+configuration file, or with neither for a server configured from environment
+variables alone. Logs go to stderr.
 
 With --api, the argument is what init takes: an API base URL, the URL of an
 OpenAPI document, or a local file. The description is downloaded on the first
@@ -152,6 +179,31 @@ on /healthz. Without server.auth in the configuration it accepts every caller,
 so it only listens on a loopback address. With server.auth, callers of /mcp
 must send "Authorization: Bearer <token>" (a shared token, or an OAuth access
 token from the configured issuer), and --host may be any address.
+
+With neither --config nor --api, the server is configured from the
+environment, for a host that sets variables and mounts no file. It is --api
+with its arguments in variables: only read operations are exposed, and more
+read operations than the limit without a selection stops startup. The
+description is downloaded at every start and its SHA-256 is printed;
+${API_SHA256_ENV} stops startup when it differs. These variables are
+read only without --config and --api; ${API_ENV} together with either is
+an error.
+
+  ${API_ENV}                 What --api takes
+  ${OPERATIONS_ENV}          operationIds to expose, separated by commas
+  ${TAGS_ENV}                OpenAPI tags to expose, separated by commas
+  ${API_SHA256_ENV}          The SHA-256 the description must have
+  ${DEFAULT_TOKEN_ENV}               The API's credential, when it declares one
+  ${TRANSPORT_ENV}           stdio (default) or http
+  ${HOST_ENV}, PORT          Where http listens
+  ${DEFAULT_SERVER_TOKEN_ENV}        The token callers of /mcp must send, or
+  ${OAUTH_ISSUER_ENV} and ${OAUTH_AUDIENCE_ENV}
+                                  the identity provider whose access tokens
+                                  are accepted and the audience they carry
+  ${ALLOW_PRIVATE_NETWORK_ENV}=true
+                                  Allow plain http, and private, loopback and
+                                  link-local addresses
+  ${MAX_DOCUMENT_BYTES_ENV}  Largest OpenAPI document to load, in bytes
 
 Options:
   -c, --config <path>             Configuration file (YAML or JSON)
@@ -388,6 +440,28 @@ Options:
   -h, --help                      Show help
 `;
 
+const ENV_HELP = `Usage: instant-mcp env --config <path>
+
+Print the environment variables that make "instant-mcp serve", with no
+--config, expose what a read-only configuration exposes: one NAME=value line
+each, on stdout. Use it to move from a local file to a host that is configured
+with variables.
+
+No secret is read or printed. stderr names the variables to put the API's
+credential and the callers' token in. ${API_SHA256_ENV} is the hash of
+the local OpenAPI document, so the hosted server stops if the document it
+downloads is another one.
+
+A configuration that says something no variable can say is refused, and
+nothing is printed: an operation with allowWrite: true, server.cors, several
+server.auth tokens, OAuth requiredScopes or resource, or a credential sent
+another way than the OpenAPI document declares.
+
+Options:
+  -c, --config <path>             Configuration file (YAML or JSON)
+  -h, --help                      Show help
+`;
+
 type OptionName =
   | "config"
   | "max-document-bytes"
@@ -496,6 +570,7 @@ const COMMANDS: Readonly<Record<string, CommandSpec>> = {
     options: ["config", "url", "auth", "client", "name", "transport"],
     checksOwnArguments: true,
   },
+  env: { help: ENV_HELP, options: ["config"] },
 };
 
 /** Runs the CLI with the given arguments (excluding node and script path) and resolves to an exit code. */
@@ -591,6 +666,28 @@ export async function run(
   )
     return usage(`<${spec.positional}> is required`);
   const api = values.api;
+  const env = deps.env ?? process.env;
+  // Without --config and --api, the environment is the configuration. With
+  // either, it is not read, and naming an API in both places is refused
+  // instead of merged: one place decides what is exposed.
+  const envApi = command === "serve" ? envValue(env, API_ENV) : undefined;
+  if (envApi !== undefined) {
+    const option =
+      values.config !== undefined
+        ? "--config"
+        : api !== undefined
+          ? "--api"
+          : undefined;
+    if (option !== undefined) {
+      io.stderr(
+        `instant-mcp serve: ${option} and the environment variable ${API_ENV} cannot be used together: ` +
+          `a server is configured by ${option === "--config" ? "a file" : "its arguments"} or by the environment, never both. ` +
+          `Unset ${API_ENV}, or start without ${option}\n`,
+      );
+      return 1;
+    }
+  }
+  const fromEnv = envApi !== undefined;
   if (command === "serve" && api !== undefined) {
     if (values.config !== undefined)
       return usage("--api and --config cannot be used together");
@@ -605,6 +702,13 @@ export async function run(
       if (values[name] !== undefined)
         return usage(`--${name} is not used with --api`);
     }
+  } else if (fromEnv) {
+    for (const name of API_ONLY_OPTIONS) {
+      if (values[name] !== undefined)
+        return usage(
+          `--${name} is only used with --api; with ${API_ENV}, the variables say it`,
+        );
+    }
   } else if (
     spec.options.includes("config") &&
     !spec.checksOwnArguments &&
@@ -612,7 +716,7 @@ export async function run(
   ) {
     return usage(
       command === "serve"
-        ? "--config or --api is required"
+        ? `--config or --api is required, or the environment variable ${API_ENV}`
         : "--config is required",
     );
   } else if (command === "serve") {
@@ -719,14 +823,10 @@ export async function run(
     if (auth !== undefined && !isAuthMode(auth))
       return usage(`--auth must be one of ${AUTH_MODES.join(", ")}`);
     if (values.config === "") return usage("--config must not be empty");
-    const env = deps.env ?? process.env;
-    const fromEnv = Object.hasOwn(env, PUBLIC_URL_ENV)
-      ? env[PUBLIC_URL_ENV]
-      : undefined;
     if (
       values.config === undefined &&
       values.url === undefined &&
-      (fromEnv === undefined || fromEnv === "")
+      envValue(env, PUBLIC_URL_ENV) === undefined
     )
       return usage("--config or --url is required");
     return connectCommand(
@@ -824,21 +924,75 @@ export async function run(
     );
   }
 
+  if (command === "env") return envCommand({ config: configPath }, io, deps);
+
   // Filled in once the inbound tokens are known; the logger redacts them.
   const secrets: string[] = [];
   const logger = stderrLogger(io, secrets);
-  let readConfig: () => Promise<RuntimeConfig>;
-  if (api !== undefined) {
-    const printConfig = values["print-config"] ?? false;
-    const prepared = await prepareApi(
-      { ...build, source: api, refresh: values.refresh ?? false, printConfig },
-      deps,
+  if (command === "serve" && !fromEnv) {
+    // Said once, so that a variable set on a host is not taken to narrow or
+    // widen what a file or the arguments expose.
+    const ignored = ENV_ONLY_VARIABLES.filter(
+      (name) => envValue(env, name) !== undefined,
     );
+    if (ignored.length > 0)
+      io.stderr(
+        `instant-mcp serve: warning: ${ignored.join(", ")} ${ignored.length === 1 ? "is" : "are"} set and not read: ` +
+          `with ${api !== undefined ? "--api, the arguments decide" : "--config, the file decides"}\n`,
+      );
+  }
+  let readConfig: () => Promise<RuntimeConfig>;
+  if (api !== undefined || envApi !== undefined) {
+    const printConfig = values["print-config"] ?? false;
+    let apiArgs: Parameters<typeof prepareApi>[0];
+    let serverSettings: RuntimeConfig["server"] | undefined;
+    if (api !== undefined) {
+      apiArgs = {
+        ...build,
+        source: api,
+        refresh: values.refresh ?? false,
+        printConfig,
+      };
+    } else {
+      const read = readServeEnv(env);
+      if (!read.ok) {
+        io.stderr(`instant-mcp serve: ${read.message}\n`);
+        return 1;
+      }
+      const settings = read.value;
+      // The command line wins over the environment.
+      maxDocumentBytes ??= settings.maxDocumentBytes;
+      serverSettings = settings.server;
+      apiArgs = {
+        source: settings.source,
+        allowPrivateNetwork: settings.allowPrivateNetwork,
+        ...(maxDocumentBytes !== undefined && { maxDocumentBytes }),
+        ...(settings.baseUrl !== undefined && { baseUrl: settings.baseUrl }),
+        operations: settings.operations,
+        tags: settings.tags,
+        maxOperations: DEFAULT_MAX_SELECTED_OPERATIONS,
+        // A host's disk may not persist, so nothing is taken from an
+        // earlier start: the description is downloaded now.
+        refresh: URL_SCHEME.test(settings.source),
+        printConfig: false,
+        ...(settings.sha256 !== undefined && {
+          expectedSha256: settings.sha256,
+        }),
+        fromEnv: true,
+      };
+    }
+    const prepared = await prepareApi(apiArgs, deps);
     if (!prepared.ok) {
       io.stderr(`instant-mcp serve: ${prepared.message}\n`);
       return 1;
     }
-    const { config, text, notes } = prepared.value;
+    const { text, notes } = prepared.value;
+    // The generated configuration has no server section: with --api there
+    // is nothing to state, and from the environment the variables state it.
+    const config: RuntimeConfig =
+      serverSettings === undefined
+        ? prepared.value.config
+        : { ...prepared.value.config, server: serverSettings };
     // stdout carries the configuration or the MCP protocol, so everything
     // else goes to stderr.
     for (const note of notes) io.stderr(`instant-mcp serve: ${note}\n`);
@@ -916,9 +1070,9 @@ export async function run(
   }
   // Hosts set PORT; it wins over the file, and --port wins over both.
   if (port === undefined) {
-    const fromEnv = (deps.env ?? process.env)["PORT"];
-    if (typeof fromEnv === "string" && fromEnv !== "") {
-      port = parsePort(fromEnv);
+    const hostPort = env["PORT"];
+    if (typeof hostPort === "string" && hostPort !== "") {
+      port = parsePort(hostPort);
       if (port === undefined) {
         io.stderr(
           `instant-mcp serve: PORT must be an integer from 0 to ${MAX_PORT}\n`,
@@ -933,6 +1087,7 @@ export async function run(
     auth,
     io,
     deps,
+    fromEnv,
   );
 }
 
@@ -1061,6 +1216,8 @@ async function serveHttp(
   auth: InboundAuth | undefined,
   io: CliIo,
   deps: CliDeps,
+  /** Configured from the environment: there is no file to point to. */
+  fromEnv: boolean,
 ): Promise<number> {
   const version = readVersion();
   const cors = config.server.cors;
@@ -1090,7 +1247,13 @@ async function serveHttp(
     url = await adapter.listen();
   } catch (error) {
     if (!(error instanceof HttpListenError)) throw error;
-    io.stderr(`instant-mcp serve: ${error.message}\n`);
+    io.stderr(
+      `instant-mcp serve: ${error.message}${
+        fromEnv && error instanceof BindRefusedError
+          ? ` From the environment, that is ${DEFAULT_SERVER_TOKEN_ENV}, or ${OAUTH_ISSUER_ENV} and ${OAUTH_AUDIENCE_ENV}.`
+          : ""
+      }\n`,
+    );
     return 1;
   }
   io.stderr(
@@ -1120,16 +1283,25 @@ async function serveHttp(
       ? publicUrl(config.server.auth.resource)
       : undefined) ??
     reachableUrl(url);
+  const authMode = config.server.auth?.type ?? "none";
   io.stderr(
     `instant-mcp serve: for the steps to add it to a client, run: ${commandLine(
-      [
-        "instant-mcp",
-        "connect",
-        "--config",
-        config.source,
-        "--url",
-        connectUrl,
-      ],
+      fromEnv
+        ? [
+            "instant-mcp",
+            "connect",
+            "--url",
+            connectUrl,
+            ...(authMode === "none" ? [] : ["--auth", authMode]),
+          ]
+        : [
+            "instant-mcp",
+            "connect",
+            "--config",
+            config.source,
+            "--url",
+            connectUrl,
+          ],
       deps.platform ?? process.platform,
     )}\n`,
   );

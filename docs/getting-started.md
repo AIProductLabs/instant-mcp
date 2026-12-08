@@ -318,6 +318,16 @@ The mock API listens on loopback, which Instant MCP refuses by default. The exam
   `INSTANT_MCP_TOKEN` and never written there. Origin pinning, the private-network guard, and
   redaction behave as with a file. These flags are refused together with `--config`. See
   [Run from an API URL](how-to/run-from-an-api-url.md).
+- **The same exception on a host: `serve` from the environment.** With neither `--config` nor
+  `--api`, `serve` reads `INSTANT_MCP_API`, `INSTANT_MCP_OPERATIONS`, `INSTANT_MCP_TAGS` and the
+  transport and inbound-authentication variables. With no file, the environment is the
+  configuration: whoever controls the service's environment controls what is exposed. It exposes
+  read operations only, and no variable enables a write. The description is downloaded at every
+  start; `INSTANT_MCP_API_SHA256` pins it, and a description with another hash stops startup.
+  When a configuration file is given these variables are not read, and `INSTANT_MCP_API` together
+  with `--config` is an error, so they cannot change a file's allowlist, `allowWrite`,
+  credentials, or `allowPrivateNetwork`. See
+  [Configure a hosted server from environment variables](how-to/configure-from-environment.md).
 
 - **HTTP is loopback only unless callers present a token.** Without `server.auth`,
   `serve --transport http` refuses to listen on anything but a loopback address, and it rejects

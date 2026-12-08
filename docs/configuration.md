@@ -132,7 +132,7 @@ These variables replace the matching value in the file. The result is then valid
 
 The operation allowlist, `allowWrite`, credentials, `allowPrivateNetwork`, `api.openapi`, `api.source`, `server.auth`, and `server.cors` cannot be overridden from the environment. They change what an agent can reach, so they have to be set in the reviewed configuration file.
 
-The one exception is [`serve --api`](#instant-mcp-serve---api-url-or-file), which runs without a configuration file: there, the arguments of the command decide what is exposed, and they are refused when `--config` is given.
+There are two exceptions, and both run without a configuration file. With [`serve --api`](#instant-mcp-serve---api-url-or-file), the arguments of the command decide what is exposed, and they are refused when `--config` is given. With [`serve` from the environment](#instant-mcp-serve-from-the-environment), the variables listed there decide, and they are not read when `--config` is given.
 
 ## How upstream requests are made
 
@@ -330,6 +330,41 @@ Rules:
 - The [environment-variable overrides](#environment-variable-overrides) apply as they do to a file. The base-URL rule above is applied to the URL after `INSTANT_MCP_BASE_URL`: an override is yours, like `--base-url`, so it is accepted, and the log says so when it points to another origin.
 
 At startup it prints the description's source, its SHA-256, whether it came from the cache, and the tool count, on stderr.
+
+### `instant-mcp serve` from the environment
+
+With neither `--config` nor `--api`, and `INSTANT_MCP_API` set, `serve` is configured by environment variables alone, for a host that sets variables and secrets and mounts no file. It is `serve --api` with its arguments in variables, built by the same code. See [Configure a hosted server from environment variables](how-to/configure-from-environment.md).
+
+| Variable                                                    | Meaning                                                                                                                                                 |
+| ----------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `INSTANT_MCP_API`                                           | What `--api` takes: an API base URL, the URL of an OpenAPI document, or a local file. Required.                                                         |
+| `INSTANT_MCP_OPERATIONS`                                    | Expose exactly these operationIds, separated by commas. A write operation is an error.                                                                  |
+| `INSTANT_MCP_TAGS`                                          | Expose the read operations with these tags, separated by commas.                                                                                        |
+| `INSTANT_MCP_API_SHA256`                                    | The SHA-256 the description must have, as 64 hexadecimal characters. A description with another hash stops startup.                                     |
+| `INSTANT_MCP_TOKEN`                                         | The upstream credential, sent the way the description declares. The rules are those of `serve --api` without `--token-env`.                             |
+| `INSTANT_MCP_BASE_URL`                                      | Where the API is served, as `--base-url`. Required for a local file whose description has no absolute `servers` entry.                                  |
+| `INSTANT_MCP_TRANSPORT`                                     | `stdio` (default) or `http`. `--transport` overrides it.                                                                                                |
+| `INSTANT_MCP_HOST`, `PORT`                                  | Where HTTP listens. `--host` and `--port` override them.                                                                                                |
+| `INSTANT_MCP_SERVER_TOKEN`                                  | Inbound authentication with a shared token: `server.auth` of type `bearer`. At least 32 characters.                                                     |
+| `INSTANT_MCP_OAUTH_ISSUER` and `INSTANT_MCP_OAUTH_AUDIENCE` | Inbound authentication with OAuth: `server.auth.issuer` and `server.auth.audience`, both https URLs. Not together with `INSTANT_MCP_SERVER_TOKEN`.      |
+| `INSTANT_MCP_ALLOW_PRIVATE_NETWORK`                         | `true` allows plain `http` and private, loopback and link-local addresses, for the download and for calls. Default `false`.                             |
+| `INSTANT_MCP_MAX_DOCUMENT_BYTES`                            | Largest description to load. `--max-document-bytes` overrides it.                                                                                       |
+
+An empty variable is the same as an unset one. `INSTANT_MCP_HTTP_TIMEOUT_MS` and `INSTANT_MCP_HTTP_MAX_RESPONSE_BYTES` apply as [overrides](#environment-variable-overrides).
+
+Rules:
+
+- **The rules of `serve --api` hold.** Read operations only, and no variable enables a write. More read operations than the limit (20) with neither `INSTANT_MCP_OPERATIONS` nor `INSTANT_MCP_TAGS` stops startup and prints the choices. The credential and base-URL rules are the same; where `serve --api` says to pass `--base-url`, set `INSTANT_MCP_BASE_URL`.
+- **The description is downloaded at every start.** A host's disk may not persist, so nothing is taken from an earlier start. The startup log always prints the description's SHA-256, so it can be copied into `INSTANT_MCP_API_SHA256`. With that set, a description that does not match stops startup, the log shows the expected and the actual hash, and the description is not saved. A local file is checked the same way. The download is saved in the [cache directory](#instant-mcp-serve---api-url-or-file) before it is loaded, so that directory must be writable; `INSTANT_MCP_CACHE_DIR` moves it.
+- **HTTP needs inbound authentication to leave loopback**, as with a file. Without `INSTANT_MCP_SERVER_TOKEN` or the two OAuth variables, the server listens on a loopback address only. OAuth `requiredScopes`, `resource`, several tokens, and `server.cors` need a configuration file.
+- **One place decides.** `INSTANT_MCP_API` together with `--config` or `--api` is an error that names both; it is never merged. With `--config` or `--api`, the variables in this table other than `INSTANT_MCP_BASE_URL`, `INSTANT_MCP_TOKEN` and `INSTANT_MCP_SERVER_TOKEN` are not read, and a warning lists the ones that are set. `INSTANT_MCP_TOKEN` and `INSTANT_MCP_SERVER_TOKEN` are read with a file only when the file names them in `credentials.env` or `server.auth.env`. So with a file, no variable changes the allowlist, `allowWrite`, credentials, or `allowPrivateNetwork`.
+- **The environment is the configuration.** With no file, whoever controls the service's environment controls what is exposed, where requests go, and who may connect.
+
+### `instant-mcp env --config <path>`
+
+Prints, as `NAME=value` lines on stdout, the variables that make `serve` from the environment expose what a read-only configuration exposes. `INSTANT_MCP_API` is `api.source.url`, or the path of the local document when the file records no URL; `INSTANT_MCP_API_SHA256` is the hash of the local document; `INSTANT_MCP_BASE_URL` is `api.baseUrl`. No secret is read or printed: stderr names the variables to set them in.
+
+A configuration that says something no variable can say is refused with exit status 1, and nothing is printed: an operation with `allowWrite: true`, `server.cors`, more than one `server.auth` token, OAuth `requiredScopes`, a `resource` that differs from the audience, or `allowPrivateNetwork`, and a credential sent another way than the OpenAPI document declares for the selected operations. A write operation listed without `allowWrite` is not exposed by the file and is left out.
 
 ### `instant-mcp fetch <url>`
 

@@ -12,7 +12,22 @@ export interface SelectOptions {
   readonly tags?: readonly string[];
   /** Limit for the default selection (`--max-operations`). */
   readonly maxOperations: number;
+  /**
+   * What the messages call the two lists. Default: the command-line options.
+   * A server configured from the environment names its variables.
+   */
+  readonly names?: SelectionNames;
 }
+
+export interface SelectionNames {
+  readonly operations: string;
+  readonly tag: string;
+}
+
+const OPTION_NAMES: SelectionNames = {
+  operations: "--operations",
+  tag: "--tag",
+};
 
 export type Selection =
   | {
@@ -31,6 +46,7 @@ export function selectOperations(
   const reads = description.operations.filter((op) => !op.isWrite);
   const wantedIds = options.operations ?? [];
   const wantedTags = options.tags ?? [];
+  const names = options.names ?? OPTION_NAMES;
 
   if (wantedIds.length === 0 && wantedTags.length === 0) {
     if (reads.length === 0) return { ok: true, selected: [], how: "no-reads" };
@@ -54,14 +70,14 @@ export function selectOperations(
   if (unknown.length > 0) {
     return {
       ok: false,
-      message: `--operations names ${unknown.length === 1 ? "an operationId" : "operationIds"} the document does not have: ${unknown.map(quote).join(", ")}`,
+      message: `${names.operations} names ${unknown.length === 1 ? "an operationId" : "operationIds"} the document does not have: ${unknown.map(quote).join(", ")}`,
     };
   }
   if (writes.length > 0) {
     return {
       ok: false,
       message:
-        `--operations names ${writes.length === 1 ? "a write operation" : "write operations"}: ${writes.map(quote).join(", ")}. ` +
+        `${names.operations} names ${writes.length === 1 ? "a write operation" : "write operations"}: ${writes.map(quote).join(", ")}. ` +
         "Only read operations (GET, HEAD, OPTIONS) are selected this way; add a write to a configuration file by hand with allowWrite: true",
     };
   }
@@ -72,10 +88,10 @@ export function selectOperations(
       return {
         ok: false,
         message:
-          `--tag ${quote(tag)} matches no read operation. ` +
+          `${names.tag} ${quote(tag)} matches no read operation. ` +
           (known.length > 0
             ? `Tags on read operations: ${known.join(", ")}`
-            : "The document's read operations have no tags; use --operations"),
+            : `The document's read operations have no tags; use ${names.operations}`),
       };
     }
     for (const op of tagged) chosen.add(op.operationId);
