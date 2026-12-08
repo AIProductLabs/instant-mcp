@@ -1,5 +1,5 @@
 # Changes to these paths request a review from a maintainer. They decide what
-# runs in CI and what gets published, to npm and as the container image. See
+# runs in CI and what gets published, to npm, as the container image and in the MCP Registry. See
 # "Protections" under "Releasing" in CONTRIBUTING.md.
 
 /.github/workflows/         @jasonsears
@@ -7,6 +7,7 @@
 /scripts/pr-title-check.mjs @jasonsears
 /scripts/wait-for-npm.mjs   @jasonsears
 /Dockerfile                 @jasonsears
+/server.json                @jasonsears
 
 # This file, so that the list above cannot be changed without the same review.
 /.github/CODEOWNERS         @jasonsears

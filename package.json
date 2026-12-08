@@ -2,6 +2,7 @@
   "name": "instant-mcp",
   "version": "0.3.0",
   "description": "Turn an API you already have into a small, safe set of tools for an AI agent.",
+  "mcpName": "io.github.AIProductLabs/instant-mcp",
   "license": "Apache-2.0",
   "type": "module",
   "bin": {

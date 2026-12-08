@@ -175,28 +175,32 @@ A release is made by merging a pull request. Two workflows do the work:
   worked out from the [conventional commits](https://www.conventionalcommits.org/) merged since the
   last release (see [Pull request titles](#pull-request-titles)). Merging that pull request creates the version tag and the GitHub Release.
 - [`release.yml`](.github/workflows/release.yml) runs when a version tag is created. It publishes to
-  npm, completes the release, and publishes the container image:
+  npm, completes the release, publishes the container image, and lists a stable version in the
+  [MCP Registry](#mcp-registry):
 
 | Job | What it does |
 | --- | --- |
-| `verify` | Checks that the tag, `package.json`, `package-lock.json` and `CHANGELOG.md` agree and that the tagged commit is on `main`. Audits the runtime dependencies. Runs lint, typecheck, tests and the packed-tarball smoke test, then packs the tarball. |
+| `verify` | Checks that the tag, `package.json`, `package-lock.json`, `server.json` and `CHANGELOG.md` agree and that the tagged commit is on `main`. Audits the runtime dependencies. Runs lint, typecheck, tests and the packed-tarball smoke test, then packs the tarball. |
 | `publish` | Uploads that exact tarball to npm with a [provenance attestation](https://docs.npmjs.com/generating-provenance-statements). Waits for approval in the `npm` environment. Skipped if the version is already on npm. |
 | `github-release` | Attaches the tarball to the GitHub Release. |
 | `verify-published` | Waits, for up to 20 minutes, until npm lists the version and serves its tarball (`scripts/wait-for-npm.mjs`). Runs it with `npx`, then installs it into an empty directory and runs the packed-tarball smoke checks against it: the job fails if the published package cannot list its tools over stdio or HTTP. |
 | `publish-image` | Builds the [container image](#container-image) from the version on npm, runs it (`scripts/docker-smoke.mjs`), then builds it for `linux/amd64` and `linux/arm64` and pushes it to `ghcr.io/aiproductlabs/instant-mcp` with build provenance and an SBOM. Skipped if the version's image tag already exists. |
+| `publish-registry` | Publishes [`server.json`](server.json) to the official [MCP Registry](#mcp-registry), so the listing shows the new version. Runs for a stable version only. Publishes nothing if the registry already lists the version. |
 
 To release:
 
 1. Open the release pull request (titled `chore(main): release X.Y.Z`). Check the version and read
    the changelog section; edit the section in the pull request if an entry is unclear. Check that
    its diff of `README.md` changes the link under "Which version this page describes" to
-   `tree/vX.Y.Z/docs`.
+   `tree/vX.Y.Z/docs`, and that its diff of `server.json` changes both `version` fields to
+   `X.Y.Z` (the CI job `check` fails if they differ from `package.json`).
 2. Merge it. Release Please tags the merge commit as `vX.Y.Z`.
 3. The Release workflow runs `verify` and then waits. Nothing is published until a required
    reviewer of the `npm` environment approves the `publish` job (Actions, the run, "Review
    deployments").
 4. The workflow then runs `npx instant-mcp@X.Y.Z --version` and the smoke checks against npm,
-   and ends by pushing the container image `ghcr.io/aiproductlabs/instant-mcp:X.Y.Z`.
+   and ends by pushing the container image `ghcr.io/aiproductlabs/instant-mcp:X.Y.Z` and, for a
+   stable version, publishing the version to the MCP Registry.
 5. Open the [npm package page](https://www.npmjs.com/package/instant-mcp) and check that it shows
    the new version's README and that the link to the documentation for version X.Y.Z opens.
 
@@ -221,7 +225,7 @@ Environments).
 
 In addition, [`.github/CODEOWNERS`](.github/CODEOWNERS) requests a review from a maintainer on any
 pull request that changes `.github/workflows/`, `scripts/release-check.mjs`,
-`scripts/pr-title-check.mjs` or `CODEOWNERS` itself.
+`scripts/pr-title-check.mjs`, `server.json` or `CODEOWNERS` itself.
 The `main` ruleset does not require that review before merging.
 
 To check the settings: `gh api repos/AIProductLabs/instant-mcp/rulesets` lists both rulesets with
@@ -285,7 +289,7 @@ commit message box of the "Squash and merge" dialog, below the title, after an e
 The tag-based path still works and is how pre-releases are made. In a pull request, set the version
 with `npm version X.Y.Z --no-git-tag-version`, add a `## [X.Y.Z] - YYYY-MM-DD` section and a
 `[X.Y.Z]: <url>` link line to `CHANGELOG.md`, update `.release-please-manifest.json` to the
-same version, and change the version in the README paragraph under "Which version this page
+same version, set both `version` fields in `server.json` to it, and change the version in the README paragraph under "Which version this page
 describes" (once in the sentence, once in the link below it). Merge it, then an admin tags the merge commit and pushes the tag:
 
 ```sh
@@ -300,7 +304,8 @@ A version with a pre-release part, such as `1.3.0-rc.1`, is published under the 
 and its GitHub Release is marked as a pre-release. `npx instant-mcp` keeps resolving to the latest
 stable version; `npx instant-mcp@next` runs the pre-release. The container image follows the same
 rule: a pre-release is tagged with its version and `next`, and `latest` and the minor tag do not
-move.
+move. A pre-release is not published to the MCP Registry: the `publish-registry` job is skipped,
+and the listing keeps showing the latest stable version.
 
 Releases are stable by default: the release pull request proposes a stable version (`0.3.0`, then
 `0.3.1` or `0.4.0`). A pre-release is made only when a maintainer asks for one, by typing a
@@ -326,6 +331,71 @@ version to return to the stable track.
 - **In `publish-image`:** the version is on npm and no image tag was moved unless the step "Build
   for both architectures and push" succeeded. Re-run the failed jobs. If the push is refused with
   `denied` or `403`, see "Container registry" under [One-time setup](#one-time-setup-maintainer).
+- **In `publish-registry`:** the version is on npm and the image is not affected. Read the failed
+  step, then re-run the failed jobs; a version the registry already lists is not published again.
+  - _"Check whether the registry already lists this version" fails with a status other than 200
+    or 404:_ the registry did not answer. Wait and re-run.
+  - _"Download mcp-publisher" fails on the checksum:_ the archive is not the one that was pinned.
+    Do not re-run. Compare `MCP_PUBLISHER_SHA256` in `release.yml` with the release's
+    `registry_<version>_checksums.txt`, and fix either in a pull request.
+  - _"Log in to the MCP Registry" fails with `invalid audience`:_ the pinned `mcp-publisher` is
+    too old for the registry. Raise `MCP_PUBLISHER_VERSION` and `MCP_PUBLISHER_SHA256` in a pull
+    request.
+  - _"Publish server.json" fails on validation or with a package ownership error:_ the registry
+    rejected the file, or the version on npm has no matching `mcpName`. A tag cannot be changed
+    after its version is on npm, so fix `server.json` or `package.json` in a pull request and
+    list the next release. The npm package and the image of this version are complete; only the
+    registry listing stays at the previous version.
+
+  A failure here never needs a rollback: nothing else depends on the listing.
+
+### MCP Registry
+
+Instant MCP is listed in the official [MCP Registry](https://registry.modelcontextprotocol.io) as
+`io.github.AIProductLabs/instant-mcp`. The registry stores no code: it stores
+[`server.json`](server.json), which says that the server is the npm package `instant-mcp`, run
+with `npx` over stdio as `instant-mcp serve --api <url>`, and which arguments and environment
+variable a user supplies. MCP clients and directories read the listing from the registry.
+
+- **One description.** `description` in `server.json` is the `description` in `package.json`,
+  which is the first sentence of the README with "Instant MCP turns" written as "Turn".
+  `scripts/release-check.mjs` and `test/server-json.test.ts` fail when they differ. The registry
+  allows at most 100 characters.
+- **Only what is tested.** The listing describes `serve --api` over stdio, and
+  `test/server-json.test.ts` builds that command line from `server.json` and starts the server
+  with it. When an argument is added to `server.json`, add it to that test. Do not list the HTTP
+  transport or the container image until a test covers the command line the listing would give.
+- **Ownership.** The registry accepts the listing for two reasons, and neither needs an account,
+  a token or a secret. The `publish-registry` job logs in with the GitHub OIDC token of its own
+  run, which proves the run belongs to a repository of the `AIProductLabs` organization and
+  grants the namespace `io.github.AIProductLabs/*`. And the registry reads `mcpName` from the
+  version on npm, which must be the `name` in `server.json`; that is why the job runs after
+  `verify-published`.
+- **Versions.** Release Please sets both `version` fields in `server.json` in the release pull
+  request (`extra-files` in [`release-please-config.json`](release-please-config.json)). A
+  version in the registry cannot be changed or published twice.
+- **Schema.** `server.json` names the schema it follows in `$schema`. A copy of that schema, as
+  published, is in `test/fixtures/mcp-registry/`, and `npm test` validates `server.json` against
+  it; `mcp-publisher publish` validates it again. To move to a newer schema, download it from
+  `https://static.modelcontextprotocol.io/schemas/<date>/server.schema.json` into that directory,
+  and change `$schema` in `server.json` and `SCHEMA_FILE` in the test together.
+- **The publisher.** The job downloads the registry's `mcp-publisher` at the release named in
+  `MCP_PUBLISHER_VERSION` and checks the archive against `MCP_PUBLISHER_SHA256`. Dependabot does
+  not update these two values.
+
+To check the file with the registry's own tool, [install `mcp-publisher`][mcp-publisher] and run
+`mcp-publisher validate server.json`. To see the listing:
+
+```sh
+curl -s 'https://registry.modelcontextprotocol.io/v0.1/servers/io.github.AIProductLabs%2Finstant-mcp/versions/latest'
+```
+
+To withdraw a version from the listing, a maintainer runs
+`mcp-publisher status --status deprecated --message "<why>" io.github.AIProductLabs/instant-mcp X.Y.Z`
+(or `--status deleted`). That needs a login the Release workflow does not have: see
+"MCP Registry" under [One-time setup](#one-time-setup-maintainer).
+
+[mcp-publisher]: https://github.com/modelcontextprotocol/registry/blob/main/docs/reference/cli/commands.md
 
 ### Container image
 
@@ -406,6 +476,21 @@ because the repository then stores no npm credential.
 3. On the same page, under "Manage Actions access", check that this repository has the Write
    role. The image's `org.opencontainers.image.source` label links the package to the repository,
    which normally grants it.
+
+**MCP Registry.** The `publish-registry` job needs no account, token or secret: it logs in with
+the GitHub OIDC token of its own run. Two things are for a person:
+
+1. Before the first listing, read the registry's
+   [terms of service](https://modelcontextprotocol.io/registry/terms-of-service) and
+   [moderation policy](https://modelcontextprotocol.io/registry/moderation-policy). Publishing a
+   listing is done on behalf of the organization; the workflow cannot accept terms for it.
+2. Changing a published version's status (deprecating or deleting it) is done by hand, by an
+   **Owner** of the `AIProductLabs` organization, with `mcp-publisher login github --token <PAT>`
+   and a token that can read the organization's members (classic: `read:org`). The interactive
+   `mcp-publisher login github` grants a personal namespace only.
+
+The first version listed is the first release whose package on npm has `mcpName`. Earlier
+versions cannot be listed, because the registry reads `mcpName` from the version on npm.
 
 **Dependency graph.** The `dependency-review` job in CI reads the repository's dependency graph.
 Turn it on in Settings, Advanced Security, Dependency graph. While it is off, the job fails with

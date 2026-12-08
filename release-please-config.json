@@ -21,7 +21,15 @@
     ".": {
       "package-name": "instant-mcp",
       "changelog-path": "CHANGELOG.md",
-      "extra-files": ["README.md"]
+      "extra-files": [
+        "README.md",
+        { "type": "json", "path": "server.json", "jsonpath": "$.version" },
+        {
+          "type": "json",
+          "path": "server.json",
+          "jsonpath": "$.packages[0].version"
+        }
+      ]
     }
   }
 }
