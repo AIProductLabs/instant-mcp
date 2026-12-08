@@ -59,17 +59,23 @@ export class RunningMedian {
     if (this.#count === 0) return undefined;
     if (this.#exact !== undefined) {
       const sorted = [...this.#exact].sort((a, b) => a - b);
-      const middle = sorted.length >> 1;
+      const middle = Math.floor(sorted.length / 2);
       return sorted.length % 2 === 1
         ? sorted[middle]
         : Math.round(((sorted[middle - 1] ?? 0) + (sorted[middle] ?? 0)) / 2);
     }
-    // The lower of the two middle values, when the count is even.
-    const rank = (this.#count - 1) >> 1;
+    // The same definition as above: the middle value, or the mean of the
+    // two middle values when the count is even. Each is within the error of
+    // the value it stands for, and so is their mean.
+    const lowerRank = Math.floor((this.#count - 1) / 2);
+    const upperRank = Math.floor(this.#count / 2);
+    let lower: number | undefined;
     let seen = 0;
     for (const bucket of [...this.#buckets.keys()].sort((a, b) => a - b)) {
       seen += this.#buckets.get(bucket) ?? 0;
-      if (seen > rank) return valueOf(bucket);
+      if (lower === undefined && seen > lowerRank) lower = valueOf(bucket);
+      if (lower !== undefined && seen > upperRank)
+        return Math.round((lower + valueOf(bucket)) / 2);
     }
     return undefined;
   }

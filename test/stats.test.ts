@@ -774,6 +774,26 @@ describe("RunningMedian", () => {
         truth * MEDIAN_RELATIVE_ERROR + 1,
       );
     }
+    // An even count takes the mean of the two middle values, as the exact
+    // median does, also when they are far apart.
+    const halves = (low: number, high: number, each: number) => [
+      ...new Array<number>(each).fill(low),
+      ...new Array<number>(each).fill(high),
+    ];
+    expect(medianOf(halves(0, 20_000, 2))).toBe(10_000);
+    for (const [low, high] of [
+      [0, 20_000],
+      [100, 900_000],
+      [7, 7],
+    ] as const) {
+      const truth = (low + high) / 2;
+      const got = medianOf(halves(low, high, 2_500)) ?? NaN;
+      expect(Math.abs(got - truth)).toBeLessThanOrEqual(
+        truth * MEDIAN_RELATIVE_ERROR + 1,
+      );
+    }
+    // One more of the low value, and the count is odd: the low value.
+    expect(medianOf([0, ...halves(0, 20_000, 2_500)])).toBe(0);
     expect(medianOf(new Array<number>(10_000).fill(0))).toBe(0);
     expect(medianOf(new Array<number>(10_000).fill(1))).toBe(1);
     expect(
@@ -809,14 +829,18 @@ describe("RunningMedian", () => {
       durations.push(i % 9000);
       sizes.push((i * 31) % 2_000_000);
     }
-    const lowerMiddle = (values: number[]) =>
-      values.sort((a, b) => a - b)[(values.length - 1) >> 1] ?? NaN;
+    // 500,000 values: the mean of the two middle ones.
+    const middle = (values: number[]) => {
+      values.sort((a, b) => a - b);
+      const upper = values.length / 2;
+      return ((values[upper - 1] ?? NaN) + (values[upper] ?? NaN)) / 2;
+    };
     const [op] = collector.report().operations;
     expect(op?.calls).toBe(500_000);
     for (const [got, truth] of [
-      [op?.medianDurationMs, lowerMiddle(durations)],
-      [op?.medianResponseBytes, lowerMiddle(sizes)],
-      [op?.medianReturnedBytes, lowerMiddle(sizes)],
+      [op?.medianDurationMs, middle(durations)],
+      [op?.medianResponseBytes, middle(sizes)],
+      [op?.medianReturnedBytes, middle(sizes)],
     ] as const)
       expect(Math.abs((got ?? NaN) - truth)).toBeLessThanOrEqual(
         truth * MEDIAN_RELATIVE_ERROR + 1,
