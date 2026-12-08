@@ -7,7 +7,7 @@ By default every allowlisted operation is a tool, and a client sends every tool'
 model before the agent does anything. `tools.mode: search` serves the same allowlist through three
 tools: one searches the operations, one describes an operation, one calls it.
 
-Search mode is in releases after 0.4.0. The example uses the
+Search mode is in releases since 0.5.0. The example uses the
 [weather setup](README.md#before-you-start).
 
 ## When to use it
