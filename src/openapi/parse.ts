@@ -1,7 +1,7 @@
 import { constants } from "node:fs";
 import { open } from "node:fs/promises";
 import { extname } from "node:path";
-import { Composer, Parser, type CST, type Document } from "yaml";
+import { Composer, Lexer, Parser, type CST, type Document } from "yaml";
 import { sanitizeLine } from "./sanitize.js";
 import { OpenApiLoadError } from "./types.js";
 import type { Json } from "./refs.js";
@@ -185,16 +185,40 @@ function nestsDeeperThan(tokens: readonly CST.Token[], max: number): boolean {
   return false;
 }
 
+/** Raised for a YAML document nested deeper than {@link MAX_YAML_DEPTH}. */
+function tooDeep(): Error {
+  return new Error(`the document nests deeper than ${MAX_YAML_DEPTH} levels`);
+}
+
+/**
+ * Tokenize YAML text, stopping at the first token nested past the limit.
+ * The tokenizer keeps the tokens still open on a stack, each one inside the
+ * one before it, starting with the document: a stack longer than the limit
+ * plus that document means a token deeper than the limit. Stopping there
+ * keeps the work on a deeply nested document proportional to the limit, not
+ * to the size of the text.
+ */
+function tokenizeYaml(text: string): CST.Token[] {
+  const parser = new Parser();
+  const tokens: CST.Token[] = [];
+  for (const lexeme of new Lexer().lex(text)) {
+    tokens.push(...parser.next(lexeme));
+    if (parser.stack.length > MAX_YAML_DEPTH + 1) throw tooDeep();
+  }
+  tokens.push(...parser.end());
+  return tokens;
+}
+
 /**
  * What `parseDocument` of the yaml package does, with one step added: the
- * tokens are checked for depth before they are composed. The tokenizer keeps
- * its own stack, so it reads any depth without recursing.
+ * tokens are checked for depth before they are composed, while they are read
+ * and once more when all are there, since closing a token can move it one
+ * level down. The tokenizer keeps its own stack, so it reads any depth
+ * without recursing.
  */
 function composeYaml(text: string): Document.Parsed {
-  const tokens = [...new Parser().parse(text)];
-  if (nestsDeeperThan(tokens, MAX_YAML_DEPTH)) {
-    throw new Error(`the document nests deeper than ${MAX_YAML_DEPTH} levels`);
-  }
+  const tokens = tokenizeYaml(text);
+  if (nestsDeeperThan(tokens, MAX_YAML_DEPTH)) throw tooDeep();
   const composer = new Composer({
     uniqueKeys: true,
     merge: false,
