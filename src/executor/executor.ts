@@ -16,6 +16,7 @@ import {
 import {
   errorResult,
   redactPath,
+  encodedForms,
   renderResponse,
   type ExecutorErrorCode,
 } from "./result.js";
@@ -389,10 +390,12 @@ export class ApiExecutor {
 
     const ok = response.status >= 200 && response.status < 300;
     // An error response is never shaped: the agent sees what the API said.
+    // An API that repeats the credential repeats it inside JSON or a URL,
+    // where a quote, a backslash or a space is written another way.
     const rendered = renderResponse(
       response,
       this.options.http.maxResponseBytes,
-      secrets,
+      encodedForms(secrets),
       ok ? this.shapers.get(operation.operationId) : undefined,
     );
     log({

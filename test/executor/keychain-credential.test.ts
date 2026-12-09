@@ -191,6 +191,43 @@ describe("the executor with a keychain credential", () => {
     expect(JSON.stringify(logs)).not.toContain("ghp_");
   });
 
+  it("redacts a value the API repeats in JSON, where a quote or backslash is escaped", async () => {
+    // Found by the keychain smoke test; it held for a variable's value too.
+    const awkward = `kc-0123abcd "q' \\b $x %y%`;
+    const upstream = await startServer((req, res) => {
+      res.setHeader("content-type", "application/json");
+      res.end(
+        JSON.stringify({
+          echoed: req.headers.authorization,
+          link: `https://x.example/?t=${encodeURIComponent(awkward)}`,
+        }),
+      );
+    });
+    servers.push(upstream);
+    for (const credentialProvider of [
+      credentialProviderFor(
+        { type: "bearer", keychain: ENTRY },
+        {},
+        new MemoryKeychain({ [ENTRY]: awkward }),
+      ),
+      credentialProviderFor({ type: "bearer", env: "T" }, { T: awkward }),
+    ]) {
+      const executor = new ApiExecutor({
+        baseUrl: upstream.origin,
+        http: httpSettings(),
+        credentialProvider,
+      });
+      const result = await executor.execute(read, {}, { signal });
+      expect(textOf(result)).toContain(
+        '{"echoed":"[REDACTED]","link":"https://x.example/?t=[REDACTED]"}',
+      );
+      expect(textOf(result)).not.toContain("kc-0123abcd");
+    }
+    expect(upstream.requests[0]?.headers.authorization).toBe(
+      `Bearer ${awkward}`,
+    );
+  });
+
   it("answers credential-unavailable, with the command that stores the entry", async () => {
     const upstream = await startServer((_req, res) => res.end("{}"));
     servers.push(upstream);

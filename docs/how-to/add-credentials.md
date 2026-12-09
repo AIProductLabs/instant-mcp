@@ -69,7 +69,8 @@ MY_API_TOKEN=... npx instant-mcp validate --config instant-mcp.yaml
 On Windows PowerShell: `$env:MY_API_TOKEN = "..."`, then the command on the next line.
 
 The client's file now holds the secret. Keep it out of version control and out of anything you
-share.
+share. On your own machine the secret can stay out of that file altogether:
+[Keep an API token in the keychain](keep-a-token-in-the-keychain.md).
 
 ### 3. Rotate it
 
@@ -118,6 +119,8 @@ secret is not written to the logs.
 
 - [GitHub REST API example](../../examples/github/README.md): a bearer token with a real API, from
   creating a read-only token to a working tool call
+- [Keep an API token in the keychain](keep-a-token-in-the-keychain.md): the same credential,
+  read from the macOS Keychain, Windows Credential Manager or the Secret Service
 - [`credentials` fields](../configuration.md#fields)
 - [Getting started, step 5](../getting-started.md#5-connect-an-mcp-client): client configuration in
   full
