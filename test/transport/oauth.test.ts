@@ -255,6 +255,60 @@ describe("OAuthTokenAuth: refused tokens", () => {
     }
   });
 
+  it("counts a broader scope as the scopes it implies, at any depth", async () => {
+    const auth = await authServer();
+    const check = await started(auth, {
+      requiredScopes: ["mcp:tools", "mcp:read"],
+      impliedScopes: {
+        "mcp:admin": ["mcp:write"],
+        "mcp:write": ["mcp:tools", "mcp:read"],
+        // A ring must end, and must not grant anything by itself.
+        "mcp:read": ["mcp:read", "mcp:list"],
+        "mcp:list": ["mcp:read"],
+      },
+    });
+    for (const scope of [
+      "mcp:admin",
+      "mcp:write",
+      "mcp:tools mcp:read",
+      "mcp:tools mcp:list",
+    ]) {
+      const token = await auth.sign({ scope });
+      expect((await check.authenticate(bearer(token))).ok, scope).toBe(true);
+    }
+    // The other way round: a narrower scope does not imply a broader one.
+    for (const scope of ["mcp:tools", "mcp:read", "mcp:other", ""]) {
+      const decision = refused(
+        await check.authenticate(bearer(await auth.sign({ scope }))),
+      );
+      expect(decision.status, scope).toBe(403);
+      // The challenge names what is required, not the hierarchy.
+      expect(decision.challenge).toContain('scope="mcp:tools mcp:read"');
+    }
+  });
+
+  it("does not read the hierarchy for a scope named like an object member", async () => {
+    const auth = await authServer();
+    const check = await started(auth, {
+      requiredScopes: ["mcp:tools"],
+      impliedScopes: { "mcp:admin": ["mcp:tools"] },
+    });
+    for (const scope of ["constructor", "__proto__", "toString", "valueOf"]) {
+      const token = await auth.sign({ scope });
+      expect(
+        refused(await check.authenticate(bearer(token))).status,
+        scope,
+      ).toBe(403);
+    }
+  });
+
+  it("compares scopes by name when no hierarchy is configured", async () => {
+    const auth = await authServer();
+    const check = await started(auth, { requiredScopes: ["mcp:tools"] });
+    const token = await auth.sign({ scope: "mcp:admin mcp" });
+    expect(refused(await check.authenticate(bearer(token))).status).toBe(403);
+  });
+
   it("checks the token before the scopes: a forged token is 401, not 403", async () => {
     const auth = await authServer();
     const check = await started(auth, { requiredScopes: ["mcp:admin"] });
