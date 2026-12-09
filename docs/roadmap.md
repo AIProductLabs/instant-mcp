@@ -28,7 +28,7 @@ Each item is marked **Shipped** (in a release; the [changelog](../CHANGELOG.md) 
 - **Not built:** `inspect` and `test` commands. Earlier versions of this roadmap listed them; they do not exist. `validate` lists the tools a configuration exposes, and [Check a configuration](how-to/check-a-configuration.md) shows how to try a tool call by hand.
 - **Shipped:** No-op cache default and an internal interface for cache providers. Nothing is cached: no cache implementation exists and the configuration has no cache setting.
 
-The first release includes the execution MCP server. An agent-facing builder MCP remains optional and is not built; it should reuse the CLI's validation and policy paths.
+The first release includes the execution MCP server. An agent-facing builder MCP is optional and off by default: `serve --manage` (after 0.5.0) adds it to a local server over stdio, reusing the CLI's validation and policy paths ([Add an API from inside the chat](how-to/add-an-api-from-chat.md)). The hosted form, one server to which APIs are added from Claude on the web or ChatGPT, is not built.
 
 ## 2. Portable self-hosted runtime
 

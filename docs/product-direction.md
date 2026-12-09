@@ -23,7 +23,7 @@ The CLI and MCP server are complementary interfaces to the same runtime:
 
 - **CLI:** operator-facing commands: `init`, `validate`, `serve`, `fetch`, `refresh`, `token`, `install`, and `uninstall`. It manages local configuration, diagnostics, and process lifecycle. Separate `inspect` and `test` commands were considered and are not built: `validate` lists the tools a configuration exposes, and a tool call is tried by hand through `serve`.
 - **Execution MCP:** serves selected API operations to an agent. Locally it uses stdio; a self-hosted container can use Streamable HTTP.
-- **Builder MCP (optional, later):** may let an agent inspect an API description and draft configuration. Any proposal must go through the same validation and policy checks as CLI-created configuration.
+- **Builder MCP (optional):** lets an agent inspect an API description and draft configuration. Any proposal must go through the same validation and policy checks as CLI-created configuration. Built for a local server as `serve --manage`: the agent proposes read operations and a person approves; the hosted form is not built.
 
 ## Initial scope
 

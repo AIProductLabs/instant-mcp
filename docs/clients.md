@@ -222,6 +222,32 @@ mode dearer.
 
 To correct a row, open an issue with the client's version and where its documentation says so.
 
+## Clients and manager mode
+
+[`serve --manage`](how-to/add-an-api-from-chat.md) uses two parts of the protocol that not every
+client has. Neither is required: the columns say what happens without it.
+
+| What the client does | With it | Without it |
+| --- | --- | --- |
+| Acts on `notifications/tools/list_changed` during a session | The tools of an approved proposal appear at once | Reconnect the server or start a new session; the tools are served from the file |
+| Supports elicitation (form mode) | The person approves in the client's dialog; no code exists | The person reads a one-time code on the server's stderr and gives it to the agent |
+
+Nobody has checked a client by hand with manager mode, so every cell is Unverified. The server's
+side is tested with the client from the official MCP SDK (`test/manage.test.ts`): it receives the
+notification, and it is asked through elicitation when it declares the capability.
+
+| Client                            | Reloads tools on `list_changed` | Elicitation |
+| --------------------------------- | ------------------------------- | ----------- |
+| Claude Code (`claude-code`)       | Unverified                      | Unverified  |
+| Claude Desktop (`claude-desktop`) | Unverified                      | Unverified  |
+| Cursor (`cursor`)                 | Unverified                      | Unverified  |
+| VS Code (`vscode`)                | Unverified                      | Unverified  |
+| Claude on the web, ChatGPT        | Not supported: manager mode is stdio only | Not supported |
+
+To check a client: start the server with `--manage`, have the agent propose an operation, and
+note whether a dialog appears on `apply_proposal` or the answer asks for a code, and whether the
+new tool can be called without reconnecting. Record the client's version and the date here.
+
 ### What is tested automatically
 
 Hosted chat clients cannot be driven by a test. What can be automated is the server's side of the

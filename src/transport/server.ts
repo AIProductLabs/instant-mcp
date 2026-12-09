@@ -4,6 +4,7 @@ import {
   ErrorCode,
   ListToolsRequestSchema,
   McpError,
+  type CallToolResult,
   type Tool,
 } from "@modelcontextprotocol/sdk/types.js";
 import type { ListedTool } from "../catalog/index.js";
@@ -66,6 +67,56 @@ export function toMcpTool(tool: ListedTool): Tool {
 }
 
 /**
+ * One `tools/call` against a runtime: the name is redacted, the call runs,
+ * and the result is redacted. `secrets` are the encoded forms of the tokens
+ * to replace (see {@link encodedForms}). An unknown tool is an
+ * `InvalidParams` protocol error.
+ */
+export async function callRuntimeTool(
+  runtime: Runtime,
+  params: {
+    readonly name: string;
+    readonly arguments?: Record<string, unknown> | undefined;
+  },
+  signal: AbortSignal,
+  secrets: readonly string[],
+): Promise<CallToolResult> {
+  const { name, arguments: args } = params;
+  try {
+    // The SDK aborts this signal when the client cancels the call or the
+    // connection closes, which stops the upstream request.
+    // Redacted before the lookup, which is before the name is quoted,
+    // cut to length, or logged. A name that held a token then contains
+    // "[" and "]", which no tool name does, so it is reported as unknown.
+    const toolName = redact(name, secrets);
+    const subject = currentSubject();
+    const result = await runtime.callTool(
+      toolName,
+      searchArguments(runtime, toolName, args, secrets),
+      // The caller's identity goes to the upstream credential provider
+      // only. The token that proved it is never passed on.
+      { signal, ...(subject !== undefined && { subject }) },
+    );
+    if (secrets.length === 0) return result;
+    return {
+      ...result,
+      content: result.content.map((item) =>
+        item.type === "text"
+          ? { ...item, text: redact(item.text, secrets) }
+          : item,
+      ),
+    };
+  } catch (error) {
+    if (error instanceof UnknownToolError)
+      throw new McpError(
+        ErrorCode.InvalidParams,
+        redact(error.message, secrets),
+      );
+    throw error;
+  }
+}
+
+/**
  * An MCP server exposing the runtime's tools. It is transport-agnostic:
  * connect it with a {@link TransportAdapter}.
  */
@@ -82,41 +133,9 @@ export function createMcpServer(
 
   server.setRequestHandler(ListToolsRequestSchema, () => ({ tools }));
 
-  server.setRequestHandler(CallToolRequestSchema, async (request, extra) => {
-    const { name, arguments: args } = request.params;
-    try {
-      // The SDK aborts this signal when the client cancels the call or the
-      // connection closes, which stops the upstream request.
-      // Redacted before the lookup, which is before the name is quoted,
-      // cut to length, or logged. A name that held a token then contains
-      // "[" and "]", which no tool name does, so it is reported as unknown.
-      const toolName = redact(name, secrets);
-      const subject = currentSubject();
-      const result = await runtime.callTool(
-        toolName,
-        searchArguments(runtime, toolName, args, secrets),
-        // The caller's identity goes to the upstream credential provider
-        // only. The token that proved it is never passed on.
-        { signal: extra.signal, ...(subject !== undefined && { subject }) },
-      );
-      if (secrets.length === 0) return result;
-      return {
-        ...result,
-        content: result.content.map((item) =>
-          item.type === "text"
-            ? { ...item, text: redact(item.text, secrets) }
-            : item,
-        ),
-      };
-    } catch (error) {
-      if (error instanceof UnknownToolError)
-        throw new McpError(
-          ErrorCode.InvalidParams,
-          redact(error.message, secrets),
-        );
-      throw error;
-    }
-  });
+  server.setRequestHandler(CallToolRequestSchema, (request, extra) =>
+    callRuntimeTool(runtime, request.params, extra.signal, secrets),
+  );
 
   return server;
 }

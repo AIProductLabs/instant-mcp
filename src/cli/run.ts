@@ -59,7 +59,12 @@ import {
   publicUrl,
   reachableUrl,
 } from "./connect.js";
-import { fetchCommand, refreshCommand } from "./fetch.js";
+import { exists, fetchCommand, refreshCommand } from "./fetch.js";
+import {
+  createManagedServer,
+  managerNameConflict,
+  MANAGER_TOOL_NAMES,
+} from "../manage/index.js";
 import { initCommand } from "./init.js";
 import {
   DEFAULT_LOG_MAX_BYTES,
@@ -183,6 +188,7 @@ Options:
 const SERVE_HELP = `Usage: instant-mcp serve --config <path> [--transport stdio|http]
                          [--host <host>] [--port <n>] [--max-document-bytes <n>]
                          [--log-file <path>] [--log-max-bytes <n>]
+       instant-mcp serve --manage --config <path> [--allow-private-network]
        instant-mcp serve --api <url-or-file> [--operations <id>,<id>...]
                          [--tag <name>] [--max-operations <n>]
                          [--token-env <NAME>] [--base-url <url>] [--refresh]
@@ -213,6 +219,15 @@ on /healthz. Without server.auth in the configuration it accepts every caller,
 so it only listens on a loopback address. With server.auth, callers of /mcp
 must send "Authorization: Bearer <token>" (a shared token, or an OAuth access
 token from the configured issuer), and --host may be any address.
+
+With --manage, the server also has four manager tools, through which an agent
+can find an API, search its operations and propose read operations to expose.
+A proposal changes nothing until a person approves it: in a dialog of the
+client where it has one, otherwise with a one-time code printed on stderr.
+The approved configuration is written to --config, which need not exist when
+the server starts, and its tools are served without a restart. A proposal
+cannot enable a write, name a secret's value or allow private addresses. Over
+stdio only.
 
 With neither --config nor --api, the server is configured from the
 environment, for a host that sets variables and mounts no file. It is --api
@@ -258,6 +273,8 @@ Options:
       --log-max-bytes <n>         Size at which the log file is moved to
                                   <path>.1, replacing the previous one, and
                                   started again (default ${DEFAULT_LOG_MAX_BYTES})
+      --manage                    Add the manager tools (off by default; with
+                                  --config, over stdio)
   -h, --help                      Show help
 
 Options with --api only:
@@ -277,7 +294,8 @@ Options with --api only:
                                   copy of the description in the current
                                   directory for it to refer to, and exit
       --allow-private-network     Allow plain http, and private, loopback and
-                                  link-local addresses (for a local server)
+                                  link-local addresses (for a local server).
+                                  Also with --manage, for what is proposed
 `;
 
 const VALIDATE_HELP = `Usage: instant-mcp validate --config <path> [--json] [--max-tool-tokens <n>]
@@ -630,7 +648,8 @@ type OptionName =
   | "auth"
   | "log"
   | "log-file"
-  | "log-max-bytes";
+  | "log-max-bytes"
+  | "manage";
 
 /** What `serve` takes with --api and refuses with --config. */
 const API_ONLY_OPTIONS = [
@@ -693,6 +712,7 @@ const COMMANDS: Readonly<Record<string, CommandSpec>> = {
       "api",
       "log-file",
       "log-max-bytes",
+      "manage",
       ...API_ONLY_OPTIONS,
     ],
   },
@@ -834,6 +854,7 @@ async function runCommand(
         "log-file": { type: "string" },
         "log-max-bytes": { type: "string" },
         owner: { type: "string" },
+        manage: { type: "boolean" },
       },
     });
   } catch (err) {
@@ -920,6 +941,18 @@ async function runCommand(
     }
   }
   const fromEnv = envApi !== undefined;
+  const manage = command === "serve" && (values.manage ?? false);
+  if (manage) {
+    // Manager mode writes the file it serves, so it needs to be told where.
+    if (api !== undefined || fromEnv)
+      return usage(
+        `--manage needs --config, the file an approved proposal is written to; it is not used with ${api !== undefined ? "--api" : API_ENV}`,
+      );
+    // A dialog with a person and a changing tool list need one connected
+    // client, which the HTTP transport, a server per request, does not have.
+    if (values.transport !== undefined && values.transport !== "stdio")
+      return usage("--manage serves over stdio only");
+  }
   if (command === "serve" && api !== undefined) {
     if (values.config !== undefined)
       return usage("--api and --config cannot be used together");
@@ -953,8 +986,12 @@ async function runCommand(
     );
   } else if (command === "serve") {
     for (const name of API_ONLY_OPTIONS) {
+      // With --manage it is the operator's one way to allow a local API.
+      if (manage && name === "allow-private-network") continue;
       if (values[name] !== undefined)
-        return usage(`--${name} is only used with --api`);
+        return usage(
+          `--${name} is only used with --api${name === "allow-private-network" ? " or --manage" : ""}`,
+        );
     }
   }
 
@@ -1334,6 +1371,20 @@ async function runCommand(
         ...(deps.cwd !== undefined && { cwd: deps.cwd }),
       });
   }
+  if (manage)
+    return serveManaged(
+      {
+        configPath: resolve(deps.cwd ?? process.cwd(), configPath),
+        allowPrivateNetwork,
+        ...(maxDocumentBytes !== undefined && { maxDocumentBytes }),
+        load: () =>
+          load(command, readConfig, io, deps, logger, maxDocumentBytes),
+        logger,
+        openLogFile,
+      },
+      io,
+      deps,
+    );
   const loaded = await load(
     command,
     readConfig,
@@ -1541,6 +1592,90 @@ async function serve(
   );
   await adapter.serve(server);
   return 0;
+}
+
+interface ManagedArgs {
+  /** Absolute. The file may not exist yet. */
+  readonly configPath: string;
+  readonly allowPrivateNetwork: boolean;
+  readonly maxDocumentBytes?: number;
+  readonly load: () => Promise<
+    Loaded | { readonly failed: readonly OutputIssue[] }
+  >;
+  readonly logger: ToolCallLogger;
+  readonly openLogFile: () => boolean;
+}
+
+/**
+ * `serve --manage`: the manager tools, and the tools of the configuration
+ * once it exists. Starting without the file is the normal first start.
+ */
+async function serveManaged(
+  args: ManagedArgs,
+  io: CliIo,
+  deps: CliDeps,
+): Promise<number> {
+  const { configPath } = args;
+  let initial: Loaded | undefined;
+  if (await exists(configPath)) {
+    const loaded = await args.load();
+    if ("failed" in loaded) return 1;
+    if (loaded.config.server.transport !== "stdio") {
+      io.stderr(
+        "instant-mcp serve: --manage serves over stdio only, and the configuration has server.transport: http\n",
+      );
+      return 1;
+    }
+    const conflict = managerNameConflict(loaded.runtime);
+    if (conflict !== undefined) {
+      io.stderr(
+        `instant-mcp serve: the tool ${conflict} has the name of a manager tool, so the configuration cannot be served with --manage\n`,
+      );
+      return 1;
+    }
+    initial = loaded;
+  }
+  if (!args.openLogFile()) return 1;
+  const kept = initial?.config.store;
+  const opened =
+    kept === undefined ? undefined : await openServeStore(kept, io, deps);
+  if (kept !== undefined && opened === undefined) return 1;
+  try {
+    const server = createManagedServer({
+      version: readVersion(),
+      configPath,
+      env: deps.env ?? process.env,
+      allowPrivateNetwork: args.allowPrivateNetwork,
+      ...(args.maxDocumentBytes !== undefined && {
+        maxDocumentBytes: args.maxDocumentBytes,
+      }),
+      ...(deps.downloadTimeoutMs !== undefined && {
+        downloadTimeoutMs: deps.downloadTimeoutMs,
+      }),
+      notify: (line) => io.stderr(`instant-mcp serve: ${line}\n`),
+      ...(initial !== undefined && { initial: initial.runtime }),
+      load: async () => {
+        const loaded = await args.load();
+        if ("failed" in loaded)
+          return {
+            ok: false,
+            code: loaded.failed[0]?.code ?? "failed",
+            message: loaded.failed.map((issue) => issue.message).join("; "),
+          };
+        return { ok: true, value: loaded.runtime };
+      },
+      logger: args.logger,
+    });
+    const adapter = (deps.transport ?? (() => new StdioTransportAdapter()))();
+    io.stderr(
+      `instant-mcp serve: manager mode: serving ${MANAGER_TOOL_NAMES.length} manager tool(s) and ${initial?.runtime.tools.length ?? 0} API tool(s) over stdio; ` +
+        `a proposal a person approves is written to ${configPath}${initial === undefined ? ", which does not exist yet" : ""}\n`,
+    );
+    await adapter.serve(server);
+    return 0;
+  } finally {
+    await opened?.close();
+  }
 }
 
 async function serveHttp(
