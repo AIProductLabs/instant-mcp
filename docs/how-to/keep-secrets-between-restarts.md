@@ -100,7 +100,7 @@ npx instant-mcp store delete --config instant-mcp.yaml --owner 'auth0|6650f1'
 Deleted 1 record(s) of owner "auth0|6650f1" from /path/to/instant-mcp-store.db
 ```
 
-Give the owner as `list` prints it, without the quotes. `--owner ""` is the server's own records.
+Give the owner as `list` prints it, without the quotes. `list` prints it in full as a JSON string: where it shows `\"`, `\\` or a `\uXXXX` escape, give the character it stands for. `--owner ""` is the server's own records.
 This needs no key, so it also removes records whose key is lost.
 
 ### 6. Replace the key

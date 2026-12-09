@@ -4,7 +4,6 @@ import {
   type RuntimeConfig,
   type StoreSettings,
 } from "../config/index.js";
-import { quote } from "../openapi/sanitize.js";
 import {
   describeRecord,
   FileSecretStore,
@@ -44,8 +43,26 @@ function time(ms: number): string {
   return new Date(ms).toISOString().replace(/\.\d{3}Z$/, "Z");
 }
 
+// What must not reach a terminal as it is: controls, and the characters that
+// hide or reorder text (the set src/openapi/sanitize.ts removes).
+const UNPRINTABLE =
+  /[\u007F-\u009F\u200B-\u200F\u202A-\u202E\u2060-\u2069\uFEFF]/g;
+
+/**
+ * An owner or a name in full, as a JSON string: nothing is cut or dropped,
+ * so two that differ print differently and what is printed says exactly
+ * which one it is. Characters a terminal would act on are written as
+ * \uXXXX escapes, which a JSON parser reads back.
+ */
+function exact(text: string): string {
+  return JSON.stringify(text).replace(
+    UNPRINTABLE,
+    (char) => `\\u${char.charCodeAt(0).toString(16).padStart(4, "0")}`,
+  );
+}
+
 function ownerText(owner: string): string {
-  return owner === SERVER_OWNER ? "(server)" : quote(owner);
+  return owner === SERVER_OWNER ? "(server)" : exact(owner);
 }
 
 /** The lines of `store list`: what is kept and when it was used. No value. */
@@ -65,7 +82,7 @@ function listLines(
       ...records.map((record) => [
         record.kind,
         ownerText(record.owner),
-        quote(record.name),
+        exact(record.name),
         keys !== undefined && !keys.all.some((key) => key.id === record.keyId)
           ? `${record.keyId} (not set)`
           : record.keyId,

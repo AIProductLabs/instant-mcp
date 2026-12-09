@@ -88,6 +88,8 @@ them quotes a key or a record's value.
 | `the store file <path> can be read or written by other users (mode 644); run: chmod 600 <path>` | Run the command it gives. The file must be the owner's alone. |
 | `the store file <path> is a symbolic link; ...`, `is not a regular file` | `store.path` must name the file itself. |
 | `the store <path> is in use by another instant-mcp process (pid N): ...` | A server has the store open. Stop it before `store rotate` or `store delete`, and give each server its own store. If no such process runs, delete the `.lock` file the message names. |
+| `the store <path> is being opened by another instant-mcp process: try again. ...` | Two processes started at the same moment after one was killed, and the other is taking over its lock. Start again. If it repeats and no such process runs, delete the `.lock.takeover` file the message names. |
+| `the store <path> is full: with this change its file would be N bytes, and the limit is 33554432. ...` | A tool error or a log warning, not a startup error: the record was not written and the store keeps what it had. Delete records with `store delete --owner`, or lower `store.deleteUnusedAfterDays`. |
 | `cannot lock the store <path>: its directory does not exist` (also `permission denied`) | Create the directory of `store.path`, or name a file in a directory the server can write. |
 | `the store file <path> is damaged: ...` | The file is not a store document. Restore it from a backup, or move it away: the server then starts with an empty store and people sign in again. |
 | `the store file <path> has format version N, ...` | A newer version of Instant MCP wrote the file. Run that version. |

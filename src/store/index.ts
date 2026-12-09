@@ -19,7 +19,7 @@ export {
   type RotateResult,
   type UnreadableRecord,
 } from "./file-store.js";
-export { lockPath } from "./lock.js";
+export { lockPath, takeoverPath } from "./lock.js";
 export { collectStoreReads, noteStoreRead } from "./reads.js";
 export {
   SERVER_OWNER,

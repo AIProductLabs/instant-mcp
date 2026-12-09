@@ -211,12 +211,16 @@ function renderDocument(records: Records): string {
 async function readStoreFile(
   path: string,
   platform: NodeJS.Platform,
+  maxBytes: number,
 ): Promise<{ records: Map<string, StoredRecord>; existed: boolean }> {
   // Not through a symbolic link: the checks below are about this file.
   const noFollow = (constants.O_NOFOLLOW as number | undefined) ?? 0;
+  // Not waiting either: opening a named pipe would otherwise block until
+  // something writes to it, before the check below can say it is no file.
+  const noWait = (constants.O_NONBLOCK as number | undefined) ?? 0;
   let handle;
   try {
-    handle = await open(path, constants.O_RDONLY | noFollow);
+    handle = await open(path, constants.O_RDONLY | noFollow | noWait);
   } catch (error) {
     const code = (error as NodeJS.ErrnoException).code;
     if (code === "ENOENT") return { records: new Map(), existed: false };
@@ -249,10 +253,10 @@ async function readStoreFile(
           .toString(8)
           .padStart(3, "0")}); run: chmod 600 ${path}`,
       );
-    if (stat.size > MAX_STORE_BYTES)
+    if (stat.size > maxBytes)
       throw new StoreError(
         "damaged",
-        `the store file ${path} is larger than ${MAX_STORE_BYTES} bytes, which no store is`,
+        `the store file ${path} is larger than ${maxBytes} bytes, which no store is`,
       );
     text = await handle.readFile("utf8");
   } catch (error) {
@@ -289,6 +293,11 @@ export interface FileSecretStoreOptions {
   readonly now?: () => number;
   /** The operating system, for the permission check. Default: this one. */
   readonly platform?: NodeJS.Platform;
+  /**
+   * Largest file read, and largest file written. Default
+   * {@link MAX_STORE_BYTES}; smaller in tests.
+   */
+  readonly maxBytes?: number;
 }
 
 /** A record that cannot be read, and why. */
@@ -321,6 +330,7 @@ export class FileSecretStore implements SecretStore {
   readonly #readOnly: boolean;
   readonly #unusedMs: number | undefined;
   readonly #now: () => number;
+  readonly #maxBytes: number;
   #records: Records;
   #release: (() => void) | undefined;
   #closed = false;
@@ -340,6 +350,7 @@ export class FileSecretStore implements SecretStore {
     this.#readOnly = options.readOnly ?? false;
     this.#unusedMs = options.unusedMs;
     this.#now = options.now ?? Date.now;
+    this.#maxBytes = options.maxBytes ?? MAX_STORE_BYTES;
     this.#records = records;
     this.#release = release;
   }
@@ -357,6 +368,7 @@ export class FileSecretStore implements SecretStore {
       const { records, existed } = await readStoreFile(
         options.path,
         options.platform ?? process.platform,
+        options.maxBytes ?? MAX_STORE_BYTES,
       );
       const store = new FileSecretStore(options, records, existed, release);
       // Made now, so that a path that cannot be written stops the start
@@ -530,10 +542,8 @@ export class FileSecretStore implements SecretStore {
       const failed: string[] = [];
       let code: StoreError["code"] | undefined;
       for (const [id, record] of draft) {
-        if (record.keyId === keys.primary.id) {
-          unchanged += 1;
-          continue;
-        }
+        // Every record is read, also one the first key already encrypted:
+        // "all records or none" is about every record that cannot be read.
         let value: string;
         try {
           value = this.#decrypt(record);
@@ -541,6 +551,10 @@ export class FileSecretStore implements SecretStore {
           if (!(error instanceof StoreError)) throw error;
           code ??= error.code;
           failed.push(describeRecord(record));
+          continue;
+        }
+        if (record.keyId === keys.primary.id) {
+          unchanged += 1;
           continue;
         }
         draft.set(id, {
@@ -565,10 +579,14 @@ export class FileSecretStore implements SecretStore {
     });
   }
 
-  /** Waits for the changes under way, and releases the file. */
+  /**
+   * Refuses what is asked from now on, finishes every change that was
+   * accepted before, and then releases the file.
+   */
   async close(): Promise<void> {
     if (this.#closed) return;
     this.#closed = true;
+    // A change that was queued behind another is in this chain as well.
     await this.#queue;
     this.#release?.();
     this.#release = undefined;
@@ -643,13 +661,20 @@ export class FileSecretStore implements SecretStore {
       readonly result: T;
     },
   ): Promise<T> {
-    const run = async (): Promise<T> => {
+    // Checked when the change is asked for, not when its turn comes: one
+    // that was accepted before `close` is carried out, and one asked for
+    // after it is refused.
+    try {
       this.#usable();
       if (this.#readOnly)
         throw new StoreError(
           "read-only",
           `the store ${this.path} was opened for reading only`,
         );
+    } catch (error) {
+      return Promise.reject(error as Error);
+    }
+    const run = async (): Promise<T> => {
       const draft = new Map(this.#records);
       const { changed, result } = edit(draft);
       if (changed) {
@@ -669,11 +694,22 @@ export class FileSecretStore implements SecretStore {
    * sees the old file or the new one, never a part of either.
    */
   async #write(records: Records): Promise<void> {
+    // A file larger than the store reads would be refused as damaged by the
+    // next start, with everything in it. So it is not written: the change
+    // fails, and the file and the store keep what they had.
+    const text = renderDocument(records);
+    const bytes = Buffer.byteLength(text, "utf8");
+    if (bytes > this.#maxBytes)
+      throw new StoreError(
+        "full",
+        `the store ${this.path} is full: with this change its file would be ${bytes} bytes, and the limit is ${this.#maxBytes}. ` +
+          "Delete records with `instant-mcp store delete --owner <owner>`",
+      );
     const temporary = `${this.path}.${process.pid}.${randomBytes(6).toString("hex")}.tmp`;
     try {
       const handle = await open(temporary, "wx", 0o600);
       try {
-        await handle.writeFile(renderDocument(records), "utf8");
+        await handle.writeFile(text, "utf8");
         await handle.sync();
       } finally {
         await handle.close();

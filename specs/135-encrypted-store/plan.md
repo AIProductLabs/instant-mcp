@@ -47,6 +47,17 @@ No deviations.
   longer runs is taken over; so is one that names this process's own id and is not held by it,
   which is the case in a container, where the server is process 1 on every start. Two containers
   that mount one volume are not told apart: sharing a store is out of scope and documented.
+- **A stale lock is removed under a second file, `<path>.lock.takeover`**, created exclusively,
+  and only if the lock is still stale when read again there. Without it two processes that start
+  together both remove "the stale lock", the second removing the first one's new one. The
+  takeover file is never removed by another process: when it is left behind, the message names
+  it.
+- **Files are opened without waiting** (`O_NONBLOCK`), so a named pipe at `store.path` or at the
+  lock is refused as not a file instead of blocking the start.
+- **The size limit applies to writing as well as reading.** A change that would take the file
+  past it fails with `full` and nothing is written.
+- **`store list` prints owners and names as JSON strings**, in full, with the characters a
+  terminal acts on as `\uXXXX`. Messages about a record still use the bounded form.
 - **`store list` opens read-only**: no lock, no write, so it works beside a running server. The
   file is replaced by `rename`, so it reads the old file or the new one.
 - **`serve` fails on an unknown key and warns on a changed record.** A key that is not set is a

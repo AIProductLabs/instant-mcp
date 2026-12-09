@@ -597,7 +597,9 @@ stopped first.
 Options:
   -c, --config <path>             Configuration file (YAML or JSON)
       --owner <subject>           delete: the owner, as list prints it without
-                                  the quotes. "" is the server itself
+                                  the quotes. "" is the server itself. list
+                                  prints a JSON string: where it shows \\", \\\\
+                                  or \\uXXXX, give the character it stands for
   -h, --help                      Show help
 `;
 

@@ -111,14 +111,18 @@ delete".
   Linux a file readable or writable by group or others, and a symbolic link, MUST be refused. The
   Windows behavior MUST be documented.
 - **FR-008**: Every change MUST replace the file atomically. Changes within one process MUST be
-  applied one after another, and none may be lost.
+  applied one after another, and none may be lost: closing the store finishes the changes it
+  accepted. A change that would make the file larger than the store reads MUST be refused.
 - **FR-009**: A second process that opens the store to write MUST get an error that says the
-  store is in use.
+  store is in use. This MUST hold when several processes start together on a lock that a killed
+  process left.
 - **FR-010**: A wrong key, a damaged file and a record that fails authentication MUST each give an
   error that names the file or the record, and MUST NOT give a partial value.
 - **FR-011**: Records past their expiry or unused for the configured time MUST NOT be returned and
   MUST be deleted. `store list` MUST show no value. `store delete --owner` MUST remove one
-  owner's records. `store rotate` MUST re-encrypt all records or none.
+  owner's records. `store rotate` MUST re-encrypt all records or none, and MUST read every record to decide,
+  including those the first key encrypted. `store list` MUST print an owner in full, in a form
+  that identifies it exactly.
 - **FR-012**: No log line or message may contain a key or a value. A value read from the store
   while a tool call runs MUST be redacted from that call's result and log line.
 - **FR-013**: No credential type is added, and nothing writes to the store yet.

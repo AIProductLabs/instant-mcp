@@ -86,6 +86,8 @@ export type StoreErrorCode =
   | "authentication-failed"
   /** What was given to `put` or as a key cannot be stored. */
   | "invalid-record"
+  /** The change would make the file larger than a store may be. */
+  | "full"
   /** The store was opened for reading only. */
   | "read-only"
   /** The store was closed. */

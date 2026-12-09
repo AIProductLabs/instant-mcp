@@ -395,6 +395,67 @@ describe("instant-mcp store list", () => {
   });
 });
 
+describe("instant-mcp store list (review findings, PR #143)", () => {
+  it("prints an owner and a name in full, so what it prints can be deleted", async () => {
+    const { config, path } = writeConfig();
+    const prefix = `https://idp.example.com/tenants/${"t".repeat(180)}/users/`;
+    const [first, second] = [`${prefix}one`, `${prefix}two`];
+    const name = `n-${"x".repeat(200)}`;
+    const store = await FileSecretStore.open({
+      path,
+      keys: readStoreKeys(["K"], { K: generateStoreKey() }),
+    });
+    await store.put({ kind: "k", owner: first, name }, "v");
+    await store.put({ kind: "k", owner: second, name: "n" }, "v");
+    await store.put(
+      { kind: "k", owner: 'back\\slash "quoted"', name: "n" },
+      "v",
+    );
+    await store.close();
+
+    const { io } = await cli(["store", "list", "--config", config]);
+    // Each in full: two owners with a long common start are told apart.
+    expect(io.out).toContain(JSON.stringify(first));
+    expect(io.out).toContain(JSON.stringify(second));
+    expect(io.out).toContain(JSON.stringify(name));
+    expect(io.out).toContain(JSON.stringify('back\\slash "quoted"'));
+    expect(io.out).not.toContain("\u2026");
+
+    // What is between the quotes names exactly one owner.
+    const printed = /"(https:[^"]*one)"/.exec(io.out)?.[1] ?? "";
+    const gone = await cli([
+      "store",
+      "delete",
+      "--config",
+      config,
+      "--owner",
+      printed,
+    ]);
+    expect(gone.io.out).toContain("Deleted 1 record(s) of owner");
+    expect(gone.io.out).toContain(JSON.stringify(first));
+    const left = await cli(["store", "list", "--config", config]);
+    expect(left.io.out).toContain("2 record(s)");
+    expect(left.io.out).toContain(JSON.stringify(second));
+  });
+
+  it("writes what a terminal would act on as an escape that reads back", async () => {
+    const { config, path } = writeConfig();
+    const owner = "eve\u001b[2J\u202e\u009b\u200b\nKIND";
+    const store = await FileSecretStore.open({
+      path,
+      keys: readStoreKeys(["K"], { K: generateStoreKey() }),
+    });
+    await store.put({ kind: "k", owner, name: "n" }, "v");
+    await store.close();
+    const { io } = await cli(["store", "list", "--config", config]);
+    const line = io.out.split("\n").find((l) => l.includes("eve")) ?? "";
+    // Printable ASCII only, and the owner is exactly recoverable from it.
+    expect(line).toMatch(/^[\x20-\x7e]+$/);
+    const printed = /("eve[^ ]*")/.exec(line)?.[1] ?? "";
+    expect(JSON.parse(printed)).toBe(owner);
+  });
+});
+
 describe("instant-mcp store rotate", () => {
   it("re-encrypts every record, after which the old key can be removed", async () => {
     const { config, path } = writeConfig(["  keyEnv: [NEW_KEY, OLD_KEY]"]);

@@ -427,8 +427,8 @@ Some credentials are obtained while the server runs, for example a refresh token
 - **Owner only.** The file and its lock are created with mode `0600`. On macOS and Linux, a file that the group or other users can read or write is refused (`chmod 600` it), and so is a symbolic link.
 - **Windows** has no such permission bits, so there is no check: the file gets the permissions of its directory. Keep it in a directory only the server's account can read, such as one under `%LOCALAPPDATA%`.
 - **Written atomically.** Every change writes a new file beside the store and renames it over it once it is on disk, so a crash leaves the old file or the new one.
-- **One process.** The server keeps the records in memory and holds `<path>.lock` while it runs. A second process that opens the store to write is refused with a message that names the first; a lock left by a process that no longer runs is taken over. Sharing one store between several server instances is not supported: give each its own file.
-- **Limits.** A value is at most 65536 bytes. A kind is 1 to 64 of `a-z`, `0-9`, `.`, `_`, `-`. An owner is at most 1024 characters and a name 256.
+- **One process.** The server keeps the records in memory and holds `<path>.lock` while it runs. A second process that opens the store to write is refused with a message that names the first; a lock left by a process that no longer runs is taken over, by one process at a time (`<path>.lock.takeover` exists for that moment). Sharing one store between several server instances is not supported: give each its own file.
+- **Limits.** The file is at most 33554432 bytes (32 MiB): a change that would take it past that is refused with `the store <path> is full`, and the file keeps what it had. A value is at most 65536 bytes. A kind is 1 to 64 of `a-z`, `0-9`, `.`, `_`, `-`. An owner is at most 1024 characters and a name 256.
 
 ### Housekeeping
 
@@ -443,11 +443,11 @@ No log line or message contains a key or a record's value. A value read from the
 | Command | What it does |
 | --- | --- |
 | `store key` | Prints a new key: 32 random bytes in base64url. It is not saved anywhere. |
-| `store list --config <path>` | Prints each record's kind, owner, name, key id, and the times it was created, last used and expires. No value. It reads the file only: it needs no key, takes no lock, and works while a server runs. With the key variables set, it also names them with their key ids, and marks records that none of them opens. |
+| `store list --config <path>` | Prints each record's kind, owner, name, key id, and the times it was created, last used and expires. No value. An owner and a name are printed in full, as JSON strings, so that `\"`, `\\` and `\uXXXX` stand for one character each. It reads the file only: it needs no key, takes no lock, and works while a server runs. With the key variables set, it also names them with their key ids, and marks records that none of them opens. |
 | `store rotate --config <path>` | Encrypts with the first key of `store.keyEnv` every record another key encrypted, after which the other variables can be removed. It changes every record or none. |
-| `store delete --config <path> --owner <subject>` | Deletes every record of one owner. `--owner ""` is the server's own records. It needs no key. |
+| `store delete --config <path> --owner <subject>` | Deletes every record of one owner, given exactly: the text `list` prints between the quotes, with the character itself wherever `list` shows an escape. `--owner ""` is the server's own records. It needs no key. |
 
-`rotate` and `delete` change the file, so they are refused while a server has the store open. To replace a key: put the new variable first in `store.keyEnv` and keep the old one after it, restart, run `store rotate`, then remove the old one.
+`rotate` and `delete` change the file, so they are refused while a server has the store open. `rotate` reads every record first, also those the first key already encrypted, and changes nothing when one does not decrypt. To replace a key: put the new variable first in `store.keyEnv` and keep the old one after it, restart, run `store rotate`, then remove the old one.
 
 ## Usage report
 

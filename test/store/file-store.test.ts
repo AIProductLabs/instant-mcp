@@ -26,6 +26,7 @@ import {
   keyId,
   lockPath,
   MAX_VALUE_BYTES,
+  takeoverPath,
   readStoreKeys,
   SERVER_OWNER,
   StoreError,
@@ -917,6 +918,145 @@ describe("what can be stored", () => {
     expect(await store.get(ALICE)).toHaveLength(MAX_VALUE_BYTES);
     expect(readDoc(path).records).toHaveLength(1);
   });
+});
+
+describe("review findings (PR #143)", () => {
+  it("refuses a change that would make the file larger than a store may be", async () => {
+    const path = join(tempDir(), "store.db");
+    const keys = keysOf(generateStoreKey());
+    const maxBytes = 2_000;
+    const store = await FileSecretStore.open({ path, keys, maxBytes });
+    let stored = 0;
+    let full: StoreError | undefined;
+    for (let i = 0; i < 20 && full === undefined; i++) {
+      try {
+        await store.put({ ...ALICE, name: `n${i}` }, "v".repeat(200));
+        stored += 1;
+      } catch (error) {
+        full = error as StoreError;
+      }
+    }
+    expect(stored).toBeGreaterThan(0);
+    expect(full).toBeInstanceOf(StoreError);
+    expect(full?.code).toBe("full");
+    expect(full?.message).toContain(`the limit is ${maxBytes}`);
+    // The file is the one before the refused change, and within the limit.
+    expect(statSync(path).size).toBeLessThanOrEqual(maxBytes);
+    expect(readDoc(path).records).toHaveLength(stored);
+    expect(await store.list()).toHaveLength(stored);
+    await store.close();
+    // So the next start reads it, every record is there, and room can be made.
+    const next = await open({ path, keys, maxBytes });
+    expect(await next.get({ ...ALICE, name: "n0" })).toBe("v".repeat(200));
+    expect(await next.deleteOwner("alice")).toBe(stored);
+    await next.put(ALICE, VALUE_A);
+  });
+
+  it("finishes the changes it accepted before it closes, and refuses later ones", async () => {
+    const path = join(tempDir(), "store.db");
+    const keys = keysOf(generateStoreKey());
+    const store = await FileSecretStore.open({ path, keys });
+    const accepted = [
+      store.put(ALICE, VALUE_A),
+      store.put(BOB, VALUE_B),
+      store.delete(BOB),
+    ];
+    const closing = store.close();
+    // Caught at once: it is refused before the accepted ones finish.
+    const late: unknown = await store
+      .put({ ...ALICE, name: "late" }, "too late")
+      .catch((error: unknown) => error);
+    await expect(Promise.all(accepted)).resolves.toEqual([
+      undefined,
+      undefined,
+      true,
+    ]);
+    expect(late).toBeInstanceOf(StoreError);
+    expect((late as StoreError).code).toBe("closed");
+    await closing;
+    // The lock went only after the last accepted change was on disk.
+    expect(existsSync(lockPath(path))).toBe(false);
+    expect(readDoc(path).records.map((r) => r.owner)).toEqual(["alice"]);
+    const next = await open({ path, keys });
+    expect(await next.get(ALICE)).toBe(VALUE_A);
+  });
+
+  it("does not rotate when a record the first key encrypted does not decrypt", async () => {
+    const oldKey = generateStoreKey();
+    const newKey = generateStoreKey();
+    const { path } = await seeded(oldKey);
+    const both = await FileSecretStore.open({
+      path,
+      keys: keysOf(newKey, oldKey),
+    });
+    await both.put({ ...ALICE, name: "fresh" }, "written with the new key");
+    await both.close();
+    // Damage the one record that already carries the new key's id.
+    editDoc(path, (records) => {
+      const fresh = records.find((r) => r.name === "fresh");
+      if (fresh !== undefined) fresh.data = flipFirst(fresh.data);
+    });
+    const before = readFileSync(path, "utf8");
+    const store = await open({ path, keys: keysOf(newKey, oldKey) });
+    const error = await failure(() => store.rotate(), "authentication-failed");
+    expect(error.message).toContain("1 record(s)");
+    expect(error.message).toContain('"fresh"');
+    expect(error.message).toContain("nothing was changed");
+    expect(readFileSync(path, "utf8")).toBe(before);
+    // The records under the old key were not re-encrypted either.
+    expect(new Set((await store.list()).map((r) => r.keyId)).size).toBe(2);
+  });
+
+  it("removes a stale lock only while it holds the takeover file", async () => {
+    const { path, keys } = await seeded();
+    const gone = spawnSync(process.execPath, ["-e", ""]).pid;
+    writeFileSync(lockPath(path), `${gone}\n`);
+    // Another process is in the middle of taking the stale lock over.
+    writeFileSync(takeoverPath(path), `${process.ppid}\n`);
+    const error = await failure(
+      () => FileSecretStore.open({ path, keys }),
+      "in-use",
+    );
+    expect(error.message).toContain(
+      "is being opened by another instant-mcp process",
+    );
+    expect(error.message).toContain(`delete ${takeoverPath(path)}`);
+    // Neither file was touched: the lock is the other process's to remove.
+    expect(readFileSync(lockPath(path), "utf8")).toBe(`${gone}\n`);
+    expect(existsSync(takeoverPath(path))).toBe(true);
+
+    rmSync(takeoverPath(path));
+    const store = await open({ path, keys });
+    expect(readFileSync(lockPath(path), "utf8")).toBe(`${process.pid}\n`);
+    expect(existsSync(takeoverPath(path))).toBe(false);
+    expect(await store.get(ALICE)).toBe(VALUE_A);
+  });
+
+  it.skipIf(!posix)(
+    "does not wait on a named pipe, as the store file or as its lock",
+    async () => {
+      const keys = keysOf(generateStoreKey());
+      const pipe = join(tempDir(), "pipe.db");
+      expect(spawnSync("mkfifo", ["-m", "600", pipe]).status).toBe(0);
+      await failure(
+        () => FileSecretStore.open({ path: pipe, keys }),
+        "not-a-file",
+      );
+      await failure(
+        () => FileSecretStore.open({ path: pipe, readOnly: true }),
+        "not-a-file",
+      );
+      expect(existsSync(lockPath(pipe))).toBe(false);
+
+      const { path } = await seeded();
+      expect(spawnSync("mkfifo", [lockPath(path)]).status).toBe(0);
+      const error = await failure(
+        () => FileSecretStore.open({ path, keys }),
+        "in-use",
+      );
+      expect(error.message).not.toContain("pid");
+    },
+  );
 });
 
 describe("values that were read", () => {
