@@ -37,6 +37,16 @@ const SCHEMAS = [
   "schema/cli-output.v1.schema.json",
 ];
 
+// The presets the package ships: a configuration and a README each. The
+// OpenAPI description a preset names is downloaded by `init <name>` and is
+// never in the tarball (GitHub's is about 14.5 MB).
+const PRESET_FILE =
+  /^presets\/[a-z0-9][a-z0-9-]*\/(instant-mcp\.yaml|README\.md)$/;
+const PRESETS = ["github", "nws"].flatMap((name) => [
+  `presets/${name}/instant-mcp.yaml`,
+  `presets/${name}/README.md`,
+]);
+
 /**
  * Type-checks a program that imports the installed package by its name, with
  * the TypeScript of this checkout: the declarations resolve through
@@ -141,6 +151,7 @@ try {
   const unexpected = paths.filter(
     (path) =>
       !path.startsWith("dist/") &&
+      !PRESET_FILE.test(path) &&
       !["package.json", "README.md", "LICENSE", ...SCHEMAS].includes(path),
   );
   if (unexpected.length > 0) {
@@ -155,6 +166,7 @@ try {
     "dist/index.js",
     "dist/index.d.ts",
     ...SCHEMAS,
+    ...PRESETS,
   ]) {
     if (!paths.includes(required)) {
       fail(`the tarball is missing ${required}`);

@@ -6,6 +6,7 @@ A program that drives Instant MCP (a setup script, a CI job, a web page that let
 | ------------ | --------------------------------------------------------------------------------------- |
 | `operations` | Every operation of an API, to choose from. Writes nothing.                              |
 | `init`       | The files written (or, with `--dry-run`, that would be), what was selected and why not the rest, and the configuration's text. |
+| `presets`    | The presets `init` takes by name. |
 | `validate`   | The tools a configuration exposes and what they cost.                                   |
 | `fetch`      | The saved path, the URL, the SHA-256 and the size.                                      |
 | `refresh`    | Whether the document changed, the old and new SHA-256, and the operations added, removed and changed. |
@@ -136,6 +137,21 @@ npx instant-mcp init https://api.weather.gov --operations point,alerts_active_ar
 | `files` | `{ "kind", "path", "written" }` for the `configuration` and, when it was downloaded, the `description`. `written` is `false` with `--dry-run`. Empty when writing failed. |
 | `configuration` | The text of the configuration file. |
 
+### `init <preset> --json`
+
+With the name of a [preset](how-to/start-from-a-preset.md), the document has the same fields, and:
+
+| Field | Meaning |
+| ----- | ------- |
+| `preset` | `name` and `description`; `verified`, `true` when the downloaded description is the one the preset was checked against; `verifiedSha256`, the hash of that one. When `verified` is `false` there is a warning `preset-description-changed`, and `document.sha256`, which the configuration pins, is the downloaded one's. |
+| `baseUrlFrom`, `selection` | Both `preset`. |
+| `credential` | `state` is `written` when the preset names a variable (`env`, with `type`), `none` when the API needs no credential. |
+| `notSelected` | `reason` is `write` or `not-chosen`. |
+
+## `presets --json`
+
+`presets` is a list of `{ "name", "description" }`, in name order. Nothing is downloaded.
+
 When nothing is selected, `init` writes the configuration with every operation as a comment and exits 1, as without `--json`: `ok` is `false`, the error is `no-operations-selected`, and `files` says what was written.
 
 ## `validate --config <file> --json`
@@ -169,7 +185,7 @@ With `--check-credentials` the document has `credentials`: `checked` is `true` w
 | ---- | -------- | ------- |
 | `usage` | all | The arguments were wrong. Exit status 2. |
 | `invalid-url`, `insecure-url`, `blocked-destination` | `init`, `operations`, `fetch`, `refresh` | The URL is not an absolute URL; is plain `http`; or leads to a private, loopback or link-local address. The last two are allowed by `--allow-private-network`. |
-| `timeout`, `network`, `http-status`, `redirect-refused`, `too-many-redirects`, `unsupported-encoding` | `fetch`, `refresh` | The download failed: no answer in time; no connection; an error status; a redirect that was not followed; too many of them; a content encoding that is not read. |
+| `timeout`, `network`, `http-status`, `redirect-refused`, `too-many-redirects`, `unsupported-encoding` | `fetch`, `refresh`, `init <preset>` | The download failed: no answer in time; no connection; an error status; a redirect that was not followed; too many of them; a content encoding that is not read. |
 | `description-not-found` | `init`, `operations` | No OpenAPI or Swagger 2.0 document was found at the URL or at the common paths under it. The message lists each path tried and why it failed, which covers a host that cannot be reached. |
 | `too-large` | all | The document is larger than `--max-document-bytes`. |
 | `file-not-found`, `not-a-file` | `init`, `operations`, `validate` | The local document is not there, or is not a file. |
@@ -185,6 +201,9 @@ With `--check-credentials` the document has `credentials`: `checked` is `true` w
 | `config-path-conflict`, `not-a-directory`, `file-exists`, `write-failed` | `init`, `fetch`, `refresh` | The document is at the path the configuration would get; `--out` is not a directory; a file is in the way (pass `--force`); a file could not be written. |
 | `unexpected-error` | all | Something the command does not expect, such as a file system error it has no more precise code for. The message is the error's own. |
 | `generated-config-invalid` | `init` | The configuration `init` built does not load. A bug; please report it. |
+| `unknown-preset` | `init` | The argument is a plain name that is no preset, and no file has that name. The message lists the presets. |
+| `preset-out-of-date` | `init <preset>` | The description the preset names no longer has an operation the preset allowlists, or has it as a write. Nothing was written. |
+| `invalid-preset` | `init <preset>` | The preset itself cannot be used. A fault in the package; please report it. |
 | `no-source-url`, `cached-description`, `pin-update-failed` | `refresh` | `api.source.url` is not set; `api.openapi` is in the `serve --api` cache, which `refresh` does not rewrite; `api.source.sha256` could not be set in the configuration file. |
 
 ## Warning codes
@@ -194,6 +213,7 @@ With `--check-credentials` the document has `credentials`: `checked` is `true` w
 | `missing-operation-id`, `invalid-operation-id`, `duplicate-operation-id`, `unsupported-construct`, `invalid-operation`, `ignored-parameter`, `ignored-request-body`, `unsupported-parameter-style` | all | From the loader: an operation was skipped, or part of one was left out. With `operation`, the method and path, where there is one. |
 | `base-url-unknown` | `operations` | See above. |
 | `base-url-other-origin` | `init` | The base URL is on another origin than the URL given. Check it before adding a credential. |
+| `preset-description-changed` | `init <preset>` | The downloaded description is not the one the preset was checked against. Every allowlisted operation is still in it, and the configuration pins the downloaded one. |
 | `tool-list-too-large` | `init`, `validate` | The tool list is estimated above the limit (`--max-tool-tokens` for `validate`). |
 | `response-path-unmatched` | `validate` | A `response.select` or `response.omit` path matches nothing in the response the description documents. |
 | `local-unreadable`, `local-invalid` | `refresh` | The local document cannot be read, or does not load, so operations were not compared. |

@@ -5,6 +5,9 @@
 `init` takes one argument: an API base URL, the URL of an OpenAPI document, or a local OpenAPI
 file. It writes `instant-mcp.yaml` and, when it downloaded the document, the document next to it.
 
+For a common API such as GitHub, there may be a ready-made configuration with the operations
+already chosen: see [Start from a preset](start-from-a-preset.md).
+
 ## Steps
 
 ### 1. Run `init`

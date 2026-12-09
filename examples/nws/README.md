@@ -17,3 +17,7 @@ npx instant-mcp refresh --config examples/nws/instant-mcp.yaml
 Add `--write` to save the new document and its hash.
 
 The walkthrough is in [docs/getting-started.md](../../docs/getting-started.md).
+
+The same allowlist is the `nws` preset: `npx instant-mcp init nws --out weather` writes this
+configuration and downloads the description (see
+[Start from a preset](../../docs/how-to/start-from-a-preset.md)). A test keeps the two in step.

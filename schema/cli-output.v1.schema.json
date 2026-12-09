@@ -2,7 +2,7 @@
   "$schema": "http://json-schema.org/draft-07/schema#",
   "$id": "https://raw.githubusercontent.com/AIProductLabs/instant-mcp/main/schema/cli-output.v1.schema.json",
   "title": "Instant MCP command output",
-  "description": "What init, operations, validate, fetch and refresh print on stdout with --json: one document, also on failure. Within a major version fields are only added, so a reader must ignore fields it does not know. See docs/json-output.md.",
+  "description": "What init, presets, operations, validate, fetch and refresh print on stdout with --json: one document, also on failure. Within a major version fields are only added, so a reader must ignore fields it does not know. See docs/json-output.md.",
   "type": "object",
   "properties": {
     "ok": {
@@ -12,6 +12,7 @@
     "command": {
       "enum": [
         "init",
+        "presets",
         "operations",
         "fetch",
         "refresh",
@@ -81,6 +82,42 @@
           "notSelected",
           "files",
           "configuration"
+        ]
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "command": {
+            "const": "presets"
+          }
+        },
+        "required": [
+          "command"
+        ]
+      },
+      "then": {
+        "$ref": "#/definitions/presets"
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "command": {
+            "const": "presets"
+          },
+          "ok": {
+            "const": true
+          }
+        },
+        "required": [
+          "command",
+          "ok"
+        ]
+      },
+      "then": {
+        "required": [
+          "presets"
         ]
       }
     },
@@ -376,9 +413,10 @@
         "--base-url",
         "servers",
         "argument",
-        null
+        null,
+        "preset"
       ],
-      "description": "Where the base URL came from: the option, the document's servers entry, or the URL argument."
+      "description": "Where the base URL came from: the option, the document's servers entry, the URL argument, or the preset."
     },
     "init": {
       "type": "object",
@@ -386,6 +424,33 @@
         "dryRun": {
           "type": "boolean",
           "description": "True with --dry-run: no file was written."
+        },
+        "preset": {
+          "type": "object",
+          "description": "Present when init was given the name of a preset.",
+          "properties": {
+            "name": {
+              "type": "string"
+            },
+            "description": {
+              "type": "string"
+            },
+            "verified": {
+              "type": "boolean",
+              "description": "True when the downloaded description is the one the preset was checked against. False with the warning preset-description-changed: the configuration then pins the downloaded one."
+            },
+            "verifiedSha256": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{64}$",
+              "description": "SHA-256 of the description the preset was checked against."
+            }
+          },
+          "required": [
+            "name",
+            "description",
+            "verified",
+            "verifiedSha256"
+          ]
         },
         "api": {
           "$ref": "#/definitions/api"
@@ -481,9 +546,10 @@
             "explicit",
             "all-reads",
             "over-limit",
-            "no-reads"
+            "no-reads",
+            "preset"
           ],
-          "description": "Why selected is what it is."
+          "description": "Why selected is what it is. preset: the allowlist is the preset's."
         },
         "selected": {
           "type": "array",
@@ -570,6 +636,31 @@
         "configuration": {
           "type": "string",
           "description": "The text of the configuration file."
+        }
+      }
+    },
+    "presets": {
+      "type": "object",
+      "properties": {
+        "presets": {
+          "type": "array",
+          "description": "The presets init takes by name, in name order.",
+          "items": {
+            "type": "object",
+            "properties": {
+              "name": {
+                "type": "string"
+              },
+              "description": {
+                "type": "string",
+                "description": "One line."
+              }
+            },
+            "required": [
+              "name",
+              "description"
+            ]
+          }
         }
       }
     },
