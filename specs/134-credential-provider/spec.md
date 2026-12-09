@@ -80,7 +80,8 @@ it says a new credential may work the request is repeated once. A write is never
 - **FR-002**: `bearer` and `header` MUST be implementations of the interface with unchanged
   behavior, configuration and startup checks.
 - **FR-003**: The provider MUST be given the caller's subject when inbound authentication
-  established one, and nothing else about the caller.
+  established one, and nothing else about the caller. The subject MUST be the verified value,
+  exactly as issued: it is cleaned and cut only where it is written to the log.
 - **FR-004**: Redaction for a request MUST use the header values the provider returned for it and
   the values the provider lists as secret for it, on every attempt.
 - **FR-005**: After a `401`, the executor MUST call `invalidate` when the provider has one. It

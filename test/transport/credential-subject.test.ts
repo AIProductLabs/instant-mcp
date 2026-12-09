@@ -17,8 +17,10 @@ import { bearerToken } from "../../src/transport/auth.js";
 import {
   createMcpServer,
   HttpTransportAdapter,
+  OAuthTokenAuth,
   type InboundAuthenticator,
 } from "../../src/transport/index.js";
+import { startAuthServer, TEST_AUDIENCE } from "../helpers/auth-server.js";
 import {
   httpSettings,
   startServer,
@@ -116,6 +118,50 @@ describe("the caller's subject reaches the credential provider", () => {
       "Bearer upstream-alice",
       "Bearer upstream-bob",
     ]);
+  });
+
+  // With the built-in OAuth check, end to end: subjects that a log line
+  // would show the same way are still different callers.
+  it("keeps look-alike OAuth subjects apart", async () => {
+    const { contexts, runtime } = await setup();
+    const issuer = await startAuthServer();
+    closers.push(() => issuer.close());
+    const oauth = new OAuthTokenAuth({
+      issuer: issuer.issuer,
+      audience: TEST_AUDIENCE,
+      allowPrivateNetwork: true,
+    });
+    await oauth.start();
+    const adapter = new HttpTransportAdapter({
+      createServer: () => createMcpServer(runtime, { version: VERSION }),
+      info: { version: VERSION, toolCount: runtime.tools.length },
+      port: 0,
+      shutdownGraceMs: 200,
+      auth: oauth,
+    });
+    closers.push(async () => {
+      await adapter.close();
+    });
+    const url = new URL(await adapter.listen());
+
+    const long = "u".repeat(300);
+    const subjects = ["alice", "alice ", `${long}1`, `${long}2`];
+    for (const sub of subjects) {
+      const client = new Client({ name: "test", version: "0" });
+      await client.connect(
+        new StreamableHTTPClientTransport(url, {
+          requestInit: {
+            headers: { authorization: `Bearer ${await issuer.sign({ sub })}` },
+          },
+        }),
+      );
+      try {
+        await client.callTool({ name: "listPets" });
+      } finally {
+        await client.close();
+      }
+    }
+    expect(contexts.map((c) => c.subject)).toEqual(subjects);
   });
 
   it("gives no subject outside an authenticated HTTP request", async () => {

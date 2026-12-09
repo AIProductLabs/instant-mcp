@@ -21,6 +21,7 @@ import {
   type ExecutionLogger,
 } from "../executor/index.js";
 import { DEFAULT_MAX_OPERATIONS, OpenApiLoadError } from "../openapi/index.js";
+import { sanitizeLine } from "../openapi/sanitize.js";
 import { createRuntime, type Runtime } from "../runtime/index.js";
 import {
   BearerTokenAuth,
@@ -1498,7 +1499,10 @@ function stderrLogger(
   return {
     log(entry: ExecutionLogEntry) {
       const requestId = currentRequestId();
-      const subject = currentSubject();
+      // The exact subject identifies the caller to the credential provider.
+      // Here it is only shown, so it is cleaned and cut like any other
+      // text a third party wrote.
+      const subject = sanitizeLine(currentSubject(), 200);
       const token = currentRequestToken();
       const all = token === undefined ? secrets : [...secrets, token];
       const forms = encodedForms(all);

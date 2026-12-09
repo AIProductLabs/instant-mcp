@@ -140,6 +140,20 @@ function logLines(io: { err: string }): Record<string, unknown>[] {
 }
 
 describe("serve --transport http: oauth", () => {
+  it("cleans the subject in the log line, where it is only shown", async () => {
+    const { io, url, auth, stop, exit } = await serving();
+    const token = await auth.sign({
+      sub: `  auth0|al\u200bice\n${"x".repeat(300)}`,
+    });
+    expect((await post(url, token)).status).toBe(200);
+    const [line] = logLines(io);
+    const subject = line?.["subject"] as string;
+    expect(subject.startsWith("auth0|alice x")).toBe(true);
+    expect(subject.length).toBeLessThanOrEqual(200);
+    stop.abort();
+    expect(await exit).toBe(0);
+  });
+
   it("lets a client with a valid token list and call tools", async () => {
     const { io, url, auth, upstream, stop, exit } = await serving();
     expect(io.err).toContain(

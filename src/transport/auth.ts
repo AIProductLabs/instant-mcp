@@ -74,7 +74,12 @@ export function bearerToken(header: string | undefined): string | undefined {
 export type AuthDecision =
   | {
       readonly ok: true;
-      /** Who the caller is, for the log. Absent for a shared secret. */
+      /**
+       * Who the caller is: the verified identity, exactly as issued, never
+       * cleaned or cut. It may select the caller's upstream credential, so
+       * it is an identifier, not text to show; whatever prints it cleans
+       * it. Absent for a shared secret.
+       */
       readonly subject?: string;
       /**
        * The credential the caller presented, when it is not known in
