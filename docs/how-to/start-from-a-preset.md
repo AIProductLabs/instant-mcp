@@ -110,6 +110,10 @@ it. When `init <name>` downloads another one, it does one of two things:
   until the preset is updated, use [`init` with the API's URL](start-from-an-api-url.md) and
   `--operations`.
 
+If the description has grown past the size the preset allows, `init` stops with `too-large`. Run it
+again with a larger `--max-document-bytes`: the value is then written to the configuration as
+`api.maxDocumentBytes`, so `validate` and `serve` load the description without the option.
+
 After `init`, the description on your disk does not change until you run
 [`refresh --write`](../configuration.md#downloading-and-pinning-a-description).
 

@@ -560,6 +560,147 @@ describe("init <name>", () => {
     expect(readdirSync(out)).toEqual([]);
   });
 
+  it("writes a larger --max-document-bytes into the configuration when the description needs it", async () => {
+    // Larger than the preset's limit, as an upstream description can grow.
+    const limitOf = (text: string) =>
+      (parseYaml(text) as { api: { maxDocumentBytes?: number } }).api
+        .maxDocumentBytes;
+    const padded = (ops: GitHubOp[], bytes: number) => {
+      const doc = JSON.parse(githubDocument(ops)) as { info: object };
+      doc.info = { ...doc.info, description: "x".repeat(bytes) };
+      return JSON.stringify(doc);
+    };
+    const cases: [string, string, string, (text: string) => string][] = [
+      // A preset that states a limit: the number is replaced where it is.
+      [
+        "github",
+        "/api.github.com.json",
+        padded(GITHUB_READS, 4096),
+        (text) =>
+          text.replace("maxDocumentBytes: 20971520", "maxDocumentBytes: 2048"),
+      ],
+    ];
+    for (const [name, path, body, edit] of cases) {
+      const server = await serveFiles({ [path]: body });
+      const { dir: presetsDir, text } = presetsDirWith(
+        name,
+        `${server.origin}${path}`,
+        edit,
+      );
+      expect(limitOf(text)).toBe(2048);
+      const args = (out: string, ...more: string[]) => [
+        "init",
+        name,
+        "--out",
+        out,
+        "--allow-private-network",
+        ...more,
+      ];
+
+      // Without the option the preset's own limit holds, and nothing is written.
+      const refused = tempDir();
+      const small = await cli(args(refused, "--json"), { presetsDir });
+      expect(small.code).toBe(1);
+      expect(documentOf(small.io.out).errors.map((e) => e.code)).toEqual([
+        "too-large",
+      ]);
+      expect(readdirSync(refused)).toEqual([]);
+
+      const out = tempDir();
+      const { code, io } = await cli(
+        args(out, "--max-document-bytes", "65536", "--json"),
+        { presetsDir },
+      );
+      expect(code).toBe(0);
+      const doc = documentOf(io.out);
+      expect(doc.warnings.map((w) => w.code)).toEqual([
+        "preset-description-changed",
+        "preset-document-limit-raised",
+      ]);
+      const written = readFileSync(join(out, "instant-mcp.yaml"), "utf8");
+      expect(doc["configuration"]).toBe(written);
+      expect(limitOf(written)).toBe(65536);
+      // Nothing else changed but the hash: the comments are where they were.
+      const pinned = /sha256: ([0-9a-f]{64})/.exec(text)?.[1] ?? "";
+      expect(written).toBe(
+        text
+          .replace(pinned, sha256(body))
+          .replace("maxDocumentBytes: 2048", "maxDocumentBytes: 65536"),
+      );
+
+      // The configuration it reported as usable is: validate loads the
+      // description with the limit in the file, and no option.
+      const validated = await cli(
+        ["validate", "--config", join(out, "instant-mcp.yaml")],
+        { env: { GITHUB_TOKEN: SECRET } },
+      );
+      expect(validated.io.err).toBe("");
+      expect(validated.code).toBe(0);
+      expect(validated.io.out).toContain("Tools (8):");
+    }
+  });
+
+  it("adds api.maxDocumentBytes to a preset that states none, and leaves a file alone when the option was not needed", async () => {
+    const big = JSON.stringify({
+      ...(JSON.parse(NWS_DESCRIPTION) as object),
+      "x-padding": "x".repeat(6 * 1024 * 1024),
+    });
+    const server = await serveFiles({
+      "/openapi.json": NWS_DESCRIPTION,
+      "/big.json": big,
+    });
+
+    // The description fits the preset's limit: the option changes nothing.
+    const same = presetsDirWith("nws", `${server.origin}/openapi.json`);
+    let out = tempDir();
+    let result = await cli(
+      [
+        "init",
+        "nws",
+        "--out",
+        out,
+        "--allow-private-network",
+        "--max-document-bytes",
+        "33554432",
+      ],
+      { presetsDir: same.dir },
+    );
+    expect(result.code).toBe(0);
+    expect(readFileSync(join(out, "instant-mcp.yaml"), "utf8")).toBe(same.text);
+
+    // It does not fit the default limit, and the preset states none.
+    const grown = presetsDirWith("nws", `${server.origin}/big.json`);
+    out = tempDir();
+    result = await cli(
+      [
+        "init",
+        "nws",
+        "--out",
+        out,
+        "--allow-private-network",
+        "--max-document-bytes",
+        "33554432",
+      ],
+      { presetsDir: grown.dir },
+    );
+    expect(result.code).toBe(0);
+    expect(result.io.out).toContain(
+      "sets api.maxDocumentBytes to 33554432 (from --max-document-bytes).",
+    );
+    const written = readFileSync(join(out, "instant-mcp.yaml"), "utf8");
+    expect(
+      (parseYaml(written) as { api: { maxDocumentBytes?: number } }).api
+        .maxDocumentBytes,
+    ).toBe(33554432);
+    const validated = await cli(
+      ["validate", "--config", join(out, "instant-mcp.yaml")],
+      {},
+    );
+    expect(validated.io.err).toBe("");
+    expect(validated.code).toBe(0);
+    expect(validated.io.out).toContain("Tools (3):");
+  });
+
   it("downloads by the rules of fetch: plain http and loopback are refused without --allow-private-network", async () => {
     const server = await serveFiles({ "/openapi.json": NWS_DESCRIPTION });
     const { dir: presetsDir } = presetsDirWith(

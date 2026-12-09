@@ -214,6 +214,7 @@ With `--check-credentials` the document has `credentials`: `checked` is `true` w
 | `base-url-unknown` | `operations` | See above. |
 | `base-url-other-origin` | `init` | The base URL is on another origin than the URL given. Check it before adding a credential. |
 | `preset-description-changed` | `init <preset>` | The downloaded description is not the one the preset was checked against. Every allowlisted operation is still in it, and the configuration pins the downloaded one. |
+| `preset-document-limit-raised` | `init <preset>` | The description is larger than the preset allows and was downloaded because `--max-document-bytes` allowed it. The configuration sets `api.maxDocumentBytes` to that value, so `validate` and `serve` load it. |
 | `tool-list-too-large` | `init`, `validate` | The tool list is estimated above the limit (`--max-tool-tokens` for `validate`). |
 | `response-path-unmatched` | `validate` | A `response.select` or `response.omit` path matches nothing in the response the description documents. |
 | `local-unreadable`, `local-invalid` | `refresh` | The local document cannot be read, or does not load, so operations were not compared. |

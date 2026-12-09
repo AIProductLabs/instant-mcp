@@ -4,7 +4,7 @@
 // code as `fetch`, and checked against the hash the preset was verified with.
 // No credential value is read, asked for, or written.
 import { dirname, join, resolve } from "node:path";
-import { parse as parseYaml } from "yaml";
+import { parse as parseYaml, parseDocument } from "yaml";
 import {
   buildToolCatalog,
   CatalogError,
@@ -182,6 +182,46 @@ function pinDownloaded(
 }
 
 /**
+ * The preset's text with `api.maxDocumentBytes` set to `limit`. The result is
+ * loaded as the file will be: undefined when it does not state the limit.
+ */
+function raiseDocumentLimit(
+  text: string,
+  limit: number,
+  configPath: string,
+): string | undefined {
+  const states = (candidate: string) => {
+    try {
+      return (
+        parseConfig(parseYaml(candidate, { prettyErrors: false }), {
+          source: configPath,
+          env: {},
+          requireCredentialEnv: false,
+        }).api.maxDocumentBytes === limit
+      );
+    } catch {
+      return false;
+    }
+  };
+  // A preset that states a limit has it on one line; the number is replaced
+  // there, so the comments stay where a person put them.
+  const stated = /^( +maxDocumentBytes: +)[0-9]+/gm;
+  if ((text.match(stated) ?? []).length === 1) {
+    const replaced = text.replace(stated, `$1${limit}`);
+    if (states(replaced)) return replaced;
+  }
+  try {
+    const doc = parseDocument(text, { prettyErrors: false });
+    if (doc.errors.length > 0) return undefined;
+    doc.setIn(["api", "maxDocumentBytes"], limit);
+    const rewritten = doc.toString({ lineWidth: 0 });
+    return states(rewritten) ? rewritten : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/**
  * `instant-mcp init <name>`: the preset's configuration and the description
  * it names, in the target directory.
  */
@@ -303,11 +343,26 @@ export async function initPresetCommand(
   // The file is the preset's, unchanged, unless the description is another
   // one: then the hash is the downloaded document's, which is what the
   // configuration now pins.
-  const text = verified
+  const pinned = verified
     ? preset.configText
     : pinDownloaded(preset.configText, pin.sha256, sha256);
-  if (text === undefined)
+  if (pinned === undefined)
     return broken("api.source.sha256 could not be set in its configuration");
+  // A description larger than the preset allows was downloaded only because
+  // --max-document-bytes allowed it. validate and serve read the limit from
+  // the file, so the file gets it too: otherwise they would refuse the
+  // description that was just saved.
+  const presetLimit = config.api.maxDocumentBytes ?? DEFAULT_MAX_DOCUMENT_BYTES;
+  const raisedLimit =
+    bytes.byteLength > presetLimit
+      ? (args.maxDocumentBytes ?? bytes.byteLength)
+      : undefined;
+  const text =
+    raisedLimit === undefined
+      ? pinned
+      : raiseDocumentLimit(pinned, raisedLimit, configPath);
+  if (text === undefined)
+    return broken("api.maxDocumentBytes could not be set in its configuration");
 
   const size = toolListSize(catalog.tools);
   const sizeWarning = toolListWarning(size, DEFAULT_MAX_TOOL_TOKENS);
@@ -389,6 +444,14 @@ export async function initPresetCommand(
       "  before you connect a client.",
     );
     out.warn({ code: "preset-description-changed", message });
+  }
+  if (raisedLimit !== undefined) {
+    const message = `the description is ${bytes.byteLength} bytes, more than the ${presetLimit} the preset '${preset.name}' allows, so api.maxDocumentBytes is ${raisedLimit} in the configuration (from --max-document-bytes)`;
+    lines.push(
+      `  It is ${bytes.byteLength} bytes, more than the ${presetLimit} the preset allows, so the configuration`,
+      `  sets api.maxDocumentBytes to ${raisedLimit} (from --max-document-bytes).`,
+    );
+    out.warn({ code: "preset-document-limit-raised", message });
   }
   lines.push(
     `Base URL: ${config.api.baseUrl} (from the preset)`,
