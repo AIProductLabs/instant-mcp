@@ -18,6 +18,11 @@ operations only. For a write operation, OAuth scopes, CORS, or several inbound t
 For the whole sequence on one host, from an empty account to a public HTTPS URL, see
 [Deploy to a host](../deploy.md).
 
+An [AWS Lambda function](../../deploy/lambda/README.md) reads the same variables, with three
+differences: `INSTANT_MCP_API` must be a file in the function's package, `INSTANT_MCP_API_SHA256`
+and inbound authentication are required, and `INSTANT_MCP_TRANSPORT`, `INSTANT_MCP_HOST` and `PORT`
+are not read.
+
 ## Steps
 
 ### 1. Choose the variables

@@ -1,0 +1,10 @@
+{
+  "name": "instant-mcp-function",
+  "version": "1.0.0",
+  "description": "Instant MCP as an AWS Lambda function. See ../README.md.",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "instant-mcp": "0.6.0"
+  }
+}

@@ -1,0 +1,53 @@
+name: Lambda
+
+# Runs the AWS Lambda function of deploy/lambda in Lambda's own Node.js
+# runtime image, on the runner. No AWS account is used and nothing is
+# deployed.
+#
+# The function's package is built from the pull request's code. The checks
+# are in scripts/lambda-smoke.mjs. See "The Lambda entry" in CONTRIBUTING.md.
+
+on:
+  pull_request:
+    paths:
+      - src/lambda/**
+      - src/transport/http.ts
+      - src/lib/server.ts
+      - src/cli/serve-api.ts
+      - src/cli/serve-env.ts
+      - deploy/lambda/**
+      - examples/petstore/**
+      - test/fixtures/lambda/**
+      - scripts/lambda-smoke.mjs
+      - scripts/smoke-lib.mjs
+      - package.json
+      - .github/workflows/lambda.yml
+
+permissions:
+  contents: read
+
+# Only the newest push of a pull request matters.
+concurrency:
+  group: lambda-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  function:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci --ignore-scripts
+
+      # Builds, packs the package, installs the tarball into a copy of
+      # deploy/lambda/function, and starts it in public.ecr.aws/lambda/nodejs:
+      # /healthz, the token check, tools/list and a tool call against the pet
+      # store mock, with the events of a function URL and of an API Gateway
+      # HTTP API; then the refusal to start without inbound authentication.
+      - name: Run the function in Lambda's runtime image
+        timeout-minutes: 10
+        run: node scripts/lambda-smoke.mjs

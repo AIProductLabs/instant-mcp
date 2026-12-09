@@ -8,8 +8,9 @@ import {
   McpRequestHandler,
   REQUEST_TIMEOUT_MARGIN_MS,
   urlHostname,
+  type LocalEndpoint,
 } from "../transport/http.js";
-import { resolveInboundAuth } from "../transport/inbound.js";
+import { resolveInboundAuth, type InboundAuth } from "../transport/inbound.js";
 import { currentRequestToken } from "../transport/request-context.js";
 import {
   createMcpServer as buildMcpServer,
@@ -98,22 +99,13 @@ export interface HttpHandlerOptions {
 /** A request listener for `node:http` and `node:https`. It never throws. */
 export type HttpHandler = (req: IncomingMessage, res: ServerResponse) => void;
 
-/**
- * The request handling of `serve --transport http`, without the listener:
- * `POST /mcp` (Streamable HTTP, stateless), `GET /healthz`, with OAuth the
- * protected resource metadata, and `404` for any other path. Authentication
- * and CORS are the configuration's `server.auth` and `server.cors`; the
- * request size limit, the time limit (`http.timeoutMs` plus five seconds)
- * and the redaction of inbound tokens are the same as `serve`'s.
- *
- * Rejects with `InboundAuthError` when `server.auth` cannot be set up: a
- * token variable that is not set in `env`, or an OAuth issuer that cannot
- * be read.
- */
-export async function createHttpHandler(
+/** What both forms of the handler are made of. */
+async function requestHandler(
   runtime: Runtime,
-  options: HttpHandlerOptions = {},
-): Promise<HttpHandler> {
+  options: HttpHandlerOptions,
+  local: (req: IncomingMessage) => LocalEndpoint,
+  open: (authenticated: boolean) => boolean,
+): Promise<{ handler: McpRequestHandler; auth: InboundAuth | undefined }> {
   const state = runtimeState(runtime);
   const { server, http } = state.config;
   const auth =
@@ -122,20 +114,8 @@ export async function createHttpHandler(
       : await resolveInboundAuth(server.auth, options.env ?? {});
   const tokens = auth?.tokens ?? [];
   registerSecrets(runtime, tokens);
-
   const version = options.version ?? readVersion();
-  const hosts = new Set(
-    [
-      "localhost",
-      "127.0.0.1",
-      "[::1]",
-      ...(options.allowedHosts ?? []),
-    ].flatMap((name) => {
-      const hostname = urlHostname(name);
-      return hostname === undefined ? [] : [hostname];
-    }),
-  );
-  const open = auth !== undefined || options.allowUnauthenticated === true;
+  const isOpen = open(auth !== undefined);
 
   const handler = new McpRequestHandler(
     {
@@ -162,17 +142,53 @@ export async function createHttpHandler(
       requestTimeoutMs: http.timeoutMs + REQUEST_TIMEOUT_MARGIN_MS,
     },
     (req) => {
+      const endpoint = local(req);
+      return !endpoint.loopback && !isOpen
+        ? { ...endpoint, refuse: NOT_LOOPBACK_MESSAGE }
+        : endpoint;
+    },
+  );
+  return { handler, auth };
+}
+
+const NOT_LOOPBACK_MESSAGE =
+  "this server has no inbound authentication and answers on a loopback address only";
+
+/**
+ * The request handling of `serve --transport http`, without the listener:
+ * `POST /mcp` (Streamable HTTP, stateless), `GET /healthz`, with OAuth the
+ * protected resource metadata, and `404` for any other path. Authentication
+ * and CORS are the configuration's `server.auth` and `server.cors`; the
+ * request size limit, the time limit (`http.timeoutMs` plus five seconds)
+ * and the redaction of inbound tokens are the same as `serve`'s.
+ *
+ * Rejects with `InboundAuthError` when `server.auth` cannot be set up: a
+ * token variable that is not set in `env`, or an OAuth issuer that cannot
+ * be read.
+ */
+export async function createHttpHandler(
+  runtime: Runtime,
+  options: HttpHandlerOptions = {},
+): Promise<HttpHandler> {
+  const hosts = new Set(
+    [
+      "localhost",
+      "127.0.0.1",
+      "[::1]",
+      ...(options.allowedHosts ?? []),
+    ].flatMap((name) => {
+      const hostname = urlHostname(name);
+      return hostname === undefined ? [] : [hostname];
+    }),
+  );
+  const { handler } = await requestHandler(
+    runtime,
+    options,
+    (req) => {
       // The address the connection was accepted on, which a caller cannot
       // choose: it is the listener's, not a header's.
       const address = req.socket.localAddress;
       const loopback = address !== undefined && isLoopbackAddress(address);
-      if (!loopback && !open)
-        return {
-          loopback,
-          allowedHosts: hosts,
-          refuse:
-            "this server has no inbound authentication and answers on a loopback address only",
-        };
       const own = address === undefined ? undefined : urlHostname(address);
       return {
         loopback,
@@ -182,6 +198,56 @@ export async function createHttpHandler(
             : new Set([...hosts, own]),
       };
     },
+    (authenticated) => authenticated || options.allowUnauthenticated === true,
   );
   return (req, res) => handler.handle(req, res);
 }
+
+/** What {@link createWebHandler} needs: the handler's options that apply to it. */
+export type WebHandlerOptions = Pick<
+  HttpHandlerOptions,
+  "env" | "maxRequestBytes" | "name" | "version"
+>;
+
+/**
+ * Answers a web-standard `Request` with a complete `Response`. `timeoutMs`
+ * is the time the platform leaves this request, when that is less than the
+ * handler's own limit.
+ */
+export type WebHandler = (
+  request: Request,
+  options?: { readonly timeoutMs?: number },
+) => Promise<Response>;
+
+/**
+ * Not part of the public entry: {@link createHttpHandler} for a platform
+ * that hands over a web-standard `Request` in place of a connection, such
+ * as a function (see `src/lambda`). Nothing here knows the address a
+ * request arrived on, so every request is taken to come from a network:
+ * without `server.auth` each one is answered `403`, `/healthz` included,
+ * and nothing can turn that off.
+ *
+ * Resolves to the handler and to what `server.auth` says about callers, for
+ * the start log. Rejects as `createHttpHandler` does.
+ */
+export async function createWebHandler(
+  runtime: Runtime,
+  options: WebHandlerOptions = {},
+): Promise<{ handle: WebHandler; auth: InboundAuth | undefined }> {
+  const { handler, auth } = await requestHandler(
+    runtime,
+    options,
+    // Never called: there is no connection.
+    () => NETWORK,
+    (authenticated) => authenticated,
+  );
+  const local: LocalEndpoint =
+    auth === undefined ? { ...NETWORK, refuse: NOT_LOOPBACK_MESSAGE } : NETWORK;
+  return {
+    handle: (request, respond = {}) => handler.respond(request, local, respond),
+    auth,
+  };
+}
+
+/** A request that did not arrive on a loopback address. */
+const NETWORK: LocalEndpoint = { loopback: false, allowedHosts: new Set() };

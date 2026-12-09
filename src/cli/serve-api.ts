@@ -55,6 +55,12 @@ export interface ServeApiArgs extends BuildArgs {
    * serve-env.ts), so the messages name the variables.
    */
   readonly fromEnv?: boolean;
+  /**
+   * Write nothing: the generated configuration is not kept next to the
+   * description. For a host whose disk cannot be written, where the
+   * description is a local file (see src/lambda).
+   */
+  readonly writeNothing?: boolean;
 }
 
 /** The variables a server configured from the environment reads. */
@@ -638,6 +644,9 @@ export async function prepareApi(
     );
     return { ok: true, value: { config, text, notes } };
   }
+
+  if (args.writeNothing === true)
+    return { ok: true, value: { config, text, notes } };
 
   // Kept next to the description for inspection. The server runs from the
   // copy in memory, so two starts with different arguments cannot hand each

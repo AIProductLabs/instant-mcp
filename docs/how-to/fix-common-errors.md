@@ -147,6 +147,23 @@ option.
 | `the document has no absolute servers entry, so the base URL is unknown; set INSTANT_MCP_BASE_URL to it` | `INSTANT_MCP_API` is a local file that does not say where the API is served.                                    |
 | `<file> cannot be expressed in environment variables: ...` | From `env --config`. The file says something no variable can say; each line names it. Keep the configuration file for that server.                     |
 
+### An AWS Lambda function
+
+A [function](../../deploy/lambda/README.md) that cannot start answers every request `503` with
+`the server did not start: the reason is in the function's log`. The reason is in the function's
+log group, on a line that begins `instant-mcp lambda:`. The messages under
+[`serve` from the environment](#serve-from-the-environment) apply too.
+
+| Message                                                    | What to do                                                                                                                                              |
+| ---------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `refusing to serve: without inbound authentication, anyone who has the function's URL could use the upstream credential` | Set `INSTANT_MCP_SERVER_TOKEN`, or `INSTANT_MCP_OAUTH_ISSUER` and `INSTANT_MCP_OAUTH_AUDIENCE`. A function never serves without one. |
+| `INSTANT_MCP_API must be the path of a file in the function's package, not a URL` | A function downloads nothing. Save the description with `instant-mcp fetch <url> --out <file>`, package the file, and set the variable to its path. |
+| `INSTANT_MCP_API_SHA256 is not set: a function serves the description in its package only when ...` | Set it to the hash `instant-mcp fetch` printed for the packaged file.                                          |
+| `an invocation was not an HTTP request in payload format version 2.0` | The function was called by something other than a function URL or an API Gateway HTTP API, or the integration uses payload format 1.0. The caller got `400`. |
+| `a response of <n> bytes was not sent: it is more than a function can return` | Lambda returns at most 6 MB. The caller got `500`. Lower `INSTANT_MCP_HTTP_MAX_RESPONSE_BYTES`: see [Limits](../../deploy/lambda/README.md#limits). |
+| `INSTANT_MCP_TRANSPORT is set and not read: a function has no listener` (also `INSTANT_MCP_HOST`, `PORT`) | Not an error. Remove the variable.                                                                       |
+| `could not start: an unexpected <error>`                   | Not one of the reasons above. Please [open an issue](https://github.com/AIProductLabs/instant-mcp/issues/new) with the log lines before it.             |
+
 ### The API description
 
 These follow `cannot load the OpenAPI document:`.

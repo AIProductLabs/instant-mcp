@@ -28,6 +28,11 @@
           "type": "json",
           "path": "server.json",
           "jsonpath": "$.packages[0].version"
+        },
+        {
+          "type": "json",
+          "path": "deploy/lambda/function/package.json",
+          "jsonpath": "$.dependencies['instant-mcp']"
         }
       ]
     }

@@ -4,6 +4,7 @@ import http from "node:http";
 import { isIP, type AddressInfo } from "node:net";
 import type { Server } from "@modelcontextprotocol/sdk/server/index.js";
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
+import { WebStandardStreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js";
 import type { Transport } from "@modelcontextprotocol/sdk/shared/transport.js";
 import type { InboundAuthenticator } from "./auth.js";
 import {
@@ -127,6 +128,47 @@ export function isLoopbackAddress(address: string): boolean {
   return isIP(bare) === 6 && /^(0{0,4}:){1,7}0{0,3}1$/.test(bare);
 }
 
+/** What the checks made before the body is read need from a request. */
+interface RequestHead {
+  readonly method: string | undefined;
+  /** The path, without the query string. */
+  readonly path: string | undefined;
+  readonly host: string | undefined;
+  readonly origin: string | undefined;
+  readonly authorization: string | undefined;
+}
+
+/** A response the handler makes itself: JSON, or nothing when `body` is absent. */
+interface Answer {
+  readonly status: number;
+  readonly headers: Record<string, string>;
+  readonly body?: unknown;
+}
+
+/** An error response in JSON-RPC form, which is what MCP clients expect. */
+function failure(
+  status: number,
+  message: string,
+  headers: Record<string, string> = {},
+  code = -32000,
+): Answer {
+  return {
+    status,
+    headers,
+    body: { jsonrpc: "2.0", error: { code, message }, id: null },
+  };
+}
+
+/** How {@link McpRequestHandler.respond} is told about one request. */
+export interface RespondOptions {
+  /**
+   * A shorter limit for this request than `requestTimeoutMs`, in
+   * milliseconds: the time the platform leaves it. The lower of the two
+   * applies.
+   */
+  readonly timeoutMs?: number;
+}
+
 /**
  * Answers the requests of the Streamable HTTP transport: `POST /mcp`, plus
  * `GET /healthz` and, with OAuth, the protected resource metadata.
@@ -134,6 +176,10 @@ export function isLoopbackAddress(address: string): boolean {
  * opened and no session is kept, so it works behind a load balancer. It does
  * not listen: {@link HttpTransportAdapter} does, and a host that embeds the
  * runtime passes {@link McpRequestHandler.handle} to its own server.
+ *
+ * It answers in two forms, which share every check: {@link handle} for
+ * `node:http`, and {@link respond} for a web-standard `Request`, which a
+ * function platform hands over in place of a connection.
  */
 export class McpRequestHandler {
   readonly #options: McpRequestHandlerOptions;
@@ -157,15 +203,46 @@ export class McpRequestHandler {
       this.#route(req, res).catch(() => {
         // No detail: an unexpected error may quote request data.
         if (res.headersSent) res.destroy();
-        else fail(res, 500, "internal error");
+        else send(res, failure(500, "internal error"));
       });
     });
   }
 
-  async #route(
-    req: http.IncomingMessage,
-    res: http.ServerResponse,
-  ): Promise<void> {
+  /**
+   * Answer one web-standard request with a complete response: the body is
+   * never a stream. `local` says how the request arrived, as the listener
+   * says it for {@link handle}. Never rejects.
+   */
+  respond(
+    request: Request,
+    local: LocalEndpoint,
+    options: RespondOptions = {},
+  ): Promise<Response> {
+    const requestId = randomUUID();
+    return withRequestId(requestId, async () => {
+      let response: Response;
+      try {
+        response = await this.#respond(request, local, options);
+      } catch {
+        // No detail: an unexpected error may quote request data.
+        response = toResponse(failure(500, "internal error"), {});
+      }
+      response.headers.set("x-request-id", requestId);
+      return response;
+    });
+  }
+
+  /**
+   * Everything that is decided before the body is read: how the request
+   * arrived, the path, CORS, the caller and the method. `headers` go on
+   * every response to this request, the MCP server's included; `answer` is
+   * set when the request ends here.
+   */
+  async #before(
+    head: RequestHead,
+    local: LocalEndpoint,
+  ): Promise<{ headers: Record<string, string>; answer?: Answer }> {
+    const headers: Record<string, string> = {};
     // DNS rebinding: a page on another site can point its own name at
     // 127.0.0.1 and have the browser send requests here. Such a request
     // carries the attacker's name in Host and Origin. On another address
@@ -175,117 +252,132 @@ export class McpRequestHandler {
     //
     // An origin listed for CORS is one more accepted Origin. The Host check
     // is not relaxed by it: a rebinding page still names itself in Host.
-    const origin = req.headers.origin;
+    const origin = head.origin;
     const corsOrigin =
       origin !== undefined && this.#corsOrigins.has(origin)
         ? origin
         : undefined;
-    const local = this.#local(req);
-    if (local.refuse !== undefined) return fail(res, 403, local.refuse);
+    if (local.refuse !== undefined)
+      return { headers, answer: failure(403, local.refuse) };
     if (local.loopback) {
-      if (!hostAllowed(req.headers.host, local.allowedHosts))
-        return fail(res, 403, "Host header is not allowed");
+      if (!hostAllowed(head.host, local.allowedHosts))
+        return { headers, answer: failure(403, "Host header is not allowed") };
       if (
         origin !== undefined &&
         corsOrigin === undefined &&
         !originAllowed(origin, local.allowedHosts)
       )
-        return fail(res, 403, "Origin header is not allowed");
+        return {
+          headers,
+          answer: failure(403, "Origin header is not allowed"),
+        };
     }
 
-    const path = (req.url ?? "/").split("?", 1)[0];
+    const { path, method } = head;
     if (path === HEALTH_PATH) {
-      if (req.method !== "GET" && req.method !== "HEAD")
-        return fail(res, 405, "method not allowed", { allow: "GET, HEAD" });
+      if (method !== "GET" && method !== "HEAD")
+        return {
+          headers,
+          answer: failure(405, "method not allowed", { allow: "GET, HEAD" }),
+        };
       // Answered from memory: the upstream API is never contacted.
       const { version, toolCount } = this.#options.info;
-      return sendJson(res, 200, { status: "ok", version, tools: toolCount });
+      return {
+        headers,
+        answer: {
+          status: 200,
+          headers: {},
+          body: { status: "ok", version, tools: toolCount },
+        },
+      };
     }
     const auth = this.#options.auth;
     // Open, like /healthz: it tells a client where to sign in, and holds
     // nothing that is not already in the 401 challenge.
     if (path !== undefined && auth?.metadata?.paths.includes(path)) {
-      if (req.method !== "GET" && req.method !== "HEAD")
-        return fail(res, 405, "method not allowed", { allow: "GET, HEAD" });
-      return sendJson(res, 200, auth.metadata.body, {
-        "cache-control": "public, max-age=300",
-        // Clients that run in a browser read it from another origin.
-        "access-control-allow-origin": "*",
-      });
+      if (method !== "GET" && method !== "HEAD")
+        return {
+          headers,
+          answer: failure(405, "method not allowed", { allow: "GET, HEAD" }),
+        };
+      return {
+        headers,
+        answer: {
+          status: 200,
+          headers: {
+            "cache-control": "public, max-age=300",
+            // Clients that run in a browser read it from another origin.
+            "access-control-allow-origin": "*",
+          },
+          body: auth.metadata.body,
+        },
+      };
     }
-    if (path !== MCP_PATH) return fail(res, 404, "not found");
+    if (path !== MCP_PATH)
+      return { headers, answer: failure(404, "not found") };
     if (this.#corsOrigins.size > 0) {
       // The response depends on Origin, whether or not this one is listed.
-      res.setHeader("vary", "Origin");
+      headers["vary"] = "Origin";
       if (corsOrigin !== undefined) {
         // The origin itself, never `*`, and never Allow-Credentials: the
         // token travels in Authorization, which the page sets itself.
-        res.setHeader("access-control-allow-origin", corsOrigin);
+        headers["access-control-allow-origin"] = corsOrigin;
         // A preflight carries no Authorization header, so it is answered
         // before authentication. It runs nothing.
-        if (req.method === "OPTIONS") {
-          res.writeHead(204, {
-            "access-control-allow-methods": "POST",
-            "access-control-allow-headers": CORS_ALLOWED_HEADERS,
-            "access-control-max-age": String(CORS_MAX_AGE_SECONDS),
-          });
-          res.end();
-          return;
-        }
+        if (method === "OPTIONS")
+          return {
+            headers,
+            answer: {
+              status: 204,
+              headers: {
+                "access-control-allow-methods": "POST",
+                "access-control-allow-headers": CORS_ALLOWED_HEADERS,
+                "access-control-max-age": String(CORS_MAX_AGE_SECONDS),
+              },
+            },
+          };
         // Set here so that 401 and 403 carry it and the page can read the
         // challenge.
-        res.setHeader("access-control-expose-headers", CORS_EXPOSED_HEADERS);
+        headers["access-control-expose-headers"] = CORS_EXPOSED_HEADERS;
       }
     }
     // Before anything else on /mcp, and before the body is read. Only the
     // Authorization header counts: a token in the query string is ignored.
     if (auth !== undefined) {
-      const decision = await auth.authenticate(req.headers.authorization);
+      const decision = await auth.authenticate(head.authorization);
       if (!decision.ok) {
-        return fail(
-          res,
-          decision.status,
-          decision.status === 403 ? "forbidden" : "unauthorized",
-          { "www-authenticate": decision.challenge },
-        );
+        return {
+          headers,
+          answer: failure(
+            decision.status,
+            decision.status === 403 ? "forbidden" : "unauthorized",
+            { "www-authenticate": decision.challenge },
+          ),
+        };
       }
       setRequestCaller(decision);
     }
     // Stateless: there is no stream to open (GET) or session to end (DELETE).
-    if (req.method !== "POST")
-      return fail(res, 405, "method not allowed", { allow: "POST" });
+    if (method !== "POST")
+      return {
+        headers,
+        answer: failure(405, "method not allowed", { allow: "POST" }),
+      };
+    return { headers };
+  }
 
-    // The deadline runs from here, so it also covers a body that arrives
-    // slowly. Once the request is over (answered, timed out, or the client
-    // has gone), nothing below may start a tool call, and closing the MCP
-    // server aborts a call that is already running, along with its upstream
-    // request.
-    const whenOver: (() => void)[] = [];
-    let over = false;
-    const timer = setTimeout(() => {
-      over = true;
-      if (res.headersSent) res.destroy();
-      else fail(res, 504, "request timed out", { connection: "close" });
-    }, this.#options.requestTimeoutMs ?? DEFAULT_REQUEST_TIMEOUT_MS);
-    res.once("close", () => {
-      over = true;
-      clearTimeout(timer);
-      for (const fn of whenOver) fn();
-    });
-
-    const max = this.#options.maxRequestBytes ?? DEFAULT_MAX_REQUEST_BYTES;
-    const body = await readBody(req, max);
-    if (over) return;
-    if (body === undefined) {
-      return fail(res, 413, `request body is larger than ${max} bytes`, {
-        connection: "close",
-      });
-    }
+  /**
+   * The message in a request body, or the answer when the body is not one
+   * this caller may send.
+   */
+  #parse(body: Uint8Array): { message: unknown } | { answer: Answer } {
     let message: unknown;
     try {
-      message = JSON.parse(body.toString("utf8"));
+      message = JSON.parse(Buffer.from(body).toString("utf8"));
     } catch {
-      return fail(res, 400, "request body is not valid JSON", {}, -32700);
+      return {
+        answer: failure(400, "request body is not valid JSON", {}, -32700),
+      };
     }
 
     // The second check on the caller, and the first moment the tool is
@@ -298,10 +390,65 @@ export class McpRequestHandler {
       refuseWrite !== undefined &&
       calledTools(message).some((name) => refuseWrite(name))
     ) {
-      return fail(res, 403, "forbidden", {
-        "www-authenticate": writeChallenge,
-      });
+      return {
+        answer: failure(403, "forbidden", {
+          "www-authenticate": writeChallenge,
+        }),
+      };
     }
+    return { message };
+  }
+
+  async #route(
+    req: http.IncomingMessage,
+    res: http.ServerResponse,
+  ): Promise<void> {
+    const before = await this.#before(
+      {
+        method: req.method,
+        path: (req.url ?? "/").split("?", 1)[0],
+        host: req.headers.host,
+        origin: req.headers.origin,
+        authorization: req.headers.authorization,
+      },
+      this.#local(req),
+    );
+    for (const [name, value] of Object.entries(before.headers))
+      res.setHeader(name, value);
+    if (before.answer !== undefined) return send(res, before.answer);
+
+    // The deadline runs from here, so it also covers a body that arrives
+    // slowly. Once the request is over (answered, timed out, or the client
+    // has gone), nothing below may start a tool call, and closing the MCP
+    // server aborts a call that is already running, along with its upstream
+    // request.
+    const whenOver: (() => void)[] = [];
+    let over = false;
+    const timer = setTimeout(() => {
+      over = true;
+      if (res.headersSent) res.destroy();
+      else
+        send(res, failure(504, "request timed out", { connection: "close" }));
+    }, this.#options.requestTimeoutMs ?? DEFAULT_REQUEST_TIMEOUT_MS);
+    res.once("close", () => {
+      over = true;
+      clearTimeout(timer);
+      for (const fn of whenOver) fn();
+    });
+
+    const max = this.#options.maxRequestBytes ?? DEFAULT_MAX_REQUEST_BYTES;
+    const body = await readBody(req, max);
+    if (over) return;
+    if (body === undefined) {
+      return send(
+        res,
+        failure(413, `request body is larger than ${max} bytes`, {
+          connection: "close",
+        }),
+      );
+    }
+    const parsed = this.#parse(body);
+    if ("answer" in parsed) return send(res, parsed.answer);
 
     const server = this.#options.createServer();
     const transport = new StreamableHTTPServerTransport({
@@ -311,7 +458,106 @@ export class McpRequestHandler {
     await server.connect(transport as Transport);
     if (over) return closeServer();
     whenOver.push(closeServer);
-    await transport.handleRequest(req, res, message);
+    await transport.handleRequest(req, res, parsed.message);
+  }
+
+  async #respond(
+    request: Request,
+    local: LocalEndpoint,
+    options: RespondOptions,
+  ): Promise<Response> {
+    const url = new URL(request.url);
+    const before = await this.#before(
+      {
+        method: request.method,
+        path: url.pathname,
+        host: request.headers.get("host") ?? url.host,
+        origin: request.headers.get("origin") ?? undefined,
+        authorization: request.headers.get("authorization") ?? undefined,
+      },
+      local,
+    );
+    const carried = before.headers;
+    if (before.answer !== undefined) {
+      const response = toResponse(before.answer, carried);
+      // A HEAD response has the headers of the GET and no body.
+      return request.method === "HEAD"
+        ? new Response(null, response)
+        : response;
+    }
+
+    // As in #route: the deadline covers the body, and once it has passed
+    // nothing starts a tool call and a call that is running is aborted.
+    const whenOver: (() => void)[] = [];
+    let over = false;
+    const end = () => {
+      over = true;
+      for (const fn of whenOver.splice(0)) fn();
+    };
+    const limit = Math.min(
+      this.#options.requestTimeoutMs ?? DEFAULT_REQUEST_TIMEOUT_MS,
+      options.timeoutMs ?? Infinity,
+    );
+    // No time is left: nothing is started that would have to be stopped.
+    if (!(limit > 0))
+      return toResponse(failure(504, "request timed out"), carried);
+    let timer: NodeJS.Timeout | undefined;
+    const timedOut = new Promise<Response>((resolve) => {
+      timer = setTimeout(() => {
+        end();
+        resolve(toResponse(failure(504, "request timed out"), carried));
+      }, limit);
+    });
+    // The caller of the platform went away.
+    request.signal.addEventListener("abort", end, { once: true });
+
+    const answered = (async (): Promise<Response> => {
+      const max = this.#options.maxRequestBytes ?? DEFAULT_MAX_REQUEST_BYTES;
+      const body = await readWebBody(request, max);
+      if (body === undefined)
+        return toResponse(
+          failure(413, `request body is larger than ${max} bytes`),
+          carried,
+        );
+      const parsed = this.#parse(body);
+      if ("answer" in parsed) return toResponse(parsed.answer, carried);
+      if (over) return toResponse(failure(504, "request timed out"), carried);
+
+      const server = this.#options.createServer();
+      // Stateless, and JSON in place of a stream: the response is complete
+      // when `handleRequest` resolves.
+      const transport = new WebStandardStreamableHTTPServerTransport({
+        enableJsonResponse: true,
+      });
+      const closeServer = () => void server.close().catch(() => undefined);
+      await server.connect(transport as Transport);
+      if (over) {
+        closeServer();
+        return toResponse(failure(504, "request timed out"), carried);
+      }
+      whenOver.push(closeServer);
+      // The body was read above, so the transport is given the message.
+      const response = await transport.handleRequest(request, {
+        parsedBody: parsed.message,
+      });
+      const text = await response.text();
+      const headers = new Headers(response.headers);
+      for (const [name, value] of Object.entries(carried))
+        headers.set(name, value);
+      return new Response(text === "" ? null : text, {
+        status: response.status,
+        headers,
+      });
+    })();
+    try {
+      return await Promise.race([answered, timedOut]);
+    } finally {
+      clearTimeout(timer);
+      // Nothing is left running once the response is on its way.
+      end();
+      // When the deadline won, what the request went on to do is dropped.
+      answered.catch(() => undefined);
+    }
   }
 }
 
@@ -538,28 +784,54 @@ function readBody(
   });
 }
 
-function sendJson(
-  res: http.ServerResponse,
-  status: number,
-  body: unknown,
-  headers: Record<string, string> = {},
-): void {
-  res.writeHead(status, { "content-type": "application/json", ...headers });
-  res.end(JSON.stringify(body));
+/** Write an answer. Headers already set on `res` are kept. */
+function send(res: http.ServerResponse, answer: Answer): void {
+  if (answer.body === undefined) {
+    res.writeHead(answer.status, answer.headers);
+    res.end();
+    return;
+  }
+  res.writeHead(answer.status, {
+    "content-type": "application/json",
+    ...answer.headers,
+  });
+  res.end(JSON.stringify(answer.body));
 }
 
-/** An error response in JSON-RPC form, which is what MCP clients expect. */
-function fail(
-  res: http.ServerResponse,
-  status: number,
-  message: string,
-  headers: Record<string, string> = {},
-  code = -32000,
-): void {
-  sendJson(
-    res,
-    status,
-    { jsonrpc: "2.0", error: { code, message }, id: null },
-    headers,
-  );
+/** An answer as a web-standard response, with the request's `carried` headers. */
+function toResponse(
+  answer: Answer,
+  carried: Readonly<Record<string, string>>,
+): Response {
+  const headers = { ...carried, ...answer.headers };
+  return answer.body === undefined
+    ? new Response(null, { status: answer.status, headers })
+    : new Response(JSON.stringify(answer.body), {
+        status: answer.status,
+        headers: { "content-type": "application/json", ...headers },
+      });
+}
+
+/** The body of a web request, or undefined when it is longer than `max` bytes. */
+async function readWebBody(
+  request: Request,
+  max: number,
+): Promise<Uint8Array | undefined> {
+  if (Number(request.headers.get("content-length") ?? 0) > max)
+    return undefined;
+  if (request.body === null) return new Uint8Array();
+  const chunks: Uint8Array[] = [];
+  let size = 0;
+  const reader = request.body.getReader();
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    size += value.byteLength;
+    if (size > max) {
+      await reader.cancel().catch(() => undefined);
+      return undefined;
+    }
+    chunks.push(value);
+  }
+  return Buffer.concat(chunks);
 }

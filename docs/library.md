@@ -238,6 +238,18 @@ Your server keeps its own limits: set `headersTimeout` and `requestTimeout` on i
 
 It rejects with `InboundAuthError` when `server.auth` cannot be set up: a token variable that is not set in `env`, a token shorter than 32 characters, or an OAuth issuer whose metadata cannot be read.
 
+## The Lambda entry
+
+`instant-mcp/lambda` is a second entry of the package, for one purpose: it exports `handler`, the handler of an AWS Lambda function behind a function URL or an API Gateway HTTP API. A function's own code is one line:
+
+```js
+export { handler } from "instant-mcp/lambda";
+```
+
+Unlike the entry above, importing it does something. It reads the function's environment variables (`process.env`), builds the runtime from them, and writes what it did to standard error; the import is complete when that is done, so Lambda does this work while it initializes an execution environment. It is not a module for another program to import. It is configured the way [`serve` from the environment](configuration.md#instant-mcp-serve-from-the-environment) is, with the rules of a function; see [Deploy to AWS Lambda](../deploy/lambda/README.md). It also exports the types `LambdaHandler`, `LambdaHttpEvent`, `LambdaHttpResult` and `LambdaContext`. Available in the releases after 0.6.0.
+
+There is no exported function that answers a web-standard `Request`, and no adapter for another function platform.
+
 ## Errors
 
 A configuration that is not valid is returned, not thrown. Everything else that can go wrong for a reason outside your program is one of these classes, each with a `code` that does not change between releases:

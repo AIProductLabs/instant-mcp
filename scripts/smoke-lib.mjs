@@ -13,8 +13,10 @@
 //
 // The package is also a library (docs/library.md). `smokeLibrary` imports it
 // by its name from the empty project it was installed into, as another
-// program would.
+// program would. `smokeLambdaEntry` does the same for `instant-mcp/lambda`,
+// which scripts/lambda-smoke.mjs runs in Lambda's own runtime image.
 import { execFileSync, spawn } from "node:child_process";
+import { createHash, randomBytes } from "node:crypto";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import process from "node:process";
@@ -447,6 +449,120 @@ export async function smokeInstalled(installDir, expectedVersion) {
     );
   }
   failures.push(...(await smokeLibrary(installDir)));
+  failures.push(...smokeLambdaEntry(installDir));
+  return failures;
+}
+
+/**
+ * The program `smokeLambdaEntry` runs. Importing `instant-mcp/lambda` builds
+ * the runtime from the environment, so the variables are set by the caller.
+ * It calls the handler with the events a function URL sends, and prints one
+ * line of JSON.
+ */
+const LAMBDA_PROGRAM = `
+import * as entry from "instant-mcp/lambda";
+
+const event = (method, path, headers = {}, body = null) => ({
+  version: "2.0",
+  rawPath: path,
+  rawQueryString: "",
+  headers: { host: "smoke.lambda-url.us-east-1.on.aws", ...headers },
+  requestContext: {
+    domainName: "smoke.lambda-url.us-east-1.on.aws",
+    stage: "$default",
+    http: { method },
+  },
+  body,
+  isBase64Encoded: false,
+});
+const mcp = {
+  "content-type": "application/json",
+  accept: "application/json, text/event-stream",
+};
+const list = JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list" });
+const health = await entry.handler(event("GET", "/healthz"));
+const refused = await entry.handler(event("POST", "/mcp", mcp, list));
+const listed = await entry.handler(
+  event(
+    "POST",
+    "/mcp",
+    { ...mcp, authorization: "Bearer " + process.env.INSTANT_MCP_SERVER_TOKEN },
+    list,
+  ),
+);
+process.stdout.write(
+  JSON.stringify({
+    names: Object.keys(entry).sort(),
+    health: health.statusCode,
+    refused: refused.statusCode,
+    listed: listed.statusCode,
+    tools: listed.statusCode === 200 ? JSON.parse(listed.body) : null,
+  }) + "\\n",
+);
+`;
+
+/**
+ * Imports `instant-mcp/lambda` from `installDir`, as a Lambda function's
+ * own module does, with the variables of a function that serves the NWS
+ * example: the entry resolves through "exports", exports `handler` only,
+ * and the handler answers `/healthz`, refuses a caller without the token,
+ * and lists the tools. Nothing calls the upstream API. Returns the list of
+ * failures.
+ */
+export function smokeLambdaEntry(installDir) {
+  const failures = [];
+  const script = join(installDir, "lambda-smoke.mjs");
+  writeFileSync(script, LAMBDA_PROGRAM);
+  const description = join(ROOT, "examples", "nws", "openapi.json");
+  let out;
+  try {
+    out = JSON.parse(
+      execFileSync(process.execPath, [script], {
+        cwd: installDir,
+        encoding: "utf8",
+        // What the function logs when it starts is kept out of the output;
+        // a failure quotes it.
+        stdio: ["ignore", "pipe", "pipe"],
+        timeout: STEP_TIMEOUT_MS,
+        env: {
+          ...process.env,
+          INSTANT_MCP_API: description,
+          INSTANT_MCP_API_SHA256: createHash("sha256")
+            .update(readFileSync(description))
+            .digest("hex"),
+          INSTANT_MCP_BASE_URL: "https://api.weather.gov",
+          INSTANT_MCP_OPERATIONS: NWS_TOOLS.join(","),
+          INSTANT_MCP_SERVER_TOKEN: randomBytes(32).toString("base64url"),
+        },
+      }),
+    );
+  } catch (error) {
+    return [
+      `lambda: the program that imports "instant-mcp/lambda" failed: ${error instanceof Error ? error.message : String(error)}\n${error?.stderr ?? ""}`,
+    ];
+  }
+  if (out.names.join(", ") !== "handler") {
+    failures.push(
+      `lambda: the entry exports [${out.names.join(", ")}], expected [handler]`,
+    );
+  }
+  for (const [what, status, expected] of [
+    ["GET /healthz", out.health, 200],
+    ["POST /mcp without the token", out.refused, 401],
+    ["POST /mcp with the token", out.listed, 200],
+  ]) {
+    if (status !== expected) {
+      failures.push(`lambda: ${what} returned ${status}, expected ${expected}`);
+    }
+  }
+  if (out.listed === 200) {
+    const listed = toolNames(out.tools, "lambda").join(", ");
+    if (listed !== NWS_TOOLS.join(", ")) {
+      failures.push(
+        `lambda: the handler listed [${listed}], expected [${NWS_TOOLS.join(", ")}]`,
+      );
+    }
+  }
   return failures;
 }
 
@@ -609,4 +725,4 @@ export async function smokeLibrary(installDir) {
 
 /** What a passing run printed, for the last line of each script. */
 export const PASSED =
-  "--help, --version, validate, tools/list over http and stdio, and the library entry passed";
+  "--help, --version, validate, tools/list over http and stdio, the library entry and the Lambda entry passed";

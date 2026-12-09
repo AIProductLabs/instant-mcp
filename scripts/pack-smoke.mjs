@@ -60,6 +60,8 @@ function checkTypes(installDir) {
       "  loadConfig,",
       '} from "instant-mcp";',
       `import type {\n${types.map((name) => `  ${name},`).join("\n")}\n} from "instant-mcp";`,
+      'import type { LambdaHandler, LambdaHttpEvent, LambdaHttpResult } from "instant-mcp/lambda";',
+      "export type Lambda = [LambdaHandler, LambdaHttpEvent, LambdaHttpResult];",
       `export type All = [\n${types.map((name) => `  ${name},`).join("\n")}\n];`,
       "",
       'const loaded = await loadConfig("instant-mcp.yaml");',
@@ -154,6 +156,9 @@ try {
     // The library entry and its declarations ("exports" in package.json).
     "dist/index.js",
     "dist/index.d.ts",
+    // The Lambda entry ("./lambda" in "exports").
+    "dist/lambda/index.js",
+    "dist/lambda/index.d.ts",
     ...SCHEMAS,
   ]) {
     if (!paths.includes(required)) {
