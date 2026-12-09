@@ -159,12 +159,23 @@ export class OAuthClientCredentialsProvider implements CredentialProvider {
     return "headers" in (await this.resolve());
   }
 
+  /**
+   * The client secret as the environment has it now, the token that is
+   * served, and the secret each of them was asked for with: of the token,
+   * for as long as it is served, and of a request that is on its way. When
+   * the variable changes during a token request, `resolve()` still answers
+   * with the token of the old secret, so that secret is listed with it.
+   */
   secrets(): readonly string[] {
+    const listed = new Set<string>();
     const secret = this.#read(this.#ref.clientSecretEnv);
-    return [
-      ...(secret === undefined ? [] : [secret]),
-      ...(this.#token === undefined ? [] : [this.#token.value]),
-    ];
+    if (secret !== undefined) listed.add(secret);
+    if (this.#token !== undefined) {
+      listed.add(this.#token.value);
+      listed.add(this.#token.client.secret);
+    }
+    if (this.#pending !== undefined) listed.add(this.#pending.client.secret);
+    return [...listed];
   }
 
   /**
