@@ -722,6 +722,35 @@ export async function run(
   io: CliIo = defaultIo,
   deps: CliDeps = {},
 ): Promise<number> {
+  const asked: JsonRequest = {};
+  try {
+    return await runCommand(argv, io, deps, asked);
+  } catch (error) {
+    // Without --json this is reported by the caller, as it always was.
+    if (asked.command === undefined) throw error;
+    // With --json stdout still gets its one document. A command writes its
+    // own only as its last step, so none has been written when it throws.
+    // The message is the error's own, as the caller prints it: no stack.
+    const message = `unexpected error: ${error instanceof Error ? error.message : "unknown error"}`;
+    io.stderr(`instant-mcp ${asked.command}: ${message}\n`);
+    io.stdout(
+      failureDocument(asked.command, [{ code: "unexpected-error", message }]),
+    );
+    return 1;
+  }
+}
+
+/** Set once the arguments say a command was run with --json. */
+interface JsonRequest {
+  command?: string;
+}
+
+async function runCommand(
+  argv: readonly string[],
+  io: CliIo,
+  deps: CliDeps,
+  asked: JsonRequest,
+): Promise<number> {
   let parsed;
   try {
     parsed = parseArgs({
@@ -804,6 +833,7 @@ export async function run(
   // With --json a command that takes it answers with one document, whatever
   // went wrong; the exit status and stderr are the same without it.
   const json = (values.json ?? false) && JSON_COMMANDS.includes(command);
+  if (json) asked.command = command;
   const usage = (message: string) => {
     io.stderr(`instant-mcp ${command}: ${message}\n\n${help}`);
     if (json) io.stdout(failureDocument(command, [{ code: "usage", message }]));

@@ -180,6 +180,7 @@ The fields `validate --json` has had since it was added (`configuration`, `api`,
 | `credential-conflict` | `init` | The selected operations need different credentials, and a configuration sends one. |
 | `no-operations-selected` | `init` | Nothing was selected, so the configuration is not usable yet. |
 | `config-path-conflict`, `not-a-directory`, `file-exists`, `write-failed` | `init`, `fetch`, `refresh` | The document is at the path the configuration would get; `--out` is not a directory; a file is in the way (pass `--force`); a file could not be written. |
+| `unexpected-error` | all | Something the command does not expect, such as a file system error it has no more precise code for. The message is the error's own. |
 | `generated-config-invalid` | `init` | The configuration `init` built does not load. A bug; please report it. |
 | `no-source-url`, `cached-description`, `pin-update-failed` | `refresh` | `api.source.url` is not set; `api.openapi` is in the `serve --api` cache, which `refresh` does not rewrite; `api.source.sha256` could not be set in the configuration file. |
 

@@ -64,9 +64,18 @@ export async function fetchCommand(
 
   // Fail before downloading when the destination is already taken.
   if (args.out !== undefined && !args.force) {
-    const taken = await exists(resolve(cwd, args.out));
-    if (taken)
-      return fail("file-exists", alreadyExists(resolve(cwd, args.out)));
+    const target = resolve(cwd, args.out);
+    let taken: boolean;
+    try {
+      taken = await exists(target);
+    } catch (error) {
+      // Such as a directory above it that cannot be entered.
+      return fail(
+        "write-failed",
+        `cannot write ${target} (${(error as NodeJS.ErrnoException).code ?? "error"})`,
+      );
+    }
+    if (taken) return fail("file-exists", alreadyExists(target));
   }
 
   let bytes: Uint8Array;

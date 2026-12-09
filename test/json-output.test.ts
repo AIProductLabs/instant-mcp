@@ -1012,6 +1012,138 @@ describe("arguments that are wrong, with --json", () => {
     },
   );
 
+  it.each([
+    [
+      "init",
+      [
+        "init",
+        "openapi.json",
+        "--base-url",
+        "https://api.example.com",
+        "--out",
+        "a\0b",
+      ],
+    ],
+    [
+      "init --dry-run",
+      [
+        "init",
+        "openapi.json",
+        "--base-url",
+        "https://api.example.com",
+        "--out",
+        "a\0b",
+        "--dry-run",
+      ],
+    ],
+    [
+      "fetch",
+      ["fetch", "https://api.example.com/openapi.json", "--out", "a\0b.json"],
+    ],
+  ])(
+    "%s answers an output path the file system refuses with a document, not an exception",
+    async (_name, args) => {
+      // A path no file system call accepts stands in for one below a directory
+      // that cannot be entered: both fail the first look at the destination
+      // with something other than "not found".
+      const dir = tempDir();
+      writeFileSync(join(dir, "openapi.json"), DOCUMENT);
+      const { code, doc, io } = await json(args, dir);
+      expect(code).toBe(1);
+      expect(doc.errors.map((e) => e.code)).toEqual(["write-failed"]);
+      expect(io.err).toContain(doc.errors[0]?.message.split(" (")[0]);
+      expect((await text(args, dir)).code).toBe(1);
+      expect(readdirSync(dir)).toEqual(["openapi.json"]);
+    },
+  );
+
+  it.skipIf(process.getuid?.() === 0)(
+    "answers an output directory below one that cannot be entered",
+    async () => {
+      const dir = tempDir();
+      writeFileSync(join(dir, "openapi.json"), DOCUMENT);
+      mkdirSync(join(dir, "closed"));
+      chmodSync(join(dir, "closed"), 0o000);
+      try {
+        const init = [
+          "init",
+          "openapi.json",
+          "--base-url",
+          "https://api.example.com",
+          "--out",
+          join("closed", "sub"),
+        ];
+        for (const args of [
+          init,
+          [...init, "--dry-run"],
+          [
+            "fetch",
+            "https://api.example.com/openapi.json",
+            "--out",
+            join("closed", "sub", "a.json"),
+          ],
+        ]) {
+          const { code, doc } = await json(args, dir);
+          expect(code).toBe(1);
+          expect(doc.errors.map((e) => e.code)).toEqual(["write-failed"]);
+          expect(doc.errors[0]?.message).toContain("EACCES");
+        }
+      } finally {
+        chmodSync(join(dir, "closed"), 0o755);
+      }
+    },
+  );
+
+  it("still prints one document when a command throws something it does not expect", async () => {
+    const dir = tempDir();
+    writeFileSync(
+      join(dir, "openapi.json"),
+      document({
+        paths: {
+          ...PATHS,
+          "/unnamed": { get: { responses: { "200": { description: "ok" } } } },
+        },
+      }),
+    );
+    // The stream fails once, in the middle of the command.
+    const failing = (args: string[]) => {
+      const io = capture();
+      let thrown = false;
+      const stderr = io.stderr;
+      io.stderr = (t: string) => {
+        if (!thrown) {
+          thrown = true;
+          throw new Error("stream closed");
+        }
+        stderr(t);
+      };
+      return { io, done: run(args, io, { env: {}, cwd: dir }) };
+    };
+    const withJson = failing(["operations", "openapi.json", "--json"]);
+    expect(await withJson.done).toBe(1);
+    const doc = JSON.parse(withJson.io.out) as Document;
+    matchesSchema(doc);
+    expect(matchesSchema.errors ?? []).toEqual([]);
+    expect(doc).toEqual({
+      ok: false,
+      command: "operations",
+      warnings: [],
+      errors: [
+        {
+          code: "unexpected-error",
+          message: "unexpected error: stream closed",
+        },
+      ],
+    });
+    expect(withJson.io.err).toBe(
+      "instant-mcp operations: unexpected error: stream closed\n",
+    );
+    // Without --json it reaches the caller, as before.
+    const without = failing(["operations", "openapi.json"]);
+    await expect(without.done).rejects.toThrow("stream closed");
+    expect(without.io.out).toBe("");
+  });
+
   it("prints help, not a document, with --help", async () => {
     const io = capture();
     expect(await run(["operations", "--json", "--help"], io)).toBe(0);

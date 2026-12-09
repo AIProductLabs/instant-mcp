@@ -782,7 +782,10 @@ export async function initCommand(
         "not-a-directory",
         `${outDir} cannot be created: part of its path is not a directory`,
       );
-    if (code !== "ENOENT") throw error;
+    // Anything else, such as a directory above it that cannot be entered:
+    // nothing can be written there, and nothing was.
+    if (code !== "ENOENT")
+      return fail("write-failed", `cannot use ${outDir} (${code ?? "error"})`);
   }
   if (!args.force && (await exists(configPath)))
     return fail(
