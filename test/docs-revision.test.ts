@@ -7,8 +7,22 @@ import { join, relative, resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 
 const ROOT = resolve(__dirname, "..");
-const AUTHORIZATION_PAGE =
-  /modelcontextprotocol\.io\/specification\/(\d{4}-\d{2}-\d{2})\/basic\/authorization/g;
+// A link to the authorization page of one revision is the specification's
+// address, then the revision and the page. The address is found as plain text,
+// since this reads prose and a link may sit anywhere in a line; only what
+// follows it is a pattern, anchored to where the address ends.
+const SPECIFICATION = "modelcontextprotocol.io/specification/";
+const REVISION_PAGE = /^(\d{4}-\d{2}-\d{2})\/basic\/authorization/;
+
+function authorizationRevisions(text: string): string[] {
+  return text
+    .split(SPECIFICATION)
+    .slice(1)
+    .flatMap((after) => {
+      const revision = REVISION_PAGE.exec(after)?.[1];
+      return revision === undefined ? [] : [revision];
+    });
+}
 
 function markdownFiles(dir: string): string[] {
   return readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
@@ -23,9 +37,10 @@ describe("the authorization revision checked against", () => {
     join(ROOT, "README.md"),
     ...markdownFiles(join(ROOT, "docs")),
   ].flatMap((file) =>
-    [...readFileSync(file, "utf8").matchAll(AUTHORIZATION_PAGE)].map(
-      (match) => ({ file: relative(ROOT, file), revision: match[1] ?? "" }),
-    ),
+    authorizationRevisions(readFileSync(file, "utf8")).map((revision) => ({
+      file: relative(ROOT, file),
+      revision,
+    })),
   );
 
   it("is stated once, in docs/configuration.md", () => {
