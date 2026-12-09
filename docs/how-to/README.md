@@ -28,6 +28,7 @@ with [Getting started](../getting-started.md). Every field is described in the
 | See what the agent called                           | [Read the logs](read-the-logs.md)                        |
 | Find the tools an agent never uses                  | [See which tools are used](see-which-tools-are-used.md)  |
 | Drive Instant MCP from a script, a CI job, or a page | [JSON output for scripts and tools](../json-output.md)  |
+| Check a configuration or run the server inside my own Node.js program | [Use Instant MCP from another program](../library.md) |
 
 ## Before you start
 

@@ -4,7 +4,6 @@ import { CatalogError } from "../catalog/index.js";
 import {
   ConfigError,
   DEFAULT_MAX_DOCUMENT_BYTES,
-  LocalFileConfigProvider,
   MAX_DOCUMENT_BYTES_LIMIT,
   MAX_PORT,
   SERVER_TRANSPORTS,
@@ -12,36 +11,34 @@ import {
   type RuntimeConfig,
   type ServerTransport,
 } from "../config/index.js";
+// The public functions of the package (docs/library.md). `validate` and
+// `serve` load the configuration and build the runtime through them, so the
+// CLI and a program that imports the package cannot come to differ.
 import {
-  encodedForms,
-  credentialProviderFor,
-  redact,
-  redactPath,
-  type ExecutionLogEntry,
-  type ExecutionLogger,
-} from "../executor/index.js";
+  createRuntime,
+  loadConfig,
+  type ConfigResult,
+  type ToolCallLogger,
+} from "../index.js";
+import { runtimeState } from "../lib/runtime.js";
 import { DEFAULT_MAX_OPERATIONS, OpenApiLoadError } from "../openapi/index.js";
-import { sanitizeLine } from "../openapi/sanitize.js";
-import { createRuntime, type Runtime } from "../runtime/index.js";
+import type { Runtime } from "../runtime/index.js";
 import {
-  BearerTokenAuth,
   createMcpServer,
   DEFAULT_MAX_TOOL_TOKENS,
   MAX_TOOL_TOKENS_LIMIT,
-  currentRequestId,
   currentRequestToken,
-  currentSubject,
   generateToken,
   BindRefusedError,
   HttpListenError,
   HttpTransportAdapter,
   InboundAuthError,
-  OAuthTokenAuth,
-  resolveBearerTokens,
+  REQUEST_TIMEOUT_MARGIN_MS,
+  resolveInboundAuth,
   StdioTransportAdapter,
   toolListSize,
   toolListWarning,
-  type InboundAuthenticator,
+  type InboundAuth,
   type TransportAdapter,
 } from "../transport/index.js";
 import {
@@ -1157,12 +1154,10 @@ async function runCommand(
     );
   }
 
-  // Filled in once the inbound tokens are known; the logger redacts them.
-  const secrets: string[] = [];
   // Filled in just before the server starts, so that a command that stops
   // earlier creates no file.
   const logFiles: RotatingLogFile[] = [];
-  const logger = stderrLogger(io, secrets, logFiles);
+  const logger = stderrLogger(io, logFiles);
   const openLogFile = (): boolean => {
     if (logFile === undefined) return true;
     const path = resolve(deps.cwd ?? process.cwd(), logFile);
@@ -1198,7 +1193,7 @@ async function runCommand(
           `with ${api !== undefined ? "--api, the arguments decide" : "--config, the file decides"}\n`,
       );
   }
-  let readConfig: () => Promise<RuntimeConfig>;
+  let readConfig: () => Promise<ConfigResult>;
   if (api !== undefined || envApi !== undefined) {
     const printConfig = values["print-config"] ?? false;
     let apiArgs: Parameters<typeof prepareApi>[0];
@@ -1257,14 +1252,13 @@ async function runCommand(
       io.stdout(text);
       return 0;
     }
-    readConfig = () => Promise.resolve(config);
+    readConfig = () => Promise.resolve({ ok: true, config });
   } else {
     readConfig = () =>
-      new LocalFileConfigProvider({
-        path: configPath,
-        ...(deps.env !== undefined && { env: deps.env }),
+      loadConfig(configPath, {
+        env,
         ...(deps.cwd !== undefined && { cwd: deps.cwd }),
-      }).load();
+      });
   }
   const loaded = await load(
     command,
@@ -1295,33 +1289,9 @@ async function runCommand(
   let auth: InboundAuth | undefined;
   if (settings.auth !== undefined) {
     try {
-      if (settings.auth.type === "oauth") {
-        // Reads the issuer's metadata and keys, so a wrong issuer stops
-        // startup instead of refusing every caller later.
-        const check = new OAuthTokenAuth(settings.auth);
-        await check.start();
-        auth = {
-          tokens: [],
-          check,
-          notice: `callers of /mcp must send an access token from ${settings.auth.issuer}`,
-          // Instant MCP does not check who the person is. Without a required
-          // scope the issuer and the audience are all that limit access.
-          ...(settings.auth.requiredScopes.length === 0 && {
-            warning: `no requiredScopes: every token ${settings.auth.issuer} issues for ${settings.auth.audience} is accepted; restrict who can sign in at the identity provider`,
-          }),
-        };
-      } else {
-        const tokens = resolveBearerTokens(
-          settings.auth,
-          deps.env ?? process.env,
-        );
-        auth = {
-          tokens,
-          check: new BearerTokenAuth(tokens),
-          notice: `callers of /mcp must send a bearer token (${tokens.length} accepted)`,
-        };
-        secrets.push(...tokens);
-      }
+      auth = await resolveInboundAuth(settings.auth, env);
+      // The logger redacts them from here on.
+      runtimeState(loaded.runtime).secrets.push(...auth.tokens);
     } catch (error) {
       if (!(error instanceof InboundAuthError)) throw error;
       io.stderr(`instant-mcp serve: ${error.message}\n`);
@@ -1362,17 +1332,6 @@ function parsePort(text: string): number | undefined {
   return port <= MAX_PORT ? port : undefined;
 }
 
-/** The check on callers of /mcp, and the shared tokens it accepts, if any. */
-interface InboundAuth {
-  /** Shared secrets, to redact. Empty for OAuth. */
-  readonly tokens: readonly string[];
-  readonly check: InboundAuthenticator;
-  /** Printed once the server listens. Never contains a secret. */
-  readonly notice: string;
-  /** Printed after the notice when the check is wider than it may look. */
-  readonly warning?: string;
-}
-
 interface Loaded {
   readonly config: RuntimeConfig;
   readonly runtime: Runtime;
@@ -1381,14 +1340,16 @@ interface Loaded {
 /** Load config, the API description, and the catalog; report failures on stderr. */
 async function load(
   command: string,
-  readConfig: () => Promise<RuntimeConfig>,
+  readConfig: () => Promise<ConfigResult>,
   io: CliIo,
   deps: CliDeps,
-  logger: ExecutionLogger,
+  logger: ToolCallLogger,
   maxDocumentBytes: number | undefined,
 ): Promise<Loaded | { readonly failed: readonly OutputIssue[] }> {
   try {
-    const loaded = await readConfig();
+    const read = await readConfig();
+    if (!read.ok) throw new ConfigError(read.source, read.issues);
+    const loaded = read.config;
     // The command-line flag wins over the configuration file.
     const config: RuntimeConfig =
       maxDocumentBytes === undefined
@@ -1396,16 +1357,9 @@ async function load(
         : { ...loaded, api: { ...loaded.api, maxDocumentBytes } };
     // Credentials resolve from the same environment the configuration was
     // checked against, so an injected env is never mixed with process.env.
-    const runtime = await createRuntime({
-      config,
+    const runtime = await createRuntime(config, {
+      env: deps.env ?? process.env,
       logger,
-      ...(deps.env !== undefined &&
-        config.credentials !== undefined && {
-          credentialProvider: credentialProviderFor(
-            config.credentials,
-            deps.env,
-          ),
-        }),
     });
     for (const warning of runtime.description.warnings) {
       const where =
@@ -1499,9 +1453,6 @@ async function serve(
   await adapter.serve(server);
   return 0;
 }
-
-// Room for the response to be written after the upstream call's own timeout.
-const REQUEST_TIMEOUT_MARGIN_MS = 5_000;
 
 async function serveHttp(
   { config, runtime }: Loaded,
@@ -1640,46 +1591,19 @@ async function serveHttp(
 
 /**
  * One JSON line per tool call on stderr, and in each of `files` (the
- * --log-file, once it is open). Entries never carry secrets or
- * bodies. Over HTTP the line also carries the id of the request and, with
- * OAuth, the subject of the caller's token. Each of `secrets` (the inbound
- * tokens) and the request's own access token is replaced should a field ever
- * contain it.
- * Fields are redacted before the line is serialized, because JSON escaping
- * would hide a token that contains a quote or a backslash; the path is also
- * checked percent-decoded, because arguments are encoded into it.
+ * --log-file, once it is open). The runtime hands over entries that carry
+ * no secret and no body: the inbound tokens and the request's own access
+ * token are already replaced (see `redactingLogger`). Over HTTP the line
+ * also carries the id of the request and, with OAuth, the subject of the
+ * caller's token.
  */
 function stderrLogger(
   io: CliIo,
-  secrets: readonly string[],
   files: readonly RotatingLogFile[],
-): ExecutionLogger {
+): ToolCallLogger {
   return {
-    log(entry: ExecutionLogEntry) {
-      const requestId = currentRequestId();
-      // The exact subject identifies the caller to the credential provider.
-      // Here it is only shown, so it is cleaned and cut like any other
-      // text a third party wrote.
-      const subject = sanitizeLine(currentSubject(), 200);
-      const token = currentRequestToken();
-      const all = token === undefined ? secrets : [...secrets, token];
-      const forms = encodedForms(all);
-      const fields = Object.fromEntries(
-        Object.entries(entry).map(([key, value]) => [
-          key,
-          typeof value !== "string"
-            ? value
-            : key === "path"
-              ? redactPath(redact(value, forms), all)
-              : redact(value, forms),
-        ]),
-      );
-      const line = `${JSON.stringify({
-        event: "tool-call",
-        ...fields,
-        ...(requestId !== undefined && { requestId }),
-        ...(subject !== undefined && { subject }),
-      })}\n`;
+    log(entry) {
+      const line = `${JSON.stringify({ event: "tool-call", ...entry })}\n`;
       io.stderr(line);
       // The same line, so the file can be read in place of stderr.
       for (const file of files) file.write(line);

@@ -84,6 +84,8 @@ export interface RuntimeOptions {
  */
 export class UnknownToolError extends Error {
   override readonly name = "UnknownToolError";
+  /** The same for every such error; it does not change between releases. */
+  readonly code = "unknown-tool";
   constructor(readonly toolName: string) {
     super(`unknown tool ${quote(toolName)}`);
   }
@@ -118,12 +120,18 @@ export class Runtime {
     this.#exposure = exposeTools(catalog, tools);
   }
 
-  /** Every allowlisted operation policy allows, however it is presented. */
+  /**
+   * Every allowlisted operation policy allows, however it is presented.
+   * @internal Not in the package's declarations: `buildCatalog` is the public form.
+   */
   get catalog(): ToolCatalog {
     return this.#catalog;
   }
 
-  /** How the catalog is presented: which tools are listed and which are searched. */
+  /**
+   * How the catalog is presented: which tools are listed and which are searched.
+   * @internal Not in the package's declarations.
+   */
   get exposure(): ToolExposure {
     return this.#exposure;
   }

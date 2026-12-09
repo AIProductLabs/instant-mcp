@@ -1,0 +1,89 @@
+// Library entry: the runtime (see docs/library.md). The same wiring `serve`
+// uses: configuration -> description -> catalog -> policy -> executor.
+import type { RuntimeConfig } from "../config/index.js";
+import { credentialProviderFor } from "../executor/index.js";
+import type { ApiDescription } from "../openapi/index.js";
+import {
+  createRuntime as wireRuntime,
+  type Runtime,
+} from "../runtime/index.js";
+import { redactingLogger, type ToolCallLogEntry } from "../transport/log.js";
+import type { Env } from "./config.js";
+import { assertLoaded } from "./description.js";
+
+/** Receives one entry per tool call. Entries hold no secret and no body. */
+export interface ToolCallLogger {
+  log(entry: ToolCallLogEntry): void;
+}
+
+export interface CreateRuntimeOptions {
+  /**
+   * Where the upstream credential is read from, on every call: the variable
+   * `credentials.env` names. Default: none, and `process.env` is not read,
+   * so with a `credentials` section every call answers
+   * `credential-unavailable` until an `env` is passed. The object is read
+   * when a tool is called, so a value changed in it later is used.
+   */
+  readonly env?: Env;
+  /** Default: nothing is logged. Nothing is written to stdout or stderr. */
+  readonly logger?: ToolCallLogger;
+  /**
+   * A description `loadApiDescription` returned, to use in place of the file
+   * `config.api.openapi` names. That file is then not read, and
+   * `api.source.sha256` is not checked: pass `sha256` to
+   * `loadApiDescription` for that.
+   */
+  readonly description?: ApiDescription;
+}
+
+/** What this package keeps about a runtime it made. */
+export interface RuntimeState {
+  readonly config: RuntimeConfig;
+  /** Inbound tokens, redacted from every log entry. Filled in by whatever accepts them. */
+  readonly secrets: string[];
+}
+
+const states = new WeakMap<Runtime, RuntimeState>();
+
+/** Not part of the public entry. Throws for a runtime `createRuntime` did not make. */
+export function runtimeState(runtime: Runtime): RuntimeState {
+  const state = states.get(runtime);
+  if (state === undefined)
+    throw new TypeError("the runtime must be one createRuntime returned");
+  return state;
+}
+
+/**
+ * Load the API description, build the catalog and wire the executor. The
+ * safety rules are the configuration's, as for `serve`: only listed
+ * operations, writes only with `allowWrite`, requests only to `api.baseUrl`,
+ * and a private address only with `http.allowPrivateNetwork`.
+ *
+ * Rejects with `OpenApiLoadError` when the description cannot be loaded and
+ * with `CatalogError` when the configuration cannot be applied to it.
+ */
+export async function createRuntime(
+  config: RuntimeConfig,
+  options: CreateRuntimeOptions = {},
+): Promise<Runtime> {
+  const { description, logger } = options;
+  if (description !== undefined) assertLoaded(description);
+  const secrets: string[] = [];
+  const runtime = await wireRuntime({
+    config,
+    ...(description !== undefined && {
+      source: { load: () => Promise.resolve(description) },
+    }),
+    ...(config.credentials !== undefined && {
+      credentialProvider: credentialProviderFor(
+        config.credentials,
+        options.env ?? {},
+      ),
+    }),
+    ...(logger !== undefined && {
+      logger: redactingLogger((entry) => logger.log(entry), secrets),
+    }),
+  });
+  states.set(runtime, { config, secrets });
+  return runtime;
+}

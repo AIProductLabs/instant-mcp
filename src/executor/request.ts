@@ -186,7 +186,12 @@ const TEMPLATE_PARAM = /\{([^{}]*)\}/g;
 
 /** Base path of a configured base URL: "" for the root, else "/v1" style. */
 export function basePathOf(base: URL): string {
-  return base.pathname === "/" ? "" : base.pathname.replace(/\/+$/, "");
+  // A scan rather than /\/+$/: that pattern backtracks quadratically on a
+  // long run of slashes that is not at the end of the path.
+  const path = base.pathname;
+  let end = path.length;
+  while (end > 0 && path.charCodeAt(end - 1) === 0x2f) end--;
+  return path.slice(0, end);
 }
 
 /** True when `url` is on the configured origin and under its base path. */

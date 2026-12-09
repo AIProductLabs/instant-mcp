@@ -1,10 +1,16 @@
 // End-to-end: spawn the built CLI (`instant-mcp serve`, built by
 // test/global-setup.ts) and talk to it with
 // the official MCP SDK client, against a local mock HTTP API. The same
-// assertions run over stdio and over Streamable HTTP; the HTTP-only rules
+// assertions run over stdio and over Streamable HTTP, and a third time
+// against a server this process builds from the package's library entry
+// (`createHttpHandler`, specs/129-library-entry-point); the HTTP-only rules
 // (loopback binding, Origin check, health endpoint, shutdown) follow.
-import { spawn, type ChildProcess } from "node:child_process";
+import { execFile, spawn, type ChildProcess } from "node:child_process";
 import { once } from "node:events";
+import http from "node:http";
+import type { AddressInfo } from "node:net";
+import { pathToFileURL } from "node:url";
+import { promisify } from "node:util";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
@@ -22,6 +28,9 @@ import { startServer, type TestServer } from "../executor/helpers.js";
 
 const ROOT = resolve(__dirname, "../..");
 const CLI = join(ROOT, "dist/cli/main.js");
+/** The built library entry: what `import "instant-mcp"` resolves to. */
+const LIBRARY = pathToFileURL(join(ROOT, "dist/index.js")).href;
+type Library = typeof import("../../src/index.js");
 const PETSTORE = join(ROOT, "test/openapi/fixtures/petstore.yaml");
 const TOKEN = "e2e-secret-token-7f3a";
 
@@ -88,6 +97,39 @@ async function serveHttp(
   };
 }
 
+/** Servers this process listens with, for the library entry. */
+const embedded: http.Server[] = [];
+
+/**
+ * What `serve --transport http` does, in this process: a runtime and its
+ * HTTP handler from the library entry, on a server of our own. Tool calls
+ * are logged as the lines `serve` writes, into `lines`.
+ */
+async function embedHttp(
+  config = configPath,
+  env: Record<string, string> = {},
+  lines: string[] = [],
+): Promise<{ url: string; origin: string }> {
+  const library = (await import(LIBRARY)) as Library;
+  const all = { ...ENV(), ...env };
+  const loaded = await library.loadConfig(config, { env: all });
+  if (!loaded.ok) throw new Error(JSON.stringify(loaded.issues));
+  const runtime = await library.createRuntime(loaded.config, {
+    env: all,
+    logger: {
+      log: (entry) =>
+        lines.push(JSON.stringify({ event: "tool-call", ...entry })),
+    },
+  });
+  const server = http.createServer(
+    await library.createHttpHandler(runtime, { env: all }),
+  );
+  await new Promise<void>((done) => server.listen(0, "127.0.0.1", done));
+  embedded.push(server);
+  const origin = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  return { url: `${origin}/mcp`, origin };
+}
+
 /** What each transport returned, to check that they agree. */
 const seen = new Map<string, { tools: unknown; show: string; list: string }>();
 
@@ -138,16 +180,29 @@ beforeAll(async () => {
 
 afterAll(async () => {
   for (const child of children) child.kill("SIGKILL");
+  for (const server of embedded) {
+    server.closeAllConnections();
+    server.close();
+  }
   await upstream?.close();
   if (dir !== undefined) rmSync(dir, { recursive: true, force: true });
 });
 
-describe.each(["stdio", "http"] as const)(
+describe.each(["stdio", "http", "library"] as const)(
   "instant-mcp serve over %s",
   (kind) => {
+    const logged: string[] = [];
+
     beforeAll(async () => {
       stderr = "";
       client = new Client({ name: "instant-mcp-e2e", version: "0.0.0" });
+      if (kind === "library") {
+        const served = await embedHttp(configPath, {}, logged);
+        await client.connect(
+          new StreamableHTTPClientTransport(new URL(served.url)),
+        );
+        return;
+      }
       if (kind === "http") {
         const served = await serveHttp();
         served.child.stderr?.on("data", (chunk: Buffer) => {
@@ -266,6 +321,14 @@ describe.each(["stdio", "http"] as const)(
     });
 
     it("logs to stderr without the credential", async () => {
+      if (kind === "library") {
+        // The library writes nothing itself: the lines went to the logger
+        // this test passed, one per call above.
+        expect(logged.length).toBeGreaterThan(5);
+        expect(logged.join("\n")).toContain('"operationId":"showPetById"');
+        expect(logged.join("\n")).not.toContain(TOKEN);
+        return;
+      }
       // Every call above produced a log line on stderr, not stdout (stdout is
       // the protocol channel; any stray output there would break the client).
       expect(stderr).toContain(`serving 2 tool(s) over ${kind}`);
@@ -292,6 +355,11 @@ describe("instant-mcp serve over http", () => {
     expect(seen.get("http")).toBeDefined();
     expect(seen.get("http")?.show).toContain("HTTP 200");
     expect(seen.get("http")).toEqual(seen.get("stdio"));
+  });
+
+  it("returns the same from a server built with createHttpHandler", () => {
+    expect(seen.get("library")).toBeDefined();
+    expect(seen.get("library")).toEqual(seen.get("http"));
   });
 
   it("refuses to bind a non-loopback address without inbound authentication", async () => {
@@ -487,6 +555,170 @@ describe("instant-mcp serve over http", () => {
       await expect(fetch(`${served.origin}/healthz`)).rejects.toThrow();
     } finally {
       await slow.close();
+    }
+  });
+});
+
+// The HTTP-only rules again, for a server this process builds from the
+// library entry. It has no listener of its own, so the rule about the
+// address is applied to each connection: test/library.test.ts covers a
+// connection that did not arrive on a loopback address.
+describe("a server built with createHttpHandler", () => {
+  const HEADERS = {
+    "content-type": "application/json",
+    accept: "application/json, text/event-stream",
+  };
+  const callShow = (petId: string) =>
+    JSON.stringify({
+      jsonrpc: "2.0",
+      id: 1,
+      method: "tools/call",
+      params: { name: "showPetById", arguments: { petId } },
+    });
+
+  /** A configuration of this describe's own, next to the shared one. */
+  const write = (name: string, baseUrl: string, more: string[]) => {
+    const path = join(dir, name);
+    writeFileSync(
+      path,
+      [
+        "version: 1",
+        "api:",
+        `  openapi: ${JSON.stringify(PETSTORE)}`,
+        `  baseUrl: ${baseUrl}`,
+        "operations:",
+        "  showPetById: {}",
+        "http:",
+        "  timeoutMs: 2000",
+        "  allowPrivateNetwork: true",
+        ...more,
+        "",
+      ].join("\n"),
+    );
+    return path;
+  };
+
+  it("refuses callers without the bearer token", async () => {
+    const serverToken = "e2e-library-token-0123456789abcdef-51b0";
+    const lines: string[] = [];
+    const served = await embedHttp(
+      write("library-auth.yaml", `${upstream.origin}/v1`, [
+        "credentials:",
+        "  type: bearer",
+        "  env: E2E_PETSTORE_TOKEN",
+        "server:",
+        "  auth:",
+        "    type: bearer",
+        "    env: E2E_SERVER_TOKEN",
+      ]),
+      { E2E_SERVER_TOKEN: serverToken },
+      lines,
+    );
+    const before = upstream.requests.length;
+    for (const [target, headers] of [
+      [served.url, {}],
+      [served.url, { authorization: `Bearer ${TOKEN}` }],
+      [`${served.url}?access_token=${serverToken}`, {}],
+    ] as const) {
+      const res = await fetch(target, {
+        method: "POST",
+        headers: { ...HEADERS, ...headers },
+        body: callShow("42"),
+      });
+      expect(res.status).toBe(401);
+      expect(res.headers.get("www-authenticate")).toMatch(/^Bearer/);
+    }
+    expect(upstream.requests.length).toBe(before);
+
+    const authed = new Client({ name: "e2e-auth", version: "0.0.0" });
+    await authed.connect(
+      new StreamableHTTPClientTransport(new URL(served.url), {
+        requestInit: { headers: { authorization: `Bearer ${serverToken}` } },
+      }),
+    );
+    const result = await authed.callTool({
+      name: "showPetById",
+      arguments: { petId: serverToken },
+    });
+    expect(result.isError).not.toBe(true);
+    await authed.close();
+    expect(upstream.requests.length).toBe(before + 1);
+    // The upstream gets its own credential, never the caller's token.
+    expect(upstream.requests.at(-1)?.headers.authorization).toBe(
+      `Bearer ${TOKEN}`,
+    );
+    expect(JSON.stringify(result)).not.toContain(serverToken);
+    expect(lines).toHaveLength(1);
+    expect(lines.join("\n")).not.toContain(serverToken);
+    expect(lines.join("\n")).not.toContain(TOKEN);
+  });
+
+  it("rejects a request with a foreign Origin", async () => {
+    const served = await embedHttp();
+    const before = upstream.requests.length;
+    const res = await fetch(served.url, {
+      method: "POST",
+      headers: { ...HEADERS, origin: "https://evil.test" },
+      body: callShow("42"),
+    });
+    expect(res.status).toBe(403);
+    expect(upstream.requests.length).toBe(before);
+    const same = await fetch(served.url, {
+      method: "POST",
+      headers: { ...HEADERS, origin: served.origin },
+      body: callShow("42"),
+    });
+    expect(same.status).toBe(200);
+  });
+
+  it("answers /healthz while the upstream API is unreachable", async () => {
+    // Nothing listens on the upstream port once this server is closed.
+    const gone = await startServer(() => undefined);
+    await gone.close();
+    const served = await embedHttp(
+      write("library-unreachable.yaml", `${gone.origin}/v1`, []),
+    );
+    const health = await fetch(`${served.origin}/healthz`);
+    expect(health.status).toBe(200);
+    expect(await health.json()).toMatchObject({ status: "ok", tools: 1 });
+    const call = await fetch(served.url, {
+      method: "POST",
+      headers: HEADERS,
+      body: callShow("42"),
+    });
+    const body = (await call.json()) as { result: CallToolResult };
+    expect(body.result.isError).toBe(true);
+    expect((await fetch(`${served.origin}/healthz`)).status).toBe(200);
+    expect((await fetch(`${served.origin}/other`)).status).toBe(404);
+  });
+});
+
+// The package as another program sees it. Node resolves a package's own
+// name through its "exports", so these run from the checkout as they would
+// from node_modules; scripts/pack-smoke.mjs repeats them on the packed
+// tarball, installed into an empty project.
+describe("the package's entry points", () => {
+  const node = (script: string) =>
+    promisify(execFile)(
+      process.execPath,
+      ["--input-type=module", "--eval", script],
+      { cwd: ROOT, env: { PATH: process.env["PATH"] ?? "" } },
+    );
+
+  it("imports by its name without writing anything", async () => {
+    const { stdout, stderr } = await node(
+      'const lib = await import("instant-mcp"); process.stdout.write(typeof lib.loadApiDescription);',
+    );
+    expect(stdout).toBe("function");
+    expect(stderr).toBe("");
+  });
+
+  it("does not resolve a path inside the package", async () => {
+    for (const path of ["dist/cli/run.js", "dist/index.js", "package.json"]) {
+      const { stdout } = await node(
+        `try { await import("instant-mcp/${path}"); process.stdout.write("resolved"); } catch (error) { process.stdout.write(error.code); }`,
+      );
+      expect(stdout).toBe("ERR_PACKAGE_PATH_NOT_EXPORTED");
     }
   });
 });

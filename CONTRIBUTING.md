@@ -72,7 +72,11 @@ npm run smoke:extension
 `npm run smoke:pack` builds, packs the package, installs the tarball into an empty temporary
 directory, and runs the installed `instant-mcp`: `--help`, `--version`, `validate` against
 `examples/nws`, then `serve` over HTTP (on a free loopback port) and over stdio, sending
-`initialize` and `tools/list` to each and comparing the tool names. Nothing calls the upstream API.
+`initialize` and `tools/list` to each and comparing the tool names. It then imports the package by
+its name from that directory, as a library: the exported names, the tools of `examples/nws` from
+`buildCatalog`, that `instant-mcp/dist/...` does not resolve, and `tools/list` from a server built
+with `createHttpHandler`; and it type-checks a program that imports every exported type. Nothing
+calls the upstream API.
 It also fails if the tarball contains anything other than `dist/`, `README.md`, `LICENSE`,
 `package.json`, and the two schemas, `schema/instant-mcp.v1.schema.json` and
 `schema/cli-output.v1.schema.json`. CI runs the same checks. After a release,
@@ -179,6 +183,33 @@ and commit the result. `npm test` fails while the committed file differs from th
   rule, to "only the loader rejects" when it cannot.
 - **The file name carries the configuration version**, not the package version. A configuration
   version 2 gets a new file next to this one.
+
+## The library entry
+
+[`src/index.ts`](src/index.ts) is what `import ... from "instant-mcp"` gives another program, and
+the only module `exports` in `package.json` lets one reach. Users read about it in
+[Use Instant MCP from another program](docs/library.md).
+
+- **Every name it exports is a promise.** Removing or changing one is a breaking change. The
+  values and the types are listed in [`test/library-exports.json`](test/library-exports.json);
+  `npm test` fails when the list and the entry differ, and `npm run smoke:pack` checks the list
+  against the packed tarball. To add a name: add it to the entry, to that file, and to
+  `docs/library.md`, in one pull request, and say in the description why the entry needs it.
+- **Keep it small.** A function a host needs goes in [`src/lib/`](src/lib); do not re-export a
+  module's internals to save writing one. The provider interfaces (credentials, policy, HTTP
+  client, cache) stay internal (constitution, principle IV).
+- **No side effects on import, and no `process.env`.** A function that needs a secret or an
+  override takes an `env` argument; nothing in `src/lib/` writes to stdout or stderr.
+- **A token that authenticates a caller is redacted in two places:** the tool result and the
+  log entry, because an argument is encoded into the logged path. A function in `src/lib/` that
+  is given such a token, or reads one, passes it to `registerSecrets` in
+  [`src/lib/server.ts`](src/lib/server.ts), and its test asserts that the token is in neither.
+- **`@internal` in a doc comment** removes a member from the published declarations
+  (`stripInternal` in `tsconfig.build.json`). `Runtime.catalog` and `Runtime.exposure` are marked
+  so: the CLI uses them, a host does not.
+- **The CLI uses the entry.** `validate` and `serve` load the configuration with `loadConfig` and
+  build the runtime with `createRuntime`, imported from `src/index.ts`. Do not give the CLI a
+  second way to do either.
 
 ## Dependencies
 

@@ -10,6 +10,8 @@ import {
  */
 export class InboundAuthError extends Error {
   override readonly name = "InboundAuthError";
+  /** The same for every such error; it does not change between releases. */
+  readonly code = "invalid-server-auth";
 }
 
 type Env = Readonly<Record<string, string | undefined>>;

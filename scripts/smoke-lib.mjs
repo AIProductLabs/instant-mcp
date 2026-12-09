@@ -10,6 +10,10 @@
 // are the same. Nothing here calls the upstream API: `validate` and `serve`
 // read the committed OpenAPI document, and only `initialize` and `tools/list`
 // are sent.
+//
+// The package is also a library (docs/library.md). `smokeLibrary` imports it
+// by its name from the empty project it was installed into, as another
+// program would.
 import { execFileSync, spawn } from "node:child_process";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -25,6 +29,8 @@ const WINDOWS = process.platform === "win32";
 const USE_SHELL = WINDOWS || process.env.PACK_SMOKE_SHELL === "1";
 
 const NWS_CONFIG = join(ROOT, "examples", "nws", "instant-mcp.yaml");
+/** The names the library entry exports: see test/library.test.ts. */
+const LIBRARY_EXPORTS = join(ROOT, "test", "library-exports.json");
 const NWS_TOOLS = ["alerts_active_area", "gridpoint_forecast", "point"];
 const PROTOCOL_VERSION = "2025-06-18";
 /** Longest wait for a server to start, to answer, or to stop. */
@@ -369,8 +375,9 @@ async function toolsOverStdio(installDir) {
 
 /**
  * Runs the installed CLI in `installDir`: `--help`, `--version`, `validate`
- * against the NWS example, and `serve` over HTTP and over stdio. Returns the
- * list of failures, empty when everything passed.
+ * against the NWS example, and `serve` over HTTP and over stdio; then imports
+ * the package as a library ({@link smokeLibrary}). Returns the list of
+ * failures, empty when everything passed.
  */
 export async function smokeInstalled(installDir, expectedVersion) {
   const failures = [];
@@ -431,9 +438,167 @@ export async function smokeInstalled(installDir, expectedVersion) {
       `the tools differ: [${listed.http}] over http, [${listed.stdio}] over stdio`,
     );
   }
+  failures.push(...(await smokeLibrary(installDir)));
+  return failures;
+}
+
+/**
+ * The program `smokeLibrary` runs in the project the package was installed
+ * into. It prints one line of JSON and nothing else: anything the package
+ * wrote while being imported would be in front of it.
+ */
+const LIBRARY_PROGRAM = `
+import http from "node:http";
+import { readFileSync } from "node:fs";
+import * as library from "instant-mcp";
+
+const [config, exportsFile] = process.argv.slice(2);
+const out = { names: Object.keys(library).sort() };
+out.expected = [...JSON.parse(readFileSync(exportsFile, "utf8")).values].sort();
+
+// The acceptance example: the tools of a configuration, without a server.
+const loaded = await library.loadConfig(config);
+if (!loaded.ok) throw new Error(JSON.stringify(loaded.issues));
+const description = await library.loadApiDescription(loaded.config.api.openapi);
+out.catalog = library
+  .buildCatalog(loaded.config, description)
+  .tools.map((tool) => tool.name)
+  .sort();
+
+// A path inside the package is not an entry point.
+out.deep = {};
+for (const path of ["dist/cli/run.js", "dist/index.js"]) {
+  try {
+    await import("instant-mcp/" + path);
+    out.deep[path] = "resolved";
+  } catch (error) {
+    out.deep[path] = error.code;
+  }
+}
+
+// serve --transport http, in this process.
+const runtime = await library.createRuntime(loaded.config);
+const server = http.createServer(await library.createHttpHandler(runtime));
+await new Promise((done) => server.listen(0, "127.0.0.1", done));
+out.url = "http://127.0.0.1:" + server.address().port + "/mcp";
+process.stdout.write(JSON.stringify(out) + "\\n");
+process.stdin.resume();
+process.stdin.once("end", () => server.close(() => process.exit(0)));
+`;
+
+/**
+ * Imports the installed package as a library, from `installDir`: the
+ * exported names, the tools of the NWS example, that a deep import does not
+ * resolve, and `initialize` and `tools/list` against a server built with
+ * `createHttpHandler`. Returns the list of failures.
+ */
+export async function smokeLibrary(installDir) {
+  const failures = [];
+  const script = join(installDir, "library-smoke.mjs");
+  writeFileSync(script, LIBRARY_PROGRAM);
+  const child = spawn(process.execPath, [script, NWS_CONFIG, LIBRARY_EXPORTS], {
+    cwd: installDir,
+    stdio: ["pipe", "pipe", "pipe"],
+  });
+  const server = { child, stdout: "", stderr: "", exited: false };
+  child.stdout.setEncoding("utf8");
+  child.stderr.setEncoding("utf8");
+  child.stdout.on("data", (text) => (server.stdout += text));
+  child.stderr.on("data", (text) => (server.stderr += text));
+  child.stdin.on("error", () => {});
+  server.exit = new Promise((resolve) => {
+    child.once("exit", (code, signal) => {
+      server.exited = true;
+      resolve({ code, signal });
+    });
+    child.on("error", (error) => {
+      if (child.pid !== undefined) return;
+      server.exited = true;
+      server.stderr += `could not start: ${error.message}\n`;
+      resolve({ code: null, signal: null });
+    });
+  });
+  try {
+    await withServe(
+      server,
+      {
+        transport: "library",
+        stop: () => child.stdin.end(),
+        how: "at end of input",
+        checkExit: true,
+      },
+      async () => {
+        await withTimeout(
+          new Promise((resolve, reject) => {
+            const look = () => server.stdout.includes("\n") && resolve();
+            child.stdout.on("data", look);
+            void server.exit.then(() =>
+              reject(
+                new Error(
+                  `library: the program exited before it listened:\n${server.stderr}`,
+                ),
+              ),
+            );
+            look();
+          }),
+          "the library program to listen",
+        );
+        let out;
+        try {
+          out = JSON.parse(server.stdout);
+        } catch {
+          throw new Error(
+            `library: importing the package wrote to stdout: ${server.stdout.slice(0, 200)}`,
+          );
+        }
+        if (server.stderr !== "") {
+          failures.push(
+            `library: importing the package wrote to stderr: ${server.stderr.slice(0, 200)}`,
+          );
+        }
+        if (out.names.join(", ") !== out.expected.join(", ")) {
+          failures.push(
+            `library: the package exports [${out.names.join(", ")}], test/library-exports.json lists [${out.expected.join(", ")}]`,
+          );
+        }
+        const expected = NWS_TOOLS.join(", ");
+        if (out.catalog.join(", ") !== expected) {
+          failures.push(
+            `library: buildCatalog listed [${out.catalog.join(", ")}], expected [${expected}]`,
+          );
+        }
+        for (const [path, outcome] of Object.entries(out.deep)) {
+          if (outcome !== "ERR_PACKAGE_PATH_NOT_EXPORTED") {
+            failures.push(
+              `library: import "instant-mcp/${path}" gave ${outcome}, expected ERR_PACKAGE_PATH_NOT_EXPORTED`,
+            );
+          }
+        }
+        const health = await fetch(new URL("/healthz", out.url), {
+          signal: AbortSignal.timeout(STEP_TIMEOUT_MS),
+        });
+        if (health.status !== 200) {
+          failures.push(`library: GET /healthz returned ${health.status}`);
+        }
+        await health.arrayBuffer();
+        checkInitialize(await postMcp(out.url, INITIALIZE), "library");
+        const listed = toolNames(
+          await postMcp(out.url, TOOLS_LIST),
+          "library",
+        ).join(", ");
+        if (listed !== expected) {
+          failures.push(
+            `library: createHttpHandler listed [${listed}], expected [${expected}]`,
+          );
+        }
+      },
+    );
+  } catch (error) {
+    failures.push(error instanceof Error ? error.message : String(error));
+  }
   return failures;
 }
 
 /** What a passing run printed, for the last line of each script. */
 export const PASSED =
-  "--help, --version, validate, and tools/list over http and stdio passed";
+  "--help, --version, validate, tools/list over http and stdio, and the library entry passed";

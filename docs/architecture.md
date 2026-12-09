@@ -27,6 +27,7 @@ The CLI is the operator interface; MCP is the agent interface. Both use the same
 | Surface | Responsibility | Initial role |
 | --- | --- | --- |
 | CLI | Create, validate, and run configuration | Initial operator workflow |
+| Library | The same steps as functions, for a program that embeds the runtime: `import ... from "instant-mcp"` ([Use Instant MCP from another program](library.md)) | One entry, a small set of functions; `validate` and `serve` are built on them |
 | Execution MCP | Expose selected upstream operations as tools | Initial agent workflow; stdio and Streamable HTTP |
 | Builder MCP | Help an agent inspect an API description and draft configuration | Optional later workflow |
 
@@ -46,6 +47,8 @@ Any builder workflow should produce a proposed configuration for the CLI/runtime
 | Telemetry | Redacted local logs | Metrics and traces | Preserve operational visibility without logging secrets or payloads by default |
 
 Start these as internal interfaces with dependency injection. Document public extension points after multiple implementations prove the contract is useful and stable.
+
+The library entry (`src/index.ts`) does not make these boundaries public. It exports functions that take a configuration and plain values (an `env` object for secrets, a logger), and the package's `exports` field keeps every other module out of reach. A host passes values in; it does not supply a credential provider, a policy or an HTTP client.
 
 ## Caching and performance
 
