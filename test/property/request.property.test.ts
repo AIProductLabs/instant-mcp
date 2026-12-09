@@ -11,6 +11,7 @@ import {
   ArgumentError,
   ArgumentValidator,
   buildRequest,
+  EnvCredentialProvider,
   type HttpRequest,
   type ToolArguments,
 } from "../../src/executor/index.js";
@@ -617,12 +618,12 @@ describe("ApiExecutor: properties", () => {
             const executor = new ApiExecutor({
               baseUrl: base,
               http: httpSettings(),
-              credentials: bearer
-                ? { type: "bearer", env: "TOKEN" }
-                : { type: "header", env: "TOKEN", header },
-              credentialProvider: {
-                resolve: () => Promise.resolve({ header, value }),
-              },
+              credentialProvider: new EnvCredentialProvider(
+                bearer
+                  ? { type: "bearer", env: "TOKEN" }
+                  : { type: "header", env: "TOKEN", header },
+                { TOKEN: token },
+              ),
               httpClient: {
                 send: (request) => {
                   requests.push(request);

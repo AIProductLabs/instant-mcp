@@ -214,8 +214,10 @@ describe("ApiExecutor: redirects", () => {
       res.end();
     });
     const result = await executor(s.origin, {
-      credentials: { type: "bearer", env: "TOKEN" },
-      credentialProvider: new EnvCredentialProvider({ TOKEN: SECRET }),
+      credentialProvider: new EnvCredentialProvider(
+        { type: "bearer", env: "TOKEN" },
+        { TOKEN: SECRET },
+      ),
     }).execute(getItem, { path: { id: "1" } });
     expect(result.isError).toBe(true);
     expect(textOf(result)).toContain("redirect-refused");
@@ -366,8 +368,10 @@ describe("ApiExecutor: credentials and logging", () => {
       parameters: [param("X-Api-Key", "header")],
     });
     const result = await executor(s.origin, {
-      credentials: { type: "header", env: "KEY", header: "X-Api-Key" },
-      credentialProvider: new EnvCredentialProvider({ KEY: SECRET }),
+      credentialProvider: new EnvCredentialProvider(
+        { type: "header", env: "KEY", header: "X-Api-Key" },
+        { KEY: SECRET },
+      ),
       logger: { log: (e) => logs.push(e) },
     }).execute(op, { header: { "X-Api-Key": "attacker" } });
     expect(s.requests[0]?.headers["x-api-key"]).toBe(SECRET);
@@ -406,8 +410,9 @@ describe("ApiExecutor: credentials and logging", () => {
         );
       });
       const result = await executor(s.origin, {
-        credentials,
-        credentialProvider: new EnvCredentialProvider({ TOKEN: SECRET }),
+        credentialProvider: new EnvCredentialProvider(credentials, {
+          TOKEN: SECRET,
+        }),
       }).execute(getItem, { path: { id: "1" } });
       expect(result.isError).toBe(true);
       expect(JSON.stringify(result)).not.toContain(SECRET);
@@ -434,8 +439,10 @@ describe("ApiExecutor: credentials and logging", () => {
       });
       const logs: ExecutionLogEntry[] = [];
       await executor(s.origin, {
-        credentials: { type: "bearer", env: "TOKEN" },
-        credentialProvider: new EnvCredentialProvider({ TOKEN: SECRET }),
+        credentialProvider: new EnvCredentialProvider(
+          { type: "bearer", env: "TOKEN" },
+          { TOKEN: SECRET },
+        ),
         logger: { log: (e) => logs.push(e) },
         maxRedirects: 2,
       }).execute(getItem, { path: { id: "1" } });
@@ -449,8 +456,10 @@ describe("ApiExecutor: credentials and logging", () => {
   it("sends a bearer token", async () => {
     const s = await server((_req, res) => res.end());
     await executor(s.origin, {
-      credentials: { type: "bearer", env: "TOKEN" },
-      credentialProvider: new EnvCredentialProvider({ TOKEN: SECRET }),
+      credentialProvider: new EnvCredentialProvider(
+        { type: "bearer", env: "TOKEN" },
+        { TOKEN: SECRET },
+      ),
     }).execute(getItem, { path: { id: "1" } });
     expect(s.requests[0]?.headers.authorization).toBe(`Bearer ${SECRET}`);
   });
@@ -459,8 +468,10 @@ describe("ApiExecutor: credentials and logging", () => {
     const s = await server((_req, res) => res.end());
     const env: NodeJS.ProcessEnv = {};
     const exec = executor(s.origin, {
-      credentials: { type: "bearer", env: "TOKEN" },
-      credentialProvider: new EnvCredentialProvider(env),
+      credentialProvider: new EnvCredentialProvider(
+        { type: "bearer", env: "TOKEN" },
+        env,
+      ),
     });
     const missing = await exec.execute(getItem, { path: { id: "1" } });
     expect(textOf(missing)).toContain("credential-unavailable");

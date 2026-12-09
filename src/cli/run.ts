@@ -14,7 +14,7 @@ import {
 } from "../config/index.js";
 import {
   encodedForms,
-  EnvCredentialProvider,
+  credentialProviderFor,
   redact,
   redactPath,
   type ExecutionLogEntry,
@@ -1248,9 +1248,13 @@ async function load(
     const runtime = await createRuntime({
       config,
       logger,
-      ...(deps.env !== undefined && {
-        credentialProvider: new EnvCredentialProvider(deps.env),
-      }),
+      ...(deps.env !== undefined &&
+        config.credentials !== undefined && {
+          credentialProvider: credentialProviderFor(
+            config.credentials,
+            deps.env,
+          ),
+        }),
     });
     for (const warning of runtime.description.warnings) {
       const where =

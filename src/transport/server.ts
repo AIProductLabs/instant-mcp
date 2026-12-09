@@ -10,6 +10,7 @@ import type { ListedTool } from "../catalog/index.js";
 import { encodedForms, redact } from "../executor/index.js";
 import { UnknownToolError, type Runtime } from "../runtime/index.js";
 import { CALL_TOOL, DESCRIBE_TOOL } from "../search/index.js";
+import { currentSubject } from "./request-context.js";
 
 export interface McpServerOptions {
   readonly name?: string;
@@ -90,10 +91,13 @@ export function createMcpServer(
       // cut to length, or logged. A name that held a token then contains
       // "[" and "]", which no tool name does, so it is reported as unknown.
       const toolName = redact(name, secrets);
+      const subject = currentSubject();
       const result = await runtime.callTool(
         toolName,
         searchArguments(runtime, toolName, args, secrets),
-        { signal: extra.signal },
+        // The caller's identity goes to the upstream credential provider
+        // only. The token that proved it is never passed on.
+        { signal: extra.signal, ...(subject !== undefined && { subject }) },
       );
       if (secrets.length === 0) return result;
       return {

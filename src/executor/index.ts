@@ -14,6 +14,7 @@ export {
 export { isBlockedAddress } from "./address.js";
 export {
   createStreamLogger,
+  credentialProviderFor,
   EnvCredentialProvider,
   NoopCacheProvider,
   noopLogger,
@@ -39,9 +40,12 @@ export {
 } from "./result.js";
 export {
   HttpClientError,
+  type AppliedCredential,
   type CachedResult,
   type CacheProvider,
+  type CredentialContext,
   type CredentialProvider,
+  type CredentialUnavailable,
   type ExecuteOptions,
   type ExecutionLogEntry,
   type ExecutionLogger,
@@ -49,5 +53,4 @@ export {
   type HttpClientErrorCode,
   type HttpRequest,
   type HttpResponse,
-  type ResolvedCredential,
 } from "./types.js";
