@@ -576,7 +576,13 @@ export class Manager {
       );
     const callsGoTo = loaded.api.baseUrl;
     const overridden = this.#isSet(BASE_URL_ENV);
-    if (credentials.state === "written" && !isSet(credentials.env))
+    // The manager never names a keychain entry, so a written credential is
+    // always read from an environment variable here.
+    if (
+      credentials.state === "written" &&
+      credentials.env !== undefined &&
+      !isSet(credentials.env)
+    )
       return refuse(
         "credential-not-set",
         `these operations need a credential, read from the environment variable ${credentials.env}, which is not set where the server runs. ` +
