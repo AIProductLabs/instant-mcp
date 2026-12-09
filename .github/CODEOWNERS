@@ -6,6 +6,7 @@
 /scripts/release-check.mjs  @jasonsears
 /scripts/pr-title-check.mjs @jasonsears
 /scripts/wait-for-npm.mjs   @jasonsears
+/scripts/release-approval-notice.mjs @jasonsears
 /Dockerfile                 @jasonsears
 /server.json                @jasonsears
 

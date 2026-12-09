@@ -10,6 +10,8 @@ name: Release
 #
 #   verify            checks and audits, then packs the tarball that gets published
 #   publish           uploads that exact tarball to npm, with provenance
+#   approval-notice   comments on the merged release pull request while the
+#                     publish job waits for an approval, with a link to the run
 #   github-release    attaches the tarball to the GitHub Release, creating the
 #                     release from the CHANGELOG section if there is none
 #   verify-published  waits until npm serves the version, installs it, runs
@@ -153,6 +155,39 @@ jobs:
           # repository shorthand "<owner>/<repo>", not as a file path.
           npm publish "./release/instant-mcp-$VERSION.tgz" \
             --provenance --access public --tag "$DIST_TAG"
+
+  approval-notice:
+    # The publish job above waits for an approval and nothing says so: the tag
+    # and the GitHub Release exist, and the version is not on npm. This job
+    # starts when the publish job does and comments on the merged release pull
+    # request with a link to this run, mentioning the required reviewers. It
+    # posts nothing when the run is not waiting. No job needs it and it cannot
+    # fail the run: the release does not depend on the comment.
+    needs: verify
+    if: needs.verify.outputs.already_published != 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    continue-on-error: true
+    permissions:
+      contents: read # the checkout, and the pull request of the tagged commit
+      actions: read # which environments this run is waiting in
+      pull-requests: write # the comment
+    steps:
+      # The tag's checkout supplies the script. Nothing is installed. The
+      # token is not left in the checkout.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+
+      - name: Comment on the release pull request
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: node scripts/release-approval-notice.mjs --tag "$TAG"
 
   github-release:
     needs: [verify, publish]
