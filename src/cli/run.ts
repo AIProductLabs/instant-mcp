@@ -29,7 +29,9 @@ import { runtimeState } from "../lib/runtime.js";
 import { DEFAULT_MAX_OPERATIONS, OpenApiLoadError } from "../openapi/index.js";
 import type { Runtime } from "../runtime/index.js";
 import {
+  createManagedServer,
   createMcpServer,
+  managerNameConflict,
   DEFAULT_MAX_TOOL_TOKENS,
   MAX_TOOL_TOKENS_LIMIT,
   currentRequestToken,
@@ -65,11 +67,7 @@ import {
   reachableUrl,
 } from "./connect.js";
 import { exists, fetchCommand, refreshCommand } from "./fetch.js";
-import {
-  createManagedServer,
-  managerNameConflict,
-  MANAGER_TOOL_NAMES,
-} from "../manage/index.js";
+import { MANAGER_TOOL_NAMES } from "../manage/index.js";
 import { initCommand } from "./init.js";
 import {
   DEFAULT_LOG_MAX_BYTES,

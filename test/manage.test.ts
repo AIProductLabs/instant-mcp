@@ -26,13 +26,15 @@ import {
   generateApprovalCode,
   Manager,
   MANAGER_TOOL_NAMES,
-  MANAGER_TOOLS,
   MAX_CODE_ATTEMPTS,
   PROPOSAL_TTL_MS,
   PROPOSE_TOOL,
   SEARCH_API_TOOL,
 } from "../src/manage/index.js";
-import type { TransportAdapter } from "../src/transport/index.js";
+import {
+  MANAGER_TOOLS,
+  type TransportAdapter,
+} from "../src/transport/index.js";
 import {
   startServer,
   type Recorded,

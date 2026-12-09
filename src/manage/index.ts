@@ -1,4 +1,5 @@
-// Manager mode: `serve --manage` (see specs/050-manager-tools).
+// Manager mode: `serve --manage` (see specs/050-manager-tools). The MCP
+// server that carries these tools is in src/transport/manage-server.ts.
 export {
   APPLY_TOOL,
   FIND_API_TOOL,
@@ -14,10 +15,3 @@ export {
   type ManagerOptions,
   type ManagerResult,
 } from "./manager.js";
-export {
-  APPROVAL_DIALOG_TIMEOUT_MS,
-  createManagedServer,
-  managerNameConflict,
-  MANAGER_TOOLS,
-  type ManagedServerOptions,
-} from "./server.js";
