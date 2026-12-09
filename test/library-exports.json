@@ -3,6 +3,7 @@
     "CatalogError",
     "DescriptionFetchError",
     "InboundAuthError",
+    "KeychainError",
     "OpenApiLoadError",
     "UnknownToolError",
     "buildCatalog",
@@ -11,6 +12,7 @@
     "createRuntime",
     "loadApiDescription",
     "loadConfig",
+    "systemKeychain",
     "validateConfig"
   ],
   "types": [
@@ -37,6 +39,9 @@
     "HttpMethod",
     "HttpSettings",
     "JsonSchema",
+    "Keychain",
+    "KeychainErrorCode",
+    "KeychainReadOptions",
     "ListedTool",
     "LoadApiDescriptionOptions",
     "LoadConfigOptions",
@@ -55,6 +60,7 @@
     "ResponseOptions",
     "Runtime",
     "RuntimeConfig",
+    "SecretName",
     "ServerAuthRef",
     "ServerCors",
     "ServerSettings",

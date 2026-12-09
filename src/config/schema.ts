@@ -3,6 +3,7 @@ import {
   DEFAULT_MAX_DOCUMENT_BYTES,
   MAX_DOCUMENT_BYTES_LIMIT,
 } from "../openapi/parse.js";
+import { SECRET_NAME_PATTERN } from "../keychain/types.js";
 import {
   MAX_PATH_LENGTH,
   parsePath,
@@ -270,31 +271,85 @@ const headerName = z
   });
 
 const CREDENTIALS_ENV =
-  "Name of the environment variable that holds the secret. The secret itself never goes in this file.";
+  "Name of the environment variable that holds the secret. The secret itself never goes in this file. Give env or keychain, not both.";
 
-const credentials = z.discriminatedUnion(
-  "type",
-  [
-    z.strictObject({
-      type: z
-        .literal("bearer")
-        .describe('Sends the secret as "Authorization: Bearer <value>".'),
-      env: envVarName.describe(CREDENTIALS_ENV),
-    }),
-    z.strictObject({
-      type: z
-        .literal("header")
-        .describe(
-          "Sends the secret in the header named by credentials.header.",
-        ),
-      env: envVarName.describe(CREDENTIALS_ENV),
-      header: headerName.describe(
-        "Header name, for example X-API-Key. Headers the HTTP client manages (Host, Content-Length, Connection, Cookie, and similar) are rejected.",
-      ),
-    }),
-  ],
-  { error: "type must be 'bearer' or 'header'" },
-);
+const CREDENTIALS_KEYCHAIN =
+  "Name of an entry in the operating system's keychain, as <service>/<account>, stored with 'instant-mcp secret set'. For a server on a desktop; where there is no keychain (a container, a host), use env. Give env or keychain, not both.";
+
+const keychainName = z
+  .string({ error: "must be a keychain entry name" })
+  .regex(SECRET_NAME_PATTERN, {
+    error:
+      "must be <service>/<account>: two names of letters, digits, '.', '_' or '-', each starting with a letter or digit and at most 64 long",
+  });
+
+// Exactly one place the secret comes from. JSON Schema says the same with
+// oneOf, so an editor marks a section with both or neither.
+const credentialSource = {
+  env: envVarName.optional().describe(CREDENTIALS_ENV),
+  keychain: keychainName.optional().describe(CREDENTIALS_KEYCHAIN),
+};
+const oneSource = (name: string) => ({
+  type: "object",
+  properties: { [name]: {} },
+  required: [name],
+});
+// Under allOf, so the section's own fields stay where a reader of the schema
+// looks for them and this is read as a rule about them.
+const ONE_SOURCE = {
+  allOf: [{ oneOf: [oneSource("env"), oneSource("keychain")] }],
+};
+
+const credentials = z
+  .discriminatedUnion(
+    "type",
+    [
+      z
+        .strictObject({
+          type: z
+            .literal("bearer")
+            .describe('Sends the secret as "Authorization: Bearer <value>".'),
+          ...credentialSource,
+        })
+        .meta(ONE_SOURCE),
+      z
+        .strictObject({
+          type: z
+            .literal("header")
+            .describe(
+              "Sends the secret in the header named by credentials.header.",
+            ),
+          ...credentialSource,
+          header: headerName.describe(
+            "Header name, for example X-API-Key. Headers the HTTP client manages (Host, Content-Length, Connection, Cookie, and similar) are rejected.",
+          ),
+        })
+        .meta(ONE_SOURCE),
+    ],
+    { error: "type must be 'bearer' or 'header'" },
+  )
+  .superRefine((value, ctx) => {
+    if (value.env !== undefined && value.keychain !== undefined)
+      ctx.addIssue({
+        code: "custom",
+        message: "must have env or keychain, not both",
+      });
+    else if (value.env === undefined && value.keychain === undefined)
+      ctx.addIssue({
+        code: "custom",
+        path: ["env"],
+        message: "is required, unless keychain is given",
+      });
+  })
+  .transform((value): CredentialsRef => {
+    const how =
+      value.type === "bearer"
+        ? { type: value.type }
+        : { type: value.type, header: value.header };
+    return value.keychain !== undefined
+      ? { ...how, keychain: value.keychain }
+      : { ...how, env: value.env ?? "" };
+  });
 
 const http = z
   .strictObject({
@@ -767,7 +822,7 @@ export const configDocumentSchema = z.strictObject({
   credentials: credentials.optional().meta({
     title: "credentials",
     description:
-      "The credential sent to the upstream API: a reference to an environment variable, never the secret itself.",
+      "The credential sent to the upstream API: a reference to an environment variable or to an entry in the operating system's keychain, never the secret itself.",
   }),
   http: http.meta({
     title: "http",
@@ -812,9 +867,19 @@ export interface ToolSettings {
 
 export type { ResponseOptions };
 
-export type CredentialsRef =
-  | { readonly type: "bearer"; readonly env: string }
-  | { readonly type: "header"; readonly env: string; readonly header: string };
+/**
+ * Where the secret comes from: an environment variable, or an entry in the
+ * operating system's keychain. Exactly one is set.
+ */
+export type CredentialSource =
+  | { readonly env: string; readonly keychain?: undefined }
+  | { readonly keychain: string; readonly env?: undefined };
+
+export type CredentialsRef = (
+  | { readonly type: "bearer" }
+  | { readonly type: "header"; readonly header: string }
+) &
+  CredentialSource;
 
 export interface HttpSettings {
   readonly timeoutMs: number;

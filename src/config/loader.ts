@@ -142,7 +142,9 @@ export function parseConfig(
   }
 
   const parsed = result.data;
-  if (parsed.credentials && requireCredentialEnv) {
+  // A keychain entry is looked for by whatever starts the server: the
+  // loader reads no keychain.
+  if (parsed.credentials?.env !== undefined && requireCredentialEnv) {
     if (readEnv(env, parsed.credentials.env) === undefined) {
       throw new ConfigError(source, [
         {

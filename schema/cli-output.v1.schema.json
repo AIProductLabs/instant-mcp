@@ -431,11 +431,15 @@
                 "commented",
                 "unsupported"
               ],
-              "description": "written: the configuration names the variable in env. commented: the section is a comment. unsupported: the description asks for schemes instant-mcp cannot send."
+              "description": "written: the configuration names the variable in env, or the keychain entry in keychain. commented: the section is a comment. unsupported: the description asks for schemes instant-mcp cannot send."
             },
             "env": {
               "type": "string",
               "description": "Name of the environment variable. Never its value."
+            },
+            "keychain": {
+              "type": "string",
+              "description": "Name of the entry in the operating system's keychain, when init was given --keychain; env is then absent. Never its value."
             },
             "type": {
               "enum": [

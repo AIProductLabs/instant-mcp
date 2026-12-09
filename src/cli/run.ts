@@ -20,6 +20,11 @@ import {
   type ConfigResult,
   type ToolCallLogger,
 } from "../index.js";
+import {
+  isSecretName,
+  systemKeychain,
+  type Keychain,
+} from "../keychain/index.js";
 import { runtimeState } from "../lib/runtime.js";
 import { DEFAULT_MAX_OPERATIONS, OpenApiLoadError } from "../openapi/index.js";
 import type { Runtime } from "../runtime/index.js";
@@ -77,6 +82,13 @@ import {
   failureDocument,
   type OutputIssue,
 } from "./output.js";
+import {
+  isSecretAction,
+  keychainProblem,
+  SECRET_ACTIONS,
+  SECRET_NAME_RULE,
+  secretCommand,
+} from "./secret.js";
 import { statsCommand } from "./stats.js";
 import {
   isStoreAction,
@@ -139,6 +151,13 @@ export interface CliDeps {
   readonly exec?: CommandRunner;
   /** The time, for the name of a backup file. */
   readonly now?: () => Date;
+  /** The keychain `credentials.keychain` and `secret` use. Default: this system's. */
+  readonly keychain?: Keychain;
+  /**
+   * Reads the value for `secret set`; undefined when the person gave up.
+   * Default: a hidden prompt on a terminal, otherwise all of standard input.
+   */
+  readonly readSecret?: (prompt: string) => Promise<string | undefined>;
 }
 
 const defaultIo: CliIo = {
@@ -171,6 +190,8 @@ Commands:
                    operation was called and which were never used
   store            Make a key for the encrypted store, list what it keeps,
                    replace its key, or delete one owner's records
+  secret           Store an API token in the operating system's keychain,
+                   delete it, or list the names stored
 
 init, operations, validate, fetch and refresh take --json: stdout is then one
 JSON document, also on failure (see docs/json-output.md).
@@ -324,7 +345,8 @@ Only read operations (GET, HEAD, OPTIONS) are selected. Every other operation
 is written as a comment. When the API has more read operations than the limit
 and neither --operations nor --tag is given, none is selected and the choices
 are printed. No credential value is read or written; --token-env only names
-the environment variable.
+the environment variable, and --keychain the entry in the operating system's
+keychain that "instant-mcp secret set" fills.
 
 Options:
   -o, --out <dir>                 Directory to write to (default: the current
@@ -333,6 +355,10 @@ Options:
                                   document's first absolute servers entry,
                                   then the URL argument
       --token-env <NAME>          Environment variable that holds the token
+      --keychain <service>/<account>
+                                  Read the token from this entry of the
+                                  operating system's keychain instead of a
+                                  variable (not with --token-env)
       --operations <id>,<id>...   Select exactly these operationIds
       --tag <name>                Select the read operations with this tag
                                   (may be repeated)
@@ -451,7 +477,8 @@ otherwise the command is printed.
 
 A credential value is not copied. If the configuration names a credential
 variable, the entry gets that variable with an empty value, and the command
-says where to put it.
+says where to put it. If it names a keychain entry (credentials.keychain),
+the entry needs no variable: the server reads the keychain when it runs.
 
 Options:
   -c, --config <path>             Configuration file (YAML or JSON)
@@ -600,6 +627,38 @@ Options:
   -h, --help                      Show help
 `;
 
+const SECRET_HELP = `Usage: instant-mcp secret set <service>/<account>
+       instant-mcp secret delete <service>/<account>
+       instant-mcp secret list
+
+Keep an API token in the operating system's keychain instead of an
+environment variable: the macOS Keychain, Windows Credential Manager, or the
+Secret Service on Linux (GNOME Keyring, KWallet; needs the secret-tool
+command). A configuration then names the entry:
+
+  credentials:
+    type: bearer
+    keychain: instant-mcp/github
+
+and the MCP client's entry needs no "env" with the token in it.
+
+  set       Store a value under the name, in place of any it had. The value
+            is typed at a prompt that does not show it, or read from standard
+            input when that is not a terminal:
+              instant-mcp secret set instant-mcp/github < token.txt
+            It is never taken from an argument, which the shell would keep
+            in its history. Printable ASCII, at most 2048 characters.
+  delete    Remove the entry.
+  list      Print the names that set stored. Never a value.
+
+For a server on your own machine. Where there is no keychain (a container,
+CI, a server without a desktop session) every action fails and says so: use
+credentials.env there.
+
+Options:
+  -h, --help                      Show help
+`;
+
 type OptionName =
   | "config"
   | "owner"
@@ -613,6 +672,7 @@ type OptionName =
   | "allow-private-network"
   | "base-url"
   | "token-env"
+  | "keychain"
   | "operations"
   | "tag"
   | "max-operations"
@@ -648,8 +708,10 @@ interface CommandSpec {
   readonly help: string;
   /** Options the command accepts, besides --help. */
   readonly options: readonly OptionName[];
-  /** Name of the single positional argument, when the command takes one. */
+  /** Name of the first positional argument, when the command takes one. */
   readonly positional?: string;
+  /** The command takes a second positional argument. */
+  readonly secondPositional?: boolean;
   /** The command checks --config and its positional argument itself. */
   readonly checksOwnArguments?: boolean;
 }
@@ -664,6 +726,7 @@ const COMMANDS: Readonly<Record<string, CommandSpec>> = {
       "max-document-bytes",
       "base-url",
       "token-env",
+      "keychain",
       "operations",
       "tag",
       "max-operations",
@@ -746,6 +809,13 @@ const COMMANDS: Readonly<Record<string, CommandSpec>> = {
     positional: "action",
     checksOwnArguments: true,
   },
+  secret: {
+    help: SECRET_HELP,
+    options: [],
+    positional: "action",
+    secondPositional: true,
+    checksOwnArguments: true,
+  },
 };
 
 /**
@@ -815,6 +885,7 @@ async function runCommand(
         port: { type: "string" },
         "base-url": { type: "string" },
         "token-env": { type: "string" },
+        keychain: { type: "string" },
         operations: { type: "string", multiple: true },
         tag: { type: "string", multiple: true },
         "max-operations": { type: "string" },
@@ -888,7 +959,10 @@ async function runCommand(
     if (name !== "version" && !spec.options.includes(name as OptionName))
       return usage(`option --${name} is not valid here`);
   }
-  const extra = rest[spec.positional === undefined ? 0 : 1];
+  const extra =
+    rest[
+      (spec.positional === undefined ? 0 : 1) + (spec.secondPositional ? 1 : 0)
+    ];
   if (extra !== undefined) return usage(`unexpected argument '${extra}'`);
   const positional = rest[0];
   if (
@@ -1043,6 +1117,29 @@ async function runCommand(
     );
   }
 
+  if (command === "secret") {
+    if (positional === undefined)
+      return usage(`<action> is required: one of ${SECRET_ACTIONS.join(", ")}`);
+    if (!isSecretAction(positional))
+      return usage(
+        `unknown action '${positional}'; the actions are ${SECRET_ACTIONS.join(", ")}`,
+      );
+    const name = rest[1];
+    if (positional === "list") {
+      if (name !== undefined) return usage("secret list takes no <name>");
+    } else if (name === undefined) {
+      return usage("<name> is required, as <service>/<account>");
+    } else if (!isSecretName(name)) {
+      // A value given where the name goes is not repeated on the screen.
+      return usage(SECRET_NAME_RULE);
+    }
+    return secretCommand(
+      { action: positional, ...(name !== undefined && { name }) },
+      io,
+      deps,
+    );
+  }
+
   if (command === "install" || command === "uninstall") {
     if (command === "install" && values.list) {
       const other = Object.keys(values).find((name) => name !== "list");
@@ -1133,6 +1230,18 @@ async function runCommand(
     return usage(
       "--token-env must be the name of an environment variable (letters, digits, _), not a token",
     );
+  const keychainEntry = values.keychain;
+  if (keychainEntry !== undefined) {
+    if (tokenEnv !== undefined)
+      return usage(
+        "--keychain and --token-env cannot be used together: the credential comes from one place",
+      );
+    // What was given is not repeated: it may be a token put in the wrong place.
+    if (!isSecretName(keychainEntry))
+      return usage(
+        "--keychain must be the name of a keychain entry, <service>/<account>, such as instant-mcp/github, not a token",
+      );
+  }
   let maxOperations = DEFAULT_MAX_SELECTED_OPERATIONS;
   const rawLimit = values["max-operations"];
   if (rawLimit !== undefined) {
@@ -1155,6 +1264,7 @@ async function runCommand(
     ...(maxDocumentBytes !== undefined && { maxDocumentBytes }),
     ...(baseUrl !== undefined && { baseUrl }),
     ...(tokenEnv !== undefined && { tokenEnv }),
+    ...(keychainEntry !== undefined && { keychain: keychainEntry }),
     operations,
     tags,
     maxOperations,
@@ -1444,10 +1554,24 @@ async function load(
       maxDocumentBytes === undefined
         ? loaded
         : { ...loaded, api: { ...loaded.api, maxDocumentBytes } };
+    // A keychain entry is looked for now, as a credential's variable is
+    // when the file is read: a server that cannot call the API does not
+    // start. Nothing touches a keychain unless the configuration names one.
+    const entry = config.credentials?.keychain;
+    const keychain =
+      entry === undefined ? undefined : (deps.keychain ?? systemKeychain());
+    if (entry !== undefined && keychain !== undefined) {
+      const problem = await keychainProblem(entry, keychain);
+      if (problem !== undefined)
+        throw new ConfigError(config.source, [
+          { path: "credentials.keychain", message: problem },
+        ]);
+    }
     // Credentials resolve from the same environment the configuration was
     // checked against, so an injected env is never mixed with process.env.
     const runtime = await createRuntime(config, {
       env: deps.env ?? process.env,
+      ...(keychain !== undefined && { keychain }),
       logger,
     });
     for (const warning of runtime.description.warnings) {

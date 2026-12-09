@@ -128,7 +128,7 @@
     },
     "credentials": {
       "title": "credentials",
-      "description": "The credential sent to the upstream API: a reference to an environment variable, never the secret itself.",
+      "description": "The credential sent to the upstream API: a reference to an environment variable or to an entry in the operating system's keychain, never the secret itself.",
       "oneOf": [
         {
           "type": "object",
@@ -139,16 +139,44 @@
               "description": "Sends the secret as \"Authorization: Bearer <value>\"."
             },
             "env": {
+              "description": "Name of the environment variable that holds the secret. The secret itself never goes in this file. Give env or keychain, not both.",
               "type": "string",
-              "pattern": "^[A-Za-z_][A-Za-z0-9_]*$",
-              "description": "Name of the environment variable that holds the secret. The secret itself never goes in this file."
+              "pattern": "^[A-Za-z_][A-Za-z0-9_]*$"
+            },
+            "keychain": {
+              "description": "Name of an entry in the operating system's keychain, as <service>/<account>, stored with 'instant-mcp secret set'. For a server on a desktop; where there is no keychain (a container, a host), use env. Give env or keychain, not both.",
+              "type": "string",
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,63}\\/[A-Za-z0-9][A-Za-z0-9._-]{0,63}$"
             }
           },
           "required": [
-            "type",
-            "env"
+            "type"
           ],
-          "additionalProperties": false
+          "additionalProperties": false,
+          "allOf": [
+            {
+              "oneOf": [
+                {
+                  "type": "object",
+                  "properties": {
+                    "env": {}
+                  },
+                  "required": [
+                    "env"
+                  ]
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "keychain": {}
+                  },
+                  "required": [
+                    "keychain"
+                  ]
+                }
+              ]
+            }
+          ]
         },
         {
           "type": "object",
@@ -159,9 +187,14 @@
               "description": "Sends the secret in the header named by credentials.header."
             },
             "env": {
+              "description": "Name of the environment variable that holds the secret. The secret itself never goes in this file. Give env or keychain, not both.",
               "type": "string",
-              "pattern": "^[A-Za-z_][A-Za-z0-9_]*$",
-              "description": "Name of the environment variable that holds the secret. The secret itself never goes in this file."
+              "pattern": "^[A-Za-z_][A-Za-z0-9_]*$"
+            },
+            "keychain": {
+              "description": "Name of an entry in the operating system's keychain, as <service>/<account>, stored with 'instant-mcp secret set'. For a server on a desktop; where there is no keychain (a container, a host), use env. Give env or keychain, not both.",
+              "type": "string",
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,63}\\/[A-Za-z0-9][A-Za-z0-9._-]{0,63}$"
             },
             "header": {
               "type": "string",
@@ -171,10 +204,33 @@
           },
           "required": [
             "type",
-            "env",
             "header"
           ],
-          "additionalProperties": false
+          "additionalProperties": false,
+          "allOf": [
+            {
+              "oneOf": [
+                {
+                  "type": "object",
+                  "properties": {
+                    "env": {}
+                  },
+                  "required": [
+                    "env"
+                  ]
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "keychain": {}
+                  },
+                  "required": [
+                    "keychain"
+                  ]
+                }
+              ]
+            }
+          ]
         }
       ]
     },

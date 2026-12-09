@@ -42,9 +42,14 @@ const REDIRECT_STATUSES = new Set([301, 302, 303, 307, 308]);
  * at most, a name from the configuration: never anything a provider said.
  */
 function unavailableMessage(reason: CredentialUnavailable): string {
-  return reason.unavailable === "env-unset"
-    ? `the upstream credential is not available (environment variable ${reason.env} is unset or empty)`
-    : "the upstream credential could not be obtained";
+  switch (reason.unavailable) {
+    case "env-unset":
+      return `the upstream credential is not available (environment variable ${reason.env} is unset or empty)`;
+    case "keychain-missing":
+      return `the upstream credential is not available (the keychain has no entry named ${reason.keychain}; store it with: instant-mcp secret set ${reason.keychain})`;
+    case "not-obtained":
+      return "the upstream credential could not be obtained";
+  }
 }
 
 /** A call that ends without a response: the tool error to return. */
