@@ -3,7 +3,12 @@ import { dirname, extname, resolve } from "node:path";
 import { parse as parseYaml, YAMLParseError } from "yaml";
 import type { z } from "zod";
 import { ConfigError, type ConfigIssue } from "./errors.js";
-import { configDocumentSchema, type RuntimeConfig } from "./schema.js";
+import {
+  configDocumentSchema,
+  OAUTH_CLIENT_CREDENTIALS,
+  type CredentialsRef,
+  type RuntimeConfig,
+} from "./schema.js";
 
 /** Environment-variable overrides. Only these settings may be overridden. */
 export const ENV_OVERRIDES = {
@@ -142,14 +147,37 @@ export function parseConfig(
   }
 
   const parsed = result.data;
-  if (parsed.credentials && requireCredentialEnv) {
-    if (readEnv(env, parsed.credentials.env) === undefined) {
-      throw new ConfigError(source, [
-        {
-          path: "credentials.env",
-          message: `environment variable ${parsed.credentials.env} is not set`,
-        },
-      ]);
+  const credentials = credentialsOf(parsed.credentials);
+  if (
+    credentials?.type === OAUTH_CLIENT_CREDENTIALS &&
+    !parsed.http.allowPrivateNetwork &&
+    new URL(credentials.tokenUrl).protocol !== "https:"
+  ) {
+    throw new ConfigError(source, [
+      {
+        path: "credentials.tokenUrl",
+        message:
+          "must use https; plain http is accepted only with http.allowPrivateNetwork: true",
+      },
+    ]);
+  }
+  if (credentials !== undefined && requireCredentialEnv) {
+    const unset = (
+      credentials.type === OAUTH_CLIENT_CREDENTIALS
+        ? ([
+            ["clientIdEnv", credentials.clientIdEnv],
+            ["clientSecretEnv", credentials.clientSecretEnv],
+          ] as const)
+        : ([["env", credentials.env]] as const)
+    ).filter(([, name]) => readEnv(env, name) === undefined);
+    if (unset.length > 0) {
+      throw new ConfigError(
+        source,
+        unset.map(([field, name]) => ({
+          path: `credentials.${field}`,
+          message: `environment variable ${name} is not set`,
+        })),
+      );
     }
   }
 
@@ -187,7 +215,7 @@ export function parseConfig(
     http: parsed.http,
     server: parsed.server,
     tools: parsed.tools,
-    ...(parsed.credentials ? { credentials: parsed.credentials } : {}),
+    ...(credentials !== undefined && { credentials }),
     ...(parsed.store !== undefined && {
       store: {
         ...parsed.store,
@@ -196,6 +224,16 @@ export function parseConfig(
     }),
   };
   return config;
+}
+
+/** The section as the runtime holds it: no key that is present but undefined. */
+function credentialsOf(
+  parsed: z.infer<typeof configDocumentSchema>["credentials"],
+): CredentialsRef | undefined {
+  if (parsed === undefined || parsed.type !== OAUTH_CLIENT_CREDENTIALS)
+    return parsed;
+  const { audience, ...rest } = parsed;
+  return audience === undefined ? rest : { ...rest, audience };
 }
 
 function formatFor(source: string): "json" | "yaml" {

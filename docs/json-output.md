@@ -45,7 +45,7 @@ The rules a reader can rely on:
 - **A `code` does not change.** Decide on `code`, show `message`. The wording of a message may change in any release.
 - **Fields are only added within a major version.** A field is not removed, renamed, or given another type, and a code keeps its meaning. A reader must ignore fields and codes it does not know. (Instant MCP is before 1.0; this rule holds from the release that introduced the format.)
 - **On failure the result fields may be missing.** When `ok` is `false`, read `errors` first. A command that failed part of the way keeps what it had worked out: `init` that selected nothing still reports the file it wrote.
-- **No credential value is in any output.** The commands do not read one. A credential appears as the name of an environment variable, a type (`bearer` or `header`) and a header name.
+- **No credential value is in any output.** The commands do not read one. A credential appears as the name of an environment variable, a type (`bearer` or `header`) and a header name, and for an OAuth 2.0 client credentials flow the token endpoint and scopes the description declares.
 - **Text from the API description is cleaned** as it is in the text output and in tool metadata: titles, summaries and tags are single lines without control, zero-width or direction-changing characters, cut to a bounded length. They are still untrusted text: escape them before putting them in a page.
 
 The format is described by a JSON Schema, [`schema/cli-output.v1.schema.json`](../schema/cli-output.v1.schema.json), which is also in the npm package at `node_modules/instant-mcp/schema/cli-output.v1.schema.json`. The tests check the output of every command against it.
@@ -106,7 +106,7 @@ npx instant-mcp operations https://api.weather.gov --json
 | ----- | ------- |
 | `document` | `url` when the document was downloaded (the URL that answered), `path` when the argument was a file; its SHA-256 and size. |
 | `baseUrl`, `baseUrlFrom` | The base URL `init` would use, and where it came from: `--base-url`, `servers` (the document) or `argument` (the URL given). Both `null` when it cannot be worked out, with the warning `base-url-unknown`; `init` then needs `--base-url`. |
-| `credential` | How the API takes a credential, as the description declares it: the scheme's name, `type` (`bearer` or `header`), and `header` for a header. `required` is `true` when a read operation cannot be called without it, and `null` when the read operations need different credentials. `null` when the description declares no scheme Instant MCP can send. |
+| `credential` | How the API takes a credential, as the description declares it: the scheme's name, `type` (`bearer` or `header`), and `header` for a header. `required` is `true` when a read operation cannot be called without it, and `null` when the read operations need different credentials. `null` when the description declares no scheme Instant MCP can send. `clientCredentials.tokenUrl` is present when the scheme is OAuth 2.0 with a client credentials flow on an `https` token endpoint: `credentials.type: oauth2-client-credentials` can then obtain the token. |
 | `securitySchemes` | Every scheme the description declares, and whether Instant MCP can send it. |
 | `operations[].toolName` | The MCP tool name the operation gets: the operationId with every character outside `A-Z a-z 0-9 _ - .` replaced by `_`. |
 | `operations[].summary` | One line, or `null`. |
@@ -129,7 +129,7 @@ npx instant-mcp init https://api.weather.gov --operations point,alerts_active_ar
 | ----- | ------- |
 | `dryRun` | `true` with `--dry-run`. |
 | `api`, `document`, `baseUrl`, `baseUrlFrom` | As for `operations`. `document.path` is where the description is, or would be saved. |
-| `credential` | `state` is `written` (the configuration names the variable `env`), `commented` (the section is a comment, because no variable was named), `unsupported` (the description asks for `schemes` Instant MCP cannot send) or `none`. With `type` and `header` where there is one. `env` is the variable's name, never its value. |
+| `credential` | `state` is `written` (the configuration names the variable `env`), `commented` (the section is a comment, because no variable was named), `unsupported` (the description asks for `schemes` Instant MCP cannot send) or `none`. With `type` and `header` where there is one. `env` is the variable's name, never its value. A `commented` credential has `clientCredentials` (`tokenUrl` and `scopes`) when the comment proposes `type: oauth2-client-credentials`. |
 | `selection` | `explicit` (`--operations` or `--tag`), `all-reads`, `over-limit` (more read operations than `--max-operations`; none selected) or `no-reads`. |
 | `selected` | The operations in the allowlist: `operationId`, `toolName`, `method`, `path`. |
 | `notSelected` | Every other operation, with `reason`: `write` (`init` never selects one), `over-limit`, or `not-chosen`. |
@@ -141,6 +141,8 @@ When nothing is selected, `init` writes the configuration with every operation a
 ## `validate --config <file> --json`
 
 The fields `validate --json` has had since it was added (`configuration`, `api`, `upstream`, `tools`, `toolMode`, `searchable`, `modes`, `toolList`, `notExposed`) are unchanged and described in [Check a configuration](how-to/check-a-configuration.md#get-the-result-as-json). `ok`, `command`, `warnings` and `errors` were added, and an invalid configuration now prints `{"ok": false, ...}` with one error per problem where stdout used to be empty.
+
+With `--check-credentials` the document has `credentials`: `checked` is `true` when a token was asked for and given, with `type` and `tokenUrl` (without its query); `false` when there was nothing to ask, for a `bearer` or `header` credential or none. A token that is not given is the error `credential-unavailable`. No token is in the output.
 
 ## `fetch <url> --json`
 
@@ -174,6 +176,7 @@ The fields `validate --json` has had since it was added (`configuration`, `api`,
 | `parse-error`, `invalid-document`, `unsupported-version`, `limit-exceeded` | all | The document is not JSON or YAML; is not a valid description; is not OpenAPI 3.0, 3.1 or Swagger 2.0; or is beyond a limit of the loader. |
 | `hash-mismatch` | `validate` | The local document is not the one `api.source.sha256` pins. |
 | `invalid-config` | `validate`, `refresh` | A problem in the configuration file. One error per problem, with `path`, the field. |
+| `credential-unavailable` | `validate --check-credentials` | The token endpoint gave no token. The message has its status code, or says that it could not be reached. |
 | `invalid-catalog` | `validate`, `init` | The allowlist cannot become tools: an operationId that is not in the document, two that get the same tool name, an operation no tool can be made from. |
 | `base-url-unknown` | `init` | Neither the document nor the argument says where the API is served. Pass `--base-url`. (A warning for `operations`.) |
 | `unknown-operation`, `write-operation`, `unknown-tag` | `init` | `--operations` names an operationId the document does not have, or a write; `--tag` matches no read operation. |

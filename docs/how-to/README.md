@@ -11,6 +11,7 @@ with [Getting started](../getting-started.md). Every field is described in the
 | Pick the operations an agent may use                | [Choose which operations to expose](choose-operations.md) |
 | Give an agent hundreds of operations without filling its context | [Serve a large API through three tools](serve-a-large-api.md) |
 | Call an API that needs a key or token               | [Add an API key or token](add-credentials.md)            |
+| Call an API whose tokens expire within the hour     | [Call an API that issues short-lived tokens](use-oauth-client-credentials.md) |
 | Let the agent create, change, or delete something   | [Allow a write operation safely](allow-a-write.md)       |
 | Make a large result smaller                         | [Return only the fields an agent needs](shape-a-response.md) |
 | Get completion and error marks while I edit the file | [Get completion in your editor](editor-completion.md)   |

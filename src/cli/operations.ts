@@ -112,6 +112,9 @@ function credentialFields(located: Located): Record<string, unknown> | null {
     ...(scheme.proposal.type === "header" && {
       header: scheme.proposal.header,
     }),
+    ...(scheme.clientCredentials !== undefined && {
+      clientCredentials: scheme.clientCredentials,
+    }),
     // Known only when one scheme serves every read operation.
     required: choice.ok ? choice.required : null,
   };

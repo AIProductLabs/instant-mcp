@@ -20,6 +20,7 @@ import {
   MAX_DOCUMENT_BYTES_LIMIT,
   type RuntimeConfig,
   type ServerSettings,
+  OAUTH_CLIENT_CREDENTIALS,
 } from "../config/index.js";
 import {
   configDocumentSchema,
@@ -349,7 +350,12 @@ export async function envCommand(
   // The credential: from the environment it is sent the way the description
   // declares, so the same code decides, and the result is compared with what
   // the file says.
-  if (operations.length > 0) {
+  const fileCredentials = config.credentials;
+  if (fileCredentials?.type === OAUTH_CLIENT_CREDENTIALS) {
+    problems.push(
+      "credentials: no variable states a token endpoint; from the environment the credential is a value that is sent as it is",
+    );
+  } else if (operations.length > 0) {
     const built = buildConfiguration(
       located.value,
       {
@@ -366,7 +372,7 @@ export async function envCommand(
         openapi: config.api.openapi,
         defaultToken: {
           env: DEFAULT_TOKEN_ENV,
-          present: config.credentials !== undefined,
+          present: fileCredentials !== undefined,
         },
       },
     );
@@ -377,9 +383,7 @@ export async function envCommand(
       const fromEnvironment =
         plan.state === "written" ? how(plan.proposal) : "no credential";
       const fromFile =
-        config.credentials === undefined
-          ? "no credential"
-          : how(config.credentials);
+        fileCredentials === undefined ? "no credential" : how(fileCredentials);
       if (fromEnvironment !== fromFile)
         problems.push(
           `credentials: the file sends ${fromFile}, and a server configured from the environment sends ${fromEnvironment}, as the OpenAPI document declares for these operations`,
@@ -441,12 +445,15 @@ export async function envCommand(
     notes.push(
       `the description is downloaded from ${API_ENV} at every start, and startup stops if it is not the document with the hash in ${API_SHA256_ENV}, which is the hash of ${config.api.openapi}`,
     );
-  if (config.credentials !== undefined)
+  if (
+    fileCredentials !== undefined &&
+    fileCredentials.type !== OAUTH_CLIENT_CREDENTIALS
+  )
     notes.push(
       `not printed: the API's credential. Set ${DEFAULT_TOKEN_ENV} to it, as a secret` +
-        (config.credentials.env === DEFAULT_TOKEN_ENV
+        (fileCredentials.env === DEFAULT_TOKEN_ENV
           ? ""
-          : ` (the file reads it from ${config.credentials.env})`),
+          : ` (the file reads it from ${fileCredentials.env})`),
     );
   if (server.transport === "http" && server.auth?.type === "bearer") {
     const name = server.auth.env[0] ?? DEFAULT_SERVER_TOKEN_ENV;

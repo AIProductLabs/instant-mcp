@@ -128,7 +128,7 @@
     },
     "credentials": {
       "title": "credentials",
-      "description": "The credential sent to the upstream API: a reference to an environment variable, never the secret itself.",
+      "description": "The credential sent to the upstream API: references to environment variables, never the secret itself.",
       "oneOf": [
         {
           "type": "object",
@@ -173,6 +173,55 @@
             "type",
             "env",
             "header"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "oauth2-client-credentials",
+              "description": "Obtains a short-lived access token from tokenUrl with the OAuth 2.0 client credentials grant, and sends it as \"Authorization: Bearer <token>\". The token is kept in memory and replaced shortly before it expires."
+            },
+            "tokenUrl": {
+              "type": "string",
+              "maxLength": 2048,
+              "description": "The authorization server's token endpoint, an https URL. The client secret is sent there, and nowhere else. Plain http is accepted only with http.allowPrivateNetwork: true, and a private, loopback or link-local address is refused without it."
+            },
+            "clientIdEnv": {
+              "type": "string",
+              "pattern": "^[A-Za-z_][A-Za-z0-9_]*$",
+              "description": "Name of the environment variable that holds the client id."
+            },
+            "clientSecretEnv": {
+              "type": "string",
+              "pattern": "^[A-Za-z_][A-Za-z0-9_]*$",
+              "description": "Name of the environment variable that holds the client secret. The secret itself never goes in this file."
+            },
+            "scopes": {
+              "default": [],
+              "description": "Scopes to ask for. Default: none, and the authorization server decides.",
+              "maxItems": 64,
+              "type": "array",
+              "items": {
+                "type": "string",
+                "pattern": "^[\\x21\\x23-\\x5b\\x5d-\\x7e]+$"
+              },
+              "uniqueItems": true
+            },
+            "audience": {
+              "description": "Sent as the audience parameter of the token request, for an authorization server that needs one (Auth0, for example).",
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 2048
+            }
+          },
+          "required": [
+            "type",
+            "tokenUrl",
+            "clientIdEnv",
+            "clientSecretEnv"
           ],
           "additionalProperties": false
         }

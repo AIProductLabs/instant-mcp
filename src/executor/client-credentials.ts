@@ -1,0 +1,286 @@
+import type {
+  HttpSettings,
+  OAuthClientCredentialsRef,
+} from "../config/index.js";
+import { readVersion } from "../cli/version.js";
+import { NodeHttpClient } from "./node-http-client.js";
+import {
+  HttpClientError,
+  type AppliedCredential,
+  type CredentialProvider,
+  type CredentialUnavailable,
+  type HttpClient,
+  type TokenEndpointProblem,
+} from "./types.js";
+
+type Env = Readonly<Record<string, string | undefined>>;
+
+/** A token response is a small JSON object; anything longer is not one. */
+const MAX_TOKEN_RESPONSE_BYTES = 64 * 1024;
+const MAX_TOKEN_LENGTH = 16 * 1024;
+/** Visible ASCII: what can be sent in an Authorization header. */
+const TOKEN_CHARS = /^[\x21-\x7e]+$/;
+/** How long a token is used when the answer does not say (`expires_in`). */
+const DEFAULT_LIFETIME_MS = 60_000;
+/** A token is replaced this long before it expires, or a tenth of its life if that is less. */
+const MAX_RENEW_MARGIN_MS = 60_000;
+/**
+ * The shortest time between two token requests that the upstream API or a
+ * failing token endpoint can cause. An API that answers 401 to every token,
+ * or an endpoint that refuses the client, is then asked at this rate and
+ * not once per tool call.
+ */
+const MIN_REQUEST_INTERVAL_MS = 5_000;
+
+export interface OAuthClientCredentialsOptions {
+  /** The limits and the address rule of upstream requests: the token request has the same. */
+  readonly http: Pick<HttpSettings, "timeoutMs" | "allowPrivateNetwork">;
+  /** Default: {@link NodeHttpClient} honoring `http.allowPrivateNetwork`. */
+  readonly httpClient?: HttpClient;
+  /** Default: the clock. */
+  readonly now?: () => number;
+}
+
+interface Client {
+  readonly id: string;
+  readonly secret: string;
+}
+
+interface Token {
+  readonly value: string;
+  /** The client it was issued to, so a changed variable is not served an old token. */
+  readonly client: Client;
+  readonly obtainedAt: number;
+  /** From here on a new token is asked for. */
+  readonly renewAt: number;
+  /** From here on the token is not sent. */
+  readonly expiresAt: number;
+}
+
+type Obtained = Token | Extract<CredentialUnavailable, { unavailable: string }>;
+
+function sameClient(a: Client, b: Client): boolean {
+  return a.id === b.id && a.secret === b.secret;
+}
+
+/** A value as `application/x-www-form-urlencoded` writes it (RFC 6749, appendix B). */
+function formEncode(value: string): string {
+  return new URLSearchParams({ v: value }).toString().slice(2);
+}
+
+/**
+ * An `oauth2-client-credentials` credential: an access token obtained from
+ * the token endpoint with the client id and secret (RFC 6749, 4.4), sent as
+ * a bearer token. The client authenticates with HTTP Basic.
+ *
+ * The token is kept in memory only, is the same for every caller, and is
+ * asked for on first use and again shortly before it expires. Concurrent
+ * calls share one token request. Nothing the token endpoint answers leaves
+ * this class except the token, a status code, or a fixed reason.
+ */
+export class OAuthClientCredentialsProvider implements CredentialProvider {
+  readonly #ref: OAuthClientCredentialsRef;
+  readonly #env: Env;
+  readonly #timeoutMs: number;
+  readonly #httpClient: HttpClient;
+  readonly #now: () => number;
+  readonly #userAgent = `instant-mcp/${readVersion()}`;
+  #token: Token | undefined;
+  #pending: Promise<Obtained> | undefined;
+  #failed:
+    | { readonly at: number; readonly client: Client; readonly why: Obtained }
+    | undefined;
+
+  constructor(
+    ref: OAuthClientCredentialsRef,
+    env: Env,
+    options: OAuthClientCredentialsOptions,
+  ) {
+    this.#ref = ref;
+    this.#env = env;
+    this.#timeoutMs = options.http.timeoutMs;
+    this.#httpClient =
+      options.httpClient ??
+      new NodeHttpClient({
+        allowPrivateNetwork: options.http.allowPrivateNetwork,
+      });
+    this.#now = options.now ?? Date.now;
+  }
+
+  #read(name: string): string | undefined {
+    // Own keys only, as the config loader reads the environment.
+    const value = Object.hasOwn(this.#env, name) ? this.#env[name] : undefined;
+    return typeof value === "string" && value !== "" ? value : undefined;
+  }
+
+  #client(): Client | CredentialUnavailable {
+    const id = this.#read(this.#ref.clientIdEnv);
+    if (id === undefined)
+      return { unavailable: "env-unset", env: this.#ref.clientIdEnv };
+    const secret = this.#read(this.#ref.clientSecretEnv);
+    if (secret === undefined)
+      return { unavailable: "env-unset", env: this.#ref.clientSecretEnv };
+    return { id, secret };
+  }
+
+  async resolve(): Promise<AppliedCredential | CredentialUnavailable> {
+    const client = this.#client();
+    if ("unavailable" in client) return client;
+    const held = this.#token;
+    const current =
+      held !== undefined && sameClient(held.client, client) ? held : undefined;
+    if (current !== undefined && this.#now() < current.renewAt)
+      return applied(current);
+    const obtained = await this.#obtain(client);
+    if (!("unavailable" in obtained)) return applied(obtained);
+    // The token being replaced is still good until it expires.
+    if (
+      current !== undefined &&
+      this.#token === current &&
+      this.#now() < current.expiresAt
+    )
+      return applied(current);
+    return obtained;
+  }
+
+  /**
+   * The upstream refused the token. It is dropped and a new one is asked
+   * for, unless one was obtained moments ago: then that one is the new
+   * token, or the API refuses every token, and asking again would not help.
+   */
+  async invalidate(): Promise<boolean> {
+    const held = this.#token;
+    if (this.#pending === undefined && held !== undefined) {
+      if (this.#now() - held.obtainedAt < MIN_REQUEST_INTERVAL_MS) return true;
+      this.#token = undefined;
+    }
+    return "headers" in (await this.resolve());
+  }
+
+  secrets(): readonly string[] {
+    const secret = this.#read(this.#ref.clientSecretEnv);
+    return [
+      ...(secret === undefined ? [] : [secret]),
+      ...(this.#token === undefined ? [] : [this.#token.value]),
+    ];
+  }
+
+  /** One token request at a time: whoever asks while it runs gets its answer. */
+  #obtain(client: Client): Promise<Obtained> {
+    if (this.#pending !== undefined) return this.#pending;
+    const failed = this.#failed;
+    if (
+      failed !== undefined &&
+      sameClient(failed.client, client) &&
+      this.#now() - failed.at < MIN_REQUEST_INTERVAL_MS
+    )
+      return Promise.resolve(failed.why);
+    const pending = this.#request(client).then((obtained) => {
+      this.#pending = undefined;
+      if ("unavailable" in obtained) {
+        this.#failed = { at: this.#now(), client, why: obtained };
+      } else {
+        this.#failed = undefined;
+        this.#token = obtained;
+      }
+      return obtained;
+    });
+    this.#pending = pending;
+    return pending;
+  }
+
+  /** Never rejects, and never passes on what the endpoint said. */
+  async #request(client: Client): Promise<Obtained> {
+    const problem = (problem: TokenEndpointProblem): Obtained => ({
+      unavailable: "token-endpoint",
+      problem,
+    });
+    const form = new URLSearchParams({ grant_type: "client_credentials" });
+    if (this.#ref.scopes.length > 0)
+      form.set("scope", this.#ref.scopes.join(" "));
+    if (this.#ref.audience !== undefined)
+      form.set("audience", this.#ref.audience);
+    const basic = Buffer.from(
+      `${formEncode(client.id)}:${formEncode(client.secret)}`,
+    ).toString("base64");
+    let response;
+    try {
+      // Not tied to the call that asked first: other calls wait for the
+      // same answer, and each stops waiting on its own.
+      response = await this.#httpClient.send({
+        method: "POST",
+        url: new URL(this.#ref.tokenUrl),
+        headers: {
+          "user-agent": this.#userAgent,
+          accept: "application/json",
+          "content-type": "application/x-www-form-urlencoded",
+          authorization: `Basic ${basic}`,
+        },
+        body: new TextEncoder().encode(form.toString()),
+        timeoutMs: this.#timeoutMs,
+        maxResponseBytes: MAX_TOKEN_RESPONSE_BYTES,
+      });
+    } catch (error) {
+      return problem({
+        kind: "unreachable",
+        code: error instanceof HttpClientError ? error.code : "network",
+      });
+    }
+    // A redirect is not followed: the secret goes to the configured URL only.
+    if (response.status !== 200)
+      return problem({ kind: "status", status: response.status });
+    if (response.truncated) return problem({ kind: "invalid-response" });
+    let answer: unknown;
+    try {
+      answer = JSON.parse(
+        new TextDecoder("utf-8", { fatal: true }).decode(response.body),
+      );
+    } catch {
+      return problem({ kind: "invalid-response" });
+    }
+    if (typeof answer !== "object" || answer === null || Array.isArray(answer))
+      return problem({ kind: "invalid-response" });
+    const own = (key: string): unknown =>
+      Object.hasOwn(answer, key)
+        ? (answer as Record<string, unknown>)[key]
+        : undefined;
+    const value = own("access_token");
+    const type = own("token_type");
+    if (
+      typeof value !== "string" ||
+      value.length > MAX_TOKEN_LENGTH ||
+      !TOKEN_CHARS.test(value) ||
+      // Only a bearer token can be sent. Some servers leave the type out.
+      (type !== undefined &&
+        (typeof type !== "string" || type.toLowerCase() !== "bearer"))
+    )
+      return problem({ kind: "invalid-response" });
+    const lifetimeMs = lifetime(own("expires_in"));
+    const obtainedAt = this.#now();
+    return {
+      value,
+      client,
+      obtainedAt,
+      renewAt:
+        obtainedAt +
+        lifetimeMs -
+        Math.min(MAX_RENEW_MARGIN_MS, lifetimeMs / 10),
+      expiresAt: obtainedAt + lifetimeMs,
+    };
+  }
+}
+
+/** `expires_in` in milliseconds. Seconds as a number; some servers send a string. */
+function lifetime(expiresIn: unknown): number {
+  const seconds =
+    typeof expiresIn === "string" && /^\d{1,12}$/.test(expiresIn)
+      ? Number(expiresIn)
+      : expiresIn;
+  return typeof seconds === "number" && Number.isFinite(seconds) && seconds >= 0
+    ? seconds * 1000
+    : DEFAULT_LIFETIME_MS;
+}
+
+function applied(token: Token): AppliedCredential {
+  return { headers: { authorization: `Bearer ${token.value}` } };
+}

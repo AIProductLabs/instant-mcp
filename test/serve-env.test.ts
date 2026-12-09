@@ -900,6 +900,17 @@ describe("env --config", () => {
       ["credentials:", "  type: header", "  header: X-Api-Key", "  env: KEY"],
       "credentials: the file sends the x-api-key header, and a server configured from the environment sends a bearer token",
     ],
+    [
+      "a token obtained with OAuth client credentials",
+      [
+        "credentials:",
+        "  type: oauth2-client-credentials",
+        "  tokenUrl: https://auth.example.com/token",
+        "  clientIdEnv: CLIENT_ID",
+        "  clientSecretEnv: CLIENT_SECRET",
+      ],
+      "credentials: no variable states a token endpoint",
+    ],
   ])("refuses %s and prints nothing", async (_what, section, message) => {
     const key = section[0] ?? "";
     // Replace the section of the same name, if the base file has one.

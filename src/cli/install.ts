@@ -16,7 +16,11 @@ import {
 import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { CatalogError } from "../catalog/index.js";
-import { ConfigError, LocalFileConfigProvider } from "../config/index.js";
+import {
+  ConfigError,
+  credentialEnvNames,
+  LocalFileConfigProvider,
+} from "../config/index.js";
 import {
   ClientConfigError,
   CLIENT_IDS,
@@ -159,26 +163,41 @@ export async function installCommand(
   }
 
   const name = args.name ?? serverNameFromTitle(title);
-  const credentialEnv = config.credentials?.env;
-  let secret: string | undefined;
-  if (credentialEnv !== undefined && args.copyEnv) {
-    secret = readEnv(where, credentialEnv);
-    if (secret === undefined)
-      return fail(
-        `--copy-env: environment variable ${credentialEnv} is not set, so there is no value to copy`,
-      );
+  // One variable for a bearer or header credential, two for OAuth client
+  // credentials.
+  const credentialEnvs =
+    config.credentials === undefined
+      ? []
+      : credentialEnvNames(config.credentials);
+  const credentialEnv =
+    credentialEnvs.length === 0 ? undefined : credentialEnvs.join(" and ");
+  const several = credentialEnvs.length > 1;
+  let secrets: Map<string, string> | undefined;
+  if (credentialEnvs.length > 0 && args.copyEnv) {
+    secrets = new Map();
+    for (const name of credentialEnvs) {
+      const value = readEnv(where, name);
+      if (value === undefined)
+        return fail(
+          `--copy-env: environment variable ${name} is not set, so there is no value to copy`,
+        );
+      secrets.set(name, value);
+    }
   }
-  const command = (value: string): ServerCommand =>
+  const copied = secrets;
+  const command = (value: (name: string) => string): ServerCommand =>
     serveCommand({
       version: readVersion(),
       configPath: config.source,
       forceStdio: config.server.transport !== "stdio",
-      env: credentialEnv === undefined ? {} : { [credentialEnv]: value },
+      env: Object.fromEntries(
+        credentialEnvs.map((name) => [name, value(name)]),
+      ),
       platform: where.platform,
     });
   let written: ServerCommand;
   try {
-    written = command(secret ?? "");
+    written = command((name) => copied?.get(name) ?? "");
   } catch (error) {
     if (!(error instanceof UnsafeCommandError)) throw error;
     // The entry would start another command, or the server with a cut-off
@@ -191,11 +210,8 @@ export async function installCommand(
   const client = CLIENTS[args.client];
   // What is printed never holds the value, with --copy-env or without. A
   // file gets an empty value to fill in; a printed command gets a marker.
-  const shown = command(
-    credentialEnv === undefined ||
-      (secret === undefined && client.kind === "file")
-      ? ""
-      : `<value of ${credentialEnv}>`,
+  const shown = command((name) =>
+    copied === undefined && client.kind === "file" ? "" : `<value of ${name}>`,
   );
 
   if (client.kind === "command") {
@@ -203,8 +219,8 @@ export async function installCommand(
     const found = await findExecutable(client.executable, where);
     const reason = args.dryRun
       ? "--dry-run: nothing was run. The command is:"
-      : credentialEnv !== undefined && secret === undefined
-        ? `The configuration reads its credential from ${credentialEnv}. Put the value in this command and run it, or run install again with --copy-env:`
+      : credentialEnv !== undefined && copied === undefined
+        ? `The configuration reads its credential from ${credentialEnv}. Put the value${several ? "s" : ""} in this command and run it, or run install again with --copy-env:`
         : found === undefined
           ? `The '${client.executable}' command was not found on PATH. Run this where ${client.label} is installed:`
           : !found.direct
@@ -216,7 +232,10 @@ export async function installCommand(
     }
     const run = deps.exec ?? runCommand;
     const redact = (text: string) =>
-      secret === undefined ? text : text.split(secret).join("***");
+      [...(copied?.values() ?? [])].reduce(
+        (shown, secret) => shown.split(secret).join("***"),
+        text,
+      );
     // `claude mcp add` refuses a name that exists; --force replaces it.
     if (args.force) await run(found.path, client.removeArgs(name));
     const result = await run(found.path, client.addArgs(name, written));
@@ -228,9 +247,9 @@ export async function installCommand(
     }
     io.stdout(
       `Added "${name}" to ${client.label} with:\n\n  ${display}\n\n` +
-        (secret === undefined
+        (copied === undefined
           ? ""
-          : `The value of ${credentialEnv} was copied into ${client.label}'s configuration, which is plain text.\n`) +
+          : `The value${several ? "s" : ""} of ${credentialEnv} ${several ? "were" : "was"} copied into ${client.label}'s configuration, which is plain text.\n`) +
         `${client.afterChange}\n`,
     );
     return 0;
@@ -255,7 +274,7 @@ export async function installCommand(
     io.stdout(
       `--dry-run: nothing was written. This entry would be ${hasEntry(doc, client.serversKey, name) ? "replaced" : "added"} ` +
         `under "${client.serversKey}" in ${path}:\n\n${entryText}\n` +
-        credentialNote(credentialEnv, secret, path),
+        credentialNote(credentialEnvs, copied !== undefined, path),
     );
     return 0;
   }
@@ -272,7 +291,7 @@ export async function installCommand(
       (target.newDirectory
         ? `${dirname(path)} did not exist and was created. If ${client.label} is not installed here, the file has no effect.\n`
         : "") +
-      credentialNote(credentialEnv, secret, path) +
+      credentialNote(credentialEnvs, copied !== undefined, path) +
       `${client.afterChange}\n`,
   );
   return 0;
@@ -349,15 +368,22 @@ export async function uninstallCommand(
 }
 
 function credentialNote(
-  name: string | undefined,
-  secret: string | undefined,
+  names: readonly string[],
+  copied: boolean,
   path: string,
 ): string {
+  const [name] = names;
   if (name === undefined) return "";
-  return secret === undefined
-    ? `The configuration reads its credential from ${name}, and its value is not copied: the entry has "${name}": "". ` +
-        `Put the value there, in "env" in ${path}, before you use the server; or run install again with --copy-env --force.\n`
-    : `The value of ${name} is copied into ${path}, which is a plain text file.\n`;
+  if (names.length === 1)
+    return copied
+      ? `The value of ${name} is copied into ${path}, which is a plain text file.\n`
+      : `The configuration reads its credential from ${name}, and its value is not copied: the entry has "${name}": "". ` +
+          `Put the value there, in "env" in ${path}, before you use the server; or run install again with --copy-env --force.\n`;
+  const all = names.join(" and ");
+  return copied
+    ? `The values of ${all} are copied into ${path}, which is a plain text file.\n`
+    : `The configuration reads its credential from ${all}, and their values are not copied: the entry has ${names.map((n) => `"${n}": ""`).join(" and ")}. ` +
+        `Put the values there, in "env" in ${path}, before you use the server; or run install again with --copy-env --force.\n`;
 }
 
 function errorCode(error: unknown): string {

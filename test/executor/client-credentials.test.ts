@@ -1,0 +1,579 @@
+// OAuth client credentials as an upstream credential
+// (specs/041-oauth-client-credentials): a token is asked for on first use,
+// kept in memory until shortly before it expires, shared by concurrent
+// calls, and replaced once after a 401. The client secret and the token
+// never reach a log line or a tool result, and the token endpoint is
+// reached under the same address rule as the API.
+import { afterEach, describe, expect, it } from "vitest";
+import type { OAuthClientCredentialsRef } from "../../src/config/index.js";
+import {
+  ApiExecutor,
+  credentialProviderFor,
+  OAuthClientCredentialsProvider,
+  type ExecutionLogEntry,
+} from "../../src/executor/index.js";
+import {
+  httpSettings,
+  operation,
+  startServer,
+  textOf,
+  type Recorded,
+  type TestServer,
+} from "./helpers.js";
+import type http from "node:http";
+
+const CLIENT_ID = "client-id-41";
+const CLIENT_SECRET = "client-secret-41-ZZZZ";
+const ENV = { TEST_CLIENT_ID: CLIENT_ID, TEST_CLIENT_SECRET: CLIENT_SECRET };
+
+const servers: TestServer[] = [];
+afterEach(async () => {
+  await Promise.all(servers.splice(0).map((s) => s.close()));
+});
+
+async function server(...args: Parameters<typeof startServer>) {
+  const s = await startServer(...args);
+  servers.push(s);
+  return s;
+}
+
+/** A token endpoint that issues access-token-1, access-token-2, ... */
+async function tokenEndpoint(
+  answer: (
+    issued: number,
+    req: Recorded,
+  ) => {
+    status?: number;
+    body: unknown;
+    headers?: http.OutgoingHttpHeaders;
+  } = (issued) => ({
+    body: {
+      access_token: `access-token-${issued}`,
+      token_type: "Bearer",
+      expires_in: 3600,
+    },
+  }),
+) {
+  let issued = 0;
+  const s = await server((req, res) => {
+    issued += 1;
+    const { status = 200, body, headers = {} } = answer(issued, req);
+    res.writeHead(status, { "content-type": "application/json", ...headers });
+    res.end(typeof body === "string" ? body : JSON.stringify(body));
+  });
+  return { ...s, url: `${s.origin}/oauth/token` };
+}
+
+function ref(
+  tokenUrl: string,
+  more: Partial<OAuthClientCredentialsRef> = {},
+): OAuthClientCredentialsRef {
+  return {
+    type: "oauth2-client-credentials",
+    tokenUrl,
+    clientIdEnv: "TEST_CLIENT_ID",
+    clientSecretEnv: "TEST_CLIENT_SECRET",
+    scopes: [],
+    ...more,
+  };
+}
+
+/** A clock the test moves. */
+function clock(start = 1_000_000) {
+  let at = start;
+  return { now: () => at, advance: (ms: number) => (at += ms) };
+}
+
+function setup(
+  baseUrl: string,
+  provider: OAuthClientCredentialsProvider | ReturnType<typeof providerFor>,
+) {
+  const logs: ExecutionLogEntry[] = [];
+  const executor = new ApiExecutor({
+    baseUrl,
+    http: httpSettings(),
+    logger: { log: (entry) => logs.push(entry) },
+    credentialProvider: provider,
+  });
+  return { executor, logs };
+}
+
+function providerFor(
+  credentials: OAuthClientCredentialsRef,
+  options: {
+    now?: () => number;
+    env?: Record<string, string | undefined>;
+    allowPrivateNetwork?: boolean;
+  } = {},
+) {
+  return new OAuthClientCredentialsProvider(credentials, options.env ?? ENV, {
+    http: httpSettings({
+      allowPrivateNetwork: options.allowPrivateNetwork ?? true,
+    }),
+    ...(options.now !== undefined && { now: options.now }),
+  });
+}
+
+const read = operation({ operationId: "listItems" });
+const write = operation({
+  operationId: "createItem",
+  method: "POST",
+  requestBody: { required: true, contentType: "application/json", schema: {} },
+});
+
+/** An API that accepts any bearer token and says which one it was sent. */
+const echoing = () =>
+  server((req, res) => {
+    res.writeHead(200, { "content-type": "application/json" });
+    res.end(JSON.stringify({ sent: req.headers.authorization }));
+  });
+
+describe("oauth2-client-credentials: obtaining the token", () => {
+  it("is the provider credentialProviderFor gives for the type", async () => {
+    const tokens = await tokenEndpoint();
+    const provider = credentialProviderFor(ref(tokens.url), ENV, {
+      http: httpSettings(),
+    });
+    expect(provider).toBeInstanceOf(OAuthClientCredentialsProvider);
+    expect(
+      await provider.resolve({ signal: new AbortController().signal }),
+    ).toEqual({ headers: { authorization: "Bearer access-token-1" } });
+  });
+
+  it("asks with the client credentials grant, HTTP Basic, the scopes and the audience", async () => {
+    const tokens = await tokenEndpoint();
+    const api = await echoing();
+    const { executor } = setup(
+      api.origin,
+      providerFor(
+        ref(tokens.url, {
+          scopes: ["read:items", "read:orders"],
+          audience: "https://api.example.com",
+        }),
+        {
+          env: { TEST_CLIENT_ID: "id with space", TEST_CLIENT_SECRET: "s+/=" },
+        },
+      ),
+    );
+    expect((await executor.execute(read, {})).isError).toBeUndefined();
+
+    expect(tokens.requests).toHaveLength(1);
+    const request = tokens.requests[0];
+    expect(request?.method).toBe("POST");
+    expect(request?.url).toBe("/oauth/token");
+    expect(request?.headers["content-type"]).toBe(
+      "application/x-www-form-urlencoded",
+    );
+    // RFC 6749, 2.3.1: id and secret are form-encoded, then joined and encoded.
+    expect(request?.headers.authorization).toBe(
+      `Basic ${Buffer.from("id+with+space:s%2B%2F%3D").toString("base64")}`,
+    );
+    expect(Object.fromEntries(new URLSearchParams(request?.body))).toEqual({
+      grant_type: "client_credentials",
+      scope: "read:items read:orders",
+      audience: "https://api.example.com",
+    });
+    expect(api.requests[0]?.headers.authorization).toBe(
+      "Bearer access-token-1",
+    );
+  });
+
+  it("asks once for several calls, also when they start together", async () => {
+    const tokens = await tokenEndpoint();
+    const api = await echoing();
+    const { executor } = setup(api.origin, providerFor(ref(tokens.url)));
+
+    const together = await Promise.all(
+      [1, 2, 3, 4].map(() => executor.execute(read, {})),
+    );
+    for (const result of together) expect(result.isError).toBeUndefined();
+    expect((await executor.execute(read, {})).isError).toBeUndefined();
+
+    expect(tokens.requests).toHaveLength(1);
+    expect(api.requests.map((r) => r.headers.authorization)).toEqual(
+      Array(5).fill("Bearer access-token-1"),
+    );
+  });
+
+  it("asks again shortly before the token expires, and not earlier", async () => {
+    const time = clock();
+    const tokens = await tokenEndpoint((issued) => ({
+      body: { access_token: `access-token-${issued}`, expires_in: 600 },
+    }));
+    const api = await echoing();
+    const { executor } = setup(
+      api.origin,
+      providerFor(ref(tokens.url), { now: time.now }),
+    );
+
+    await executor.execute(read, {});
+    time.advance(500_000);
+    await executor.execute(read, {});
+    expect(tokens.requests).toHaveLength(1);
+
+    // 600 s of life, replaced 60 s before the end.
+    time.advance(45_000);
+    await executor.execute(read, {});
+    expect(tokens.requests).toHaveLength(2);
+    expect(api.requests.map((r) => r.headers.authorization)).toEqual([
+      "Bearer access-token-1",
+      "Bearer access-token-1",
+      "Bearer access-token-2",
+    ]);
+  });
+
+  it("keeps a token for a minute when the answer does not say how long it lives", async () => {
+    const time = clock();
+    const tokens = await tokenEndpoint((issued) => ({
+      body: { access_token: `access-token-${issued}` },
+    }));
+    const provider = providerFor(ref(tokens.url), { now: time.now });
+
+    await provider.resolve();
+    time.advance(50_000);
+    await provider.resolve();
+    expect(tokens.requests).toHaveLength(1);
+    time.advance(5_000);
+    await provider.resolve();
+    expect(tokens.requests).toHaveLength(2);
+  });
+
+  it("sends the token it has until it expires when it cannot be renewed", async () => {
+    const time = clock();
+    const tokens = await tokenEndpoint((issued) =>
+      issued === 1
+        ? { body: { access_token: "access-token-1", expires_in: 600 } }
+        : { status: 503, body: {} },
+    );
+    const provider = providerFor(ref(tokens.url), { now: time.now });
+
+    await provider.resolve();
+    time.advance(570_000);
+    expect(await provider.resolve()).toEqual({
+      headers: { authorization: "Bearer access-token-1" },
+    });
+    time.advance(40_000);
+    expect(await provider.resolve()).toEqual({
+      unavailable: "token-endpoint",
+      problem: { kind: "status", status: 503 },
+    });
+  });
+
+  it("asks for a new token when the client id or secret changes", async () => {
+    const tokens = await tokenEndpoint();
+    const env: Record<string, string> = { ...ENV };
+    const provider = providerFor(ref(tokens.url), { env });
+
+    await provider.resolve();
+    env["TEST_CLIENT_SECRET"] = "another-secret";
+    expect(await provider.resolve()).toEqual({
+      headers: { authorization: "Bearer access-token-2" },
+    });
+  });
+});
+
+describe("oauth2-client-credentials: a 401 from the API", () => {
+  /** An API that accepts only the token named `good`. */
+  const accepting = (good: () => string) =>
+    server((req, res) => {
+      const ok = req.headers.authorization === `Bearer ${good()}`;
+      res.writeHead(ok ? 200 : 401, { "content-type": "application/json" });
+      res.end(JSON.stringify({ ok }));
+    });
+
+  it("gets one new token and repeats a read once", async () => {
+    const time = clock();
+    const tokens = await tokenEndpoint();
+    const api = await accepting(() => "access-token-2");
+    const { executor, logs } = setup(
+      api.origin,
+      providerFor(ref(tokens.url), { now: time.now }),
+    );
+    // The token is obtained, then revoked upstream while it is cached.
+    const first = await executor.execute(read, {});
+    expect(first.isError).toBe(true);
+    time.advance(10_000);
+
+    const result = await executor.execute(read, {});
+    expect(result.isError).toBeUndefined();
+    expect(textOf(result)).toContain('{"ok":true}');
+    expect(tokens.requests).toHaveLength(2);
+    expect(api.requests.map((r) => r.headers.authorization)).toEqual([
+      "Bearer access-token-1",
+      "Bearer access-token-1",
+      "Bearer access-token-1",
+      "Bearer access-token-2",
+    ]);
+    expect(logs.at(-1)).toMatchObject({ status: 200, outcome: "ok" });
+  });
+
+  it("returns the 401 of a write without sending it again, and has the new token for the next call", async () => {
+    const time = clock();
+    const tokens = await tokenEndpoint();
+    const api = await accepting(() => "access-token-2");
+    const provider = providerFor(ref(tokens.url), { now: time.now });
+    const { executor } = setup(api.origin, provider);
+    await provider.resolve();
+    time.advance(10_000);
+
+    const refused = await executor.execute(write, { body: { name: "x" } });
+    expect(refused.isError).toBe(true);
+    expect(textOf(refused)).toContain("401");
+    expect(api.requests).toHaveLength(1);
+    expect(tokens.requests).toHaveLength(2);
+
+    const next = await executor.execute(write, { body: { name: "x" } });
+    expect(next.isError).toBeUndefined();
+    expect(api.requests).toHaveLength(2);
+    expect(tokens.requests).toHaveLength(2);
+  });
+
+  it("repeats a read once only, when the new token is refused too", async () => {
+    const time = clock();
+    const tokens = await tokenEndpoint();
+    const api = await accepting(() => "no-token-is-good");
+    const provider = providerFor(ref(tokens.url), { now: time.now });
+    const { executor } = setup(api.origin, provider);
+    await provider.resolve();
+    time.advance(10_000);
+
+    const result = await executor.execute(read, {});
+    expect(result.isError).toBe(true);
+    expect(api.requests).toHaveLength(2);
+    expect(tokens.requests).toHaveLength(2);
+  });
+
+  it("does not ask the token endpoint on every call of an API that refuses every token", async () => {
+    const time = clock();
+    const tokens = await tokenEndpoint();
+    const api = await accepting(() => "no-token-is-good");
+    const { executor } = setup(
+      api.origin,
+      providerFor(ref(tokens.url), { now: time.now }),
+    );
+
+    for (let call = 0; call < 6; call++) {
+      await executor.execute(read, {});
+      time.advance(500);
+    }
+    // One token at the start; the 401s within five seconds of it ask for none.
+    expect(tokens.requests).toHaveLength(1);
+    time.advance(5_000);
+    await executor.execute(read, {});
+    expect(tokens.requests).toHaveLength(2);
+  });
+
+  it("gives concurrent refused calls one new token between them", async () => {
+    const time = clock();
+    const tokens = await tokenEndpoint();
+    const api = await accepting(() => "access-token-2");
+    const provider = providerFor(ref(tokens.url), { now: time.now });
+    const { executor } = setup(api.origin, provider);
+    await provider.resolve();
+    time.advance(10_000);
+
+    const results = await Promise.all(
+      [1, 2, 3].map(() => executor.execute(read, {})),
+    );
+    for (const result of results) expect(result.isError).toBeUndefined();
+    expect(tokens.requests).toHaveLength(2);
+  });
+});
+
+describe("oauth2-client-credentials: secrets stay out of results and logs", () => {
+  it("redacts the access token and the client secret from what the API sends back", async () => {
+    const tokens = await tokenEndpoint();
+    // The upstream leaks both: in a redirect path, which is logged, and in
+    // the body, which is returned.
+    const api = await server((req, res) => {
+      const token = (req.headers.authorization ?? "").replace("Bearer ", "");
+      if (req.url === "/items") {
+        res.writeHead(302, { location: `/items/${token}` });
+        res.end();
+        return;
+      }
+      res.writeHead(200, { "content-type": "text/plain" });
+      res.end(
+        `token ${token}, header ${req.headers.authorization}, secret ${CLIENT_SECRET}`,
+      );
+    });
+    const { executor, logs } = setup(api.origin, providerFor(ref(tokens.url)));
+
+    const result = await executor.execute(read, {});
+    const shown = textOf(result) + JSON.stringify(logs);
+    expect(textOf(result)).toContain(
+      "token [REDACTED], header [REDACTED], secret [REDACTED]",
+    );
+    expect(logs[0]?.path).toBe("/items/[REDACTED]");
+    expect(shown).not.toContain("access-token-1");
+    expect(shown).not.toContain(CLIENT_SECRET);
+  });
+
+  it("says nothing the token endpoint said when it refuses the client", async () => {
+    const tokens = await tokenEndpoint(() => ({
+      status: 401,
+      body: {
+        error: "invalid_client",
+        error_description: `bad secret ${CLIENT_SECRET} for ${CLIENT_ID}`,
+      },
+    }));
+    const api = await echoing();
+    const { executor, logs } = setup(api.origin, providerFor(ref(tokens.url)));
+
+    const result = await executor.execute(read, {});
+    expect(result.isError).toBe(true);
+    expect(textOf(result)).toBe(
+      "Error (credential-unavailable): the upstream credential could not be obtained: the token endpoint answered 401",
+    );
+    expect(api.requests).toHaveLength(0);
+    expect(logs).toEqual([
+      expect.objectContaining({
+        outcome: "failed",
+        errorCode: "credential-unavailable",
+      }),
+    ]);
+    const shown = textOf(result) + JSON.stringify(logs);
+    expect(shown).not.toContain(CLIENT_SECRET);
+    expect(shown).not.toContain("invalid_client");
+  });
+
+  it.each([
+    ["not JSON", "<html>sign in</html>"],
+    ["an array", []],
+    ["no access_token", { token_type: "Bearer" }],
+    ["a token that is not a string", { access_token: 12 }],
+    ["an empty token", { access_token: "" }],
+    ["a token with a line break", { access_token: "abc\r\nx-injected: 1" }],
+    ["a token with a space", { access_token: "abc def" }],
+    [
+      "a token type that is not bearer",
+      { access_token: "abc", token_type: "mac" },
+    ],
+    [
+      "an inherited access_token",
+      JSON.parse('{"__proto__":{"access_token":"abc"}}'),
+    ],
+  ] as const)("refuses an answer with %s", async (_name, body) => {
+    const tokens = await tokenEndpoint(() => ({ body }));
+    const api = await echoing();
+    const { executor } = setup(api.origin, providerFor(ref(tokens.url)));
+
+    const result = await executor.execute(read, {});
+    expect(textOf(result)).toBe(
+      "Error (credential-unavailable): the upstream credential could not be obtained: the token endpoint's answer was not a bearer access token",
+    );
+    expect(api.requests).toHaveLength(0);
+  });
+
+  it("does not follow a redirect of the token endpoint", async () => {
+    const elsewhere = await tokenEndpoint();
+    const tokens = await tokenEndpoint(() => ({
+      status: 307,
+      body: {},
+      headers: { location: elsewhere.url },
+    }));
+    const provider = providerFor(ref(tokens.url));
+
+    expect(await provider.resolve()).toEqual({
+      unavailable: "token-endpoint",
+      problem: { kind: "status", status: 307 },
+    });
+    expect(elsewhere.requests).toHaveLength(0);
+  });
+
+  it("does not ask a failing token endpoint again for five seconds", async () => {
+    const time = clock();
+    const tokens = await tokenEndpoint((issued) =>
+      issued === 1
+        ? { status: 500, body: {} }
+        : { body: { access_token: "access-token-2" } },
+    );
+    const provider = providerFor(ref(tokens.url), { now: time.now });
+
+    const failure = {
+      unavailable: "token-endpoint",
+      problem: { kind: "status", status: 500 },
+    };
+    expect(await provider.resolve()).toEqual(failure);
+    time.advance(4_000);
+    expect(await provider.resolve()).toEqual(failure);
+    expect(tokens.requests).toHaveLength(1);
+    time.advance(1_000);
+    expect(await provider.resolve()).toEqual({
+      headers: { authorization: "Bearer access-token-2" },
+    });
+  });
+
+  it("lists the client secret and the token as secrets, and never the client id", async () => {
+    const tokens = await tokenEndpoint();
+    const provider = providerFor(ref(tokens.url));
+    expect(provider.secrets()).toEqual([CLIENT_SECRET]);
+    await provider.resolve();
+    expect(provider.secrets()).toEqual([CLIENT_SECRET, "access-token-1"]);
+  });
+});
+
+describe("oauth2-client-credentials: what is refused before a token is asked for", () => {
+  it.each([
+    ["TEST_CLIENT_ID", { TEST_CLIENT_SECRET: CLIENT_SECRET }],
+    ["TEST_CLIENT_SECRET", { TEST_CLIENT_ID: CLIENT_ID }],
+    [
+      "TEST_CLIENT_SECRET",
+      { TEST_CLIENT_ID: CLIENT_ID, TEST_CLIENT_SECRET: "" },
+    ],
+  ])("names %s when it is unset or empty", async (name, env) => {
+    const tokens = await tokenEndpoint();
+    const api = await echoing();
+    const { executor } = setup(
+      api.origin,
+      providerFor(ref(tokens.url), { env }),
+    );
+
+    const result = await executor.execute(read, {});
+    expect(textOf(result)).toBe(
+      `Error (credential-unavailable): the upstream credential is not available (environment variable ${name} is unset or empty)`,
+    );
+    expect(tokens.requests).toHaveLength(0);
+    expect(api.requests).toHaveLength(0);
+  });
+
+  it("refuses a token endpoint on a private address without http.allowPrivateNetwork", async () => {
+    const tokens = await tokenEndpoint();
+    const api = await echoing();
+    const { executor } = setup(
+      api.origin,
+      providerFor(ref(tokens.url), { allowPrivateNetwork: false }),
+    );
+
+    const result = await executor.execute(read, {});
+    expect(textOf(result)).toBe(
+      "Error (credential-unavailable): the upstream credential could not be obtained: the token endpoint's address is private, loopback, link-local, or reserved; set http.allowPrivateNetwork to allow it",
+    );
+    // Nothing was sent: not the secret to the endpoint, not a call to the API.
+    expect(tokens.requests).toHaveLength(0);
+    expect(api.requests).toHaveLength(0);
+  });
+
+  it("refuses a token endpoint whose name resolves to a loopback address", async () => {
+    const tokens = await tokenEndpoint();
+    const provider = providerFor(
+      ref(tokens.url.replace("127.0.0.1", "localhost")),
+      { allowPrivateNetwork: false },
+    );
+    expect(await provider.resolve()).toEqual({
+      unavailable: "token-endpoint",
+      problem: { kind: "unreachable", code: "blocked-destination" },
+    });
+    expect(tokens.requests).toHaveLength(0);
+  });
+
+  it("reaches it with http.allowPrivateNetwork", async () => {
+    const tokens = await tokenEndpoint();
+    const provider = providerFor(ref(tokens.url), {
+      allowPrivateNetwork: true,
+    });
+    expect(await provider.resolve()).toEqual({
+      headers: { authorization: "Bearer access-token-1" },
+    });
+  });
+});

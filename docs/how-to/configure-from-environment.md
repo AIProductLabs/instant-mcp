@@ -113,8 +113,8 @@ OpenAPI document, so the hosted server stops if it downloads a different one.
 
 `env` refuses a configuration that says something no variable can say, and prints nothing: an
 operation with `allowWrite: true`, `tools.mode: search`, `server.cors`, more than one `server.auth` token, OAuth
-`requiredScopes`, `impliedScopes` or `resource`, a `store` section, or a credential sent another way than the
-OpenAPI document declares. Keep the file for those.
+`requiredScopes`, `impliedScopes` or `resource`, a `store` section, a credential of type
+`oauth2-client-credentials`, or a credential sent another way than the OpenAPI document declares. Keep the file for those.
 
 ## Check it worked
 

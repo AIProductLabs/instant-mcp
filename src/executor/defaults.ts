@@ -1,4 +1,11 @@
-import type { CredentialsRef } from "../config/index.js";
+import {
+  DEFAULT_TIMEOUT_MS,
+  OAUTH_CLIENT_CREDENTIALS,
+  type CredentialsRef,
+  type EnvCredentialsRef,
+  type HttpSettings,
+} from "../config/index.js";
+import { OAuthClientCredentialsProvider } from "./client-credentials.js";
 import type {
   AppliedCredential,
   CachedResult,
@@ -7,6 +14,7 @@ import type {
   CredentialUnavailable,
   ExecutionLogEntry,
   ExecutionLogger,
+  HttpClient,
 } from "./types.js";
 
 type Env = Readonly<Record<string, string | undefined>>;
@@ -19,7 +27,7 @@ type Env = Readonly<Record<string, string | undefined>>;
  */
 export class EnvCredentialProvider implements CredentialProvider {
   constructor(
-    private readonly ref: CredentialsRef,
+    private readonly ref: EnvCredentialsRef,
     private readonly env: Env = process.env,
   ) {}
 
@@ -50,6 +58,17 @@ export class EnvCredentialProvider implements CredentialProvider {
   }
 }
 
+/** What a provider that makes requests of its own needs. */
+export interface CredentialProviderOptions {
+  /**
+   * The `http` section: a token request has the time limit and the address
+   * rule of an upstream request. Default: 30 seconds, no private address.
+   */
+  readonly http?: Pick<HttpSettings, "timeoutMs" | "allowPrivateNetwork">;
+  /** Sends token requests. Default: a client honoring `http.allowPrivateNetwork`. */
+  readonly httpClient?: HttpClient;
+}
+
 /**
  * The provider for a `credentials` section. Every credential type the
  * configuration can name is mapped to its implementation here.
@@ -57,8 +76,17 @@ export class EnvCredentialProvider implements CredentialProvider {
 export function credentialProviderFor(
   ref: CredentialsRef,
   env: Env = process.env,
+  options: CredentialProviderOptions = {},
 ): CredentialProvider {
-  return new EnvCredentialProvider(ref, env);
+  if (ref.type !== OAUTH_CLIENT_CREDENTIALS)
+    return new EnvCredentialProvider(ref, env);
+  return new OAuthClientCredentialsProvider(ref, env, {
+    http: options.http ?? {
+      timeoutMs: DEFAULT_TIMEOUT_MS,
+      allowPrivateNetwork: false,
+    },
+    ...(options.httpClient !== undefined && { httpClient: options.httpClient }),
+  });
 }
 
 /** Default cache: stores nothing. */

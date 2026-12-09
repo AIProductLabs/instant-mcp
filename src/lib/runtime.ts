@@ -19,7 +19,8 @@ export interface ToolCallLogger {
 export interface CreateRuntimeOptions {
   /**
    * Where the upstream credential is read from, on every call: the variable
-   * `credentials.env` names. Default: none, and `process.env` is not read,
+   * `credentials.env` names, or the two an `oauth2-client-credentials`
+   * section names. Default: none, and `process.env` is not read,
    * so with a `credentials` section every call answers
    * `credential-unavailable` until an `env` is passed. The object is read
    * when a tool is called, so a value changed in it later is used.
@@ -78,6 +79,7 @@ export async function createRuntime(
       credentialProvider: credentialProviderFor(
         config.credentials,
         options.env ?? {},
+        { http: config.http },
       ),
     }),
     ...(logger !== undefined && {

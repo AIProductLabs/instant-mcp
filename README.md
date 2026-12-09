@@ -173,7 +173,7 @@ Until 1.0 the configuration schema may still change.
 | `tools.mode: search`: serve a large allowlist through three tools | Available since 0.5.0; see [Serve a large API through three tools](docs/how-to/serve-a-large-api.md) |
 | `response`: return only the fields of a result that an agent needs | Available since 0.5.0; see [Return only the fields an agent needs](docs/how-to/shape-a-response.md) |
 | `server.auth.type: oauth`: people sign in through your identity provider | Preview: verified with Claude Desktop and Auth0 only ([#88](https://github.com/AIProductLabs/instant-mcp/issues/88)) |
-| OAuth client credentials                                                 | Planned ([#41](https://github.com/AIProductLabs/instant-mcp/issues/41)) |
+| `credentials.type: oauth2-client-credentials`: get and renew a short-lived token for the upstream API | Available after 0.5.0; see [Call an API that issues short-lived tokens](docs/how-to/use-oauth-client-credentials.md) |
 | [Claude Desktop extension](docs/how-to/install-in-claude-desktop.md) (`instant-mcp.mcpb`): install from a file, with a form | Attached to each release since 0.5.0; not yet installed by hand in Claude Desktop |
 | Container image `ghcr.io/aiproductlabs/instant-mcp` (amd64 and arm64)    | Published with each release since 0.4.0; see [Run with Docker](docs/how-to/run-with-docker.md) |
 
