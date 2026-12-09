@@ -66,7 +66,7 @@ describe("ApiExecutor: response shaping", () => {
     const s = await respond(200, "application/geo+json", BODY);
     const { executor, entries } = setup(s.origin);
     const result = await executor.execute(getForecast, {});
-    expect(result.isError).toBeUndefined();
+    expect(result.ok).toBe(true);
     expect(textOf(result)).toBe(
       `HTTP 200 OK\nContent-Type: application/geo+json\n\n${SHAPED}\n\n` +
         `[response shaped by the server configuration: fields were left out; ${SHAPED.length} of ${BODY.length} bytes returned]`,
@@ -98,7 +98,7 @@ describe("ApiExecutor: response shaping", () => {
       responses: new Map([["forecast", { ...SELECT, maxBytes: 5 }]]),
     });
     const result = await executor.execute(getForecast, {});
-    expect(result.isError).toBe(true);
+    expect(result.ok).toBe(false);
     expect(textOf(result)).toBe(
       `HTTP 404 Not Found\nContent-Type: application/problem+json\n\n${error}`,
     );

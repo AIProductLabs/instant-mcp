@@ -173,14 +173,14 @@ describe("the executor with a keychain credential", () => {
     });
 
     const refused = await executor.execute(read, {}, { signal });
-    expect(refused.isError).toBe(true);
+    expect(refused.ok).toBe(false);
     expect(textOf(refused)).not.toContain(TOKEN);
 
     // The operator stores a new token; the server is not restarted.
     keychain.entries.set(ENTRY, NEXT);
     clock.now += KEYCHAIN_REREAD_MS;
     const accepted = await executor.execute(read, {}, { signal });
-    expect(accepted.isError).toBeFalsy();
+    expect(accepted.ok).toBe(true);
     expect(textOf(accepted)).toContain("[REDACTED]");
     expect(textOf(accepted)).not.toContain(NEXT);
     expect(upstream.requests.map((r) => r.headers.authorization)).toEqual([

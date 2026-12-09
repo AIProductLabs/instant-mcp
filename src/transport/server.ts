@@ -9,7 +9,11 @@ import {
 } from "@modelcontextprotocol/sdk/types.js";
 import type { ListedTool } from "../catalog/index.js";
 import { encodedForms, redact } from "../executor/index.js";
-import { UnknownToolError, type Runtime } from "../runtime/index.js";
+import {
+  UnknownToolError,
+  type OperationResult,
+  type Runtime,
+} from "../runtime/index.js";
 import { CALL_TOOL, DESCRIBE_TOOL } from "../search/index.js";
 import { currentSubject } from "./request-context.js";
 
@@ -70,6 +74,35 @@ export function toMcpTool(tool: ListedTool): Tool {
 }
 
 /**
+ * The MCP `tools/call` result for a call's neutral result: one text item,
+ * and `isError` when the call was not `ok`. An upstream response is a status
+ * line, the content type and the body; a call that ended without a response
+ * is its error code and message; an answer the runtime made itself is the
+ * answer alone.
+ */
+export function toMcpToolResult(result: OperationResult): CallToolResult {
+  let text: string;
+  if (result.status !== undefined) {
+    const lines = [
+      `HTTP ${result.status}${
+        result.statusText !== undefined ? ` ${result.statusText}` : ""
+      }`,
+    ];
+    if (result.contentType !== undefined)
+      lines.push(`Content-Type: ${result.contentType}`);
+    text = `${lines.join("\n")}\n\n${result.body}`;
+  } else if (result.errorCode !== undefined) {
+    text = `Error (${result.errorCode}): ${result.body}`;
+  } else {
+    text = result.body;
+  }
+  return {
+    ...(!result.ok && { isError: true }),
+    content: [{ type: "text", text }],
+  };
+}
+
+/**
  * One `tools/call` against a runtime: the name is redacted, the call runs,
  * and the result is redacted. `secrets` are the encoded forms of the tokens
  * to replace (see {@link encodedForms}). An unknown tool is an
@@ -93,12 +126,14 @@ export async function callRuntimeTool(
     // "[" and "]", which no tool name does, so it is reported as unknown.
     const toolName = redact(name, secrets);
     const subject = currentSubject();
-    const result = await runtime.callTool(
-      toolName,
-      searchArguments(runtime, toolName, args, secrets),
-      // The caller's identity goes to the upstream credential provider
-      // only. The token that proved it is never passed on.
-      { signal, ...(subject !== undefined && { subject }) },
+    const result = toMcpToolResult(
+      await runtime.callTool(
+        toolName,
+        searchArguments(runtime, toolName, args, secrets),
+        // The caller's identity goes to the upstream credential provider
+        // only. The token that proved it is never passed on.
+        { signal, ...(subject !== undefined && { subject }) },
+      ),
     );
     if (secrets.length === 0) return result;
     return {

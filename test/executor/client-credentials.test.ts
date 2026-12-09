@@ -155,7 +155,7 @@ describe("oauth2-client-credentials: obtaining the token", () => {
         },
       ),
     );
-    expect((await executor.execute(read, {})).isError).toBeUndefined();
+    expect((await executor.execute(read, {})).ok).toBe(true);
 
     expect(tokens.requests).toHaveLength(1);
     const request = tokens.requests[0];
@@ -186,8 +186,8 @@ describe("oauth2-client-credentials: obtaining the token", () => {
     const together = await Promise.all(
       [1, 2, 3, 4].map(() => executor.execute(read, {})),
     );
-    for (const result of together) expect(result.isError).toBeUndefined();
-    expect((await executor.execute(read, {})).isError).toBeUndefined();
+    for (const result of together) expect(result.ok).toBe(true);
+    expect((await executor.execute(read, {})).ok).toBe(true);
 
     expect(tokens.requests).toHaveLength(1);
     expect(api.requests.map((r) => r.headers.authorization)).toEqual(
@@ -386,11 +386,11 @@ describe("oauth2-client-credentials: a 401 from the API", () => {
     );
     // The token is obtained, then revoked upstream while it is cached.
     const first = await executor.execute(read, {});
-    expect(first.isError).toBe(true);
+    expect(first.ok).toBe(false);
     time.advance(10_000);
 
     const result = await executor.execute(read, {});
-    expect(result.isError).toBeUndefined();
+    expect(result.ok).toBe(true);
     expect(textOf(result)).toContain('{"ok":true}');
     expect(tokens.requests).toHaveLength(2);
     expect(api.requests.map((r) => r.headers.authorization)).toEqual([
@@ -412,13 +412,13 @@ describe("oauth2-client-credentials: a 401 from the API", () => {
     time.advance(10_000);
 
     const refused = await executor.execute(write, { body: { name: "x" } });
-    expect(refused.isError).toBe(true);
+    expect(refused.ok).toBe(false);
     expect(textOf(refused)).toContain("401");
     expect(api.requests).toHaveLength(1);
     expect(tokens.requests).toHaveLength(2);
 
     const next = await executor.execute(write, { body: { name: "x" } });
-    expect(next.isError).toBeUndefined();
+    expect(next.ok).toBe(true);
     expect(api.requests).toHaveLength(2);
     expect(tokens.requests).toHaveLength(2);
   });
@@ -433,7 +433,7 @@ describe("oauth2-client-credentials: a 401 from the API", () => {
     time.advance(10_000);
 
     const result = await executor.execute(read, {});
-    expect(result.isError).toBe(true);
+    expect(result.ok).toBe(false);
     expect(api.requests).toHaveLength(2);
     expect(tokens.requests).toHaveLength(2);
   });
@@ -470,7 +470,7 @@ describe("oauth2-client-credentials: a 401 from the API", () => {
     const results = await Promise.all(
       [1, 2, 3].map(() => executor.execute(read, {})),
     );
-    for (const result of results) expect(result.isError).toBeUndefined();
+    for (const result of results) expect(result.ok).toBe(true);
     expect(tokens.requests).toHaveLength(2);
   });
 });
@@ -574,7 +574,7 @@ describe("oauth2-client-credentials: secrets stay out of results and logs", () =
     const { executor, logs } = setup(api.origin, providerFor(ref(tokens.url)));
 
     const result = await executor.execute(read, {});
-    expect(result.isError).toBe(true);
+    expect(result.ok).toBe(false);
     expect(textOf(result)).toBe(
       "Error (credential-unavailable): the upstream credential could not be obtained: the token endpoint answered 401",
     );

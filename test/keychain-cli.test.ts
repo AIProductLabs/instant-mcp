@@ -24,7 +24,9 @@ import {
   systemKeychain,
   validateConfig,
 } from "../src/index.js";
+import type { OperationResult } from "../src/executor/index.js";
 import { KeychainError } from "../src/keychain/index.js";
+import { toMcpToolResult } from "../src/transport/server.js";
 import { startServer, type TestServer } from "./executor/helpers.js";
 import { MemoryKeychain } from "./helpers/keychain.js";
 
@@ -699,8 +701,9 @@ describe("install, for a configuration that names a keychain entry", () => {
 });
 
 describe("the library entry", () => {
-  const textOf = (result: { content: unknown }) =>
-    (result.content as { text: string }[])[0]?.text ?? "";
+  // What an MCP client is given for the runtime's result.
+  const textOf = (result: OperationResult) =>
+    (toMcpToolResult(result).content as { text: string }[])[0]?.text ?? "";
 
   it("reads a keychain only when it is given one", async () => {
     upstream = await startServer((req, res) => {

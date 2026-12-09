@@ -1,4 +1,3 @@
-import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import {
   buildToolCatalog,
   type ArgumentBinding,
@@ -20,6 +19,7 @@ import type {
   ExecutorErrorCode,
   HttpClient,
   CredentialProvider,
+  OperationResult,
 } from "../executor/index.js";
 import {
   OpenApiFileSource,
@@ -52,7 +52,7 @@ export interface OperationExecutor {
     operation: NormalizedOperation,
     args: unknown,
     options?: ExecuteOptions,
-  ): Promise<CallToolResult>;
+  ): Promise<OperationResult>;
 }
 
 export interface RuntimeOptions {
@@ -94,8 +94,10 @@ export class UnknownToolError extends Error {
 
 /**
  * The transport-independent core: the tool catalog plus the invocation path
- * (policy check, argument mapping, executor). Transports only translate
- * protocol messages to {@link Runtime.callTool} and {@link Runtime.tools}.
+ * (policy check, argument mapping, executor). It knows no agent protocol:
+ * {@link Runtime.tools} lists the tools and {@link Runtime.callTool} runs
+ * one and gives an {@link OperationResult}. A front end translates its
+ * protocol's messages to those two and the result back.
  */
 export class Runtime {
   readonly #catalog: ToolCatalog;
@@ -156,7 +158,7 @@ export class Runtime {
     name: string,
     args: unknown,
     options: ExecuteOptions = {},
-  ): Promise<CallToolResult> {
+  ): Promise<OperationResult> {
     const started = Date.now();
     // Calls rejected here never reach the executor, which logs the rest, so
     // each call still yields exactly one entry. Argument values are not logged.
@@ -192,7 +194,10 @@ export class Runtime {
       const answer = (value: unknown) => {
         log({ tool: name, outcome: "ok" });
         return {
-          content: [{ type: "text" as const, text: JSON.stringify(value) }],
+          ok: true,
+          contentType: "application/json",
+          body: JSON.stringify(value),
+          truncated: false,
         };
       };
       if (name === SEARCH_TOOL) {

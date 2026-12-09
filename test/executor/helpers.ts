@@ -1,10 +1,12 @@
 import http from "node:http";
 import type { AddressInfo } from "node:net";
 import type { HttpSettings } from "../../src/config/index.js";
+import type { OperationResult } from "../../src/executor/index.js";
 import type {
   NormalizedOperation,
   NormalizedParameter,
 } from "../../src/openapi/index.js";
+import { toMcpToolResult } from "../../src/transport/server.js";
 
 export interface Recorded {
   method: string;
@@ -94,8 +96,14 @@ export function operation(
   };
 }
 
-/** Text of the first content item of a tool result. */
-export function textOf(result: { content: unknown[] }): string {
-  const first = result.content[0] as { type: string; text?: string };
+/**
+ * The text an MCP client is given: of a neutral result, what the transport
+ * makes of it; of an MCP tool result, its first content item.
+ */
+export function textOf(
+  result: OperationResult | { content: unknown[] },
+): string {
+  const mcp = "content" in result ? result : toMcpToolResult(result);
+  const first = mcp.content[0] as { type: string; text?: string };
   return first.text ?? "";
 }

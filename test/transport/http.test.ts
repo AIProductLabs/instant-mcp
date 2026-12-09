@@ -18,7 +18,10 @@ import {
   isLoopbackAddress,
   type HttpTransportOptions,
 } from "../../src/transport/index.js";
-import type { ExecutionLogEntry } from "../../src/executor/index.js";
+import type {
+  ExecutionLogEntry,
+  OperationResult,
+} from "../../src/executor/index.js";
 import { httpSettings, startServer } from "../executor/helpers.js";
 
 const PETSTORE = resolve(__dirname, "../openapi/fixtures/petstore.yaml");
@@ -46,7 +49,7 @@ async function runtime(): Promise<Runtime> {
   return createRuntime({
     config,
     executor: {
-      async execute(operation, args, options): Promise<CallToolResult> {
+      async execute(operation, args, options): Promise<OperationResult> {
         seenRequestIds.push(currentRequestId());
         seenSignals.push(options?.signal);
         const petId = (args as { path?: { petId?: string } }).path?.petId;
@@ -54,7 +57,9 @@ async function runtime(): Promise<Runtime> {
         if (petId === "slow") await new Promise<void>((r) => (release = r));
         if (petId === "never") await new Promise<void>(() => undefined);
         return {
-          content: [{ type: "text", text: `${operation.operationId} ok` }],
+          ok: true,
+          body: `${operation.operationId} ok`,
+          truncated: false,
         };
       },
     },
@@ -472,7 +477,9 @@ describe("HttpTransportAdapter: bearer token", () => {
       executor: {
         execute: (_operation, args) =>
           Promise.resolve({
-            content: [{ type: "text", text: `echo ${JSON.stringify(args)}` }],
+            ok: true,
+            body: `echo ${JSON.stringify(args)}`,
+            truncated: false,
           }),
       },
     });
@@ -510,17 +517,14 @@ describe("HttpTransportAdapter: bearer token", () => {
       executor: {
         execute: () =>
           Promise.resolve({
-            content: [
-              {
-                type: "text",
-                text: [
-                  `path /v1/pets/${component.replaceAll("'", "%27")}`,
-                  `query ?id=${component}`,
-                  `body {"id":"${escaped}"}`,
-                  `plain ${punctuated}`,
-                ].join("\n"),
-              },
-            ],
+            ok: true,
+            body: [
+              `path /v1/pets/${component.replaceAll("'", "%27")}`,
+              `query ?id=${component}`,
+              `body {"id":"${escaped}"}`,
+              `plain ${punctuated}`,
+            ].join("\n"),
+            truncated: false,
           }),
       },
     });

@@ -27,6 +27,7 @@ import {
   createRuntime,
   UnknownToolError,
   type OperationExecutor,
+  type OperationResult,
   type Runtime,
 } from "../src/runtime/index.js";
 import {
@@ -83,13 +84,15 @@ class RecordingExecutor implements OperationExecutor {
   readonly calls: { operationId: string; args: unknown }[] = [];
   execute(op: NormalizedOperation, args: unknown) {
     this.calls.push({ operationId: op.operationId, args });
-    return Promise.resolve<CallToolResult>({
-      content: [{ type: "text", text: "ok" }],
+    return Promise.resolve<OperationResult>({
+      ok: true,
+      body: "ok",
+      truncated: false,
     });
   }
 }
 
-const json = (result: CallToolResult) =>
+const json = (result: OperationResult | CallToolResult) =>
   JSON.parse(textOf(result)) as {
     total: number;
     operations: { id: string; method: string; path: string }[];
@@ -339,7 +342,7 @@ describe("search_operations", () => {
       { query: "pets", tag: "pets" },
     ]) {
       const result = await r.callTool(SEARCH_TOOL, args);
-      expect(result.isError).toBe(true);
+      expect(result.ok).toBe(false);
       expect(textOf(result)).toMatch(/^Error \(invalid-arguments\)/);
     }
   });
@@ -420,7 +423,7 @@ describe("describe_operation and call_operation", () => {
       const direct = await through(undefined);
       const searched = await through(SEARCH);
       expect(textOf(direct)).toContain("HTTP 200");
-      expect(direct.isError).toBeUndefined();
+      expect(direct.ok).toBe(true);
       expect(searched).toEqual(direct);
       const [first, second] = upstream.requests;
       expect(first?.url).toBe("/v1/pets/a%20b%2B7");
@@ -457,7 +460,7 @@ describe("describe_operation and call_operation", () => {
     for (const id of ["createPet", "listPets"]) {
       for (const tool of [DESCRIBE_TOOL, CALL_TOOL]) {
         const result = await r.callTool(tool, { operation: id });
-        expect(result.isError).toBe(true);
+        expect(result.ok).toBe(false);
         expect(textOf(result)).toBe(
           `Error (invalid-arguments): invalid arguments: "${id}" is a tool of its own; call that tool`,
         );

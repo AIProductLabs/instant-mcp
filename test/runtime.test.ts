@@ -1,5 +1,4 @@
 import { resolve } from "node:path";
-import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import { describe, expect, it } from "vitest";
 import type { RuntimeConfig } from "../src/config/index.js";
 import type { ExecutionLogEntry } from "../src/executor/index.js";
@@ -10,6 +9,7 @@ import {
   groupArguments,
   UnknownToolError,
   type OperationExecutor,
+  type OperationResult,
 } from "../src/runtime/index.js";
 import { httpSettings, textOf } from "./executor/helpers.js";
 
@@ -32,8 +32,10 @@ class RecordingExecutor implements OperationExecutor {
   readonly calls: { operationId: string; args: unknown }[] = [];
   execute(operation: NormalizedOperation, args: unknown) {
     this.calls.push({ operationId: operation.operationId, args });
-    return Promise.resolve<CallToolResult>({
-      content: [{ type: "text", text: "ok" }],
+    return Promise.resolve<OperationResult>({
+      ok: true,
+      body: "ok",
+      truncated: false,
     });
   }
 }
@@ -91,7 +93,7 @@ describe("runtime", () => {
       "petId=1",
     ]) {
       const result = await runtime.callTool("showPetById", args);
-      expect(result.isError).toBe(true);
+      expect(result.ok).toBe(false);
       expect(textOf(result)).toContain("invalid-arguments");
     }
     expect(executor.calls).toEqual([]);
@@ -139,7 +141,7 @@ describe("runtime", () => {
 
     allow = false;
     const result = await runtime.callTool("listPets", {});
-    expect(result.isError).toBe(true);
+    expect(result.ok).toBe(false);
     expect(textOf(result)).toContain("not allowed by configuration");
     expect(executor.calls).toEqual([]);
   });

@@ -62,7 +62,7 @@ describe("ApiExecutor: requests and results", () => {
       query: { tags: ["a", "b"] },
       header: { "X-Request-Id": "r1" },
     });
-    expect(result.isError).toBeUndefined();
+    expect(result.ok).toBe(true);
     expect(textOf(result)).toBe(
       'HTTP 200 OK\nContent-Type: application/json\n\n{"id":"1"}',
     );
@@ -95,7 +95,7 @@ describe("ApiExecutor: requests and results", () => {
     const result = await executor(s.origin).execute(getItem, {
       path: { id: "1" },
     });
-    expect(result.isError).toBe(true);
+    expect(result.ok).toBe(false);
     expect(textOf(result)).toContain("HTTP 404 Not Found");
     expect(textOf(result)).toContain("nope");
   });
@@ -117,7 +117,7 @@ describe("ApiExecutor: requests and results", () => {
       path: { id: "1" },
       url: "http://evil.test/",
     });
-    expect(result.isError).toBe(true);
+    expect(result.ok).toBe(false);
     expect(textOf(result)).toContain("invalid-arguments");
     expect(s.requests).toHaveLength(0);
   });
@@ -128,7 +128,7 @@ describe("ApiExecutor: requests and results", () => {
   ])("refuses %s without sending a request", async (_name, args) => {
     const s = await server((_req, res) => res.end());
     const result = await executor(`${s.origin}/v1`).execute(getItem, args);
-    expect(result.isError).toBe(true);
+    expect(result.ok).toBe(false);
     expect(textOf(result)).toContain("invalid-arguments");
     expect(s.requests).toHaveLength(0);
   });
@@ -139,7 +139,7 @@ describe("ApiExecutor: requests and results", () => {
       path: { id: "@evil.test:80" },
       query: { tags: ["http://evil.test/"] },
     });
-    expect(result.isError).toBeUndefined();
+    expect(result.ok).toBe(true);
     expect(s.requests[0]?.url).toBe(
       "/v1/items/%40evil.test%3A80?tags=http%3A%2F%2Fevil.test%2F",
     );
@@ -154,7 +154,7 @@ describe("ApiExecutor: limits", () => {
     const result = await executor(s.origin, {
       http: httpSettings({ timeoutMs: 100 }),
     }).execute(getItem, { path: { id: "1" } });
-    expect(result.isError).toBe(true);
+    expect(result.ok).toBe(false);
     expect(textOf(result)).toContain("Error (timeout)");
   });
 
@@ -187,7 +187,7 @@ describe("ApiExecutor: limits", () => {
     const result = await executor(s.origin).execute(createItem, {
       body: { name: "x" },
     });
-    expect(result.isError).toBe(true);
+    expect(result.ok).toBe(false);
     expect(textOf(result)).toContain("Error (network)");
     expect(s.requests).toHaveLength(1);
   });
@@ -219,7 +219,7 @@ describe("ApiExecutor: redirects", () => {
         { TOKEN: SECRET },
       ),
     }).execute(getItem, { path: { id: "1" } });
-    expect(result.isError).toBe(true);
+    expect(result.ok).toBe(false);
     expect(textOf(result)).toContain("redirect-refused");
     expect(other.requests).toHaveLength(0);
   });
@@ -261,7 +261,7 @@ describe("ApiExecutor: redirects", () => {
     const result = await executor(s.origin, {
       http: httpSettings({ timeoutMs: 150 }),
     }).execute(getItem, { path: { id: "1" } });
-    expect(result.isError).toBe(true);
+    expect(result.ok).toBe(false);
     expect(textOf(result)).toContain("Error (timeout)");
     expect(textOf(result)).toContain("within 150 ms");
     expect(s.requests.length).toBeLessThanOrEqual(3);
@@ -329,7 +329,7 @@ describe("ApiExecutor: destination safety", () => {
     const result = await executor(`${s.origin}/v1`, {
       logger: { log: (entry) => logs.push(entry) },
     }).execute(operation({ pathTemplate }), {});
-    expect(result.isError).toBe(true);
+    expect(result.ok).toBe(false);
     expect(textOf(result)).toContain("Error (request-rejected)");
     expect(s.requests).toHaveLength(0);
     expect(logs).toMatchObject([
@@ -345,7 +345,7 @@ describe("ApiExecutor: destination safety", () => {
       const result = await executor(`http://${host}:${port}`, {
         http: httpSettings({ allowPrivateNetwork: false }),
       }).execute(getItem, { path: { id: "1" } });
-      expect(result.isError).toBe(true);
+      expect(result.ok).toBe(false);
       expect(textOf(result)).toContain("blocked-destination");
       expect(s.requests).toHaveLength(0);
     },
@@ -414,7 +414,7 @@ describe("ApiExecutor: credentials and logging", () => {
           TOKEN: SECRET,
         }),
       }).execute(getItem, { path: { id: "1" } });
-      expect(result.isError).toBe(true);
+      expect(result.ok).toBe(false);
       expect(JSON.stringify(result)).not.toContain(SECRET);
       expect(textOf(result)).toContain("[REDACTED]");
     },
@@ -510,7 +510,7 @@ describe("ApiExecutor: cancellation", () => {
     cancel.abort();
 
     const result = await pending;
-    expect(result.isError).toBe(true);
+    expect(result.ok).toBe(false);
     expect(textOf(result)).toContain("Error (cancelled)");
     // Long before the 30 s timeout, and nothing is left running.
     expect(Date.now() - started).toBeLessThan(5_000);
