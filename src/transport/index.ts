@@ -6,7 +6,15 @@ export {
   createMcpServer,
   toMcpTool,
   type McpServerOptions,
+  type Server,
 } from "./server.js";
+export {
+  APPROVAL_DIALOG_TIMEOUT_MS,
+  createManagedServer,
+  managerNameConflict,
+  MANAGER_TOOLS,
+  type ManagedServerOptions,
+} from "./manage-server.js";
 export {
   BYTES_PER_TOKEN,
   DEFAULT_MAX_TOOL_TOKENS,

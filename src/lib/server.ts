@@ -1,7 +1,6 @@
 // Library entry: the MCP server and the HTTP handler (see docs/library.md).
 // `serve` is made of these two pieces plus a listener.
 import type { IncomingMessage, ServerResponse } from "node:http";
-import type { Server } from "@modelcontextprotocol/sdk/server/index.js";
 import { readVersion } from "../cli/version.js";
 import type { Runtime } from "../runtime/index.js";
 import {
@@ -12,7 +11,10 @@ import {
 } from "../transport/http.js";
 import { resolveInboundAuth } from "../transport/inbound.js";
 import { currentRequestToken } from "../transport/request-context.js";
-import { createMcpServer as buildMcpServer } from "../transport/server.js";
+import {
+  createMcpServer as buildMcpServer,
+  type Server,
+} from "../transport/server.js";
 import type { Env } from "./config.js";
 import { runtimeState } from "./runtime.js";
 

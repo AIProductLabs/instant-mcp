@@ -13,6 +13,9 @@ import { UnknownToolError, type Runtime } from "../runtime/index.js";
 import { CALL_TOOL, DESCRIBE_TOOL } from "../search/index.js";
 import { currentSubject } from "./request-context.js";
 
+/** The official SDK's server class, for code outside this directory. */
+export type { Server };
+
 export interface McpServerOptions {
   readonly name?: string;
   readonly version: string;

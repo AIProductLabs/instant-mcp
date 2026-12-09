@@ -11,7 +11,6 @@ import {
 import type { Outcome } from "../cli/init.js";
 import type { ExecutionLogger } from "../executor/index.js";
 import type { Runtime } from "../runtime/index.js";
-import { callRuntimeTool, toMcpTool } from "../transport/server.js";
 import {
   APPLY_TOOL,
   FIND_API_TOOL,
@@ -23,7 +22,8 @@ import {
   SEARCH_API_TOOL,
   type ApprovalAnswer,
   type ManagerOptions,
-} from "./manager.js";
+} from "../manage/manager.js";
+import { callRuntimeTool, toMcpTool } from "./server.js";
 
 /** How long the person has to answer the client's dialog. */
 export const APPROVAL_DIALOG_TIMEOUT_MS = 5 * 60 * 1000;
