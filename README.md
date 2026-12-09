@@ -176,6 +176,7 @@ Until 1.0 the configuration schema may still change.
 | OAuth client credentials                                                 | Planned ([#41](https://github.com/AIProductLabs/instant-mcp/issues/41)) |
 | [Claude Desktop extension](docs/how-to/install-in-claude-desktop.md) (`instant-mcp.mcpb`): install from a file, with a form | Attached to each release since 0.5.0; not yet installed by hand in Claude Desktop |
 | Container image `ghcr.io/aiproductlabs/instant-mcp` (amd64 and arm64)    | Published with each release since 0.4.0; see [Run with Docker](docs/how-to/run-with-docker.md) |
+| Deploy recipe for Fly.io: a `fly.toml` for the published image, and what every deployment needs | In the repository, in [`deploy/fly/`](deploy/fly/README.md) and [Deploy to a host](docs/deploy.md); not yet run against a Fly.io account |
 
 ## Links
 
