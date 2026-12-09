@@ -51,6 +51,41 @@ Start these as internal interfaces with dependency injection. Document public ex
 
 The library entry (`src/index.ts`) does not make these boundaries public. It exports functions that take a configuration and plain values (an `env` object for secrets, the operating system's keychain when the host asks for it, a logger), and the package's `exports` field keeps every other module out of reach. A host passes values in; it does not supply a credential provider, a policy or an HTTP client.
 
+## Agent protocols
+
+The agent protocol is a boundary too. MCP is the only one today, and all of it is in `src/transport`. The core (the configuration, the API description, the catalog, the policy, the executor and the runtime that joins them) knows no agent protocol.
+
+```mermaid
+flowchart LR
+    A["Agent, over MCP"] --> B["src/transport"]
+    X["Agent, over another protocol"] -.-> Y["Another front end"]
+    B --> C["Runtime: catalog, policy, executor"]
+    Y -.-> C
+    C --> D["Configured upstream API"]
+```
+
+A front end is the code that speaks one agent protocol. It is given a `Runtime` (`src/runtime`) and uses two things on it:
+
+| The front end needs | It uses | What it gets |
+| --- | --- | --- |
+| The tools to offer | `runtime.tools` | Each tool's name, title, description, JSON Schema for its arguments, and annotations, as plain values |
+| To run a call | `runtime.callTool(name, args, { signal, subject })` | An `OperationResult`: `ok`, the upstream `status`, `statusText` and `contentType`, the `body` as text, `truncated`, or an `errorCode` when the call ended without a response |
+
+A new front end must implement:
+
+- **The tool list in its protocol's form**, from `runtime.tools`. `toMcpTool` in `src/transport/server.ts` is the MCP version.
+- **A call**: pass the tool name and the arguments to `runtime.callTool` as the agent sent them. The runtime validates them; the front end does not.
+- **The result in its protocol's form**, from the `OperationResult`. `toMcpToolResult` is the MCP version. An `UnknownToolError` becomes the protocol's own error for a tool that does not exist.
+- **Cancellation**: abort the `signal` when the agent cancels the call or disconnects, so the upstream request stops.
+- **The caller, when the front end authenticates one**: checking the caller's token is the front end's job. It passes only the resulting `subject` to `callTool`, never the token, and it redacts its own tokens from tool names, results and error messages (the executor redacts the upstream credential).
+- **Its listener and shutdown**: reading and writing the protocol's messages, and closing when the server stops.
+
+Every front end goes through the same catalog, policy and executor. A front end does not read the API description, build its own tool list, check policy, or make an upstream request: all of that is behind `runtime.tools` and `runtime.callTool`. An operation the allowlist does not select therefore cannot be reached through any protocol, and a rule added to the policy or the executor applies to every front end at once.
+
+Lint enforces the direction of the dependency. `@modelcontextprotocol/sdk` and its subpaths may be imported only under `src/transport`, and under `src/cli` where it wires a front end to a runtime; anywhere else under `src/` the import fails `npm run lint` (`eslint.config.js`, tested by `test/lint-mcp-sdk-boundary.test.ts`). Tests may import the SDK as a client. If code outside those directories needs something from the SDK, move that code into `src/transport`; do not add its directory to the rule. A second protocol would get a directory and a rule of its own in the same way.
+
+There is one front end, and no plugin system for adding others from outside the package. Like the provider boundaries, this is an internal contract until a second implementation shows it is the right one.
+
 ## Caching and performance
 
 Caching is optional and disabled by default.
