@@ -9,8 +9,11 @@ permissions:
   contents: read
 
 jobs:
-  check:
+  # Once, on Ubuntu and the current LTS: the checks whose result does not
+  # depend on the platform or on the Node.js version.
+  lint:
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
@@ -28,15 +31,44 @@ jobs:
       - name: Check release metadata
         run: node scripts/release-check.mjs
       - run: npm run lint
+      # Against the type definitions of Node.js 22.12, the declared minimum
+      # (@types/node is held there): an API added later is a type error.
       - run: npm run typecheck
+
+  # Tests, build and the packed tarball on every platform the docs name, on
+  # the declared minimum Node.js (package.json "engines", pinned exactly), on
+  # the current LTS line and on the current release line. See "Platforms and
+  # Node.js versions" in CONTRIBUTING.md.
+  test:
+    name: test (${{ matrix.os }}, node ${{ matrix.node }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+        node: ["22.12.0", "lts/*", "current"]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: ${{ matrix.node }}
+          cache: npm
+      - run: npm ci --ignore-scripts
+      # Coverage is measured in one cell. The floors in vitest.config.ts were
+      # taken there, and the figure moves a little between platforms.
+      - name: Test
+        if: ${{ !(matrix.os == 'ubuntu-latest' && matrix.node == 'lts/*') }}
+        run: npm test
       # The tests, with coverage: prints the table and fails below the floors
       # in vitest.config.ts (see "Coverage" in CONTRIBUTING.md). The property
       # tests are among them: 200 cases each from a fixed seed, which a
       # failure prints with the command that repeats it ("Property tests").
       - name: Test with coverage
+        if: ${{ matrix.os == 'ubuntu-latest' && matrix.node == 'lts/*' }}
         run: npm run test:coverage
       - name: Upload the HTML coverage report
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && matrix.os == 'ubuntu-latest' && matrix.node == 'lts/*' }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: coverage-report
@@ -49,9 +81,29 @@ jobs:
       - name: Smoke test the packed tarball
         run: npm run smoke:pack
       # Builds the Claude Desktop extension from this code, validates its
-      # manifest with the packaging tool, and starts the packed server.
+      # manifest with the packaging tool, and starts the packed server. Once:
+      # the packaging tool comes from npm and has its own Node.js range.
       - name: Build and run the Claude Desktop extension
+        if: ${{ matrix.os == 'ubuntu-latest' && matrix.node == 'lts/*' }}
         run: npm run smoke:extension
+
+  # The required status check of the `main` ruleset, under the name it has
+  # always had. It passes only when `lint` and every cell of `test` passed, so
+  # the matrix can change without anyone editing the ruleset.
+  check:
+    if: ${{ always() }}
+    needs: [lint, test]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Every job passed
+        env:
+          LINT: ${{ needs.lint.result }}
+          TEST: ${{ needs.test.result }}
+        run: |
+          echo "lint: $LINT"
+          echo "test: $TEST"
+          test "$LINT" = success && test "$TEST" = success
 
   # Fails a pull request that adds a dependency (npm package or action) with a
   # known high-severity vulnerability, or with a license outside the list.

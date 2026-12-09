@@ -89,10 +89,41 @@ downloads the packaging tool from npm, and calls no API.
 A change to the `Dockerfile`, to `examples/docker/` or to the image's smoke test also runs the
 `Docker` workflow, which builds the image and starts it: see [Container image](#container-image).
 
+### Platforms and Node.js versions
+
+CI runs the tests, the build and `npm run smoke:pack` on Ubuntu, macOS and Windows, each on three
+versions of Node.js: 22.12.0, the minimum that `engines` in `package.json` declares, pinned exactly;
+the current LTS line; and the current release line. The audit, the release metadata check, lint,
+typecheck, the coverage floors and `npm run smoke:extension` run once, on Ubuntu with the current
+LTS.
+
+The job `check` passes only when all of these passed. It is the CI status check the `main`
+ruleset requires, so the matrix can change without a change to the ruleset.
+
+Two things keep the code inside what Node.js 22.12 supports:
+
+- **`@types/node` is held at 22.12**, so `npm run typecheck` fails on an API that a later Node.js
+  added, and `lib` in `tsconfig.json` does the same for the language's built-in objects. Dependabot
+  is told to leave `@types/node` there.
+- **The tests run on Node.js 22.12.0**, which catches what the types cannot: an API whose behavior
+  changed, or a development tool that no longer runs on it.
+
+To raise the minimum, change `engines`, `@types/node`, the Dependabot rule, the version in
+[`ci.yml`](.github/workflows/ci.yml) and the version the documentation states, in one pull request.
+
+A test must not be skipped on a platform without an issue that explains why. Where a platform
+cannot do what a test needs, check the rule another way, as the test for `127.0.0.2` in
+`test/transport/http.test.ts` does: macOS has no such address, so there the test checks that the
+refusal came from the system and not from the loopback rule.
+
+[`.gitattributes`](.gitattributes) checks text files out with LF line endings on every platform,
+Windows included, so the formatting check and the tests that compare committed files read the same
+bytes everywhere.
+
 ## Coverage
 
 `npm run test:coverage` runs the tests, prints a coverage table and fails when coverage is below
-the floors in [`vitest.config.ts`](vitest.config.ts). CI runs it in place of `npm test`, and
+the floors in [`vitest.config.ts`](vitest.config.ts). CI runs it in place of `npm test` in one cell of the matrix (Ubuntu, current LTS), and
 uploads the HTML report as the `coverage-report` artifact of the workflow run (kept 14 days).
 Locally the report is `coverage/index.html`. Coverage is measured by V8 over every file under
 `src/`, including files no test imports. No coverage service is used.
