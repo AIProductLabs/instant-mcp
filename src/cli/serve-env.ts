@@ -313,6 +313,11 @@ export async function envCommand(
       "tools.mode: no variable selects search mode; from the environment every operation is a tool of its own",
     );
 
+  if (config.store !== undefined)
+    problems.push(
+      "store: no variable names a store; keeping secrets between restarts needs a configuration file",
+    );
+
   const { server } = config;
   if (server.cors !== undefined)
     problems.push(

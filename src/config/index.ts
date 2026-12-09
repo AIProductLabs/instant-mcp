@@ -22,6 +22,7 @@ export {
   CONFIG_VERSION,
   DEFAULT_MAX_DOCUMENT_BYTES,
   DEFAULT_MAX_RESPONSE_BYTES,
+  DEFAULT_STORE_UNUSED_DAYS,
   MAX_DOCUMENT_BYTES_LIMIT,
   DEFAULT_TIMEOUT_MS,
   isCredentialHeaderName,
@@ -43,6 +44,7 @@ export {
   type ServerCors,
   type ServerSettings,
   type ServerTransport,
+  type StoreSettings,
   type ToolMode,
   type ToolSettings,
 } from "./schema.js";

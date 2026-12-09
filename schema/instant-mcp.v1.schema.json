@@ -384,6 +384,48 @@
         }
       },
       "additionalProperties": false
+    },
+    "store": {
+      "title": "store",
+      "description": "Where secrets Instant MCP obtains while it runs are kept between restarts: one local file, each record encrypted with a key from the environment.",
+      "type": "object",
+      "properties": {
+        "path": {
+          "type": "string",
+          "minLength": 1,
+          "description": "The file the store is kept in. Instant MCP creates it, readable by its owner only. A relative path resolves from the directory of the configuration file."
+        },
+        "keyEnv": {
+          "description": "Name of the environment variable that holds the key, or a list of names. The first encrypts and must be set; every one that is set decrypts, which is how a key is replaced. A key is 32 random bytes in base64url: 'instant-mcp store key' prints one. The key itself never goes in this file.",
+          "anyOf": [
+            {
+              "type": "string",
+              "pattern": "^[A-Za-z_][A-Za-z0-9_]*$"
+            },
+            {
+              "minItems": 1,
+              "type": "array",
+              "items": {
+                "type": "string",
+                "pattern": "^[A-Za-z_][A-Za-z0-9_]*$"
+              },
+              "uniqueItems": true
+            }
+          ]
+        },
+        "deleteUnusedAfterDays": {
+          "default": 90,
+          "description": "A record that was not read or written for this many days is deleted, whatever its own expiry.",
+          "type": "integer",
+          "exclusiveMinimum": 0,
+          "maximum": 3650
+        }
+      },
+      "required": [
+        "path",
+        "keyEnv"
+      ],
+      "additionalProperties": false
     }
   },
   "required": [
