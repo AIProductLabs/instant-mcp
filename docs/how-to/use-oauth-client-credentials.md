@@ -91,6 +91,8 @@ This is the only network request `validate` makes. The API itself is not called.
   that is connected to. The tool call answers
   `Error (credential-unavailable): the upstream credential could not be obtained: the token endpoint's address is private, loopback, link-local, or reserved; set http.allowPrivateNetwork to allow it`,
   and nothing is sent.
+- **A token that had expired when its answer arrived**, because the token endpoint took longer to
+  answer than the token lives.
 - **An answer that is not a bearer access token**: not JSON, no `access_token`, a `token_type`
   other than `Bearer`, or a token with characters that cannot go in a header.
 

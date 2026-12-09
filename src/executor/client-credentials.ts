@@ -273,6 +273,9 @@ export class OAuthClientCredentialsProvider implements CredentialProvider {
       return problem({ kind: "invalid-response" });
     const lifetimeMs = lifetime(own("expires_in"));
     const obtainedAt = this.#now();
+    // A token whose life ended while the answer was on its way is not one
+    // to send: the API would refuse it, and a write is not sent again.
+    if (obtainedAt >= askedAt + lifetimeMs) return problem({ kind: "expired" });
     return {
       value,
       client,

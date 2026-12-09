@@ -110,7 +110,9 @@ export type CredentialUnavailable =
 export type TokenEndpointProblem =
   | { readonly kind: "status"; readonly status: number }
   | { readonly kind: "unreachable"; readonly code: HttpClientErrorCode }
-  | { readonly kind: "invalid-response" };
+  | { readonly kind: "invalid-response" }
+  /** The answer took longer to arrive than the token it carried lives. */
+  | { readonly kind: "expired" };
 
 /**
  * The upstream credential, asked for once per upstream request. Everything

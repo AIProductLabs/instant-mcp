@@ -283,6 +283,35 @@ describe("oauth2-client-credentials: obtaining the token", () => {
     });
   });
 
+  it("does not send a token that expired before its answer arrived", async () => {
+    const time = clock();
+    // Eleven seconds on the way, ten seconds of life.
+    const tokens = await tokenEndpoint((issued) => {
+      if (issued === 1) time.advance(11_000);
+      return {
+        body: { access_token: `access-token-${issued}`, expires_in: 10 },
+      };
+    });
+    const api = await echoing();
+    const provider = providerFor(ref(tokens.url), { now: time.now });
+    const { executor } = setup(api.origin, provider);
+
+    const result = await executor.execute(write, { body: { name: "x" } });
+    expect(textOf(result)).toBe(
+      "Error (credential-unavailable): the upstream credential could not be obtained: the token endpoint's token had already expired when it arrived",
+    );
+    expect(api.requests).toHaveLength(0);
+    // It is not kept either: nothing lists it, and a refused token is not renewed from it.
+    expect(provider.secrets()).toEqual([CLIENT_SECRET]);
+    expect(await provider.invalidate()).toBe(false);
+
+    // An answer that arrives in time is used.
+    time.advance(5_000);
+    expect(await provider.resolve()).toEqual({
+      headers: { authorization: "Bearer access-token-2" },
+    });
+  });
+
   it("does not give a call the token of a request another client id started", async () => {
     let release = () => {};
     const held = new Promise<void>((resolve) => (release = resolve));

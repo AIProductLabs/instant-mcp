@@ -55,11 +55,13 @@ export function unavailableMessage(reason: CredentialUnavailable): string {
           ? `the token endpoint answered ${problem.status}`
           : problem.kind === "invalid-response"
             ? "the token endpoint's answer was not a bearer access token"
-            : problem.code === "blocked-destination"
-              ? "the token endpoint's address is private, loopback, link-local, or reserved; set http.allowPrivateNetwork to allow it"
-              : problem.code === "timeout"
-                ? "the token endpoint did not answer in time"
-                : `the token endpoint could not be reached (${problem.code})`;
+            : problem.kind === "expired"
+              ? "the token endpoint's token had already expired when it arrived"
+              : problem.code === "blocked-destination"
+                ? "the token endpoint's address is private, loopback, link-local, or reserved; set http.allowPrivateNetwork to allow it"
+                : problem.code === "timeout"
+                  ? "the token endpoint did not answer in time"
+                  : `the token endpoint could not be reached (${problem.code})`;
       return `the upstream credential could not be obtained: ${why}`;
     }
   }
