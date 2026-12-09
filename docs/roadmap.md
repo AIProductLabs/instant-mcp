@@ -21,6 +21,7 @@ Each item is marked **Shipped** (in a release; the [changelog](../CHANGELOG.md) 
 - **Shipped:** `init`, which creates a configuration from an API URL
 - **Shipped:** `serve --api`, which runs from an API URL with no configuration file: read operations only, the description pinned in a per-user cache
 - **Shipped:** Operation selection and generated tool schemas
+- **Shipped:** `serve --log-file` and `stats`: a local report of which allowlisted operations an agent calls, which it never calls, and what it asked for that is not exposed ([#54](https://github.com/AIProductLabs/instant-mcp/issues/54)). It suggests and never changes the allowlist; no usage data is sent anywhere.
 - **Shipped:** MCP stdio transport
 - **Shipped:** Argument validation and bounded upstream HTTP execution
 - **Shipped:** Per-operation policy with writes disabled until explicitly enabled

@@ -1,3 +1,4 @@
+import { resolve } from "node:path";
 import { parseArgs } from "node:util";
 import { CatalogError } from "../catalog/index.js";
 import {
@@ -62,6 +63,15 @@ import {
 } from "./connect.js";
 import { fetchCommand, refreshCommand } from "./fetch.js";
 import { initCommand } from "./init.js";
+import {
+  DEFAULT_LOG_MAX_BYTES,
+  LogFileError,
+  MAX_LOG_MAX_BYTES,
+  MIN_LOG_MAX_BYTES,
+  RotatingLogFile,
+  rotatedPath,
+} from "./log-file.js";
+import { statsCommand } from "./stats.js";
 import {
   installCommand,
   listClients,
@@ -143,6 +153,8 @@ Commands:
                    configuration or the URL of a running server
   env              Print the environment variables equivalent to a read-only
                    configuration, to run it on a host with no file
+  stats            Report, from a server's log, how often each allowlisted
+                   operation was called and which were never used
 
 Options:
   -h, --help       Show help
@@ -151,6 +163,7 @@ Options:
 
 const SERVE_HELP = `Usage: instant-mcp serve --config <path> [--transport stdio|http]
                          [--host <host>] [--port <n>] [--max-document-bytes <n>]
+                         [--log-file <path>] [--log-max-bytes <n>]
        instant-mcp serve --api <url-or-file> [--operations <id>,<id>...]
                          [--tag <name>] [--max-operations <n>]
                          [--token-env <NAME>] [--base-url <url>] [--refresh]
@@ -161,7 +174,8 @@ const SERVE_HELP = `Usage: instant-mcp serve --config <path> [--transport stdio|
 
 Run the MCP server for a configuration, or with --api for an API with no
 configuration file, or with neither for a server configured from environment
-variables alone. Logs go to stderr.
+variables alone. Logs go to stderr. With --log-file, the JSON line of each tool
+call is also appended to a file, which "instant-mcp stats" reads.
 
 With --api, the argument is what init takes: an API base URL, the URL of an
 OpenAPI document, or a local file. The description is downloaded on the first
@@ -220,6 +234,11 @@ Options:
       --max-document-bytes <n>    Largest OpenAPI document to load, in bytes
                                   (overrides api.maxDocumentBytes; at most
                                   ${MAX_DOCUMENT_BYTES_LIMIT})
+      --log-file <path>           Also append the JSON line of each tool call
+                                  to this file, readable by its owner only
+      --log-max-bytes <n>         Size at which the log file is moved to
+                                  <path>.1, replacing the previous one, and
+                                  started again (default ${DEFAULT_LOG_MAX_BYTES})
   -h, --help                      Show help
 
 Options with --api only:
@@ -467,6 +486,30 @@ Options:
   -h, --help                      Show help
 `;
 
+const STATS_HELP = `Usage: instant-mcp stats --config <path> --log <file> [--log <file>...]
+                         [--json]
+
+Report what a server's log says about each operation in the allowlist: calls,
+errors by kind (HTTP error, invalid arguments, timeout, other), median
+duration, and median response size. Operations with no call are listed as
+unused. Names the agent asked for that are not tools of the server are listed
+too: they show what it looked for and did not find.
+
+The log is what "serve" writes to stderr, or to the file --log-file names.
+Lines that are not tool calls are skipped. A rotated file is read by naming
+it as well: --log calls.log.1 --log calls.log.
+
+Only the configuration file and the logs are read: not the OpenAPI document,
+not a credential, and nothing over the network. The report ends with
+suggestions; nothing is changed, and nothing leaves this machine.
+
+Options:
+  -c, --config <path>             Configuration file (YAML or JSON)
+      --log <file>                A log file (may be repeated)
+      --json                      Print the report as JSON
+  -h, --help                      Show help
+`;
+
 type OptionName =
   | "config"
   | "max-document-bytes"
@@ -493,7 +536,10 @@ type OptionName =
   | "print-config"
   | "client"
   | "url"
-  | "auth";
+  | "auth"
+  | "log"
+  | "log-file"
+  | "log-max-bytes";
 
 /** What `serve` takes with --api and refuses with --config. */
 const API_ONLY_OPTIONS = [
@@ -542,6 +588,8 @@ const COMMANDS: Readonly<Record<string, CommandSpec>> = {
       "host",
       "port",
       "api",
+      "log-file",
+      "log-max-bytes",
       ...API_ONLY_OPTIONS,
     ],
   },
@@ -576,6 +624,7 @@ const COMMANDS: Readonly<Record<string, CommandSpec>> = {
     checksOwnArguments: true,
   },
   env: { help: ENV_HELP, options: ["config"] },
+  stats: { help: STATS_HELP, options: ["config", "log", "json"] },
 };
 
 /** Runs the CLI with the given arguments (excluding node and script path) and resolves to an exit code. */
@@ -619,6 +668,9 @@ export async function run(
         client: { type: "string" },
         url: { type: "string" },
         auth: { type: "string" },
+        log: { type: "string", multiple: true },
+        "log-file": { type: "string" },
+        "log-max-bytes": { type: "string" },
       },
     });
   } catch (err) {
@@ -755,6 +807,20 @@ export async function run(
     if (!(maxToolTokens >= 1 && maxToolTokens <= MAX_TOOL_TOKENS_LIMIT))
       return usage(
         `--max-tool-tokens must be an integer from 1 to ${MAX_TOOL_TOKENS_LIMIT}`,
+      );
+  }
+
+  const logFile = values["log-file"];
+  if (logFile === "") return usage("--log-file must not be empty");
+  let logMaxBytes = DEFAULT_LOG_MAX_BYTES;
+  const rawLogMax = values["log-max-bytes"];
+  if (rawLogMax !== undefined) {
+    if (logFile === undefined)
+      return usage("--log-max-bytes is only used with --log-file");
+    logMaxBytes = /^[0-9]{1,12}$/.test(rawLogMax) ? Number(rawLogMax) : NaN;
+    if (!(logMaxBytes >= MIN_LOG_MAX_BYTES && logMaxBytes <= MAX_LOG_MAX_BYTES))
+      return usage(
+        `--log-max-bytes must be an integer from ${MIN_LOG_MAX_BYTES} to ${MAX_LOG_MAX_BYTES}`,
       );
   }
 
@@ -931,9 +997,46 @@ export async function run(
 
   if (command === "env") return envCommand({ config: configPath }, io, deps);
 
+  if (command === "stats") {
+    const logs = values.log ?? [];
+    if (logs.length === 0) return usage("--log is required");
+    if (logs.includes("")) return usage("--log must not be empty");
+    return statsCommand(
+      { config: configPath, logs, json: values.json ?? false },
+      io,
+      deps,
+    );
+  }
+
   // Filled in once the inbound tokens are known; the logger redacts them.
   const secrets: string[] = [];
-  const logger = stderrLogger(io, secrets);
+  // Filled in just before the server starts, so that a command that stops
+  // earlier creates no file.
+  const logFiles: RotatingLogFile[] = [];
+  const logger = stderrLogger(io, secrets, logFiles);
+  const openLogFile = (): boolean => {
+    if (logFile === undefined) return true;
+    const path = resolve(deps.cwd ?? process.cwd(), logFile);
+    try {
+      logFiles.push(
+        new RotatingLogFile(path, logMaxBytes, (reason) =>
+          io.stderr(
+            `instant-mcp serve: warning: a tool call was not written to --log-file: ${reason}. It is on stderr\n`,
+          ),
+        ),
+      );
+    } catch (error) {
+      if (!(error instanceof LogFileError)) throw error;
+      io.stderr(
+        `instant-mcp serve: cannot write --log-file ${path}: ${error.message}\n`,
+      );
+      return false;
+    }
+    io.stderr(
+      `instant-mcp serve: tool calls are also logged to ${path} (moved to ${rotatedPath(path)} at ${logMaxBytes} bytes)\n`,
+    );
+    return true;
+  };
   if (command === "serve" && !fromEnv) {
     // Said once, so that a variable set on a host is not taken to narrow or
     // widen what a file or the arguments expose.
@@ -1033,6 +1136,7 @@ export async function run(
       if (values[name] !== undefined)
         return usage(`--${name} is only used with --transport http`);
     }
+    if (!openLogFile()) return 1;
     return serve(loaded, io, deps);
   }
   // Read before anything listens. Over stdio there is no caller to
@@ -1086,6 +1190,7 @@ export async function run(
       }
     }
   }
+  if (!openLogFile()) return 1;
   return serveHttp(
     loaded,
     { host: values.host ?? settings.host, port: port ?? settings.port },
@@ -1371,7 +1476,8 @@ async function serveHttp(
 }
 
 /**
- * One JSON line per tool call on stderr. Entries never carry secrets or
+ * One JSON line per tool call on stderr, and in each of `files` (the
+ * --log-file, once it is open). Entries never carry secrets or
  * bodies. Over HTTP the line also carries the id of the request and, with
  * OAuth, the subject of the caller's token. Each of `secrets` (the inbound
  * tokens) and the request's own access token is replaced should a field ever
@@ -1380,7 +1486,11 @@ async function serveHttp(
  * would hide a token that contains a quote or a backslash; the path is also
  * checked percent-decoded, because arguments are encoded into it.
  */
-function stderrLogger(io: CliIo, secrets: readonly string[]): ExecutionLogger {
+function stderrLogger(
+  io: CliIo,
+  secrets: readonly string[],
+  files: readonly RotatingLogFile[],
+): ExecutionLogger {
   return {
     log(entry: ExecutionLogEntry) {
       const requestId = currentRequestId();
@@ -1398,14 +1508,15 @@ function stderrLogger(io: CliIo, secrets: readonly string[]): ExecutionLogger {
               : redact(value, forms),
         ]),
       );
-      io.stderr(
-        `${JSON.stringify({
-          event: "tool-call",
-          ...fields,
-          ...(requestId !== undefined && { requestId }),
-          ...(subject !== undefined && { subject }),
-        })}\n`,
-      );
+      const line = `${JSON.stringify({
+        event: "tool-call",
+        ...fields,
+        ...(requestId !== undefined && { requestId }),
+        ...(subject !== undefined && { subject }),
+      })}\n`;
+      io.stderr(line);
+      // The same line, so the file can be read in place of stderr.
+      for (const file of files) file.write(line);
     },
   };
 }

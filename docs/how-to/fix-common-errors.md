@@ -28,6 +28,9 @@ These exit with status 2 and print the usage text.
 | `unknown command '...'`                         | Use a command listed by `npx instant-mcp --help`. A command from newer documentation may not be in the version you have; check `npx instant-mcp --version`. |
 | `--max-document-bytes must be an integer from 1 to 67108864` | Give a whole number of bytes in that range.                                                                        |
 | `--max-tool-tokens must be an integer from 1 to 100000000` | Give a whole number of tokens in that range. It is an option of `validate` only. |
+| `--log-max-bytes must be an integer from 1024 to 1073741824` | Give a whole number of bytes in that range. It is used with `--log-file` only. |
+| `cannot write --log-file <path>: ...`           | The server did not start because it could not create the file `--log-file` names. Create the directory, or name a file you can write: see [See which tools are used](see-which-tools-are-used.md). |
+| `--log is required`                             | `stats` needs a log to read: `stats --config <path> --log <file>`.                                                              |
 
 ### The configuration file
 

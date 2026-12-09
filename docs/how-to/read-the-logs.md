@@ -31,8 +31,14 @@ they change between client versions, so check the client's documentation if you 
 
 ### 2. Or write the log to a file yourself
 
-This works with any client on macOS and Linux. Have the client start a shell that appends stderr to
-a file of your choice:
+`--log-file <path>` on `serve` also appends the tool-call lines to a file, on every operating
+system: add `"--log-file", "/path/to/instant-mcp-calls.log"` to the `args` of the client's entry.
+The file has those lines only, each exactly as on stderr, and is rotated by size. See
+[See which tools are used](see-which-tools-are-used.md), which also shows how to count the lines
+with `instant-mcp stats`.
+
+To keep everything on stderr, including the start line and warnings, on macOS and Linux, have the
+client start a shell that appends stderr to a file of your choice:
 
 ```json
 {
@@ -124,3 +130,4 @@ in it.
 
 - [Getting started, step 4](../getting-started.md#4-run-the-server)
 - [Fix common errors](fix-common-errors.md)
+- [See which tools are used](see-which-tools-are-used.md)
