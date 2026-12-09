@@ -135,7 +135,7 @@ A cell says what was checked and when. Nothing is assumed: a combination nobody 
 | Client                               | stdio                   | HTTP, no authentication | HTTP, bearer token      | HTTP, OAuth   |
 | ------------------------------------ | ----------------------- | ----------------------- | ----------------------- | ------------- |
 | Claude Code (`claude-code`)          | Verified 2026-12-07 [1] | Verified 2026-12-07 [2] | Verified 2026-12-07 [2] | Unverified    |
-| Claude Desktop (`claude-desktop`)    | Unverified              | Unverified              | Not supported [3]       | Unverified    |
+| Claude Desktop (`claude-desktop`)    | Unverified              | Unverified              | Not supported [3]       | Verified 2026-12-08 [4] |
 | Claude on the web (`claude-web`)     | Not supported           | Unverified              | Not supported [3]       | Unverified    |
 | ChatGPT (`chatgpt`)                  | Not supported           | Unverified              | Not supported [3]       | Unverified    |
 | Cursor (`cursor`)                    | Unverified              | Unverified              | Unverified              | Unverified    |
@@ -154,6 +154,14 @@ Notes:
    reported both servers as connected. No tool was called from a Claude Code session.
 3. From the client's settings screen as its documentation describes it: a URL, and OAuth or
    nothing. Not confirmed by hand.
+4. Claude Desktop on macOS (version not recorded), with instant-mcp 0.5.0 from npm serving the
+   three operations of `examples/nws` behind an HTTPS proxy, and an Auth0 free tenant set up as in
+   [Let people sign in with OAuth](how-to/sign-in-with-oauth.md#worked-example-auth0) with Dynamic
+   Client Registration. The URL was added as a custom connector; Claude registered through DCR,
+   sign-in completed in the browser, and a call to the `point` tool returned a result, logged by
+   the server with the token's subject. The first attempts were refused by Auth0 until the API
+   had default permissions for third-party applications, which the guide now says. The steps
+   were given by hand, not read from `connect`.
 
 ### The Claude Desktop extension
 
@@ -178,9 +186,11 @@ To record a check, follow [Re-verify before a minor release](#re-verify-before-a
 with the guide's steps in place of `connect`, and note the Claude Desktop version and the
 operating system.
 
-OAuth support in Instant MCP is a preview: no client has yet been connected through a real identity
-provider ([#88](https://github.com/AIProductLabs/instant-mcp/issues/88)), which is why that column
-is unverified throughout.
+OAuth support in Instant MCP is a preview: one client, Claude Desktop, has been connected through
+a real identity provider, and the rest of that column is unverified
+([#88](https://github.com/AIProductLabs/instant-mcp/issues/88)). An attempt with ChatGPT on
+2026-12-08 stopped before sign-in, because the place to add or use a connector could not be found
+from the steps `connect` prints; nothing was learned about its OAuth behaviour.
 
 Other clients (Grok, and any client that speaks MCP over stdio or Streamable HTTP) are not listed
 because nobody has recorded a check. They are added to the table, and to `connect`, when someone

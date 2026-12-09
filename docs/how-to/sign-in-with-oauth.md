@@ -1,7 +1,9 @@
 # Let people sign in with OAuth
 
-> **Preview.** The protocol behaviour is tested, but no real client (Claude, ChatGPT) has yet
-> connected through a real identity provider. That verification is tracked in [#88](https://github.com/AIProductLabs/instant-mcp/issues/88).
+> **Preview.** The protocol behaviour is tested, and on 2026-12-08 Claude Desktop signed in through
+> an Auth0 tenant and called a tool. Claude on the web, Claude Code, ChatGPT and a second identity
+> provider have not been checked yet; that is tracked in
+> [#88](https://github.com/AIProductLabs/instant-mcp/issues/88).
 
 **Goal:** let a hosted chat client (Claude on the web, ChatGPT) connect to
 `instant-mcp serve --transport http` by URL and have each person sign in, instead of pasting a
@@ -44,7 +46,9 @@ internet.
 - A way for the client to **register** with that provider. See
   [Client registration](#client-registration); this is the step that most often fails.
 - An **HTTPS URL** for the server. Instant MCP does not terminate TLS; run it behind a reverse
-  proxy or a host that does. This guide uses `https://mcp.example.com/mcp`.
+  proxy or a host that does. This guide uses `https://mcp.example.com/mcp`, which is a
+  placeholder: `example.com` is reserved for documentation. Have your own URL before you start,
+  because the identity provider is told this URL and some (Auth0) cannot change it afterwards.
 
 ## Steps
 
@@ -70,6 +74,11 @@ server:
 | `requiredScopes` | Scopes every token must carry. Leave it out to accept any token for this audience. A scope does not limit who can sign in: the provider grants it to whoever it lets in, unless you set the provider up otherwise.   |
 
 Nothing here is a secret, and no environment variable is needed for it.
+
+Keep `host: 0.0.0.0` (or another address that is not loopback) even when the proxy runs on the
+same machine. A server that listens on `127.0.0.1` only answers requests addressed to `localhost`
+or `127.0.0.1`, and refuses the ones the proxy forwards under the public name with
+`403 Host header is not allowed`.
 
 ### 2. Start the server
 
@@ -141,27 +150,55 @@ identity provider to sign in, and connects.
 
 Auth0 has a free plan and supports the client registration that Claude and ChatGPT use.
 
-> These steps follow Auth0's documentation as of December 2026. They have not yet been run by the
-> maintainers against a live tenant with Claude or ChatGPT; that record is tracked in
-> [#39](https://github.com/AIProductLabs/instant-mcp/issues/39). The token checks themselves are
-> covered by the test suite against a local authorization server.
+> Steps 1 to 6, 8 and 9 were followed on 2026-12-08 on a new free tenant, with Dynamic Client
+> Registration and Claude Desktop: sign-in completed and a tool call returned a result. Not yet
+> run: CIMD registration, the three ways to restrict sign-in in step 7 together with
+> [the check that a stranger is refused](#check-who-is-refused), Claude on the web, and ChatGPT.
+> Those parts still follow Auth0's documentation as of December 2026 and are tracked in
+> [#88](https://github.com/AIProductLabs/instant-mcp/issues/88).
 
-1. **Create the API.** In the Auth0 dashboard, under APIs, create an API. Set **Identifier** to
-   the server's public URL, `https://mcp.example.com/mcp`. It cannot be changed later. Keep the
-   signing algorithm RS256.
+1. **Create the API.** In the Auth0 dashboard, under Applications → APIs, create an API. Set
+   **Identifier** to the server's public URL, `https://mcp.example.com/mcp`. It cannot be changed
+   later. Keep the JWT profile `Auth0` and the signing algorithm RS256. The form also asks for an
+   **Access Policy for Applications**; the tenant this was checked on had **Within user-delegated
+   access** set to **All apps allowed** and **Within client access** set to **No apps allowed**
+   (no client here uses machine-to-machine tokens). This policy can be changed later, and it is
+   not enough by itself: see step 3.
 2. **Add the scope.** On the API's Permissions tab, add `mcp:tools` (skip this if you leave
    `requiredScopes` out).
 3. **Let registered clients ask for it.** In the API's settings, under **Default Permissions for
    Third-Party Applications**, set **User-Delegated Access** to **Authorized** and select the
-   scope. Clients that register themselves are third-party applications.
-4. **Make the `resource` parameter set the audience.** In Settings → Advanced, turn on **Resource
-   Parameter Compatibility Profile** (on by default for new tenants). MCP clients ask for a token
-   with `resource=https://mcp.example.com/mcp`; with this setting Auth0 issues a JWT whose `aud`
-   contains that URL. Without it Auth0 issues an opaque token that only works for its own
-   `/userinfo`, and Instant MCP refuses it.
-5. **Turn on client registration.** In Settings → Advanced, turn on **Dynamic Client Registration
-   (DCR)**, or **Client ID Metadata Document (CIMD) Registration**, which Auth0 recommends for
-   production.
+   scope. Clients that register themselves are third-party applications, and Auth0 gives a
+   third-party application no access to an API without a grant, even when the access policy says
+   **All apps allowed**. Without this step the sign-in page never appears, and the tenant's log
+   (Monitoring → Logs) has a failed entry:
+
+   ```text
+   Client "tpc_…" is not authorized to access resource server "https://mcp.example.com/mcp".
+   ```
+
+   Granting the permission to that one application on the API's Application Access tab does not
+   fix it: Claude registered a new application, with a new `tpc_…` id, on every attempt to
+   connect. The default applies to each new one.
+4. **Make the `resource` parameter set the audience.** In Settings → Advanced, under Settings,
+   check that **Resource Parameter Compatibility Profile** is on (it was on in the new tenant).
+   MCP clients ask for a token with `resource=https://mcp.example.com/mcp`; with this setting
+   Auth0 issues a JWT whose `aud` contains that URL. Without it Auth0 issues an opaque token that
+   only works for its own `/userinfo`, and Instant MCP refuses it.
+5. **Turn on client registration.** In the same list, turn on **Dynamic Client Registration
+   (DCR)**. This is the method that was checked. Auth0 recommends CIMD for production; it has two
+   switches, **Client ID Metadata Document (CIMD) Registration** and, beneath it, **Dynamic CIMD
+   Registration**, which was marked Early Access and comes with trial terms to accept. CIMD has
+   not been checked with Instant MCP.
+
+   To see what the tenant now offers, read its metadata:
+
+   ```sh
+   curl -s https://YOUR_TENANT.us.auth0.com/.well-known/oauth-authorization-server
+   ```
+
+   With DCR on it has a `registration_endpoint`; with CIMD on it has
+   `"client_id_metadata_document_supported": true`.
 6. **Let those clients use a connection.** Under Authentication, open the connection people
    sign in with (for example the username and password database), and in its settings choose
    **Promote Connection to Domain Level**. Third-party applications can only use domain-level
@@ -214,12 +251,14 @@ Auth0 has a free plan and supports the client registration that Claude and ChatG
      A sign-in without an organization has no `event.organization` and is denied.
 
    Whichever you choose, [check that a stranger is refused](#check-who-is-refused). That check
-   is what tells you the setting works for clients that registered themselves. The names of the
-   switch and of the Action's properties are Auth0's; the `Disable Sign Ups` label and whether
-   Actions run for third-party applications could not be confirmed from Auth0's documentation
-   when this was written.
+   is what tells you the setting works for clients that registered themselves, and it has not
+   been recorded for this guide. The names of the switch and of the Action's properties are
+   Auth0's; the `Disable Sign Ups` label and whether Actions run for third-party applications
+   could not be confirmed from Auth0's documentation when this was written.
 
-8. **Configure Instant MCP.** The issuer is your tenant's domain with a trailing slash:
+8. **Configure Instant MCP.** The issuer is your tenant's domain with a trailing slash. The
+   domain is the tenant's name, shown at the top of the dashboard, followed by the region and
+   `auth0.com`, for example `dev-abc123.us.auth0.com`:
 
    ```yaml
    server:
@@ -234,6 +273,7 @@ Auth0 has a free plan and supports the client registration that Claude and ChatG
 
 9. **Connect.** In Claude, add a custom connector with the URL `https://mcp.example.com/mcp`. In
    ChatGPT, add the same URL as a connector (developer mode). Each sends you to Auth0 to sign in.
+   Claude Desktop opens the sign-in page in your browser and returns through `claude.ai`.
 
 ## Client registration
 
@@ -254,12 +294,17 @@ What the clients use, from their own documentation as of December 2026:
 | Claude  | CIMD when the provider's metadata advertises it, otherwise DCR. A client id you created can be entered instead.                                                          | `https://claude.ai/api/mcp/auth_callback`                                         |
 | ChatGPT | CIMD (preferred), DCR, or a predefined client.                                                                                                                           | Shown on the connector's page in ChatGPT; copy it from there.                     |
 
-What providers offer, from their own documentation as of December 2026. None of these has been
-tested with Instant MCP yet:
+Seen on 2026-12-08 with Claude Desktop and an Auth0 tenant that offered DCR only: Claude
+registered through DCR under the name `Claude`, used the redirect URL in the table, and asked
+for `scope=mcp:tools offline_access` with `resource` set to the server's URL and PKCE (`S256`).
+It registered again on each attempt to connect. ChatGPT's row is still from its documentation.
+
+What providers offer, from their own documentation as of December 2026. Only Auth0 with DCR has
+been tested with Instant MCP:
 
 | Provider          | CIMD                         | DCR | Notes                                                                                                   |
 | ----------------- | ---------------------------- | --- | ------------------------------------------------------------------------------------------------------- |
-| Auth0             | yes                          | yes | See the worked example.                                                                                 |
+| Auth0             | yes (Early Access to register dynamically) | yes | See the worked example. DCR checked on 2026-12-08.                                        |
 | Descope           | yes                          | yes |                                                                                                         |
 | WorkOS AuthKit    | yes (turn it on)             | yes |                                                                                                         |
 | Stytch            | beta                         | yes |                                                                                                         |

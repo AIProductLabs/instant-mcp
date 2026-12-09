@@ -322,7 +322,7 @@ npx instant-mcp serve --config instant-mcp.yaml
 
 ### OAuth
 
-OAuth support is a preview: the protocol behaviour is tested, but no real client (Claude, ChatGPT) has yet connected through a real identity provider; see [#88](https://github.com/AIProductLabs/instant-mcp/issues/88).
+OAuth support is a preview: the protocol behaviour is tested, and Claude Desktop has connected through Auth0 (2026-12-08), but Claude on the web, ChatGPT and other identity providers have not been checked; see [#88](https://github.com/AIProductLabs/instant-mcp/issues/88).
 
 `server.auth.type: oauth` makes every request to `/mcp` present an access token issued by your identity provider. Hosted clients that add a server by URL and sign in with OAuth (Claude on the web, ChatGPT) need this. As with a shared token, `--host` and `server.host` may then be any address.
 
