@@ -45,10 +45,8 @@ The first release includes the execution MCP server. An agent-facing builder MCP
 
 ## 3. Self-hosting guidance
 
-Not built.
-
-- Generic container deployment guide
-- Provider-specific examples based on community and operator demand
+- **Shipped, not yet verified on the host:** [Deploy to a host](deploy.md): what every deployment needs, and a recipe for Fly.io in [`deploy/fly/`](../deploy/fly/README.md) ([#37](https://github.com/AIProductLabs/instant-mcp/issues/37)). The recipe has not yet been run against a Fly.io account.
+- **Not built:** Recipes for other hosts, added on demand
 - Optional Redis/Valkey adapter and multi-replica configuration
 - Documented telemetry, limits, and secret-provider integration points
 

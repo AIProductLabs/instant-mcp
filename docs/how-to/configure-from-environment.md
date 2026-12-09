@@ -15,6 +15,9 @@ operations only. For a write operation, OAuth scopes, CORS, or several inbound t
 
 **Setup:** none. The example is the public US National Weather Service API.
 
+For the whole sequence on one host, from an empty account to a public HTTPS URL, see
+[Deploy to a host](../deploy.md).
+
 ## Steps
 
 ### 1. Choose the variables
