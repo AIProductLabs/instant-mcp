@@ -413,6 +413,7 @@ A release is made by merging a pull request. Two workflows do the work:
 | --- | --- |
 | `verify` | Checks that the tag, `package.json`, `package-lock.json`, `server.json` and `CHANGELOG.md` agree and that the tagged commit is on `main`. Audits the runtime dependencies. Runs lint, typecheck, tests and the packed-tarball smoke test, then packs the tarball. |
 | `publish` | Uploads that exact tarball to npm with a [provenance attestation](https://docs.npmjs.com/generating-provenance-statements). Waits for approval in the `npm` environment. Skipped if the version is already on npm. |
+| `approval-notice` | While `publish` waits, comments on the merged release pull request with a link to the run and mentions the required reviewers (`scripts/release-approval-notice.mjs`). Posts nothing when the run is not waiting, and once for each run. It cannot fail the release. |
 | `github-release` | Attaches the tarball to the GitHub Release. |
 | `verify-published` | Waits, for up to 20 minutes, until npm lists the version and serves its tarball (`scripts/wait-for-npm.mjs`). Runs it with `npx`, then installs it into an empty directory and runs the packed-tarball smoke checks against it: the job fails if the published package cannot list its tools over stdio or HTTP. |
 | `publish-image` | Builds the [container image](#container-image) from the version on npm, runs it (`scripts/docker-smoke.mjs`), then builds it for `linux/amd64` and `linux/arm64` and pushes it to `ghcr.io/aiproductlabs/instant-mcp` with build provenance and an SBOM. Skipped if the version's image tag already exists. |
@@ -434,8 +435,10 @@ To release:
    `X.Y.Z` (the CI job `check` fails if they differ from `package.json`).
 3. Merge it. Release Please tags the merge commit as `vX.Y.Z`.
 4. The Release workflow runs `verify` and then waits. Nothing is published until a required
-   reviewer of the `npm` environment approves the `publish` job (Actions, the run, "Review
-   deployments").
+   reviewer of the `npm` environment approves the `publish` job. A few minutes after the merge, a
+   comment on the release pull request says that the run is waiting and links to it: open the
+   link, choose "Review deployments", select `npm` and approve. See
+   [Approving the publish](#approving-the-publish).
 5. The workflow then runs `npx instant-mcp@X.Y.Z --version` and the smoke checks against npm,
    and ends by pushing the container image `ghcr.io/aiproductlabs/instant-mcp:X.Y.Z`, attaching
    `instant-mcp.mcpb` to the GitHub Release and, for a stable version, publishing the version to
@@ -449,6 +452,31 @@ documentation on `main` describes a command that npm does not have. See
 
 A published version cannot be replaced. If a release is wrong, fix it and release the next patch
 version.
+
+### Approving the publish
+
+Between the tag and the approval, the tag and the GitHub Release exist and the version is not on
+npm: `npm install instant-mcp@X.Y.Z` fails. Approve soon after merging. GitHub cancels a run that
+nobody approves within 30 days.
+
+A required reviewer is told that the run is waiting in two ways:
+
+- **The comment on the release pull request.** The `approval-notice` job posts it when the
+  `publish` job starts to wait. It links to the run and mentions each required reviewer of the
+  `npm` environment, so GitHub notifies them as for any mention. For a tag pushed by hand, the
+  comment is on the pull request whose merge commit was tagged. If the job could not comment, its
+  log and the run's summary show a warning with the same link, and the release is not affected.
+- **GitHub's own request to review the deployment.** GitHub sends each required reviewer a
+  notification when a job waits in an environment. Each reviewer checks once that they receive
+  it: in [notification settings](https://github.com/settings/notifications), notifications for
+  GitHub Actions must not be turned off, and the address they go to must be one that is read. In
+  GitHub Mobile, turn on the push notification for requests to approve a deployment.
+
+To see what is waiting without opening the Actions tab:
+
+```sh
+gh run list --repo AIProductLabs/instant-mcp --workflow release.yml --status waiting
+```
 
 ### Protections
 
@@ -757,6 +785,16 @@ because the repository then stores no npm credential.
   read and write access to `instant-mcp`, must be allowed to bypass two-factor authentication, and
   must not be restricted to IP addresses, because GitHub-hosted runners do not have fixed
   addresses. Set an expiry and replace the secret before it expires.
+
+**Placeholder version on npm.** Setting up the package on npm published the placeholder version
+`0.0.0-stage`. A version cannot be removed from npm after 72 hours, so it is deprecated instead:
+npm then prints the message when someone installs it. A package owner runs this once, logged in to
+npm:
+
+```sh
+npm deprecate instant-mcp@0.0.0-stage "Placeholder from setting up the package, not a release. Install instant-mcp@latest."
+npm view instant-mcp@0.0.0-stage deprecated   # prints the message
+```
 
 **Container registry.** The `publish-image` job pushes with the workflow's own token
 (`packages: write`); there is no secret to store.
