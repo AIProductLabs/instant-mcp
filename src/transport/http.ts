@@ -466,28 +466,12 @@ export class McpRequestHandler {
     local: LocalEndpoint,
     options: RespondOptions,
   ): Promise<Response> {
-    const url = new URL(request.url);
-    const before = await this.#before(
-      {
-        method: request.method,
-        path: url.pathname,
-        host: request.headers.get("host") ?? url.host,
-        origin: request.headers.get("origin") ?? undefined,
-        authorization: request.headers.get("authorization") ?? undefined,
-      },
-      local,
-    );
-    const carried = before.headers;
-    if (before.answer !== undefined) {
-      const response = toResponse(before.answer, carried);
-      // A HEAD response has the headers of the GET and no body.
-      return request.method === "HEAD"
-        ? new Response(null, response)
-        : response;
-    }
-
-    // As in #route: the deadline covers the body, and once it has passed
-    // nothing starts a tool call and a call that is running is aborted.
+    // The deadline starts before anything is awaited. Authentication is
+    // inside it: checking a token can wait on the identity provider for its
+    // keys, and a platform that gave `timeoutMs` stops the request when that
+    // time is over, whatever it was spent on. As in #route, once the
+    // deadline has passed nothing starts a tool call and a call that is
+    // running is aborted.
     const whenOver: (() => void)[] = [];
     let over = false;
     const end = () => {
@@ -499,8 +483,9 @@ export class McpRequestHandler {
       options.timeoutMs ?? Infinity,
     );
     // No time is left: nothing is started that would have to be stopped.
-    if (!(limit > 0))
-      return toResponse(failure(504, "request timed out"), carried);
+    if (!(limit > 0)) return toResponse(failure(504, "request timed out"), {});
+    // The headers every answer carries, known once the checks have run.
+    let carried: Record<string, string> = {};
     let timer: NodeJS.Timeout | undefined;
     const timedOut = new Promise<Response>((resolve) => {
       timer = setTimeout(() => {
@@ -512,6 +497,27 @@ export class McpRequestHandler {
     request.signal.addEventListener("abort", end, { once: true });
 
     const answered = (async (): Promise<Response> => {
+      const url = new URL(request.url);
+      const before = await this.#before(
+        {
+          method: request.method,
+          path: url.pathname,
+          host: request.headers.get("host") ?? url.host,
+          origin: request.headers.get("origin") ?? undefined,
+          authorization: request.headers.get("authorization") ?? undefined,
+        },
+        local,
+      );
+      carried = before.headers;
+      if (before.answer !== undefined) {
+        const response = toResponse(before.answer, carried);
+        // A HEAD response has the headers of the GET and no body.
+        return request.method === "HEAD"
+          ? new Response(null, response)
+          : response;
+      }
+      if (over) return toResponse(failure(504, "request timed out"), carried);
+
       const max = this.#options.maxRequestBytes ?? DEFAULT_MAX_REQUEST_BYTES;
       const body = await readWebBody(request, max);
       if (body === undefined)

@@ -33,6 +33,7 @@ import { createRuntime } from "../lib/runtime.js";
 import { createWebHandler, type WebHandler } from "../lib/server.js";
 import { OpenApiLoadError } from "../openapi/index.js";
 import { InboundAuthError } from "../transport/auth.js";
+import { MCP_PATH } from "../transport/http.js";
 import {
   errorResult,
   toRequest,
@@ -108,6 +109,26 @@ async function start(
         `Set ${DEFAULT_SERVER_TOKEN_ENV}, or ${OAUTH_ISSUER_ENV} and ${OAUTH_AUDIENCE_ENV}`,
     );
 
+  // The sign-in metadata of OAuth is served at
+  // `/.well-known/oauth-protected-resource/<the audience's path>`, from the
+  // root of the host (RFC 9728). Below an API Gateway stage or a base path
+  // the function is never called for that address, so a client could not
+  // find where to sign in.
+  if (settings.server.auth.type === "oauth") {
+    const audience = settings.server.auth.audience;
+    const path = URL.canParse(audience)
+      ? new URL(audience).pathname.replace(/\/+$/, "")
+      : undefined;
+    // An audience that is not a URL is reported by the check of the
+    // configuration, below.
+    if (path !== undefined && path !== MCP_PATH)
+      return fail(
+        `${OAUTH_AUDIENCE_ENV} must end in ${MCP_PATH} at the root of the function's address, and its path is ${JSON.stringify(path)}: ` +
+          "OAuth is not supported below a named API Gateway stage or a base path, where clients cannot reach the sign-in metadata. " +
+          "Use a function URL, the $default stage, or a custom domain mapped to the stage",
+      );
+  }
+
   const cwd = options.cwd ?? process.cwd();
   const prepared = await prepareApi(
     {
@@ -175,6 +196,26 @@ async function start(
   }
 }
 
+/** `promise`, or undefined when it has not settled within `ms`. */
+async function within<T>(
+  promise: Promise<T>,
+  ms: number | undefined,
+): Promise<T | undefined> {
+  if (ms === undefined) return promise;
+  if (!(ms > 0)) return undefined;
+  let timer: NodeJS.Timeout | undefined;
+  try {
+    return await Promise.race([
+      promise,
+      new Promise<undefined>((resolve) => {
+        timer = setTimeout(() => resolve(undefined), ms);
+      }),
+    ]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 /**
  * The handler of a Lambda function behind a function URL or an API Gateway
  * HTTP API. Starting begins at once, so that it happens while Lambda
@@ -190,8 +231,10 @@ export function createLambdaFunction(
 
   let attempt!: Promise<Outcome<WebHandler>>;
   let failedAt: number | undefined;
+  let settled = false;
   const begin = () => {
     failedAt = undefined;
+    settled = false;
     attempt = start(options, log)
       .catch((error: unknown) =>
         // No message: an unexpected error may quote what it was given.
@@ -200,6 +243,7 @@ export function createLambdaFunction(
         ),
       )
       .then((outcome) => {
+        settled = true;
         if (!outcome.ok) {
           failedAt = now();
           log(outcome.message);
@@ -214,7 +258,18 @@ export function createLambdaFunction(
     // provider that did not answer. It is tried again, but not for every
     // request: a caller needs no token to get here.
     if (failedAt !== undefined && now() - failedAt >= RETRY_AFTER_MS) begin();
-    const outcome = await attempt;
+    // The time Lambda leaves this invocation, less what sending the answer
+    // takes. Everything awaited below is inside it, the start included: a
+    // start that is tried again can wait on an identity provider.
+    const left = (): number | undefined => {
+      const remaining = context?.getRemainingTimeInMillis?.();
+      return typeof remaining === "number" && Number.isFinite(remaining)
+        ? remaining - DEADLINE_MARGIN_MS
+        : undefined;
+    };
+    const outcome = settled ? await attempt : await within(attempt, left());
+    // The start goes on; a later invocation gets its outcome.
+    if (outcome === undefined) return errorResult(503, NOT_STARTED_MESSAGE);
     if (!outcome.ok) return errorResult(503, NOT_STARTED_MESSAGE);
 
     const request = toRequest(event);
@@ -227,12 +282,10 @@ export function createLambdaFunction(
         "not an HTTP request in payload format version 2.0",
       );
     }
-    const remaining = context?.getRemainingTimeInMillis?.();
+    const timeoutMs = left();
     const response = await outcome.value(
       request,
-      typeof remaining === "number" && Number.isFinite(remaining)
-        ? { timeoutMs: remaining - DEADLINE_MARGIN_MS }
-        : {},
+      timeoutMs === undefined ? {} : { timeoutMs },
     );
     const { result, tooLarge } = await toResult(response);
     if (tooLarge !== undefined)

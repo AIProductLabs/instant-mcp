@@ -547,6 +547,43 @@ describe("the Lambda handler: a function that cannot start", () => {
     expect(log).toContain("not both");
   });
 
+  it("with OAuth below an API Gateway stage, where the sign-in metadata cannot be reached", async () => {
+    const log = await refused((env) => {
+      delete env["INSTANT_MCP_SERVER_TOKEN"];
+      env["INSTANT_MCP_OAUTH_ISSUER"] = "https://idp.example.com/";
+      env["INSTANT_MCP_OAUTH_AUDIENCE"] =
+        "https://abc.execute-api.us-east-1.amazonaws.com/prod/mcp";
+    });
+    expect(log).toContain("INSTANT_MCP_OAUTH_AUDIENCE must end in /mcp");
+    expect(log).toContain('"/prod/mcp"');
+    expect(log).toContain("named API Gateway stage");
+  });
+
+  it("answers 503 at once when a start is not over in the time Lambda leaves", async () => {
+    const api = await upstream();
+    let text = "";
+    const lambda = createLambdaFunction({
+      env: variables(api),
+      log: (line) => void (text += line),
+    });
+    // Not awaited: the start is still running.
+    const result = await lambda.handler(
+      event(FUNCTION_URL, "GET", "/healthz"),
+      {
+        getRemainingTimeInMillis: () => 500,
+      },
+    );
+    expect(result.statusCode).toBe(503);
+    expect(json(result)).toMatchObject({
+      error: { message: NOT_STARTED_MESSAGE },
+    });
+    // The start went on, and the next invocation is served.
+    await lambda.started;
+    expect(
+      (await lambda.handler(event(FUNCTION_URL, "GET", "/healthz"))).statusCode,
+    ).toBe(200);
+  });
+
   it("without the API's credential", async () => {
     const log = await refused((env) => delete env["INSTANT_MCP_TOKEN"]);
     expect(log).toContain("INSTANT_MCP_TOKEN is not set");

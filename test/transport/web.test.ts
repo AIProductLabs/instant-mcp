@@ -9,6 +9,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import type { RuntimeConfig } from "../../src/config/index.js";
 import { createRuntime, validateConfig } from "../../src/index.js";
 import { createWebHandler, type WebHandler } from "../../src/lib/server.js";
+import { McpRequestHandler } from "../../src/transport/http.js";
 import { startServer, type TestServer } from "../executor/helpers.js";
 import {
   startAuthServer,
@@ -322,5 +323,73 @@ describe("the web-standard handler: OAuth", () => {
     const done = await handle(as(writer, call("deletePet", { petId: "1" })));
     expect(done.status).toBe(200);
     expect(api.requests.map((r) => r.method)).toEqual(["DELETE"]);
+  });
+});
+
+describe("the web-standard handler: the deadline covers authentication", () => {
+  const NETWORK = { loopback: false, allowedHosts: new Set<string>() };
+  const post = () =>
+    new Request(URL_, {
+      method: "POST",
+      headers: { ...HEADERS, authorization: `Bearer ${SERVER_TOKEN}` },
+      body: call("listPets"),
+    });
+
+  // An authenticator that waits, as OAuth does when it fetches the identity
+  // provider's keys.
+  function slow(ms: number, ok: boolean) {
+    let servers = 0;
+    const handler = new McpRequestHandler(
+      {
+        createServer: () => {
+          servers += 1;
+          throw new Error("no server may be made after the deadline");
+        },
+        info: { version: "0.0.0", toolCount: 0 },
+        auth: {
+          authenticate: async () => {
+            await new Promise((resolve) => setTimeout(resolve, ms));
+            return ok
+              ? { ok: true as const }
+              : {
+                  ok: false as const,
+                  status: 401 as const,
+                  challenge: "Bearer",
+                };
+          },
+        },
+      },
+      // Never called: there is no connection.
+      () => NETWORK,
+    );
+    return { handler, servers: () => servers };
+  }
+
+  it("answers 504 when checking the token takes the time the platform left", async () => {
+    const { handler, servers } = slow(400, true);
+    const started = Date.now();
+    const response = await handler.respond(post(), NETWORK, { timeoutMs: 40 });
+    expect(response.status).toBe(504);
+    expect(Date.now() - started).toBeLessThan(300);
+    // The check ends later; nothing is started by it.
+    await new Promise((resolve) => setTimeout(resolve, 450));
+    expect(servers()).toBe(0);
+  });
+
+  it("answers 504, not a late 401, when a refusal comes after the deadline", async () => {
+    const { handler } = slow(400, false);
+    const started = Date.now();
+    const response = await handler.respond(post(), NETWORK, { timeoutMs: 40 });
+    expect(response.status).toBe(504);
+    expect(Date.now() - started).toBeLessThan(300);
+  });
+
+  it("still answers 401 inside the deadline", async () => {
+    const { handler } = slow(5, false);
+    const response = await handler.respond(post(), NETWORK, {
+      timeoutMs: 2000,
+    });
+    expect(response.status).toBe(401);
+    expect(response.headers.get("www-authenticate")).toBe("Bearer");
   });
 });

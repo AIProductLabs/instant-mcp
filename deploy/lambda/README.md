@@ -188,7 +188,7 @@ is read, the request size limit, the redaction of tokens, and the log line for e
 | --- | --- | --- |
 | A response of at most 6 MB | Lambda, for a response that is not streamed | Counted on the function's whole result, where the response body is escaped once more. A result over 6,000,000 bytes is not sent: the caller gets `500` with a message that names `INSTANT_MCP_HTTP_MAX_RESPONSE_BYTES`, and the log has a line. |
 | A request of at most 4 MiB | Instant MCP (Lambda allows 6 MB) | `413`. |
-| The time for one request | `http.timeoutMs` (`INSTANT_MCP_HTTP_TIMEOUT_MS`, 30 seconds by default) plus 5 seconds, and the function's `Timeout` less 1 second, whichever is shorter | `504`, and the call to the API is cancelled. |
+| The time for one request | `http.timeoutMs` (`INSTANT_MCP_HTTP_TIMEOUT_MS`, 30 seconds by default) plus 5 seconds, and the function's `Timeout` less 1 second, whichever is shorter. Checking the caller's token is inside it | `504`, and the call to the API is cancelled. |
 | 30 seconds for one request, through API Gateway | API Gateway HTTP APIs; it cannot be raised | API Gateway ends the request itself. See [below](#behind-an-api-gateway-http-api). |
 
 **Response size.** `http.maxResponseBytes` limits what is read from the API: 5 MiB by default, which
@@ -253,7 +253,9 @@ INSTANT_MCP_OAUTH_AUDIENCE: https://<url-id>.lambda-url.<region>.on.aws/mcp
 ```
 
 The audience is the function's public URL with `/mcp`, so deploy once with the token to learn the
-URL. The identity provider's metadata and keys are read when the function starts, which adds a
+URL. Its path must be exactly `/mcp`: a client looks for where to sign in at
+`/.well-known/oauth-protected-resource/mcp` on the same host, and the function has to be the one
+that answers there. A function with another path in the audience does not start. The identity provider's metadata and keys are read when the function starts, which adds a
 request to every cold start. If the provider does not answer, the function answers `503` and tries
 again ten seconds later.
 
@@ -279,6 +281,10 @@ and change the outputs to the API's URL. Three things differ:
   for a cold start.
 - **The stage.** Use the `$default` stage, which SAM creates. With a named stage the URL is
   `/<stage>/mcp`; the handler removes the stage from the path when API Gateway sends it.
+  OAuth does not work below a named stage, or below a base path of a custom domain: the sign-in
+  metadata is at the root of the host, which API Gateway does not route to the function. A
+  function whose `INSTANT_MCP_OAUTH_AUDIENCE` has such a path does not start. A shared token works
+  there.
 - **Payload format 1.0 and REST APIs are not supported.** Such an event is answered `400`.
 
 The token check stays on: an authorizer on the API is in addition to it, not in place of it.
@@ -322,6 +328,7 @@ when the function could not start. `sam logs` shows the reason, on a line that b
 | `INSTANT_MCP_API must be the path of a file in the function's package, not a URL` | Download the description (step 1) and set `INSTANT_MCP_API` to the file's name. |
 | `cannot load the OpenAPI document: OpenAPI document not found: /var/task/openapi.json` | `function/openapi.json` was not there when `sam build` ran. Do step 1, then build again. |
 | `the document has no absolute servers entry ...; set INSTANT_MCP_BASE_URL to it` | Set `INSTANT_MCP_BASE_URL` in `template.yaml`. |
+| `INSTANT_MCP_OAUTH_AUDIENCE must end in /mcp at the root of the function's address ...` | OAuth below a named API Gateway stage or a base path. Use a function URL, the `$default` stage, or a custom domain mapped to the stage, and set the audience to that address with `/mcp`. |
 | `an invocation was not an HTTP request in payload format version 2.0` | The function was called by something other than a function URL or an HTTP API: a test event, a REST API, or payload format 1.0. |
 | `a response of <n> bytes was not sent` | See [Limits](#limits). |
 

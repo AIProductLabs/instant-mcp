@@ -64,6 +64,16 @@ No deviations.
 - **The time Lambda leaves is used as a deadline**, less one second, when it is shorter than the
   transport's own. The function then answers `504` and cancels the call itself, instead of being
   stopped mid-call.
+- **The deadline is started before the caller is authenticated**, in the web form. The time
+  Lambda leaves is measured once, before the request is handed over; a key refresh that used some
+  of it must not be given back to the tool call. The start is inside the same time when an
+  invocation has to wait for it. (Raised in review of the pull request.)
+- **OAuth below a stage is refused at the start, not made to work.** The metadata address that
+  RFC 9728 derives from a resource of `https://host/prod/mcp` is
+  `https://host/.well-known/oauth-protected-resource/prod/mcp`, outside the stage. Advertising a
+  different address inside the stage would serve clients that follow the challenge and fail the
+  ones that derive the address, so the combination is refused with a message that names the
+  alternatives. A custom domain mapped to a stage has a root, and works.
 - **Only the stage prefix with a slash after it is removed** from the path. A stage that is named
   `mcp` must not turn `/mcp` into `/`.
 - **The entry exports `handler` and four types.** No factory is exported: a host that wants other

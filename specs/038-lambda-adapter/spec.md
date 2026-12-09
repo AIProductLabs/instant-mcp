@@ -215,7 +215,12 @@ AWS.
 - **FR-011**: A result larger than Lambda returns MUST be replaced by a `500` that says so and
   names the setting to lower, and MUST be logged.
 - **FR-012**: A request MUST be answered `504` before Lambda's own limit for the invocation, and
-  the call to the API MUST be cancelled.
+  the call to the API MUST be cancelled. The limit MUST cover everything the invocation waits
+  for: checking the caller's token, which can wait on an identity provider, and a start that is
+  being tried again (answered `503`).
+- **FR-012a**: With OAuth, an audience whose path is not `/mcp` MUST stop the start. Below a named
+  API Gateway stage or a base path, the protected resource metadata (RFC 9728) would be at an
+  address the function is never called for.
 - **FR-013**: `deploy/lambda/` MUST contain a minimal template and a README that documents the
   response size and duration limits of the platform and how they meet `http.maxResponseBytes` and
   `http.timeoutMs`.
