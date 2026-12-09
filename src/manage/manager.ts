@@ -576,7 +576,8 @@ export class Manager {
       );
     const callsGoTo = loaded.api.baseUrl;
     const overridden = this.#isSet(BASE_URL_ENV);
-    // The plan names a variable here: no keychain entry is passed to the build.
+    // The manager never names a keychain entry, so a written credential is
+    // always read from an environment variable here.
     if (
       credentials.state === "written" &&
       credentials.env !== undefined &&
