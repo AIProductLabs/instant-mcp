@@ -89,6 +89,28 @@ downloads the packaging tool from npm, and calls no API.
 A change to the `Dockerfile`, to `examples/docker/` or to the image's smoke test also runs the
 `Docker` workflow, which builds the image and starts it: see [Container image](#container-image).
 
+A change to `src/keychain/`, to the `secret` command or to the credential providers also runs the
+`Keychain` workflow: see [Keychain](#keychain).
+
+### Keychain
+
+`credentials.keychain` reads the operating system's keychain through the platform's own command:
+`/usr/bin/security`, Windows PowerShell, `secret-tool`. The tests give each implementation a
+stand-in for its command, so they run anywhere and touch no real keychain. They check what the
+command is started with, and that a secret is only ever on its standard input.
+
+`npm run smoke:keychain` is the check that the commands themselves do what the code expects. It
+builds, then runs the CLI against the keychain of the machine it is on: it stores a random value
+under `instant-mcp-smoke/run-<random>`, starts `serve` over stdio with no credential variable and
+calls a tool against an API on loopback, replaces the value, and deletes it. The entry is deleted
+whatever happens. On a machine with no keychain, `npm run smoke:keychain -- --unavailable` checks
+that every command fails and names `credentials.env`.
+
+The `Keychain` workflow runs it on macOS, Windows and Ubuntu, where it starts GNOME Keyring for
+the job. It is not part of the required check `check`. Run the script on your own machine after a
+change to an implementation, and say so in the pull request: a runner's keychain is an unlocked
+one with no prompts, which a desktop's may not be.
+
 ### Platforms and Node.js versions
 
 CI runs the tests, the build and `npm run smoke:pack` on Ubuntu, macOS and Windows, each on three

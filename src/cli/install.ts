@@ -42,6 +42,7 @@ import {
 import { OpenApiLoadError } from "../openapi/index.js";
 import { createRuntime } from "../runtime/index.js";
 import { exists, replaceFile } from "./fetch.js";
+import { KEYCHAIN_PLATFORMS } from "./init.js";
 import type { CliDeps, CliIo } from "./run.js";
 import { readVersion } from "./version.js";
 
@@ -164,7 +165,7 @@ export async function installCommand(
 
   const name = args.name ?? serverNameFromTitle(title);
   // One variable for a bearer or header credential, two for OAuth client
-  // credentials.
+  // credentials, none for a keychain entry.
   const credentialEnvs =
     config.credentials === undefined
       ? []
@@ -172,6 +173,11 @@ export async function installCommand(
   const credentialEnv =
     credentialEnvs.length === 0 ? undefined : credentialEnvs.join(" and ");
   const several = credentialEnvs.length > 1;
+  const keychainEntry = config.credentials?.keychain;
+  if (keychainEntry !== undefined && args.copyEnv)
+    return fail(
+      `--copy-env: the configuration reads its credential from the keychain entry ${keychainEntry}, not from a variable, so there is nothing to copy. Run install without --copy-env`,
+    );
   let secrets: Map<string, string> | undefined;
   if (credentialEnvs.length > 0 && args.copyEnv) {
     secrets = new Map();
@@ -252,6 +258,7 @@ export async function installCommand(
         (copied === undefined
           ? ""
           : `The value${several ? "s" : ""} of ${credentialEnv} ${several ? "were" : "was"} copied into ${client.label}'s configuration, which is plain text.\n`) +
+        keychainNote(keychainEntry) +
         `${client.afterChange}\n`,
     );
     return 0;
@@ -276,7 +283,13 @@ export async function installCommand(
     io.stdout(
       `--dry-run: nothing was written. This entry would be ${hasEntry(doc, client.serversKey, name) ? "replaced" : "added"} ` +
         `under "${client.serversKey}" in ${path}:\n\n${entryText}\n` +
-        credentialNote(credentialEnvs, copied !== undefined, path),
+        credentialNote(
+          credentialEnvs,
+          copied !== undefined,
+          path,
+          where.platform,
+        ) +
+        keychainNote(keychainEntry),
     );
     return 0;
   }
@@ -293,7 +306,13 @@ export async function installCommand(
       (target.newDirectory
         ? `${dirname(path)} did not exist and was created. If ${client.label} is not installed here, the file has no effect.\n`
         : "") +
-      credentialNote(credentialEnvs, copied !== undefined, path) +
+      credentialNote(
+        credentialEnvs,
+        copied !== undefined,
+        path,
+        where.platform,
+      ) +
+      keychainNote(keychainEntry) +
       `${client.afterChange}\n`,
   );
   return 0;
@@ -369,23 +388,44 @@ export async function uninstallCommand(
   return 0;
 }
 
+/** Offered wherever a token would otherwise go into a client's plain text file. */
+function keychainOffer(platform: NodeJS.Platform): string {
+  return KEYCHAIN_PLATFORMS.includes(platform)
+    ? 'To keep the token out of that file, store it in the operating system\'s keychain with "instant-mcp secret set <service>/<account>" ' +
+        "and name the entry in the configuration as credentials.keychain in place of credentials.env; the entry then needs no token.\n"
+    : "";
+}
+
 function credentialNote(
   names: readonly string[],
   copied: boolean,
   path: string,
+  platform: NodeJS.Platform,
 ): string {
   const [name] = names;
   if (name === undefined) return "";
   if (names.length === 1)
-    return copied
-      ? `The value of ${name} is copied into ${path}, which is a plain text file.\n`
-      : `The configuration reads its credential from ${name}, and its value is not copied: the entry has "${name}": "". ` +
-          `Put the value there, in "env" in ${path}, before you use the server; or run install again with --copy-env --force.\n`;
+    return (
+      (copied
+        ? `The value of ${name} is copied into ${path}, which is a plain text file.\n`
+        : `The configuration reads its credential from ${name}, and its value is not copied: the entry has "${name}": "". ` +
+          `Put the value there, in "env" in ${path}, before you use the server; or run install again with --copy-env --force.\n`) +
+      keychainOffer(platform)
+    );
+  // A client id and secret: the keychain holds one value, so it is not offered.
   const all = names.join(" and ");
   return copied
     ? `The values of ${all} are copied into ${path}, which is a plain text file.\n`
     : `The configuration reads its credential from ${all}, and their values are not copied: the entry has ${names.map((n) => `"${n}": ""`).join(" and ")}. ` +
         `Put the values there, in "env" in ${path}, before you use the server; or run install again with --copy-env --force.\n`;
+}
+
+/** For a configuration that names a keychain entry: the client holds no secret. */
+function keychainNote(entry: string | undefined): string {
+  return entry === undefined
+    ? ""
+    : `The configuration reads its credential from the keychain entry ${entry}, so the entry holds no token. ` +
+        `If you have not stored it yet, run: instant-mcp secret set ${entry}\n`;
 }
 
 function errorCode(error: unknown): string {

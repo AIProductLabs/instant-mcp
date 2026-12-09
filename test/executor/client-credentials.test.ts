@@ -131,7 +131,7 @@ const echoing = () =>
 describe("oauth2-client-credentials: obtaining the token", () => {
   it("is the provider credentialProviderFor gives for the type", async () => {
     const tokens = await tokenEndpoint();
-    const provider = credentialProviderFor(ref(tokens.url), ENV, {
+    const provider = credentialProviderFor(ref(tokens.url), ENV, undefined, {
       http: httpSettings(),
     });
     expect(provider).toBeInstanceOf(OAuthClientCredentialsProvider);

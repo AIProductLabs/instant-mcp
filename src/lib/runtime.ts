@@ -2,6 +2,7 @@
 // uses: configuration -> description -> catalog -> policy -> executor.
 import type { RuntimeConfig } from "../config/index.js";
 import { credentialProviderFor } from "../executor/index.js";
+import type { Keychain } from "../keychain/index.js";
 import type { ApiDescription } from "../openapi/index.js";
 import {
   createRuntime as wireRuntime,
@@ -26,6 +27,13 @@ export interface CreateRuntimeOptions {
    * when a tool is called, so a value changed in it later is used.
    */
   readonly env?: Env;
+  /**
+   * The keychain an entry named by `credentials.keychain` is read from,
+   * when a tool is called: pass `systemKeychain()` for what the CLI does.
+   * Default: none, and no keychain is touched, so with such a section every
+   * call answers `credential-unavailable`.
+   */
+  readonly keychain?: Keychain;
   /** Default: nothing is logged. Nothing is written to stdout or stderr. */
   readonly logger?: ToolCallLogger;
   /**
@@ -79,6 +87,7 @@ export async function createRuntime(
       credentialProvider: credentialProviderFor(
         config.credentials,
         options.env ?? {},
+        options.keychain,
         { http: config.http },
       ),
     }),

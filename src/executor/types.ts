@@ -94,6 +94,12 @@ export type CredentialUnavailable =
       readonly env: string;
     }
   | {
+      /** The operating system's keychain has no entry under the name. */
+      readonly unavailable: "keychain-missing";
+      /** The entry's name, from the configuration. */
+      readonly keychain: string;
+    }
+  | {
       /** The credential could not be obtained for this request. */
       readonly unavailable: "not-obtained";
     }
@@ -116,8 +122,8 @@ export type TokenEndpointProblem =
 
 /**
  * The upstream credential, asked for once per upstream request. Everything
- * that knows where a credential comes from (the environment, later a token
- * endpoint) is behind this interface; the executor only applies the answer.
+ * that knows where a credential comes from (the environment, the operating
+ * system's keychain, later a token endpoint) is behind this interface; the executor only applies the answer.
  */
 export interface CredentialProvider {
   /** What to add to the request, or a reason it cannot be provided. */

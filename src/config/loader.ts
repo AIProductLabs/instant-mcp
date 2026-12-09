@@ -6,7 +6,6 @@ import { ConfigError, type ConfigIssue } from "./errors.js";
 import {
   configDocumentSchema,
   OAUTH_CLIENT_CREDENTIALS,
-  type CredentialsRef,
   type RuntimeConfig,
 } from "./schema.js";
 
@@ -147,7 +146,7 @@ export function parseConfig(
   }
 
   const parsed = result.data;
-  const credentials = credentialsOf(parsed.credentials);
+  const credentials = parsed.credentials;
   if (
     credentials?.type === OAUTH_CLIENT_CREDENTIALS &&
     !parsed.http.allowPrivateNetwork &&
@@ -161,15 +160,19 @@ export function parseConfig(
       },
     ]);
   }
+  // A keychain entry is looked for by whatever starts the server: the
+  // loader reads no keychain.
   if (credentials !== undefined && requireCredentialEnv) {
-    const unset = (
+    const named =
       credentials.type === OAUTH_CLIENT_CREDENTIALS
         ? ([
             ["clientIdEnv", credentials.clientIdEnv],
             ["clientSecretEnv", credentials.clientSecretEnv],
           ] as const)
-        : ([["env", credentials.env]] as const)
-    ).filter(([, name]) => readEnv(env, name) === undefined);
+        : credentials.env !== undefined
+          ? ([["env", credentials.env]] as const)
+          : [];
+    const unset = named.filter(([, name]) => readEnv(env, name) === undefined);
     if (unset.length > 0) {
       throw new ConfigError(
         source,
@@ -224,16 +227,6 @@ export function parseConfig(
     }),
   };
   return config;
-}
-
-/** The section as the runtime holds it: no key that is present but undefined. */
-function credentialsOf(
-  parsed: z.infer<typeof configDocumentSchema>["credentials"],
-): CredentialsRef | undefined {
-  if (parsed === undefined || parsed.type !== OAUTH_CLIENT_CREDENTIALS)
-    return parsed;
-  const { audience, ...rest } = parsed;
-  return audience === undefined ? rest : { ...rest, audience };
 }
 
 function formatFor(source: string): "json" | "yaml" {

@@ -28,13 +28,14 @@ Each item is marked **Shipped** (in a release; the [changelog](../CHANGELOG.md) 
 - **Not built:** `inspect` and `test` commands. Earlier versions of this roadmap listed them; they do not exist. `validate` lists the tools a configuration exposes, and [Check a configuration](how-to/check-a-configuration.md) shows how to try a tool call by hand.
 - **Shipped:** No-op cache default and an internal interface for cache providers. Nothing is cached: no cache implementation exists and the configuration has no cache setting.
 
-The first release includes the execution MCP server. An agent-facing builder MCP remains optional and is not built; it should reuse the CLI's validation and policy paths.
+The first release includes the execution MCP server. An agent-facing builder MCP is optional and off by default: `serve --manage` (after 0.5.0) adds it to a local server over stdio, reusing the CLI's validation and policy paths ([Add an API from inside the chat](how-to/add-an-api-from-chat.md)). The hosted form, one server to which APIs are added from Claude on the web or ChatGPT, is not built.
 
 ## 2. Portable self-hosted runtime
 
 - **Shipped:** Streamable HTTP transport (`serve --transport http`) and the `/healthz` health endpoint
 - **Shipped:** Inbound authentication for the HTTP transport: a bearer token, or OAuth access tokens from your identity provider
 - **Shipped:** One OCI container image, `ghcr.io/aiproductlabs/instant-mcp`, for `linux/amd64` and `linux/arm64`, with the same runtime configuration model. It is published with each release, starting with the first release after 0.3.0. See [Run with Docker](how-to/run-with-docker.md).
+- **Shipped:** The API token in the operating system's keychain in place of an environment variable, for a server on your own machine: `credentials.keychain`, and the `secret` command to store, delete and list ([#49](https://github.com/AIProductLabs/instant-mcp/issues/49)). See [Keep an API token in the keychain](how-to/keep-a-token-in-the-keychain.md).
 - **Shipped:** OAuth client credentials for the upstream API: `credentials.type: oauth2-client-credentials` obtains a short-lived access token and renews it ([#41](https://github.com/AIProductLabs/instant-mcp/issues/41)). See [Call an API that issues short-lived tokens](how-to/use-oauth-client-credentials.md).
 - **Shipped:** An encrypted local store for the secrets a credential obtains while the server runs, with the `store` command to make a key, list records, replace the key and delete one owner's records ([#135](https://github.com/AIProductLabs/instant-mcp/issues/135)). No credential type writes to it yet. See [Keep secrets between restarts](how-to/keep-secrets-between-restarts.md).
 - **Planned:** Each person calls the upstream API as themselves, in place of one credential for the whole deployment ([#136](https://github.com/AIProductLabs/instant-mcp/issues/136)). Specified in [`specs/136-per-person-upstream`](../specs/136-per-person-upstream/spec.md) and awaiting a decision; nothing is built.

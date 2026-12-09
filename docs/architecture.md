@@ -29,9 +29,9 @@ The CLI is the operator interface; MCP is the agent interface. Both use the same
 | CLI | Create, validate, and run configuration | Initial operator workflow |
 | Library | The same steps as functions, for a program that embeds the runtime: `import ... from "instant-mcp"` ([Use Instant MCP from another program](library.md)) | One entry, a small set of functions; `validate` and `serve` are built on them |
 | Execution MCP | Expose selected upstream operations as tools | Initial agent workflow; stdio and Streamable HTTP |
-| Builder MCP | Help an agent inspect an API description and draft configuration | Optional later workflow |
+| Builder MCP | Help an agent inspect an API description and draft configuration | Optional, off by default: `serve --manage` adds four manager tools to a local server over stdio ([Add an API from inside the chat](how-to/add-an-api-from-chat.md)) |
 
-Any builder workflow should produce a proposed configuration for the CLI/runtime to validate. It should not silently enable write operations, persist secrets in generated files, or change the active tool set without operator review.
+Any builder workflow should produce a proposed configuration for the CLI/runtime to validate. It should not silently enable write operations, persist secrets in generated files, or change the active tool set without operator review. Manager mode (`src/manage`) follows this: a proposal is built by the function `init` uses, which selects read operations only; a person approves its exact text, in the client's dialog or with a one-time code on stderr; and the written file is loaded by the code `serve` starts with before its tools replace the current ones.
 
 ## Provider boundaries
 
@@ -39,7 +39,7 @@ Any builder workflow should produce a proposed configuration for the CLI/runtime
 | --- | --- | --- | --- |
 | Configuration | Local file and environment variables | Mounted configuration or another operator-managed source | Keep one schema across operating environments |
 | API descriptions | OpenAPI file | Additional structured API description formats | Add input formats without changing tool execution |
-| Credentials | `bearer` or `header` value from the environment or a mounted secret; `oauth2-client-credentials`, a token fetched from a token endpoint and renewed in memory | Credentials that differ by caller | Keep secret retrieval separate from tool definitions and from the executor |
+| Credentials | `bearer` or `header` value from the environment or a mounted secret, or on a desktop from the operating system's keychain; `oauth2-client-credentials`, a token fetched from a token endpoint and renewed in memory | Credentials that differ by caller | Keep secret retrieval separate from tool definitions and from the executor |
 | Secret store | One local file, each record encrypted with a key from the environment (`store`) | A database | Keep what a credential provider obtains at run time across restarts without putting it on disk in plain text |
 | MCP transport | stdio and Streamable HTTP (`serve --transport http`) | Further transports | Let the same runtime serve local and container clients |
 | Outbound API client | Standard HTTP client with bounded timeouts | Operator-selected egress proxy | Centralize destination checks, retries, and network policy |
@@ -49,7 +49,7 @@ Any builder workflow should produce a proposed configuration for the CLI/runtime
 
 Start these as internal interfaces with dependency injection. Document public extension points after multiple implementations prove the contract is useful and stable.
 
-The library entry (`src/index.ts`) does not make these boundaries public. It exports functions that take a configuration and plain values (an `env` object for secrets, a logger), and the package's `exports` field keeps every other module out of reach. A host passes values in; it does not supply a credential provider, a policy or an HTTP client.
+The library entry (`src/index.ts`) does not make these boundaries public. It exports functions that take a configuration and plain values (an `env` object for secrets, the operating system's keychain when the host asks for it, a logger), and the package's `exports` field keeps every other module out of reach. A host passes values in; it does not supply a credential provider, a policy or an HTTP client.
 
 ## Caching and performance
 
@@ -70,6 +70,7 @@ Other performance controls can include connection reuse, per-upstream concurrenc
 - Use a versioned runtime configuration schema.
 - Keep secrets out of ordinary configuration documents where possible. Resolve them at invocation time through a credential provider.
 - The executor asks one interface (`CredentialProvider`) for the credential before each upstream request and reads none itself. The provider is given the caller's subject when inbound OAuth established one, says which values to redact for that request, and may say that a credential the upstream refused with `401` has been replaced. In that case the request is repeated once, and only if it is a read.
+- The operating system's keychain is one more source behind that interface (`credentials.keychain`), for a server on the operator's own machine. It is reached through the platform's own command (`security`, Windows PowerShell, `secret-tool`), with the secret on standard input and output and never in an argument, so no native module is needed. Nothing touches a keychain unless a configuration names an entry.
 - A credential that cannot be provided is a tool error with a fixed message. What a provider reports or throws is never shown.
 - `oauth2-client-credentials` is a provider that makes a request of its own, to the token endpoint. It sends it through the same outbound HTTP boundary as upstream requests, so the private-network rule and the time limit are the same, and it follows no redirect. It holds one token in memory, shares one token request between concurrent calls, and gives the executor a closed reason when no token is given: a status code, a transport error code, or "not a token". Nothing else the token endpoint answers leaves the provider.
 - Separate MCP client authentication from authentication to the upstream API.

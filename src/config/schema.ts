@@ -3,6 +3,7 @@ import {
   DEFAULT_MAX_DOCUMENT_BYTES,
   MAX_DOCUMENT_BYTES_LIMIT,
 } from "../openapi/parse.js";
+import { SECRET_NAME_PATTERN } from "../keychain/types.js";
 import {
   MAX_PATH_LENGTH,
   parsePath,
@@ -322,71 +323,132 @@ const tokenUrl = z
   });
 
 const CREDENTIALS_ENV =
-  "Name of the environment variable that holds the secret. The secret itself never goes in this file.";
+  "Name of the environment variable that holds the secret. The secret itself never goes in this file. Give env or keychain, not both.";
 
-const credentials = z.discriminatedUnion(
-  "type",
-  [
-    z.strictObject({
-      type: z
-        .literal("bearer")
-        .describe('Sends the secret as "Authorization: Bearer <value>".'),
-      env: envVarName.describe(CREDENTIALS_ENV),
-    }),
-    z.strictObject({
-      type: z
-        .literal("header")
-        .describe(
-          "Sends the secret in the header named by credentials.header.",
-        ),
-      env: envVarName.describe(CREDENTIALS_ENV),
-      header: headerName.describe(
-        "Header name, for example X-API-Key. Headers the HTTP client manages (Host, Content-Length, Connection, Cookie, and similar) are rejected.",
-      ),
-    }),
-    z.strictObject({
-      type: z
-        .literal(OAUTH_CLIENT_CREDENTIALS)
-        .describe(
-          'Obtains a short-lived access token from tokenUrl with the OAuth 2.0 client credentials grant, and sends it as "Authorization: Bearer <token>". The token is kept in memory and replaced shortly before it expires.',
-        ),
-      tokenUrl: tokenUrl.describe(
-        "The authorization server's token endpoint, an https URL. The client secret is sent there, and nowhere else. Plain http is accepted only with http.allowPrivateNetwork: true, and a private, loopback or link-local address is refused without it.",
-      ),
-      clientIdEnv: envVarName.describe(
-        "Name of the environment variable that holds the client id.",
-      ),
-      clientSecretEnv: envVarName.describe(
-        "Name of the environment variable that holds the client secret. The secret itself never goes in this file.",
-      ),
-      scopes: z
-        .array(scopeName, { error: "must be a list of scope names" })
-        .max(MAX_CREDENTIAL_SCOPES, {
-          error: `must not list more than ${MAX_CREDENTIAL_SCOPES} scopes`,
+const CREDENTIALS_KEYCHAIN =
+  "Name of an entry in the operating system's keychain, as <service>/<account>, stored with 'instant-mcp secret set'. For a server on a desktop; where there is no keychain (a container, a host), use env. Give env or keychain, not both.";
+
+const keychainName = z
+  .string({ error: "must be a keychain entry name" })
+  .regex(SECRET_NAME_PATTERN, {
+    error:
+      "must be <service>/<account>: two names of letters, digits, '.', '_' or '-', each starting with a letter or digit and at most 64 long",
+  });
+
+// Exactly one place the secret comes from. JSON Schema says the same with
+// oneOf, so an editor marks a section with both or neither.
+const credentialSource = {
+  env: envVarName.optional().describe(CREDENTIALS_ENV),
+  keychain: keychainName.optional().describe(CREDENTIALS_KEYCHAIN),
+};
+const oneSource = (name: string) => ({
+  type: "object",
+  properties: { [name]: {} },
+  required: [name],
+});
+// Under allOf, so the section's own fields stay where a reader of the schema
+// looks for them and this is read as a rule about them.
+const ONE_SOURCE = {
+  allOf: [{ oneOf: [oneSource("env"), oneSource("keychain")] }],
+};
+
+const credentials = z
+  .discriminatedUnion(
+    "type",
+    [
+      z
+        .strictObject({
+          type: z
+            .literal("bearer")
+            .describe('Sends the secret as "Authorization: Bearer <value>".'),
+          ...credentialSource,
         })
-        .refine((v) => new Set(v).size === v.length, {
-          error: "must not name the same scope twice",
+        .meta(ONE_SOURCE),
+      z
+        .strictObject({
+          type: z
+            .literal("header")
+            .describe(
+              "Sends the secret in the header named by credentials.header.",
+            ),
+          ...credentialSource,
+          header: headerName.describe(
+            "Header name, for example X-API-Key. Headers the HTTP client manages (Host, Content-Length, Connection, Cookie, and similar) are rejected.",
+          ),
         })
-        .meta({ uniqueItems: true })
-        .optional()
-        .default([])
-        .describe(
-          "Scopes to ask for. Default: none, and the authorization server decides.",
+        .meta(ONE_SOURCE),
+      z.strictObject({
+        type: z
+          .literal(OAUTH_CLIENT_CREDENTIALS)
+          .describe(
+            'Obtains a short-lived access token from tokenUrl with the OAuth 2.0 client credentials grant, and sends it as "Authorization: Bearer <token>". The token is kept in memory and replaced shortly before it expires.',
+          ),
+        tokenUrl: tokenUrl.describe(
+          "The authorization server's token endpoint, an https URL. The client secret is sent there, and nowhere else. Plain http is accepted only with http.allowPrivateNetwork: true, and a private, loopback or link-local address is refused without it.",
         ),
-      audience: z
-        .string({ error: "must be a string" })
-        .min(1, { error: "must not be empty" })
-        .max(MAX_AUTH_VALUE_LENGTH, { error: "is too long" })
-        .optional()
-        .describe(
-          "Sent as the audience parameter of the token request, for an authorization server that needs one (Auth0, for example).",
+        clientIdEnv: envVarName.describe(
+          "Name of the environment variable that holds the client id.",
         ),
-    }),
-  ],
-  {
-    error: `type must be 'bearer', 'header' or '${OAUTH_CLIENT_CREDENTIALS}'`,
-  },
-);
+        clientSecretEnv: envVarName.describe(
+          "Name of the environment variable that holds the client secret. The secret itself never goes in this file.",
+        ),
+        scopes: z
+          .array(scopeName, { error: "must be a list of scope names" })
+          .max(MAX_CREDENTIAL_SCOPES, {
+            error: `must not list more than ${MAX_CREDENTIAL_SCOPES} scopes`,
+          })
+          .refine((v) => new Set(v).size === v.length, {
+            error: "must not name the same scope twice",
+          })
+          .meta({ uniqueItems: true })
+          .optional()
+          .default([])
+          .describe(
+            "Scopes to ask for. Default: none, and the authorization server decides.",
+          ),
+        audience: z
+          .string({ error: "must be a string" })
+          .min(1, { error: "must not be empty" })
+          .max(MAX_AUTH_VALUE_LENGTH, { error: "is too long" })
+          .optional()
+          .describe(
+            "Sent as the audience parameter of the token request, for an authorization server that needs one (Auth0, for example).",
+          ),
+      }),
+    ],
+    {
+      error: `type must be 'bearer', 'header' or '${OAUTH_CLIENT_CREDENTIALS}'`,
+    },
+  )
+  .superRefine((value, ctx) => {
+    // The token endpoint's credential names its two variables itself.
+    if (value.type === OAUTH_CLIENT_CREDENTIALS) return;
+    if (value.env !== undefined && value.keychain !== undefined)
+      ctx.addIssue({
+        code: "custom",
+        message: "must have env or keychain, not both",
+      });
+    else if (value.env === undefined && value.keychain === undefined)
+      ctx.addIssue({
+        code: "custom",
+        path: ["env"],
+        message: "is required, unless keychain is given",
+      });
+  })
+  .transform((value): CredentialsRef => {
+    if (value.type === OAUTH_CLIENT_CREDENTIALS) {
+      // No key that is present but undefined.
+      const { audience, ...rest } = value;
+      return audience === undefined ? rest : { ...rest, audience };
+    }
+    const how =
+      value.type === "bearer"
+        ? { type: value.type }
+        : { type: value.type, header: value.header };
+    return value.keychain !== undefined
+      ? { ...how, keychain: value.keychain }
+      : { ...how, env: value.env ?? "" };
+  });
 
 const http = z
   .strictObject({
@@ -850,7 +912,7 @@ export const configDocumentSchema = z.strictObject({
   credentials: credentials.optional().meta({
     title: "credentials",
     description:
-      "The credential sent to the upstream API: references to environment variables, never the secret itself.",
+      "The credential sent to the upstream API: references to environment variables or to an entry in the operating system's keychain, never the secret itself.",
   }),
   http: http.meta({
     title: "http",
@@ -895,10 +957,20 @@ export interface ToolSettings {
 
 export type { ResponseOptions };
 
-/** A credential that is one value from one environment variable. */
-export type EnvCredentialsRef =
-  | { readonly type: "bearer"; readonly env: string }
-  | { readonly type: "header"; readonly env: string; readonly header: string };
+/**
+ * Where the secret comes from: an environment variable, or an entry in the
+ * operating system's keychain. Exactly one is set.
+ */
+export type CredentialSource =
+  | { readonly env: string; readonly keychain?: undefined }
+  | { readonly keychain: string; readonly env?: undefined };
+
+/** A credential that is one value, sent as it is. */
+export type ValueCredentialsRef = (
+  | { readonly type: "bearer" }
+  | { readonly type: "header"; readonly header: string }
+) &
+  CredentialSource;
 
 /** A token obtained with the OAuth 2.0 client credentials grant (RFC 6749, 4.4). */
 export interface OAuthClientCredentialsRef {
@@ -911,15 +983,21 @@ export interface OAuthClientCredentialsRef {
   readonly scopes: readonly string[];
   /** The `audience` parameter, for an authorization server that needs it. */
   readonly audience?: string;
+  /** Never set: its secret is not one value from a variable or the keychain. */
+  readonly env?: undefined;
+  readonly keychain?: undefined;
 }
 
-export type CredentialsRef = EnvCredentialsRef | OAuthClientCredentialsRef;
+export type CredentialsRef = ValueCredentialsRef | OAuthClientCredentialsRef;
 
-/** The environment variables a `credentials` section reads, in the order it names them. */
+/**
+ * The environment variables a `credentials` section reads, in the order it
+ * names them. None for a value kept in the keychain.
+ */
 export function credentialEnvNames(ref: CredentialsRef): readonly string[] {
-  return ref.type === OAUTH_CLIENT_CREDENTIALS
-    ? [ref.clientIdEnv, ref.clientSecretEnv]
-    : [ref.env];
+  if (ref.type === OAUTH_CLIENT_CREDENTIALS)
+    return [ref.clientIdEnv, ref.clientSecretEnv];
+  return ref.env === undefined ? [] : [ref.env];
 }
 
 export interface HttpSettings {

@@ -31,7 +31,9 @@ operations:
         - results[].name
       maxBytes: 4000 # then cut the result to this many bytes
 
-# Optional. A reference to the secret, never the secret itself.
+# Optional. A reference to the secret, never the secret itself: the name of an
+# environment variable, or of an entry in the operating system's keychain
+# (keychain: instant-mcp/petstore) in its place.
 credentials:
   type: bearer # sends "Authorization: Bearer <value>"
   env: PETSTORE_TOKEN
@@ -80,7 +82,8 @@ store:
 | `operations.<id>.response.omit` | no  | List of paths to leave out of a successful JSON result. With `select` as well, `select` applies first. |
 | `operations.<id>.response.maxBytes` | no | Cut the operation's successful JSON result to its first `maxBytes` bytes, after `select` and `omit`. Integer from 1 to 104857600. |
 | `credentials.type`         | no       | `bearer` (sends `Authorization: Bearer <value>`), `header` (sends the value in `credentials.header`), or `oauth2-client-credentials` (obtains a short-lived access token from `credentials.tokenUrl` and sends it as a bearer token; see [OAuth client credentials](#oauth-client-credentials)). |
-| `credentials.env`          | with `type: bearer` or `header` | Name of the environment variable holding the secret. The variable must be set and non-empty when the configuration loads. Its value is read again when a request is made and never stored in the loaded configuration. |
+| `credentials.env`          | with `type: bearer` or `header`, unless `keychain` is given | Name of the environment variable holding the secret. The variable must be set and non-empty when the configuration loads. Its value is read again when a request is made and never stored in the loaded configuration. |
+| `credentials.keychain`     | in place of `env` | Name of an entry in the operating system's keychain, as `<service>/<account>`, for example `instant-mcp/github`. `instant-mcp secret set` stores it. For a server on your own machine; see [The operating system's keychain](#the-operating-systems-keychain). Exactly one of `env` and `keychain` is given. Not with `type: oauth2-client-credentials`. |
 | `credentials.tokenUrl`     | with `type: oauth2-client-credentials` | The authorization server's token endpoint: an absolute `https` URL without user info or a fragment. Plain `http` is accepted only with `http.allowPrivateNetwork: true`, and a private, loopback or link-local address is refused without it. The client secret is sent there and nowhere else. |
 | `credentials.clientIdEnv`  | with `type: oauth2-client-credentials` | Name of the environment variable holding the client id. Must be set and non-empty when the configuration loads. |
 | `credentials.clientSecretEnv` | with `type: oauth2-client-credentials` | Name of the environment variable holding the client secret. Must be set and non-empty when the configuration loads. The secret itself never goes in the file. |
@@ -439,6 +442,35 @@ With `--log-file <path>`, over either transport, each tool-call line is also app
 
 On `SIGTERM` or `SIGINT` the server stops accepting connections and lets requests in flight finish. Requests still running after 10 seconds are closed and their upstream requests are cancelled, so nothing keeps the process running. The process then exits 0.
 
+## The operating system's keychain
+
+A local MCP client starts the server, so with `credentials.env` the token is written in the client's configuration file, in plain text. `credentials.keychain` names an entry in the operating system's keychain in place of a variable: the token is then in no file, and the client's entry needs no `env`. [Keep an API token in the keychain](how-to/keep-a-token-in-the-keychain.md) is the guide.
+
+```yaml
+credentials:
+  type: bearer
+  keychain: instant-mcp/github # <service>/<account>
+```
+
+- **Which keychain.** The macOS Keychain, Windows Credential Manager, and on Linux the Secret Service (GNOME Keyring, KWallet), which needs the `secret-tool` command (the `libsecret-tools` package on Debian and Ubuntu, `libsecret` on Fedora and Arch). Each is reached through a command of the platform itself (`/usr/bin/security`, Windows PowerShell, `secret-tool`), so Instant MCP takes no native dependency.
+- **The name** is `<service>/<account>`: two names of letters, digits, `.`, `_` or `-`, each starting with a letter or digit and at most 64 long. The keychain files the entry under that service and account, so it is also found in the keychain's own application. One of `env` and `keychain` is given, never both.
+- **For a server on your own machine.** A container, a CI job and a server without a desktop session have no keychain. There `validate` and `serve` stop with a message that says to use `credentials.env`, and a hosted deployment keeps using the host's secret settings through variables. `serve --api`, `serve` from the environment and `env` do not use a keychain.
+- **Checked at startup.** `validate` and `serve` read the entry before anything starts and stop with exit status 1 when the keychain cannot be used or has no entry under the name. `install`, `connect`, `stats`, `refresh` and `store` do not read it.
+- **Read when a tool is called.** The value is read from the keychain when a call needs it and kept in memory for at most 30 seconds, because a read starts the platform's command. After a `401` from the API the entry is read again at once, unless it was read in the last 5 seconds; when it holds a new value, a read operation is repeated once with it. So a token replaced with `secret set` is used within 30 seconds, without a restart.
+- **Never in an argument, a log or a result.** A value goes to the platform's command on its standard input and comes back on its standard output. It is not logged, and it is replaced by `[REDACTED]` in a tool result, like a value from a variable. What a keychain's command printed while failing is never part of a tool result.
+- **What a value can be.** Printable ASCII, with no space at either end, at most 2048 characters: what an HTTP header can carry and every keychain returns unchanged.
+- **Who can read it.** Any program that runs as you can ask the keychain for the entry, as it can read a file of yours. The keychain keeps the token encrypted on disk and out of files that get copied, shared and committed; it does not hide it from your own account.
+
+### `instant-mcp secret <action>`
+
+| Command | What it does |
+| --- | --- |
+| `secret set <service>/<account>` | Stores a value under the name, in place of any it had. On a terminal the value is typed at a prompt that does not show it; otherwise it is read from standard input, less one line break at the end. It is never an argument. The value is read back from the keychain before the command says it was stored. |
+| `secret delete <service>/<account>` | Removes the entry. Exit status 0 also when there was none. |
+| `secret list` | Prints the names `secret set` stored, one per line. Never a value. An entry made another way is used by `credentials.keychain` but not listed. |
+
+`secret set` marks what it stores so that `list` finds it: the kind `instant-mcp secret` on macOS, the same text as the comment on Windows, and the attribute `application` on Linux. On macOS `list` reads the attributes of the keychain's items, not their passwords. On Linux the Secret Service returns each listed entry with its value, which is dropped unread.
+
 ## The encrypted store
 
 Some credentials are obtained while the server runs, for example a refresh token. Kept only in memory they are lost on restart, and they must not be on disk in plain text. The `store` section names a file to keep them in, and the environment variable that holds the key they are encrypted with. Without the section there is no store. A `bearer` or `header` credential does not use it, and no credential type writes to it yet: this section describes the store itself. [Keep secrets between restarts](how-to/keep-secrets-between-restarts.md) is the guide.
@@ -636,7 +668,7 @@ Downloads `api.source.url` again and compares it with the local file.
 - If the new document does not load, nothing is written.
 - A file that is replaced keeps its permission bits. The same holds for `fetch --force`.
 - `refresh` does not change the allowlist. If an allowlisted operation was removed, `validate` fails until you remove or replace the entry.
-- `refresh` does not read the upstream credential, so `credentials.env` does not have to be set.
+- `refresh` does not read the upstream credential, so `credentials.env` does not have to be set, and a `credentials.keychain` entry is not looked for.
 - `--json` prints the result as one JSON document: whether the document changed, the old and new SHA-256, and the operations added, removed and changed, as lists. See [JSON output for scripts and tools](json-output.md).
 
 `refresh` takes `--allow-private-network` and `--max-document-bytes` with the same meaning as `fetch`. Without `--max-document-bytes`, the limit is `api.maxDocumentBytes`. The time limit is `http.timeoutMs`; for `fetch` it is 30 seconds.

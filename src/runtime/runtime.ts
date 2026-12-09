@@ -293,7 +293,7 @@ export async function createRuntime(options: RuntimeOptions): Promise<Runtime> {
     options.credentialProvider ??
     (config.credentials === undefined
       ? undefined
-      : credentialProviderFor(config.credentials, process.env, {
+      : credentialProviderFor(config.credentials, process.env, undefined, {
           http: config.http,
           ...(options.httpClient !== undefined && {
             httpClient: options.httpClient,

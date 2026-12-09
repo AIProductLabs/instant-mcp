@@ -21,9 +21,13 @@ export {
   createStreamLogger,
   credentialProviderFor,
   EnvCredentialProvider,
+  KEYCHAIN_CACHE_MS,
+  KEYCHAIN_REREAD_MS,
+  KeychainCredentialProvider,
   NoopCacheProvider,
   noopLogger,
   type CredentialProviderOptions,
+  type KeychainCredentialOptions,
 } from "./defaults.js";
 export {
   NodeHttpClient,

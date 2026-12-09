@@ -25,6 +25,11 @@ import {
   credentialProviderFor,
   unavailableMessage,
 } from "../executor/index.js";
+import {
+  isSecretName,
+  systemKeychain,
+  type Keychain,
+} from "../keychain/index.js";
 import { runtimeState } from "../lib/runtime.js";
 import { DEFAULT_MAX_OPERATIONS, OpenApiLoadError } from "../openapi/index.js";
 import type { Runtime } from "../runtime/index.js";
@@ -64,7 +69,12 @@ import {
   publicUrl,
   reachableUrl,
 } from "./connect.js";
-import { fetchCommand, refreshCommand } from "./fetch.js";
+import { exists, fetchCommand, refreshCommand } from "./fetch.js";
+import {
+  createManagedServer,
+  managerNameConflict,
+  MANAGER_TOOL_NAMES,
+} from "../manage/index.js";
 import { initCommand } from "./init.js";
 import {
   DEFAULT_LOG_MAX_BYTES,
@@ -82,6 +92,13 @@ import {
   failureDocument,
   type OutputIssue,
 } from "./output.js";
+import {
+  isSecretAction,
+  keychainProblem,
+  SECRET_ACTIONS,
+  SECRET_NAME_RULE,
+  secretCommand,
+} from "./secret.js";
 import { statsCommand } from "./stats.js";
 import {
   isStoreAction,
@@ -144,6 +161,13 @@ export interface CliDeps {
   readonly exec?: CommandRunner;
   /** The time, for the name of a backup file. */
   readonly now?: () => Date;
+  /** The keychain `credentials.keychain` and `secret` use. Default: this system's. */
+  readonly keychain?: Keychain;
+  /**
+   * Reads the value for `secret set`; undefined when the person gave up.
+   * Default: a hidden prompt on a terminal, otherwise all of standard input.
+   */
+  readonly readSecret?: (prompt: string) => Promise<string | undefined>;
 }
 
 const defaultIo: CliIo = {
@@ -176,6 +200,8 @@ Commands:
                    operation was called and which were never used
   store            Make a key for the encrypted store, list what it keeps,
                    replace its key, or delete one owner's records
+  secret           Store an API token in the operating system's keychain,
+                   delete it, or list the names stored
 
 init, operations, validate, fetch and refresh take --json: stdout is then one
 JSON document, also on failure (see docs/json-output.md).
@@ -188,6 +214,7 @@ Options:
 const SERVE_HELP = `Usage: instant-mcp serve --config <path> [--transport stdio|http]
                          [--host <host>] [--port <n>] [--max-document-bytes <n>]
                          [--log-file <path>] [--log-max-bytes <n>]
+       instant-mcp serve --manage --config <path> [--allow-private-network]
        instant-mcp serve --api <url-or-file> [--operations <id>,<id>...]
                          [--tag <name>] [--max-operations <n>]
                          [--token-env <NAME>] [--base-url <url>] [--refresh]
@@ -218,6 +245,15 @@ on /healthz. Without server.auth in the configuration it accepts every caller,
 so it only listens on a loopback address. With server.auth, callers of /mcp
 must send "Authorization: Bearer <token>" (a shared token, or an OAuth access
 token from the configured issuer), and --host may be any address.
+
+With --manage, the server also has four manager tools, through which an agent
+can find an API, search its operations and propose read operations to expose.
+A proposal changes nothing until a person approves it: in a dialog of the
+client where it has one, otherwise with a one-time code printed on stderr.
+The approved configuration is written to --config, which need not exist when
+the server starts, and its tools are served without a restart. A proposal
+cannot enable a write, name a secret's value or allow private addresses. Over
+stdio only.
 
 With neither --config nor --api, the server is configured from the
 environment, for a host that sets variables and mounts no file. It is --api
@@ -263,6 +299,8 @@ Options:
       --log-max-bytes <n>         Size at which the log file is moved to
                                   <path>.1, replacing the previous one, and
                                   started again (default ${DEFAULT_LOG_MAX_BYTES})
+      --manage                    Add the manager tools (off by default; with
+                                  --config, over stdio)
   -h, --help                      Show help
 
 Options with --api only:
@@ -282,7 +320,8 @@ Options with --api only:
                                   copy of the description in the current
                                   directory for it to refer to, and exit
       --allow-private-network     Allow plain http, and private, loopback and
-                                  link-local addresses (for a local server)
+                                  link-local addresses (for a local server).
+                                  Also with --manage, for what is proposed
 `;
 
 const VALIDATE_HELP = `Usage: instant-mcp validate --config <path> [--json] [--max-tool-tokens <n>]
@@ -335,7 +374,8 @@ Only read operations (GET, HEAD, OPTIONS) are selected. Every other operation
 is written as a comment. When the API has more read operations than the limit
 and neither --operations nor --tag is given, none is selected and the choices
 are printed. No credential value is read or written; --token-env only names
-the environment variable.
+the environment variable, and --keychain the entry in the operating system's
+keychain that "instant-mcp secret set" fills.
 
 Options:
   -o, --out <dir>                 Directory to write to (default: the current
@@ -344,6 +384,10 @@ Options:
                                   document's first absolute servers entry,
                                   then the URL argument
       --token-env <NAME>          Environment variable that holds the token
+      --keychain <service>/<account>
+                                  Read the token from this entry of the
+                                  operating system's keychain instead of a
+                                  variable (not with --token-env)
       --operations <id>,<id>...   Select exactly these operationIds
       --tag <name>                Select the read operations with this tag
                                   (may be repeated)
@@ -462,7 +506,8 @@ otherwise the command is printed.
 
 A credential value is not copied. If the configuration names a credential
 variable, the entry gets that variable with an empty value, and the command
-says where to put it.
+says where to put it. If it names a keychain entry (credentials.keychain),
+the entry needs no variable: the server reads the keychain when it runs.
 
 Options:
   -c, --config <path>             Configuration file (YAML or JSON)
@@ -611,6 +656,38 @@ Options:
   -h, --help                      Show help
 `;
 
+const SECRET_HELP = `Usage: instant-mcp secret set <service>/<account>
+       instant-mcp secret delete <service>/<account>
+       instant-mcp secret list
+
+Keep an API token in the operating system's keychain instead of an
+environment variable: the macOS Keychain, Windows Credential Manager, or the
+Secret Service on Linux (GNOME Keyring, KWallet; needs the secret-tool
+command). A configuration then names the entry:
+
+  credentials:
+    type: bearer
+    keychain: instant-mcp/github
+
+and the MCP client's entry needs no "env" with the token in it.
+
+  set       Store a value under the name, in place of any it had. The value
+            is typed at a prompt that does not show it, or read from standard
+            input when that is not a terminal:
+              instant-mcp secret set instant-mcp/github < token.txt
+            It is never taken from an argument, which the shell would keep
+            in its history. Printable ASCII, at most 2048 characters.
+  delete    Remove the entry.
+  list      Print the names that set stored. Never a value.
+
+For a server on your own machine. Where there is no keychain (a container,
+CI, a server without a desktop session) every action fails and says so: use
+credentials.env there.
+
+Options:
+  -h, --help                      Show help
+`;
+
 type OptionName =
   | "config"
   | "owner"
@@ -624,6 +701,7 @@ type OptionName =
   | "allow-private-network"
   | "base-url"
   | "token-env"
+  | "keychain"
   | "operations"
   | "tag"
   | "max-operations"
@@ -642,7 +720,8 @@ type OptionName =
   | "auth"
   | "log"
   | "log-file"
-  | "log-max-bytes";
+  | "log-max-bytes"
+  | "manage";
 
 /** What `serve` takes with --api and refuses with --config. */
 const API_ONLY_OPTIONS = [
@@ -660,8 +739,10 @@ interface CommandSpec {
   readonly help: string;
   /** Options the command accepts, besides --help. */
   readonly options: readonly OptionName[];
-  /** Name of the single positional argument, when the command takes one. */
+  /** Name of the first positional argument, when the command takes one. */
   readonly positional?: string;
+  /** The command takes a second positional argument. */
+  readonly secondPositional?: boolean;
   /** The command checks --config and its positional argument itself. */
   readonly checksOwnArguments?: boolean;
 }
@@ -676,6 +757,7 @@ const COMMANDS: Readonly<Record<string, CommandSpec>> = {
       "max-document-bytes",
       "base-url",
       "token-env",
+      "keychain",
       "operations",
       "tag",
       "max-operations",
@@ -705,6 +787,7 @@ const COMMANDS: Readonly<Record<string, CommandSpec>> = {
       "api",
       "log-file",
       "log-max-bytes",
+      "manage",
       ...API_ONLY_OPTIONS,
     ],
   },
@@ -762,6 +845,13 @@ const COMMANDS: Readonly<Record<string, CommandSpec>> = {
     help: STORE_HELP,
     options: ["config", "owner"],
     positional: "action",
+    checksOwnArguments: true,
+  },
+  secret: {
+    help: SECRET_HELP,
+    options: [],
+    positional: "action",
+    secondPositional: true,
     checksOwnArguments: true,
   },
 };
@@ -833,6 +923,7 @@ async function runCommand(
         port: { type: "string" },
         "base-url": { type: "string" },
         "token-env": { type: "string" },
+        keychain: { type: "string" },
         operations: { type: "string", multiple: true },
         tag: { type: "string", multiple: true },
         "max-operations": { type: "string" },
@@ -853,6 +944,7 @@ async function runCommand(
         "log-file": { type: "string" },
         "log-max-bytes": { type: "string" },
         owner: { type: "string" },
+        manage: { type: "boolean" },
       },
     });
   } catch (err) {
@@ -907,7 +999,10 @@ async function runCommand(
     if (name !== "version" && !spec.options.includes(name as OptionName))
       return usage(`option --${name} is not valid here`);
   }
-  const extra = rest[spec.positional === undefined ? 0 : 1];
+  const extra =
+    rest[
+      (spec.positional === undefined ? 0 : 1) + (spec.secondPositional ? 1 : 0)
+    ];
   if (extra !== undefined) return usage(`unexpected argument '${extra}'`);
   const positional = rest[0];
   if (
@@ -939,6 +1034,18 @@ async function runCommand(
     }
   }
   const fromEnv = envApi !== undefined;
+  const manage = command === "serve" && (values.manage ?? false);
+  if (manage) {
+    // Manager mode writes the file it serves, so it needs to be told where.
+    if (api !== undefined || fromEnv)
+      return usage(
+        `--manage needs --config, the file an approved proposal is written to; it is not used with ${api !== undefined ? "--api" : API_ENV}`,
+      );
+    // A dialog with a person and a changing tool list need one connected
+    // client, which the HTTP transport, a server per request, does not have.
+    if (values.transport !== undefined && values.transport !== "stdio")
+      return usage("--manage serves over stdio only");
+  }
   if (command === "serve" && api !== undefined) {
     if (values.config !== undefined)
       return usage("--api and --config cannot be used together");
@@ -972,8 +1079,12 @@ async function runCommand(
     );
   } else if (command === "serve") {
     for (const name of API_ONLY_OPTIONS) {
+      // With --manage it is the operator's one way to allow a local API.
+      if (manage && name === "allow-private-network") continue;
       if (values[name] !== undefined)
-        return usage(`--${name} is only used with --api`);
+        return usage(
+          `--${name} is only used with --api${name === "allow-private-network" ? " or --manage" : ""}`,
+        );
     }
   }
 
@@ -1057,6 +1168,29 @@ async function runCommand(
         ...(values.config !== undefined && { config: values.config }),
         ...(values.owner !== undefined && { owner: values.owner }),
       },
+      io,
+      deps,
+    );
+  }
+
+  if (command === "secret") {
+    if (positional === undefined)
+      return usage(`<action> is required: one of ${SECRET_ACTIONS.join(", ")}`);
+    if (!isSecretAction(positional))
+      return usage(
+        `unknown action '${positional}'; the actions are ${SECRET_ACTIONS.join(", ")}`,
+      );
+    const name = rest[1];
+    if (positional === "list") {
+      if (name !== undefined) return usage("secret list takes no <name>");
+    } else if (name === undefined) {
+      return usage("<name> is required, as <service>/<account>");
+    } else if (!isSecretName(name)) {
+      // A value given where the name goes is not repeated on the screen.
+      return usage(SECRET_NAME_RULE);
+    }
+    return secretCommand(
+      { action: positional, ...(name !== undefined && { name }) },
       io,
       deps,
     );
@@ -1152,6 +1286,18 @@ async function runCommand(
     return usage(
       "--token-env must be the name of an environment variable (letters, digits, _), not a token",
     );
+  const keychainEntry = values.keychain;
+  if (keychainEntry !== undefined) {
+    if (tokenEnv !== undefined)
+      return usage(
+        "--keychain and --token-env cannot be used together: the credential comes from one place",
+      );
+    // What was given is not repeated: it may be a token put in the wrong place.
+    if (!isSecretName(keychainEntry))
+      return usage(
+        "--keychain must be the name of a keychain entry, <service>/<account>, such as instant-mcp/github, not a token",
+      );
+  }
   let maxOperations = DEFAULT_MAX_SELECTED_OPERATIONS;
   const rawLimit = values["max-operations"];
   if (rawLimit !== undefined) {
@@ -1174,6 +1320,7 @@ async function runCommand(
     ...(maxDocumentBytes !== undefined && { maxDocumentBytes }),
     ...(baseUrl !== undefined && { baseUrl }),
     ...(tokenEnv !== undefined && { tokenEnv }),
+    ...(keychainEntry !== undefined && { keychain: keychainEntry }),
     operations,
     tags,
     maxOperations,
@@ -1353,6 +1500,20 @@ async function runCommand(
         ...(deps.cwd !== undefined && { cwd: deps.cwd }),
       });
   }
+  if (manage)
+    return serveManaged(
+      {
+        configPath: resolve(deps.cwd ?? process.cwd(), configPath),
+        allowPrivateNetwork,
+        ...(maxDocumentBytes !== undefined && { maxDocumentBytes }),
+        load: () =>
+          load(command, readConfig, io, deps, logger, maxDocumentBytes),
+        logger,
+        openLogFile,
+      },
+      io,
+      deps,
+    );
   const loaded = await load(
     command,
     readConfig,
@@ -1467,10 +1628,24 @@ async function load(
       maxDocumentBytes === undefined
         ? loaded
         : { ...loaded, api: { ...loaded.api, maxDocumentBytes } };
+    // A keychain entry is looked for now, as a credential's variable is
+    // when the file is read: a server that cannot call the API does not
+    // start. Nothing touches a keychain unless the configuration names one.
+    const entry = config.credentials?.keychain;
+    const keychain =
+      entry === undefined ? undefined : (deps.keychain ?? systemKeychain());
+    if (entry !== undefined && keychain !== undefined) {
+      const problem = await keychainProblem(entry, keychain);
+      if (problem !== undefined)
+        throw new ConfigError(config.source, [
+          { path: "credentials.keychain", message: problem },
+        ]);
+    }
     // Credentials resolve from the same environment the configuration was
     // checked against, so an injected env is never mixed with process.env.
     const runtime = await createRuntime(config, {
       env: deps.env ?? process.env,
+      ...(keychain !== undefined && { keychain }),
       logger,
     });
     for (const warning of runtime.description.warnings) {
@@ -1523,12 +1698,15 @@ async function checkCredentials(
     };
   if (ref.type !== OAUTH_CLIENT_CREDENTIALS)
     return {
-      line: `Credentials: ${ref.env} is set. Its value is sent as it is, so there is nothing more to check without calling the API`,
+      line:
+        ref.keychain !== undefined
+          ? `Credentials: read from the keychain entry ${ref.keychain}. Its value is sent as it is, so there is nothing more to check without calling the API`
+          : `Credentials: ${ref.env} is set. Its value is sent as it is, so there is nothing more to check without calling the API`,
       fields: { type: ref.type, checked: false },
     };
   const endpoint = new URL(ref.tokenUrl);
   const where = `${endpoint.origin}${endpoint.pathname}`;
-  const answer = await credentialProviderFor(ref, env, {
+  const answer = await credentialProviderFor(ref, env, undefined, {
     http: config.http,
   }).resolve({ signal: AbortSignal.timeout(config.http.timeoutMs) });
   if ("unavailable" in answer) return { failed: unavailableMessage(answer) };
@@ -1614,6 +1792,98 @@ async function serve(
   );
   await adapter.serve(server);
   return 0;
+}
+
+interface ManagedArgs {
+  /** Absolute. The file may not exist yet. */
+  readonly configPath: string;
+  readonly allowPrivateNetwork: boolean;
+  readonly maxDocumentBytes?: number;
+  readonly load: () => Promise<
+    Loaded | { readonly failed: readonly OutputIssue[] }
+  >;
+  readonly logger: ToolCallLogger;
+  readonly openLogFile: () => boolean;
+}
+
+/**
+ * `serve --manage`: the manager tools, and the tools of the configuration
+ * once it exists. Starting without the file is the normal first start.
+ */
+async function serveManaged(
+  args: ManagedArgs,
+  io: CliIo,
+  deps: CliDeps,
+): Promise<number> {
+  const { configPath } = args;
+  // The name decides how the file is read, so it is checked before a
+  // proposal can be made for a file that could never be loaded.
+  if (!/\.(ya?ml|json)$/i.test(configPath)) {
+    io.stderr(
+      "instant-mcp serve: --config must name a .yaml, .yml or .json file: with --manage, an approved proposal is written to it in that format\n",
+    );
+    return 1;
+  }
+  let initial: Loaded | undefined;
+  if (await exists(configPath)) {
+    const loaded = await args.load();
+    if ("failed" in loaded) return 1;
+    if (loaded.config.server.transport !== "stdio") {
+      io.stderr(
+        "instant-mcp serve: --manage serves over stdio only, and the configuration has server.transport: http\n",
+      );
+      return 1;
+    }
+    const conflict = managerNameConflict(loaded.runtime);
+    if (conflict !== undefined) {
+      io.stderr(
+        `instant-mcp serve: the tool ${conflict} has the name of a manager tool, so the configuration cannot be served with --manage\n`,
+      );
+      return 1;
+    }
+    initial = loaded;
+  }
+  if (!args.openLogFile()) return 1;
+  const kept = initial?.config.store;
+  const opened =
+    kept === undefined ? undefined : await openServeStore(kept, io, deps);
+  if (kept !== undefined && opened === undefined) return 1;
+  try {
+    const server = createManagedServer({
+      version: readVersion(),
+      configPath,
+      env: deps.env ?? process.env,
+      allowPrivateNetwork: args.allowPrivateNetwork,
+      ...(args.maxDocumentBytes !== undefined && {
+        maxDocumentBytes: args.maxDocumentBytes,
+      }),
+      ...(deps.downloadTimeoutMs !== undefined && {
+        downloadTimeoutMs: deps.downloadTimeoutMs,
+      }),
+      notify: (line) => io.stderr(`instant-mcp serve: ${line}\n`),
+      ...(initial !== undefined && { initial: initial.runtime }),
+      load: async () => {
+        const loaded = await args.load();
+        if ("failed" in loaded)
+          return {
+            ok: false,
+            code: loaded.failed[0]?.code ?? "failed",
+            message: loaded.failed.map((issue) => issue.message).join("; "),
+          };
+        return { ok: true, value: loaded.runtime };
+      },
+      logger: args.logger,
+    });
+    const adapter = (deps.transport ?? (() => new StdioTransportAdapter()))();
+    io.stderr(
+      `instant-mcp serve: manager mode: serving ${MANAGER_TOOL_NAMES.length} manager tool(s) and ${initial?.runtime.tools.length ?? 0} API tool(s) over stdio; ` +
+        `a proposal a person approves is written to ${configPath}${initial === undefined ? ", which does not exist yet" : ""}\n`,
+    );
+    await adapter.serve(server);
+    return 0;
+  } finally {
+    await opened?.close();
+  }
 }
 
 async function serveHttp(

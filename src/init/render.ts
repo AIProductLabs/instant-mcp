@@ -33,13 +33,15 @@ export interface RenderInput {
 export type CredentialPlan =
   /** Nothing to write: the document asks for none and no variable was named. */
   | { readonly state: "none" }
-  /** A live section naming `env`. */
-  | {
+  /** A live section naming `env`, or a keychain entry in its place. */
+  | ({
       readonly state: "written";
       readonly proposal: CredentialProposal;
-      readonly env: string;
       readonly scheme?: SecurityScheme;
-    }
+    } & (
+      | { readonly env: string; readonly keychain?: undefined }
+      | { readonly keychain: string; readonly env?: undefined }
+    ))
   /** A commented-out section: the API asks for a credential but no variable was named. */
   | {
       readonly state: "commented";
@@ -120,22 +122,29 @@ function credentialLines(plan: CredentialPlan): string[] {
       "# see docs/how-to/add-credentials.md.",
     ];
   }
-  const section = (env: string) => [
+  const section = (name: string, source: "env" | "keychain" = "env") => [
     "credentials:",
     ...(plan.proposal.type === "bearer"
-      ? [`  type: bearer # sends "Authorization: Bearer <value of ${env}>"`]
+      ? [`  type: bearer # sends "Authorization: Bearer <value of ${name}>"`]
       : [
-          `  type: header # sends "${comment(plan.proposal.header)}: <value of ${env}>"`,
+          `  type: header # sends "${comment(plan.proposal.header)}: <value of ${name}>"`,
           `  header: ${yamlString(plan.proposal.header)}`,
         ]),
-    `  env: ${yamlScalar(env)}`,
+    `  ${source}: ${yamlScalar(name)}`,
   ];
   if (plan.state === "written") {
-    return [
-      "# The name of the environment variable that holds the credential. The value",
-      "# itself never goes in this file.",
-      ...section(plan.env),
-    ];
+    return plan.keychain !== undefined
+      ? [
+          "# The name of the entry in the operating system's keychain that holds the",
+          `# credential. Store it with: instant-mcp secret set ${plan.keychain}`,
+          "# The value itself never goes in this file.",
+          ...section(plan.keychain, "keychain"),
+        ]
+      : [
+          "# The name of the environment variable that holds the credential. The value",
+          "# itself never goes in this file.",
+          ...section(plan.env),
+        ];
   }
   if (plan.clientCredentials !== undefined) {
     const { tokenUrl, scopes } = plan.clientCredentials;

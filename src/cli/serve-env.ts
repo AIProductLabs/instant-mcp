@@ -453,7 +453,9 @@ export async function envCommand(
       `not printed: the API's credential. Set ${DEFAULT_TOKEN_ENV} to it, as a secret` +
         (fileCredentials.env === DEFAULT_TOKEN_ENV
           ? ""
-          : ` (the file reads it from ${fileCredentials.env})`),
+          : fileCredentials.keychain !== undefined
+            ? ` (the file reads it from the keychain entry ${fileCredentials.keychain}, and a host has no keychain)`
+            : ` (the file reads it from ${fileCredentials.env})`),
     );
   if (server.transport === "http" && server.auth?.type === "bearer") {
     const name = server.auth.env[0] ?? DEFAULT_SERVER_TOKEN_ENV;

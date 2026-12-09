@@ -28,6 +28,8 @@ npx instant-mcp init https://api.example.com --token-env EXAMPLE_TOKEN --out my-
 3. **Proposes credentials.** From the document's security schemes: a bearer token, or an API key in
    a header. `--token-env` names the environment variable that holds the token. Without it the
    section is written as a comment. `init` never reads, asks for, or writes the token itself.
+   On your own machine, `--keychain <service>/<account>` in its place names an entry of the
+   operating system's keychain: see [Keep an API token in the keychain](keep-a-token-in-the-keychain.md).
 4. **Selects read operations.** Only `GET`, `HEAD`, and `OPTIONS`. Every other operation is in the
    file as a comment.
 5. **Prints the result:** what `validate` prints, then the entry for your MCP client with absolute

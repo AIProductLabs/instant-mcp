@@ -2,9 +2,14 @@ import {
   DEFAULT_TIMEOUT_MS,
   OAUTH_CLIENT_CREDENTIALS,
   type CredentialsRef,
-  type EnvCredentialsRef,
   type HttpSettings,
+  type ValueCredentialsRef,
 } from "../config/index.js";
+import {
+  parseSecretName,
+  type Keychain,
+  type SecretName,
+} from "../keychain/index.js";
 import { OAuthClientCredentialsProvider } from "./client-credentials.js";
 import type {
   AppliedCredential,
@@ -19,6 +24,15 @@ import type {
 
 type Env = Readonly<Record<string, string | undefined>>;
 
+function headersFor(
+  ref: ValueCredentialsRef,
+  value: string,
+): AppliedCredential["headers"] {
+  return ref.type === "bearer"
+    ? { authorization: `Bearer ${value}` }
+    : { [ref.header.toLowerCase()]: value };
+}
+
 /**
  * A `bearer` or `header` credential: one value, read from an environment
  * variable on every call and sent the same way for every caller. It has no
@@ -27,7 +41,7 @@ type Env = Readonly<Record<string, string | undefined>>;
  */
 export class EnvCredentialProvider implements CredentialProvider {
   constructor(
-    private readonly ref: EnvCredentialsRef,
+    private readonly ref: ValueCredentialsRef & { readonly env: string },
     private readonly env: Env = process.env,
   ) {}
 
@@ -44,17 +58,120 @@ export class EnvCredentialProvider implements CredentialProvider {
     const value = this.#value();
     if (value === undefined)
       return Promise.resolve({ unavailable: "env-unset", env: this.ref.env });
-    return Promise.resolve({
-      headers:
-        this.ref.type === "bearer"
-          ? { authorization: `Bearer ${value}` }
-          : { [this.ref.header.toLowerCase()]: value },
-    });
+    return Promise.resolve({ headers: headersFor(this.ref, value) });
   }
 
   secrets(): readonly string[] {
     const value = this.#value();
     return value === undefined ? [] : [value];
+  }
+}
+
+/** How long a value read from the keychain is used before it is read again. */
+export const KEYCHAIN_CACHE_MS = 30_000;
+
+/** After a 401, the entry is read again unless it was read this recently. */
+export const KEYCHAIN_REREAD_MS = 5_000;
+
+export interface KeychainCredentialOptions {
+  /** Default {@link KEYCHAIN_CACHE_MS}. */
+  readonly cacheMs?: number;
+  /** The time, in milliseconds. Default: Date.now. */
+  readonly now?: () => number;
+}
+
+/**
+ * A `bearer` or `header` credential whose value is an entry in the
+ * operating system's keychain. It is read when a call needs it and kept in
+ * memory for a short time, since a read starts the keychain's own tool. A
+ * 401 from the upstream reads it again at once: when the entry was changed,
+ * a read is repeated with the new value.
+ */
+export class KeychainCredentialProvider implements CredentialProvider {
+  readonly #name: SecretName | undefined;
+  readonly #cacheMs: number;
+  readonly #now: () => number;
+  /** The last value read, for redaction even after it is no longer fresh. */
+  #value: string | undefined;
+  #readAt: number | undefined;
+  #reading: Promise<string | undefined> | undefined;
+
+  constructor(
+    private readonly ref: ValueCredentialsRef & { readonly keychain: string },
+    private readonly keychain: Keychain | undefined,
+    options: KeychainCredentialOptions = {},
+  ) {
+    this.#name = parseSecretName(ref.keychain);
+    this.#cacheMs = options.cacheMs ?? KEYCHAIN_CACHE_MS;
+    this.#now = options.now ?? Date.now;
+  }
+
+  /**
+   * One read at a time, shared by the calls that wait for it. It is not
+   * tied to one call's signal: the executor stops waiting on its own, and
+   * the keychain's tool has a time limit.
+   */
+  #read(): Promise<string | undefined> {
+    const { keychain } = this;
+    const name = this.#name;
+    if (keychain === undefined || name === undefined)
+      return Promise.reject(new Error("no keychain"));
+    this.#reading ??= keychain
+      .get(name)
+      .then((value) => {
+        const usable = value === "" ? undefined : value;
+        this.#value = usable;
+        this.#readAt = usable === undefined ? undefined : this.#now();
+        return usable;
+      })
+      .finally(() => {
+        this.#reading = undefined;
+      });
+    return this.#reading;
+  }
+
+  async resolve(): Promise<AppliedCredential | CredentialUnavailable> {
+    let value: string | undefined;
+    if (
+      this.#value !== undefined &&
+      this.#readAt !== undefined &&
+      this.#now() - this.#readAt < this.#cacheMs
+    ) {
+      value = this.#value;
+    } else {
+      try {
+        value = await this.#read();
+      } catch {
+        // What the keychain's tool said stays out of the result.
+        return { unavailable: "not-obtained" };
+      }
+    }
+    return value === undefined
+      ? { unavailable: "keychain-missing", keychain: this.ref.keychain }
+      : { headers: headersFor(this.ref, value) };
+  }
+
+  async invalidate(): Promise<boolean> {
+    const refused = this.#value;
+    // A value read a moment ago is what the keychain holds: a server whose
+    // token is refused does not start the tool again for every call.
+    if (
+      this.#readAt !== undefined &&
+      this.#now() - this.#readAt < KEYCHAIN_REREAD_MS
+    )
+      return false;
+    this.#readAt = undefined;
+    try {
+      const value = await this.#read();
+      // The same value would be refused the same way.
+      return value !== undefined && value !== refused;
+    } catch {
+      return false;
+    }
+  }
+
+  secrets(): readonly string[] {
+    return this.#value === undefined ? [] : [this.#value];
   }
 }
 
@@ -71,22 +188,29 @@ export interface CredentialProviderOptions {
 
 /**
  * The provider for a `credentials` section. Every credential type the
- * configuration can name is mapped to its implementation here.
+ * configuration can name is mapped to its implementation here. Without a
+ * `keychain`, a section that names a keychain entry has no credential:
+ * nothing reaches for the operating system unasked.
  */
 export function credentialProviderFor(
   ref: CredentialsRef,
   env: Env = process.env,
+  keychain?: Keychain,
   options: CredentialProviderOptions = {},
 ): CredentialProvider {
-  if (ref.type !== OAUTH_CLIENT_CREDENTIALS)
-    return new EnvCredentialProvider(ref, env);
-  return new OAuthClientCredentialsProvider(ref, env, {
-    http: options.http ?? {
-      timeoutMs: DEFAULT_TIMEOUT_MS,
-      allowPrivateNetwork: false,
-    },
-    ...(options.httpClient !== undefined && { httpClient: options.httpClient }),
-  });
+  if (ref.type === OAUTH_CLIENT_CREDENTIALS)
+    return new OAuthClientCredentialsProvider(ref, env, {
+      http: options.http ?? {
+        timeoutMs: DEFAULT_TIMEOUT_MS,
+        allowPrivateNetwork: false,
+      },
+      ...(options.httpClient !== undefined && {
+        httpClient: options.httpClient,
+      }),
+    });
+  return ref.keychain !== undefined
+    ? new KeychainCredentialProvider(ref, keychain)
+    : new EnvCredentialProvider(ref, env);
 }
 
 /** Default cache: stores nothing. */

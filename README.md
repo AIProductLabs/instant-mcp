@@ -106,7 +106,9 @@ logs.
 For your own API, `npx instant-mcp init <api-url>` writes the configuration for you: see
 [Start from an API URL](docs/how-to/start-from-an-api-url.md). To skip the file, a client entry can
 be `serve --api <api-url>` alone, which exposes read operations only: see
-[Run from an API URL](docs/how-to/run-from-an-api-url.md). To serve a client that connects by
+[Run from an API URL](docs/how-to/run-from-an-api-url.md). To have the agent set up an API from
+inside the chat, with nothing applied until you approve it, start the server with `serve --manage`:
+see [Add an API from inside the chat](docs/how-to/add-an-api-from-chat.md). To serve a client that connects by
 URL instead of starting the server itself, run `serve --transport http`: see
 [Serving over HTTP](docs/configuration.md#serving-over-http). On a host that configures a service
 with environment variables and mounts no file, set `INSTANT_MCP_API` and run `serve` alone: see
@@ -142,8 +144,9 @@ and [Response shaping](docs/configuration.md#response-shaping) in the configurat
   arguments cannot change the host, port or base path.
 - **Private networks are refused.** Private, loopback, link-local and cloud-metadata addresses are
   blocked unless the configuration allows them.
-- **Secrets come from the environment only.** The configuration names an environment variable. A
-  secret written in the file is an error, and the value is never logged.
+- **Secrets are never in the configuration.** It names an environment variable, or an entry in
+  your operating system's keychain. A secret written in the file is an error, and the value is
+  never logged.
 
 The details are in the [safety notes](docs/getting-started.md#safety-notes).
 
@@ -167,6 +170,7 @@ Until 1.0 the configuration schema may still change.
 | `serve --api`: run from an API URL with no configuration file            | Available                                                               |
 | `serve` from environment variables alone, and `env` to print them for a configuration | Available since 0.5.0; see [Configure a hosted server from environment variables](docs/how-to/configure-from-environment.md) |
 | `serve --log-file` and `stats`: a report of which exposed tools an agent uses, from the server's own log | Available after 0.5.0; see [See which tools are used](docs/how-to/see-which-tools-are-used.md) |
+| `credentials.keychain` and `secret`: read the API token from the macOS Keychain, Windows Credential Manager or the Secret Service, so that it is in no file | Available after 0.5.0; see [Keep an API token in the keychain](docs/how-to/keep-a-token-in-the-keychain.md) |
 | `store`: an encrypted local file for secrets obtained while the server runs, and the `store` command | Available after 0.5.0; no credential type uses it yet. See [Keep secrets between restarts](docs/how-to/keep-secrets-between-restarts.md) |
 | `serve --transport http`: Streamable HTTP on loopback, `/healthz`        | Available                                                               |
 | `server.auth`: bearer token for the HTTP transport, `token` command      | Available                                                               |
