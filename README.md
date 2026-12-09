@@ -160,6 +160,7 @@ Until 1.0 the configuration schema may still change.
 | Bearer and header credentials                                            | Available                                                               |
 | `fetch` and `refresh`: download a description and pin it by hash         | Available                                                               |
 | `init`: create a configuration from an API URL                           | Available                                                               |
+| `operations`, `init --dry-run`, and `--json` on `init`, `validate`, `fetch` and `refresh`: list an API's operations and drive Instant MCP from a script | Available after 0.5.0; see [JSON output for scripts and tools](docs/json-output.md) |
 | `install` and `uninstall`: add the server to Claude Desktop, Claude Code, Cursor, or VS Code | Available since 0.4.0 |
 | `connect`: print the steps to add a server to each client; [client compatibility table](docs/clients.md) | Available since 0.5.0 |
 | `serve --api`: run from an API URL with no configuration file            | Available                                                               |

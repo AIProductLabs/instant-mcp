@@ -1,0 +1,213 @@
+# JSON output for scripts and tools
+
+A program that drives Instant MCP (a setup script, a CI job, a web page that lets someone pick operations before deploying) should not read the text the commands print for a person: that text changes between releases. Five commands take `--json` and then print one JSON document in one format:
+
+| Command      | What the document holds                                                                 |
+| ------------ | --------------------------------------------------------------------------------------- |
+| `operations` | Every operation of an API, to choose from. Writes nothing.                              |
+| `init`       | The files written (or, with `--dry-run`, that would be), what was selected and why not the rest, and the configuration's text. |
+| `validate`   | The tools a configuration exposes and what they cost.                                   |
+| `fetch`      | The saved path, the URL, the SHA-256 and the size.                                      |
+| `refresh`    | Whether the document changed, the old and new SHA-256, and the operations added, removed and changed. |
+
+`serve` is not one of them: it already logs one JSON line per tool call (see [Read the logs](how-to/read-the-logs.md)). `stats --json` prints its own report and is described in [See which tools are used](how-to/see-which-tools-are-used.md).
+
+## The format
+
+```json
+{
+  "ok": true,
+  "command": "fetch",
+  "path": "/work/openapi.json",
+  "url": "https://api.weather.gov/openapi.json",
+  "sha256": "ae478b69cdac6449e3b834dca636300f830dde552ac6abc180b1d5e82e2f1d35",
+  "bytes": 122897,
+  "api": { "title": "weather.gov API", "version": "3.12.2", "format": "OpenAPI 3.1" },
+  "operations": 69,
+  "warnings": [],
+  "errors": []
+}
+```
+
+| Field      | Meaning                                                                                                   |
+| ---------- | --------------------------------------------------------------------------------------------------------- |
+| `ok`       | `true` when the command did what it was asked. `false` exactly when `errors` is not empty.                |
+| `command`  | The command that ran. Absent only when the arguments named no command.                                    |
+| `errors`   | A list of `{ "code", "message" }`. Empty when `ok` is `true`.                                             |
+| `warnings` | A list of `{ "code", "message" }`: things that did not stop the command. May be non-empty when `ok` is `true`. |
+| the rest   | The command's result, described per command below.                                                        |
+
+The rules a reader can rely on:
+
+- **stdout holds exactly one JSON document, also on failure.** Nothing else is written to stdout. `--help` is the exception: it prints help.
+- **Exit statuses are the same as without `--json`:** 0 when the command succeeded, 1 when it failed, 2 when the arguments were wrong. `ok` is `true` exactly when the status is 0.
+- **stderr is the same as without `--json`:** the messages a person would read. Every error and warning among them is also in `errors` or `warnings`, so a program does not need stderr.
+- **A `code` does not change.** Decide on `code`, show `message`. The wording of a message may change in any release.
+- **Fields are only added within a major version.** A field is not removed, renamed, or given another type, and a code keeps its meaning. A reader must ignore fields and codes it does not know. (Instant MCP is before 1.0; this rule holds from the release that introduced the format.)
+- **On failure the result fields may be missing.** When `ok` is `false`, read `errors` first. A command that failed part of the way keeps what it had worked out: `init` that selected nothing still reports the file it wrote.
+- **No credential value is in any output.** The commands do not read one. A credential appears as the name of an environment variable, a type (`bearer` or `header`) and a header name.
+- **Text from the API description is cleaned** as it is in the text output and in tool metadata: titles, summaries and tags are single lines without control, zero-width or direction-changing characters, cut to a bounded length. They are still untrusted text: escape them before putting them in a page.
+
+The format is described by a JSON Schema, [`schema/cli-output.v1.schema.json`](../schema/cli-output.v1.schema.json), which is also in the npm package at `node_modules/instant-mcp/schema/cli-output.v1.schema.json`. The tests check the output of every command against it.
+
+## `operations <url-or-file> --json`
+
+Lists every operation so that a person can choose, without writing any file. The argument is what `init` takes (an API base URL, the URL of an OpenAPI document, or a local file) and the description is found, downloaded and checked by the same code: https only, no credentials sent, private addresses refused unless `--allow-private-network`, a size limit (`--max-document-bytes`). `--base-url` says where the API is served when the document does not.
+
+```sh
+npx instant-mcp operations https://api.weather.gov --json
+```
+
+```json
+{
+  "ok": true,
+  "command": "operations",
+  "api": { "title": "weather.gov API", "version": "3.12.2", "format": "OpenAPI 3.1" },
+  "document": {
+    "url": "https://api.weather.gov/openapi.json",
+    "sha256": "ae478b69cdac6449e3b834dca636300f830dde552ac6abc180b1d5e82e2f1d35",
+    "bytes": 122897
+  },
+  "baseUrl": "https://api.weather.gov",
+  "baseUrlFrom": "servers",
+  "credential": {
+    "scheme": "apiKeyAuth",
+    "kind": "API key in the API-Key header",
+    "type": "header",
+    "header": "API-Key",
+    "required": false
+  },
+  "securitySchemes": [
+    { "name": "apiKeyAuth", "kind": "API key in the API-Key header", "supported": true }
+  ],
+  "counts": { "operations": 69, "read": 69, "write": 0 },
+  "operations": [
+    {
+      "operationId": "alerts_query",
+      "toolName": "alerts_query",
+      "method": "GET",
+      "path": "/alerts",
+      "tags": [],
+      "summary": null,
+      "access": "read",
+      "exposable": true,
+      "bytes": 5068,
+      "approxTokens": 1267
+    }
+  ],
+  "warnings": [],
+  "errors": []
+}
+```
+
+(The example shows one of the 69 operations.)
+
+| Field | Meaning |
+| ----- | ------- |
+| `document` | `url` when the document was downloaded (the URL that answered), `path` when the argument was a file; its SHA-256 and size. |
+| `baseUrl`, `baseUrlFrom` | The base URL `init` would use, and where it came from: `--base-url`, `servers` (the document) or `argument` (the URL given). Both `null` when it cannot be worked out, with the warning `base-url-unknown`; `init` then needs `--base-url`. |
+| `credential` | How the API takes a credential, as the description declares it: the scheme's name, `type` (`bearer` or `header`), and `header` for a header. `required` is `true` when a read operation cannot be called without it, and `null` when the read operations need different credentials. `null` when the description declares no scheme Instant MCP can send. |
+| `securitySchemes` | Every scheme the description declares, and whether Instant MCP can send it. |
+| `operations[].toolName` | The MCP tool name the operation gets: the operationId with every character outside `A-Z a-z 0-9 _ - .` replaced by `_`. |
+| `operations[].summary` | One line, or `null`. |
+| `operations[].access` | `read` (GET, HEAD, OPTIONS) or `write` (everything else). `init --operations` and `--tag` select reads only; a write is added to a configuration by hand, with `allowWrite: true`. |
+| `operations[].exposable`, `reason` | `false` when no tool can be made from the operation, with the reason. Such an operation cannot be allowlisted. |
+| `operations[].toolNameSharedWith` | Present when other operationIds get the same tool name: only one of them can be allowlisted. |
+| `operations[].bytes`, `approxTokens` | The size of the tool's entry in the tool list an MCP client receives, and the estimate of the tokens it takes in an agent's context (bytes divided by 4, rounded up): the figures `validate` prints. `null` when `exposable` is `false`. |
+
+Operations the loader skipped (no operationId, a construct that cannot be sent) are not in the list; each is a warning with the loader's code and `operation`, the method and path.
+
+## `init <url-or-file> --json`, and `--dry-run`
+
+`init --dry-run` does everything except write: it finds and checks the description, works out the base URL, the selection and the credential, and builds the configuration. It fails where the real run would fail, including when a file is in the way and `--force` was not given. With `--json`, the configuration's text is in the output, so a program can show the result before applying it, then run the same command without `--dry-run`.
+
+```sh
+npx instant-mcp init https://api.weather.gov --operations point,alerts_active_area --dry-run --json
+```
+
+| Field | Meaning |
+| ----- | ------- |
+| `dryRun` | `true` with `--dry-run`. |
+| `api`, `document`, `baseUrl`, `baseUrlFrom` | As for `operations`. `document.path` is where the description is, or would be saved. |
+| `credential` | `state` is `written` (the configuration names the variable `env`), `commented` (the section is a comment, because no variable was named), `unsupported` (the description asks for `schemes` Instant MCP cannot send) or `none`. With `type` and `header` where there is one. `env` is the variable's name, never its value. |
+| `selection` | `explicit` (`--operations` or `--tag`), `all-reads`, `over-limit` (more read operations than `--max-operations`; none selected) or `no-reads`. |
+| `selected` | The operations in the allowlist: `operationId`, `toolName`, `method`, `path`. |
+| `notSelected` | Every other operation, with `reason`: `write` (`init` never selects one), `over-limit`, or `not-chosen`. |
+| `files` | `{ "kind", "path", "written" }` for the `configuration` and, when it was downloaded, the `description`. `written` is `false` with `--dry-run`. Empty when writing failed. |
+| `configuration` | The text of the configuration file. |
+
+When nothing is selected, `init` writes the configuration with every operation as a comment and exits 1, as without `--json`: `ok` is `false`, the error is `no-operations-selected`, and `files` says what was written.
+
+## `validate --config <file> --json`
+
+The fields `validate --json` has had since it was added (`configuration`, `api`, `upstream`, `tools`, `toolMode`, `searchable`, `modes`, `toolList`, `notExposed`) are unchanged and described in [Check a configuration](how-to/check-a-configuration.md#get-the-result-as-json). `ok`, `command`, `warnings` and `errors` were added, and an invalid configuration now prints `{"ok": false, ...}` with one error per problem where stdout used to be empty.
+
+## `fetch <url> --json`
+
+`path` (where the document was saved), `url` (what was downloaded), `sha256`, `bytes`, `api`, and `operations`, the number of operations in the document. The example at the top of this page is a whole document.
+
+## `refresh --config <file> --json`
+
+| Field | Meaning |
+| ----- | ------- |
+| `configuration`, `source`, `local` | The configuration file, `api.source.url`, and the file at `api.openapi`. |
+| `changed` | The downloaded document differs from the local file. |
+| `pinChanged` | `api.source.sha256` is not the hash of the downloaded document. |
+| `sha256` | `old` (the local file; `null` when it cannot be read), `new` (the download), `pinned` (`api.source.sha256` before this run; `null` when not set). |
+| `operations` | `before` and `after`: the number of operations. `before` is `null` when the local file does not load. |
+| `added`, `removed` | Lists of `{ "operationId", "method", "path" }`. |
+| `changedOperations` | Same operationId, different method or path: `{ "operationId", "before", "after" }`. |
+| `affected` | Allowlisted operations among the removed and changed ones: `{ "operationId", "effect" }`. Review these before serving the new document. |
+| `compared` | `false` when the four lists are empty because nothing was compared: the document did not change, or the local file does not load. |
+| `written` | The paths written. Empty without `--write`. |
+
+## Error codes
+
+| Code | Commands | Meaning |
+| ---- | -------- | ------- |
+| `usage` | all | The arguments were wrong. Exit status 2. |
+| `invalid-url`, `insecure-url`, `blocked-destination` | `init`, `operations`, `fetch`, `refresh` | The URL is not an absolute URL; is plain `http`; or leads to a private, loopback or link-local address. The last two are allowed by `--allow-private-network`. |
+| `timeout`, `network`, `http-status`, `redirect-refused`, `too-many-redirects`, `unsupported-encoding` | `fetch`, `refresh` | The download failed: no answer in time; no connection; an error status; a redirect that was not followed; too many of them; a content encoding that is not read. |
+| `description-not-found` | `init`, `operations` | No OpenAPI or Swagger 2.0 document was found at the URL or at the common paths under it. The message lists each path tried and why it failed, which covers a host that cannot be reached. |
+| `too-large` | all | The document is larger than `--max-document-bytes`. |
+| `file-not-found`, `not-a-file` | `init`, `operations`, `validate` | The local document is not there, or is not a file. |
+| `parse-error`, `invalid-document`, `unsupported-version`, `limit-exceeded` | all | The document is not JSON or YAML; is not a valid description; is not OpenAPI 3.0, 3.1 or Swagger 2.0; or is beyond a limit of the loader. |
+| `hash-mismatch` | `validate` | The local document is not the one `api.source.sha256` pins. |
+| `invalid-config` | `validate`, `refresh` | A problem in the configuration file. One error per problem, with `path`, the field. |
+| `invalid-catalog` | `validate`, `init` | The allowlist cannot become tools: an operationId that is not in the document, two that get the same tool name, an operation no tool can be made from. |
+| `base-url-unknown` | `init` | Neither the document nor the argument says where the API is served. Pass `--base-url`. (A warning for `operations`.) |
+| `unknown-operation`, `write-operation`, `unknown-tag` | `init` | `--operations` names an operationId the document does not have, or a write; `--tag` matches no read operation. |
+| `credential-conflict` | `init` | The selected operations need different credentials, and a configuration sends one. |
+| `no-operations-selected` | `init` | Nothing was selected, so the configuration is not usable yet. |
+| `config-path-conflict`, `not-a-directory`, `file-exists`, `write-failed` | `init`, `fetch`, `refresh` | The document is at the path the configuration would get; `--out` is not a directory; a file is in the way (pass `--force`); a file could not be written. |
+| `generated-config-invalid` | `init` | The configuration `init` built does not load. A bug; please report it. |
+| `no-source-url`, `cached-description`, `pin-update-failed` | `refresh` | `api.source.url` is not set; `api.openapi` is in the `serve --api` cache, which `refresh` does not rewrite; `api.source.sha256` could not be set in the configuration file. |
+
+## Warning codes
+
+| Code | Commands | Meaning |
+| ---- | -------- | ------- |
+| `missing-operation-id`, `invalid-operation-id`, `duplicate-operation-id`, `unsupported-construct`, `invalid-operation`, `ignored-parameter`, `ignored-request-body`, `unsupported-parameter-style` | all | From the loader: an operation was skipped, or part of one was left out. With `operation`, the method and path, where there is one. |
+| `base-url-unknown` | `operations` | See above. |
+| `base-url-other-origin` | `init` | The base URL is on another origin than the URL given. Check it before adding a credential. |
+| `tool-list-too-large` | `init`, `validate` | The tool list is estimated above the limit (`--max-tool-tokens` for `validate`). |
+| `response-path-unmatched` | `validate` | A `response.select` or `response.omit` path matches nothing in the response the description documents. |
+| `local-unreadable`, `local-invalid` | `refresh` | The local document cannot be read, or does not load, so operations were not compared. |
+
+## Example: choose, preview, apply
+
+What a setup script or a page that picks operations does, with [jq](https://jqlang.org/):
+
+```sh
+# 1. List the operations to choose from. Nothing is written.
+npx instant-mcp operations https://api.weather.gov --json > operations.json
+jq -r '.operations[] | select(.access == "read" and .exposable) | "\(.approxTokens)\t\(.operationId)"' operations.json
+
+# 2. Show what the choice would produce. Still nothing is written.
+npx instant-mcp init https://api.weather.gov --operations point,alerts_active_area --dry-run --json > preview.json
+jq -r '.configuration' preview.json
+
+# 3. Apply it, and stop on failure with the reason.
+npx instant-mcp init https://api.weather.gov --operations point,alerts_active_area --json > result.json \
+  || { jq -r '.errors[] | "\(.code): \(.message)"' result.json; exit 1; }
+```

@@ -29,6 +29,7 @@ import {
   type ApiDescription,
 } from "../openapi/index.js";
 import { isCachedDescription } from "./description-cache.js";
+import { apiFields, CommandOutput, configIssues } from "./output.js";
 import type { CliDeps, CliIo } from "./run.js";
 
 export interface FetchArgs {
@@ -37,6 +38,8 @@ export interface FetchArgs {
   readonly force: boolean;
   readonly allowPrivateNetwork: boolean;
   readonly maxDocumentBytes?: number;
+  /** Print the result as one JSON document. */
+  readonly json?: boolean;
 }
 
 export interface RefreshArgs {
@@ -44,6 +47,8 @@ export interface RefreshArgs {
   readonly write: boolean;
   readonly allowPrivateNetwork: boolean;
   readonly maxDocumentBytes?: number;
+  /** Print the result as one JSON document. */
+  readonly json?: boolean;
 }
 
 /** `instant-mcp fetch <url>`: download, check that it loads, save, print the hash. */
@@ -52,17 +57,16 @@ export async function fetchCommand(
   io: CliIo,
   deps: CliDeps,
 ): Promise<number> {
-  const fail = (message: string) => {
-    io.stderr(`instant-mcp fetch: ${message}\n`);
-    return 1;
-  };
+  const output = new CommandOutput("fetch", io, args.json ?? false);
+  const fail = (code: string, message: string) => output.fail(code, message);
   const cwd = deps.cwd ?? process.cwd();
   const maxBytes = args.maxDocumentBytes ?? DEFAULT_MAX_DOCUMENT_BYTES;
 
   // Fail before downloading when the destination is already taken.
   if (args.out !== undefined && !args.force) {
     const taken = await exists(resolve(cwd, args.out));
-    if (taken) return fail(alreadyExists(resolve(cwd, args.out)));
+    if (taken)
+      return fail("file-exists", alreadyExists(resolve(cwd, args.out)));
   }
 
   let bytes: Uint8Array;
@@ -73,7 +77,8 @@ export async function fetchCommand(
       allowPrivateNetwork: args.allowPrivateNetwork,
     }));
   } catch (error) {
-    if (error instanceof DescriptionFetchError) return fail(error.message);
+    if (error instanceof DescriptionFetchError)
+      return fail(error.code, error.message);
     throw error;
   }
 
@@ -84,41 +89,46 @@ export async function fetchCommand(
   } catch (error) {
     if (error instanceof OpenApiLoadError)
       return fail(
+        error.code,
         `the downloaded document does not load, so nothing was saved: ${error.message}`,
       );
     throw error;
   }
   printWarnings("fetch", description, io);
+  output.warnLoad(description);
 
   try {
     if (args.force) await replaceFile(out, bytes);
     else await writeFile(out, bytes, { flag: "wx" });
   } catch (error) {
     const code = (error as NodeJS.ErrnoException).code;
-    return fail(
-      code === "EEXIST"
-        ? alreadyExists(out)
-        : `cannot write ${out} (${code ?? "error"})`,
-    );
+    return code === "EEXIST"
+      ? fail("file-exists", alreadyExists(out))
+      : fail("write-failed", `cannot write ${out} (${code ?? "error"})`);
   }
 
   const sha256 = sha256Hex(bytes);
-  io.stdout(
-    [
-      `Saved: ${out} (${bytes.byteLength} bytes)`,
-      `API: ${description.title} ${description.version}`,
-      `Operations: ${description.operations.length}`,
-      `SHA-256: ${sha256}`,
-      "",
-      'To pin it, add this under "api" in the configuration:',
-      "  source:",
-      // A JSON string is also a YAML string.
-      `    url: ${JSON.stringify(pinUrl(args.url))}`,
-      `    sha256: ${sha256}`,
-      "",
-    ].join("\n"),
-  );
-  return 0;
+  output.set({
+    path: out,
+    url: pinUrl(args.url),
+    sha256,
+    bytes: bytes.byteLength,
+    api: apiFields(description),
+    operations: description.operations.length,
+  });
+  output.text([
+    `Saved: ${out} (${bytes.byteLength} bytes)`,
+    `API: ${description.title} ${description.version}`,
+    `Operations: ${description.operations.length}`,
+    `SHA-256: ${sha256}`,
+    "",
+    'To pin it, add this under "api" in the configuration:',
+    "  source:",
+    // A JSON string is also a YAML string.
+    `    url: ${JSON.stringify(pinUrl(args.url))}`,
+    `    sha256: ${sha256}`,
+  ]);
+  return output.end(0);
 }
 
 /** `instant-mcp refresh`: download `api.source.url` again and report what changed. */
@@ -127,10 +137,8 @@ export async function refreshCommand(
   io: CliIo,
   deps: CliDeps,
 ): Promise<number> {
-  const fail = (message: string) => {
-    io.stderr(`instant-mcp refresh: ${message}\n`);
-    return 1;
-  };
+  const output = new CommandOutput("refresh", io, args.json ?? false);
+  const fail = (code: string, message: string) => output.fail(code, message);
 
   let config: RuntimeConfig;
   try {
@@ -142,12 +150,14 @@ export async function refreshCommand(
       requireCredentialEnv: false,
     }).load();
   } catch (error) {
-    if (error instanceof ConfigError) return fail(error.message);
+    if (error instanceof ConfigError)
+      return output.failAll(error.message, configIssues(error));
     throw error;
   }
   const pin = config.api.source;
   if (pin === undefined) {
     return fail(
+      "no-source-url",
       `api.source.url is not set in ${config.source}, so there is nothing to download. ` +
         "Add api.source.url, or download a description with 'instant-mcp fetch <url>'.",
     );
@@ -158,6 +168,7 @@ export async function refreshCommand(
   // every start for that URL. Writing a new one over it would break them.
   if (args.write && (await isCachedDescription(path)))
     return fail(
+      "cached-description",
       `api.openapi is a description in the 'serve --api' cache (${path}), which refresh does not rewrite. ` +
         "To download it again for 'serve --api', run it once with --refresh. " +
         "For a configuration file of your own, save the description next to it with 'instant-mcp init' or 'serve --api <url> --print-config'.",
@@ -174,7 +185,8 @@ export async function refreshCommand(
       allowPrivateNetwork: args.allowPrivateNetwork,
     }));
   } catch (error) {
-    if (error instanceof DescriptionFetchError) return fail(error.message);
+    if (error instanceof DescriptionFetchError)
+      return fail(error.code, error.message);
     throw error;
   }
   let next: ApiDescription;
@@ -183,11 +195,13 @@ export async function refreshCommand(
   } catch (error) {
     if (error instanceof OpenApiLoadError)
       return fail(
+        error.code,
         `the downloaded document does not load, so nothing was changed: ${error.message}`,
       );
     throw error;
   }
   printWarnings("refresh", next, io);
+  output.warnLoad(next);
 
   // The local file as it is now, whatever the pin says.
   let localBytes: Uint8Array | undefined;
@@ -207,6 +221,58 @@ export async function refreshCommand(
   const lines = [`Source: ${pin.url}`, `Local:  ${path}`, ""];
   const documentChanged = localHash !== newHash;
   const pinChanged = pin.sha256 !== newHash;
+  // Operations are compared only when the document changed and both load.
+  const diff =
+    documentChanged && local !== undefined
+      ? diffDescriptions(local, next, config.operations.keys())
+      : undefined;
+  if (localProblem !== undefined)
+    output.warn({
+      code: localBytes === undefined ? "local-unreadable" : "local-invalid",
+      message:
+        localBytes === undefined
+          ? `the local file cannot be read: ${localProblem}`
+          : `the local file does not load, so operations cannot be compared: ${localProblem}`,
+    });
+  const operation = (op: OperationRef) => ({
+    operationId: op.operationId,
+    method: op.method,
+    path: op.pathTemplate,
+  });
+  const endpoint = (op: OperationRef) => ({
+    method: op.method,
+    path: op.pathTemplate,
+  });
+  output.set({
+    configuration: config.source,
+    source: pin.url,
+    local: path,
+    changed: documentChanged,
+    pinChanged,
+    sha256: {
+      old: localHash ?? null,
+      new: newHash,
+      pinned: pin.sha256 ?? null,
+    },
+    api: apiFields(next),
+    operations: {
+      before: local === undefined ? null : local.operations.length,
+      after: next.operations.length,
+    },
+    compared: diff !== undefined,
+    added: (diff?.added ?? []).map(operation),
+    removed: (diff?.removed ?? []).map(operation),
+    changedOperations: (diff?.changed ?? []).map((c) => ({
+      operationId: c.operationId,
+      before: endpoint(c.before),
+      after: endpoint(c.after),
+    })),
+    affected: (diff?.affected ?? []).map((a) => ({
+      operationId: a.operationId,
+      effect: a.effect,
+    })),
+    written: [] as string[],
+  });
 
   if (!documentChanged) {
     lines.push(`No change: the local file matches the source.`);
@@ -238,14 +304,16 @@ export async function refreshCommand(
     } else {
       lines.push(
         `Operations: ${local.operations.length} -> ${next.operations.length}`,
-        ...formatDiff(diffDescriptions(local, next, config.operations.keys())),
+        ...formatDiff(
+          diff ?? diffDescriptions(local, next, config.operations.keys()),
+        ),
       );
     }
   }
 
   if (!documentChanged && !pinChanged) {
-    io.stdout(`${lines.join("\n")}\n`);
-    return 0;
+    output.text(lines);
+    return output.end(0);
   }
   if (!args.write) {
     lines.push(
@@ -254,8 +322,8 @@ export async function refreshCommand(
         documentChanged ? "the document and its hash" : "the hash"
       }.`,
     );
-    io.stdout(`${lines.join("\n")}\n`);
-    return 0;
+    output.text(lines);
+    return output.end(0);
   }
 
   // Work out the new configuration text before touching either file.
@@ -267,8 +335,9 @@ export async function refreshCommand(
       newHash,
     );
   } catch (error) {
-    io.stdout(`${lines.join("\n")}\n`);
+    output.text(lines);
     return fail(
+      "pin-update-failed",
       `cannot update api.source.sha256 in ${config.source} (${(error as Error).message}); nothing was written`,
     );
   }
@@ -290,8 +359,9 @@ export async function refreshCommand(
     for (const staged of [stagedDocument, stagedConfig]) {
       if (staged !== undefined) await rm(staged, { force: true });
     }
-    io.stdout(`${lines.join("\n")}\n`);
+    output.text(lines);
     return fail(
+      "write-failed",
       `cannot write the refreshed files (${codeOf(error)}); nothing was changed`,
     );
   }
@@ -315,8 +385,9 @@ export async function refreshCommand(
         // Reported below.
       }
     }
-    io.stdout(`${lines.join("\n")}\n`);
+    output.text(lines);
     return fail(
+      "write-failed",
       restored
         ? `cannot update ${config.source} (${codeOf(error)}); the previous document was put back and nothing was changed`
         : `cannot update ${config.source} (${codeOf(error)}), and the previous document could not be put back. ${path} now holds the new document; set api.source.sha256 to ${newHash} by hand`,
@@ -328,8 +399,11 @@ export async function refreshCommand(
     `Set api.source.sha256 in ${config.source}`,
     `Check the result with: instant-mcp validate --config ${config.source}`,
   );
-  io.stdout(`${lines.join("\n")}\n`);
-  return 0;
+  output.set({
+    written: [...(documentChanged ? [path] : []), config.source],
+  });
+  output.text(lines);
+  return output.end(0);
 }
 
 const describe = (op: OperationRef) => `${op.method} ${op.pathTemplate}`;

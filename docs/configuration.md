@@ -432,6 +432,23 @@ See [See which tools are used](how-to/see-which-tools-are-used.md).
 
 `init` writes a whole configuration: it downloads the description the way `fetch` does (same checks, same limits), saves it next to the new `instant-mcp.yaml`, and records `api.source.url` and `api.source.sha256`. It selects read operations only and never writes a credential value. See [Start from an API URL](how-to/start-from-an-api-url.md).
 
+`--dry-run` does everything except write, and prints the configuration that would be written. `--json` prints the result as one JSON document: the files, the operations selected and why the rest were not, the base URL, the credential variable named, and the configuration's text. See [JSON output for scripts and tools](json-output.md).
+
+### `instant-mcp operations <url-or-file>`
+
+```sh
+npx instant-mcp operations https://api.weather.gov
+```
+
+Lists every operation of an API, to choose which to expose: operationId, read or write, the approximate number of tokens its tool takes in an agent's context, method and path. The argument is what `init` takes, and the description is found, downloaded and checked the same way. Nothing is written, and no credential is read or sent. `--json` adds the tool name, tags and summary of each operation, the base URL `init` would use, the credential scheme the description declares, and the document's URL and SHA-256; see [JSON output for scripts and tools](json-output.md).
+
+| Option                       | Meaning                                                                                              |
+| ---------------------------- | ---------------------------------------------------------------------------------------------------- |
+| `--json`                     | Print the result as one JSON document.                                                               |
+| `--base-url <url>`           | Where the API is served. Default: the document's first absolute `servers` entry, then the URL argument. |
+| `--allow-private-network`    | Allow plain `http`, and private, loopback, and link-local addresses.                                 |
+| `--max-document-bytes <n>`   | Largest document to load. Default 5242880 (5 MiB), at most 67108864 (64 MiB).                        |
+
 ### `instant-mcp serve --api <url-or-file>`
 
 Runs with no configuration file. It takes the argument `init` takes and builds the configuration with the same code, into a per-user cache instead of your directory. `--api` and `--config` cannot be used together. See [Run from an API URL](how-to/run-from-an-api-url.md).
@@ -509,6 +526,7 @@ Downloads the document once, checks that it loads (the same loader and limits as
 | `--force`                    | Replace the file if it already exists. Without it, an existing file is left alone and the command fails.                                                      |
 | `--allow-private-network`    | Allow plain `http`, and private, loopback, and link-local addresses. For a description served on your own machine or network.                                 |
 | `--max-document-bytes <n>`   | Largest document to download. Default 5242880 (5 MiB), at most 67108864 (64 MiB).                                                                             |
+| `--json`                     | Print the saved path, the URL, the SHA-256 and the size as one JSON document. See [JSON output for scripts and tools](json-output.md).                        |
 
 ### The pin
 
@@ -532,6 +550,7 @@ Downloads `api.source.url` again and compares it with the local file.
 - A file that is replaced keeps its permission bits. The same holds for `fetch --force`.
 - `refresh` does not change the allowlist. If an allowlisted operation was removed, `validate` fails until you remove or replace the entry.
 - `refresh` does not read the upstream credential, so `credentials.env` does not have to be set.
+- `--json` prints the result as one JSON document: whether the document changed, the old and new SHA-256, and the operations added, removed and changed, as lists. See [JSON output for scripts and tools](json-output.md).
 
 `refresh` takes `--allow-private-network` and `--max-document-bytes` with the same meaning as `fetch`. Without `--max-document-bytes`, the limit is `api.maxDocumentBytes`. The time limit is `http.timeoutMs`; for `fetch` it is 30 seconds.
 

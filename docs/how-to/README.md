@@ -27,6 +27,7 @@ with [Getting started](../getting-started.md). Every field is described in the
 | Understand an error message                         | [Fix common errors](fix-common-errors.md)                |
 | See what the agent called                           | [Read the logs](read-the-logs.md)                        |
 | Find the tools an agent never uses                  | [See which tools are used](see-which-tools-are-used.md)  |
+| Drive Instant MCP from a script, a CI job, or a page | [JSON output for scripts and tools](../json-output.md)  |
 
 ## Before you start
 
