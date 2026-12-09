@@ -12,6 +12,7 @@ import {
   CONNECT_CLIENT_IDS,
   CONNECT_CLIENTS,
 } from "../src/clients/index.js";
+import { quoteArg } from "../src/clients/shared.js";
 
 const ROOT = resolve(__dirname, "..");
 const PETSTORE = resolve(__dirname, "openapi/fixtures/petstore.yaml");
@@ -104,7 +105,9 @@ describe("connect: a local configuration over stdio", () => {
     expect(err).toBe("");
     expect(code).toBe(0);
     expect(copied(out, "Run:")).toBe(
-      `claude mcp add petstore -- npx -y instant-mcp@${readVersion()} serve --config ${path}`,
+      // Quoted for the shell of `deps.platform`. A path of this machine has
+      // "\\" in it on Windows, which that shell would not keep unquoted.
+      `claude mcp add petstore -- npx -y instant-mcp@${readVersion()} serve --config ${quoteArg(path, "linux")}`,
     );
     expect(out).toContain("Start a new Claude Code session");
     // One client was asked for.
@@ -548,8 +551,11 @@ describe("serve over http points to connect", () => {
       .toBe(true);
     stop.abort();
     expect(await exit).toBe(0);
-    const suggested =
-      /run: instant-mcp connect (.*)\n/.exec(io.err)?.[1]?.split(" ") ?? [];
+    // The arguments as the shell of `deps.platform` would pass them on:
+    // quoteArg puts a Windows path of this machine in single quotes.
+    const suggested = (
+      /run: instant-mcp connect (.*)\n/.exec(io.err)?.[1]?.split(" ") ?? []
+    ).map((arg) => arg.replace(/^'(.*)'$/, "$1"));
     return { ...made, err: io.err, suggested };
   }
 
@@ -602,7 +608,7 @@ describe("serve over http points to connect", () => {
       "instant-mcp serve: clients reach it at https://public.example.com/mcp (INSTANT_MCP_PUBLIC_URL)\n",
     );
     expect(err).toContain(
-      `instant-mcp serve: for the steps to add it to a client, run: instant-mcp connect --config ${path} --url https://public.example.com/mcp\n`,
+      `instant-mcp serve: for the steps to add it to a client, run: instant-mcp connect --config ${quoteArg(path, "linux")} --url https://public.example.com/mcp\n`,
     );
   });
 });

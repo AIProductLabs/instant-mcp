@@ -1,0 +1,59 @@
+# Instant MCP on Fly.io, from the published image. See README.md in this
+# directory for the commands, and docs/deploy.md for what every deployment
+# needs.
+#
+# There is no `app` line: the commands in README.md name the app with --app,
+# so this file is used as it is. Nothing here is a secret. The token callers
+# send, and the API's credential when it has one, are set with
+# `fly secrets set`.
+
+# Where the Machine runs. Choose a region near the API it calls.
+primary_region = "iad"
+
+[build]
+  # One release, by version. Do not use "latest": a restart would then be able
+  # to change what runs.
+  image = "ghcr.io/aiproductlabs/instant-mcp:0.5.0"
+
+[processes]
+  # The image's entry point is `instant-mcp`. With no --config, `serve` reads
+  # its configuration from the variables below.
+  app = "serve"
+
+[env]
+  # The API, and the operations an agent may call. Read operations only.
+  INSTANT_MCP_API = "https://api.weather.gov"
+  INSTANT_MCP_OPERATIONS = "point,gridpoint_forecast,alerts_active_area"
+  # After the first deploy, copy the hash from `fly logs` here and deploy
+  # again (README.md, step 5). Startup then stops if the description changes.
+  # INSTANT_MCP_API_SHA256 = "<64 hexadecimal characters>"
+
+  # Listen for Fly's proxy. Instant MCP refuses this address unless callers
+  # must authenticate, so the deploy fails until the secret is set.
+  INSTANT_MCP_TRANSPORT = "http"
+  INSTANT_MCP_HOST = "0.0.0.0"
+  PORT = "3000"
+
+[http_service]
+  internal_port = 3000
+  processes = ["app"]
+  # Fly terminates TLS; plain HTTP is redirected, so the token is not sent in
+  # the clear.
+  force_https = true
+  # Scale to zero: the Machine stops when no request is in progress and starts
+  # on the next one. The server keeps nothing between requests.
+  auto_stop_machines = "stop"
+  auto_start_machines = true
+  min_machines_running = 0
+
+  [[http_service.checks]]
+    # Answered from memory, without a token and without calling the API.
+    method = "GET"
+    path = "/healthz"
+    grace_period = "15s"
+    interval = "30s"
+    timeout = "5s"
+
+[[vm]]
+  size = "shared-cpu-1x"
+  memory = "256mb"

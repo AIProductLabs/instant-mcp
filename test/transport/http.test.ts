@@ -229,10 +229,28 @@ describe("HttpTransportAdapter: loopback-only rule", () => {
   );
 
   it("listens on loopback names and addresses", async () => {
-    for (const host of ["localhost", "127.0.0.1", "127.0.0.2"]) {
+    for (const host of ["localhost", "127.0.0.1"]) {
       const { origin } = await start({ host });
       expect((await fetch(`${origin}/healthz`)).status, host).toBe(200);
     }
+  });
+
+  it("allows any address in 127.0.0.0/8, not only 127.0.0.1", async () => {
+    // Linux and Windows answer on all of 127.0.0.0/8. macOS gives the
+    // loopback interface 127.0.0.1 only, so the bind fails there with
+    // EADDRNOTAVAIL: the rule let the address through, which is what this
+    // checks, and the system had no such address.
+    const host = "127.0.0.2";
+    let origin: string;
+    try {
+      ({ origin } = await start({ host }));
+    } catch (error) {
+      expect(error).not.toBeInstanceOf(BindRefusedError);
+      expect(error).toBeInstanceOf(HttpListenError);
+      expect((error as Error).message).toContain("EADDRNOTAVAIL");
+      return;
+    }
+    expect((await fetch(`${origin}/healthz`)).status).toBe(200);
   });
 
   it("accepts requests to the URL it reports, however the host was written", async () => {

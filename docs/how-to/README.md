@@ -25,6 +25,7 @@ with [Getting started](../getting-started.md). Every field is described in the
 | Keep what people signed in with when the server restarts | [Keep secrets between restarts](keep-secrets-between-restarts.md) |
 | Run it in a container, without Node.js              | [Run with Docker](run-with-docker.md)                    |
 | Run it on a host that takes variables, not files    | [Configure a hosted server from environment variables](configure-from-environment.md) |
+| Put it on a public HTTPS URL (Fly.io)                | [Deploy to a host](../deploy.md)                         |
 | Connect a client that runs in a web page            | [Connect a client that runs in a browser](connect-from-a-browser.md) |
 | Understand an error message                         | [Fix common errors](fix-common-errors.md)                |
 | See what the agent called                           | [Read the logs](read-the-logs.md)                        |

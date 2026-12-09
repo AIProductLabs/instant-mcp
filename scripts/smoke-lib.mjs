@@ -62,11 +62,19 @@ export function runCommand(command, args, cwd) {
   }
   // npm and the installed bin are .cmd shims on Windows, which need a shell.
   // Node joins the command and arguments with spaces and does not quote them,
-  // so every word is quoted here.
-  return execFileSync(quoteForShell(command), args.map(quoteForShell), {
-    ...options,
-    shell: true,
-  });
+  // so every word is quoted here. A command that is only a name (`npm`) is
+  // the exception: cmd finds it on PATH, and for a quoted name it tells the
+  // script it found that it is in the current directory (`%~dp0`), where
+  // npm.cmd then looks for npm and does not find it.
+  const name = /^[A-Za-z0-9_.-]+$/.test(command);
+  return execFileSync(
+    name ? command : quoteForShell(command),
+    args.map(quoteForShell),
+    {
+      ...options,
+      shell: true,
+    },
+  );
 }
 
 /**
