@@ -671,7 +671,8 @@ const HOST: NodeJS.Platform = process.platform === "win32" ? "win32" : "linux";
 
 /** Puts a `claude` that `install` can start in the directory on PATH. */
 function withClaude(t: ReturnType<typeof setup>): string {
-  const path = join(t.bin, HOST === "win32" ? "claude.exe" : "claude");
+  // Named as `install` finds it on Windows: with an extension from PATHEXT.
+  const path = join(t.bin, HOST === "win32" ? "claude.EXE" : "claude");
   writeFileSync(path, "#!/bin/sh\nexit 1\n");
   chmodSync(path, 0o755);
   return path;
