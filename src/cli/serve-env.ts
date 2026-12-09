@@ -327,6 +327,10 @@ export async function envCommand(
       problems.push(
         "server.auth.requiredScopes: no variable states the scopes a token must carry",
       );
+    if (Object.keys(server.auth.impliedScopes).length > 0)
+      problems.push(
+        "server.auth.impliedScopes: no variable states which scopes imply others",
+      );
     if (server.auth.resource !== server.auth.audience)
       problems.push(
         "server.auth.resource: no variable states a resource that differs from the audience",

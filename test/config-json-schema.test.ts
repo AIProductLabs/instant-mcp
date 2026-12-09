@@ -171,6 +171,7 @@ describe("the schema and the loader agree", () => {
       server: oauth({
         resource: "https://mcp.example.com/mcp",
         requiredScopes: ["mcp:tools", "read"],
+        impliedScopes: { "mcp:admin": ["mcp:tools", "read"] },
         allowPrivateNetwork: true,
       }),
     }),
@@ -323,6 +324,18 @@ describe("the schema and the loader agree", () => {
     }),
     "a scope with a space": base({
       server: oauth({ requiredScopes: ["a b"] }),
+    }),
+    "a scope hierarchy that is a list": base({
+      server: oauth({ impliedScopes: ["mcp:admin"] }),
+    }),
+    "a broader scope that implies nothing": base({
+      server: oauth({ impliedScopes: { "mcp:admin": [] } }),
+    }),
+    "an implied scope with a space": base({
+      server: oauth({ impliedScopes: { "mcp:admin": ["a b"] } }),
+    }),
+    "a broader scope with a space": base({
+      server: oauth({ impliedScopes: { "a b": ["mcp:tools"] } }),
     }),
     "an oauth field on bearer auth": base({
       server: {

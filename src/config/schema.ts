@@ -339,6 +339,19 @@ export const MIN_SERVER_TOKEN_LENGTH = 32;
 // RFC 6749 scope-token: visible ASCII without space, quote or backslash.
 const SCOPE_TOKEN = /^[\x21\x23-\x5b\x5d-\x7e]+$/;
 const MAX_AUTH_VALUE_LENGTH = 2048;
+/**
+ * The scope a client adds to ask for a refresh token. It is not something a
+ * token needs in order to call this server, and the MCP authorization
+ * specification says a server should not name it in a challenge or in its
+ * metadata.
+ */
+export const REFRESH_TOKEN_SCOPE = "offline_access";
+
+const scopeName = z
+  .string({ error: "must be a scope name" })
+  .regex(SCOPE_TOKEN, {
+    error: "must be a scope name without spaces or quotes",
+  });
 
 /** An http(s) URL kept exactly as written: it is compared with token claims. */
 const authUrl = z
@@ -426,8 +439,8 @@ const oauthAuth = z.strictObject({
     ),
   requiredScopes: z
     .array(
-      z.string({ error: "must be a scope name" }).regex(SCOPE_TOKEN, {
-        error: "must be a scope name without spaces or quotes",
+      scopeName.refine((v) => v !== REFRESH_TOKEN_SCOPE, {
+        error: `must not be ${REFRESH_TOKEN_SCOPE}: it asks the identity provider for a refresh token, which a client requests by itself; it is not needed to call this server`,
       }),
       { error: "must be a list of scope names" },
     )
@@ -439,6 +452,22 @@ const oauthAuth = z.strictObject({
     .default([])
     .describe(
       "Scopes every token must carry. When empty, every token the issuer gives for the audience is accepted.",
+    ),
+  impliedScopes: z
+    .record(
+      scopeName,
+      z
+        .array(scopeName, { error: "must be a list of scope names" })
+        .min(1, { error: "must name at least one scope" })
+        .describe(
+          "The scopes that the scope named by the key implies. At least one.",
+        ),
+      { error: "must be a map from a scope name to a list of scope names" },
+    )
+    .optional()
+    .default({})
+    .describe(
+      "For an identity provider whose scopes form a hierarchy: each key is a broader scope, and its value lists the scopes it implies. A token that carries the broader scope is treated as carrying those too. Default: none; scopes are compared by name.",
     ),
   allowPrivateNetwork: z
     .boolean({ error: "must be true or false" })
@@ -498,6 +527,7 @@ const serverAuth = z
           audience: v.audience,
           resource: v.resource ?? v.audience,
           requiredScopes: v.requiredScopes,
+          impliedScopes: v.impliedScopes,
           allowPrivateNetwork: v.allowPrivateNetwork,
         },
   )
@@ -764,6 +794,11 @@ export interface OAuthAuthRef {
   readonly resource: string;
   /** Scopes every token must carry. May be empty. */
   readonly requiredScopes: readonly string[];
+  /**
+   * The identity provider's scope hierarchy: a broader scope, and the scopes
+   * a token that carries it is treated as carrying too. May be empty.
+   */
+  readonly impliedScopes: Readonly<Record<string, readonly string[]>>;
   /**
    * Allow an authorization server on plain http or on a private, loopback or
    * link-local address. For a local or self-hosted identity provider.

@@ -303,6 +303,24 @@
                   },
                   "uniqueItems": true
                 },
+                "impliedScopes": {
+                  "default": {},
+                  "description": "For an identity provider whose scopes form a hierarchy: each key is a broader scope, and its value lists the scopes it implies. A token that carries the broader scope is treated as carrying those too. Default: none; scopes are compared by name.",
+                  "type": "object",
+                  "propertyNames": {
+                    "type": "string",
+                    "pattern": "^[\\x21\\x23-\\x5b\\x5d-\\x7e]+$"
+                  },
+                  "additionalProperties": {
+                    "minItems": 1,
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "pattern": "^[\\x21\\x23-\\x5b\\x5d-\\x7e]+$"
+                    },
+                    "description": "The scopes that the scope named by the key implies. At least one."
+                  }
+                },
                 "allowPrivateNetwork": {
                   "default": false,
                   "description": "Set true only for an identity provider on your own network or a local one. It allows the issuer to use plain http and a private, loopback, or link-local address.",

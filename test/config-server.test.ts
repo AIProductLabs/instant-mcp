@@ -72,6 +72,7 @@ describe("parseConfig: server", () => {
       audience: "https://mcp.example.com/mcp",
       resource: "https://mcp.example.com/mcp",
       requiredScopes: [],
+      impliedScopes: {},
       allowPrivateNetwork: false,
     });
     expect(
@@ -82,6 +83,7 @@ describe("parseConfig: server", () => {
           audience: "api://instant-mcp",
           resource: "http://localhost:3000/mcp",
           requiredScopes: ["mcp:tools", "mcp:read"],
+          impliedScopes: { "mcp:admin": ["mcp:tools", "mcp:read"] },
           allowPrivateNetwork: true,
         },
       }).server.auth,
@@ -91,6 +93,7 @@ describe("parseConfig: server", () => {
       audience: "api://instant-mcp",
       resource: "http://localhost:3000/mcp",
       requiredScopes: ["mcp:tools", "mcp:read"],
+      impliedScopes: { "mcp:admin": ["mcp:tools", "mcp:read"] },
       allowPrivateNetwork: true,
     });
   });
@@ -134,6 +137,29 @@ describe("parseConfig: server", () => {
     [{ ...OAUTH, requiredScopes: ["a b"] }, "server.auth.requiredScopes[0]"],
     [{ ...OAUTH, requiredScopes: ['a"b'] }, "server.auth.requiredScopes[0]"],
     [{ ...OAUTH, requiredScopes: ["a", "a"] }, "server.auth.requiredScopes"],
+    // A refresh token is the client's business, not a requirement of this
+    // server, and must not be named in a challenge or in the metadata.
+    [
+      { ...OAUTH, requiredScopes: ["mcp:tools", "offline_access"] },
+      "server.auth.requiredScopes[1]",
+    ],
+    [{ ...OAUTH, impliedScopes: ["mcp:admin"] }, "server.auth.impliedScopes"],
+    [
+      { ...OAUTH, impliedScopes: { "mcp:admin": "mcp:tools" } },
+      'server.auth.impliedScopes["mcp:admin"]',
+    ],
+    [
+      { ...OAUTH, impliedScopes: { "mcp:admin": [] } },
+      'server.auth.impliedScopes["mcp:admin"]',
+    ],
+    [
+      { ...OAUTH, impliedScopes: { "mcp:admin": ["a b"] } },
+      'server.auth.impliedScopes["mcp:admin"][0]',
+    ],
+    [
+      { ...OAUTH, impliedScopes: { "a b": ["mcp:tools"] } },
+      'server.auth.impliedScopes["a b"]',
+    ],
     [
       { ...OAUTH, allowPrivateNetwork: "yes" },
       "server.auth.allowPrivateNetwork",

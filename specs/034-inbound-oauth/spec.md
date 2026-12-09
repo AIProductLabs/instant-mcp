@@ -13,7 +13,8 @@ Sign-in, consent, client registration and token issuance belong to an authorizat
 operator already has."
 
 Checked against the MCP authorization specification, version `2025-11-25`, which is the version
-`@modelcontextprotocol/sdk` 1.32 implements.
+`@modelcontextprotocol/sdk` 1.32 implements. Checked again against `2026-07-28` in
+[133-mcp-authorization-2026-07-28](../133-mcp-authorization-2026-07-28/spec.md).
 
 ## User Scenarios & Testing *(mandatory)*
 

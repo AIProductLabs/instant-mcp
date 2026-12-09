@@ -18,6 +18,7 @@ import {
   ErrorCode,
   LATEST_PROTOCOL_VERSION,
   McpError,
+  SUPPORTED_PROTOCOL_VERSIONS,
 } from "@modelcontextprotocol/sdk/types.js";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { startServer, textOf, type TestServer } from "../executor/helpers.js";
@@ -32,6 +33,9 @@ const CLI = join(ROOT, "dist/cli/main.js");
 const PETSTORE = join(ROOT, "test/openapi/fixtures/petstore.yaml");
 const UPSTREAM_TOKEN = "conformance-upstream-secret-5d2e";
 const SERVER_TOKEN = "conformance-server-token-9b7c41d0e2a85f36";
+
+/** The MCP revision after the newest one the bundled SDK speaks. */
+const MODERN_REVISION = "2026-07-28";
 
 const MODES = ["stdio", "http", "http-bearer", "http-oauth"] as const;
 type Mode = (typeof MODES)[number];
@@ -279,6 +283,51 @@ describe.each(MODES)("conformance with the MCP SDK client: %s", (mode) => {
         resource: TEST_AUDIENCE,
         authorization_servers: [auth.issuer],
       });
+    },
+  );
+
+  // Revision 2026-07-28 has no initialize handshake: every request names its
+  // revision. Sign-in does not depend on the revision, because the token is
+  // checked before the MCP SDK sees the request. What the SDK then answers
+  // is recorded here so that an SDK that starts to speak the revision is
+  // noticed; see specs/133-mcp-authorization-2026-07-28.
+  it.runIf(mode === "http-oauth")(
+    "challenges a client of revision 2026-07-28 the same way, and names the revisions it speaks",
+    async () => {
+      const modern = (token?: string) =>
+        fetch(url, {
+          method: "POST",
+          headers: {
+            "content-type": "application/json",
+            accept: "application/json, text/event-stream",
+            "mcp-protocol-version": MODERN_REVISION,
+            "mcp-method": "tools/list",
+            ...(token !== undefined && { authorization: `Bearer ${token}` }),
+          },
+          body: JSON.stringify({
+            jsonrpc: "2.0",
+            id: 1,
+            method: "tools/list",
+            params: {
+              _meta: {
+                "io.modelcontextprotocol/protocolVersion": MODERN_REVISION,
+                "io.modelcontextprotocol/clientCapabilities": {},
+              },
+            },
+          }),
+        });
+
+      const unsigned = await modern();
+      expect(unsigned.status).toBe(401);
+      expect(unsigned.headers.get("www-authenticate")).toBe(
+        (await rawInitialize(url)).headers.get("www-authenticate"),
+      );
+
+      expect(SUPPORTED_PROTOCOL_VERSIONS).not.toContain(MODERN_REVISION);
+      const signed = await modern(await auth.sign());
+      expect(signed.status).toBe(400);
+      const body = (await signed.json()) as { error: { message: string } };
+      expect(body.error.message).toContain(LATEST_PROTOCOL_VERSION);
     },
   );
 });

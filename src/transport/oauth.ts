@@ -62,6 +62,12 @@ export interface OAuthTokenAuthOptions {
   /** Scopes every token must carry. */
   readonly requiredScopes?: readonly string[];
   /**
+   * The issuer's scope hierarchy: a broader scope, and the scopes it
+   * implies. A token that carries the broader scope satisfies a requirement
+   * for an implied one. Default: none.
+   */
+  readonly impliedScopes?: Readonly<Record<string, readonly string[]>>;
+  /**
    * Allow the authorization server on plain http and on private, loopback
    * and link-local addresses. Default false.
    */
@@ -96,6 +102,7 @@ export class OAuthTokenAuth implements InboundAuthenticator {
   readonly #issuer: string;
   readonly #audience: string;
   readonly #scopes: readonly string[];
+  readonly #implied: ReadonlyMap<string, readonly string[]>;
   readonly #allowPrivateNetwork: boolean;
   readonly #client: HttpClient;
   readonly #now: () => number;
@@ -118,6 +125,8 @@ export class OAuthTokenAuth implements InboundAuthenticator {
     this.#issuer = options.issuer;
     this.#audience = options.audience;
     this.#scopes = options.requiredScopes ?? [];
+    // A Map, so that a scope named like an object member finds nothing.
+    this.#implied = new Map(Object.entries(options.impliedScopes ?? {}));
     this.#client =
       options.httpClient ??
       new NodeHttpClient({ allowPrivateNetwork: this.#allowPrivateNetwork });
@@ -195,7 +204,7 @@ export class OAuthTokenAuth implements InboundAuthenticator {
       return this.#refuse(401, "invalid_token", describe(error));
     }
 
-    const granted = scopesOf(payload);
+    const granted = withImplied(scopesOf(payload), this.#implied);
     if (!this.#scopes.every((scope) => granted.has(scope)))
       return this.#refuse(
         403,
@@ -425,8 +434,28 @@ function describe(error: unknown): string {
   return "the token is not valid";
 }
 
+/**
+ * The scopes a token carries, with every scope those imply, however many
+ * steps away. Each scope is expanded once, so a ring in the hierarchy ends.
+ */
+function withImplied(
+  granted: Set<string>,
+  implied: ReadonlyMap<string, readonly string[]>,
+): ReadonlySet<string> {
+  if (implied.size === 0) return granted;
+  const pending = [...granted];
+  for (let scope = pending.pop(); scope !== undefined; scope = pending.pop()) {
+    for (const narrower of implied.get(scope) ?? []) {
+      if (granted.has(narrower)) continue;
+      granted.add(narrower);
+      pending.push(narrower);
+    }
+  }
+  return granted;
+}
+
 /** `scope` (RFC 9068: space-separated) or `scp` (a list, or space-separated). */
-function scopesOf(payload: JWTPayload): ReadonlySet<string> {
+function scopesOf(payload: JWTPayload): Set<string> {
   const out = new Set<string>();
   for (const claim of [payload["scope"], payload["scp"]]) {
     const values = typeof claim === "string" ? claim.split(" ") : claim;

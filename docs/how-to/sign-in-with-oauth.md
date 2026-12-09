@@ -43,8 +43,9 @@ internet.
 ## What you need
 
 - An identity provider that issues **JWT access tokens** and publishes its signing keys.
-- A way for the client to **register** with that provider. See
-  [Client registration](#client-registration); this is the step that most often fails.
+- A way for the client to **register** with that provider: Client ID Metadata Documents where
+  the provider has them. See [Client registration](#client-registration); this is the step that
+  most often fails.
 - An **HTTPS URL** for the server. Instant MCP does not terminate TLS; run it behind a reverse
   proxy or a host that does. This guide uses `https://mcp.example.com/mcp`, which is a
   placeholder: `example.com` is reserved for documentation. Have your own URL before you start,
@@ -71,7 +72,8 @@ server:
 | `issuer`         | The provider's issuer identifier, **character for character** as its tokens carry it in `iss`, including a trailing slash if it has one.                                                                             |
 | `audience`       | The value a token must carry in `aud`. With most providers this is the server's public URL, the one you give to clients.                                                                                            |
 | `resource`       | Only when `audience` is not the server's public URL (some providers put an application id in `aud`). Then `resource` is the public URL and `audience` is what the provider puts in `aud`. Default: `audience`.      |
-| `requiredScopes` | Scopes every token must carry. Leave it out to accept any token for this audience. A scope does not limit who can sign in: the provider grants it to whoever it lets in, unless you set the provider up otherwise.   |
+| `requiredScopes` | Scopes every token must carry. Leave it out to accept any token for this audience. A scope does not limit who can sign in: the provider grants it to whoever it lets in, unless you set the provider up otherwise. Do not list `offline_access`; it is refused, see [Scopes](#scopes). |
+| `impliedScopes`  | Only when your provider has a broader scope that includes one you require. See [Scopes](#scopes).                                                                                                                 |
 
 Nothing here is a secret, and no environment variable is needed for it.
 
@@ -109,8 +111,8 @@ Two settings are commonly on at the same time:
 
 - **Self sign-up** at the identity provider: a username and password connection where anyone can
   create an account, or a social login.
-- **Clients that register themselves** (Dynamic Client Registration or Client ID Metadata
-  Documents), which hosted clients need and this guide tells you to turn on.
+- **Clients that register themselves** (Client ID Metadata Documents, or Dynamic Client
+  Registration), which hosted clients need and this guide tells you to turn on.
 
 With both on, any person on the internet can add your server's URL to a client, create an
 account, and call every tool with your upstream credential. A new Auth0 tenant is in this state.
@@ -148,7 +150,8 @@ identity provider to sign in, and connects.
 
 ## Worked example: Auth0
 
-Auth0 has a free plan and supports the client registration that Claude and ChatGPT use.
+Auth0 has a free plan and supports both Client ID Metadata Documents and Dynamic Client
+Registration, which are what Claude and ChatGPT use.
 
 > Steps 1 to 6, 8 and 9 were followed on 2026-12-08 on a new free tenant, with Dynamic Client
 > Registration and Claude Desktop: sign-in completed and a tool call returned a result. Not yet
@@ -184,12 +187,25 @@ Auth0 has a free plan and supports the client registration that Claude and ChatG
    check that **Resource Parameter Compatibility Profile** is on (it was on in the new tenant).
    MCP clients ask for a token with `resource=https://mcp.example.com/mcp`; with this setting
    Auth0 issues a JWT whose `aud` contains that URL. Without it Auth0 issues an opaque token that
-   only works for its own `/userinfo`, and Instant MCP refuses it.
-5. **Turn on client registration.** In the same list, turn on **Dynamic Client Registration
-   (DCR)**. This is the method that was checked. Auth0 recommends CIMD for production; it has two
-   switches, **Client ID Metadata Document (CIMD) Registration** and, beneath it, **Dynamic CIMD
-   Registration**, which was marked Early Access and comes with trial terms to accept. CIMD has
-   not been checked with Instant MCP.
+   only works for its own `/userinfo`, and Instant MCP refuses it. Auth0's documentation pairs
+   this switch with **Include Issuer in Authorization Responses**: with it Auth0 names itself in
+   its answer to the client, which clients check since revision 2026-07-28 of the MCP
+   specification. Turn it on as well; that switch has not been checked with Instant MCP.
+5. **Turn on client registration.** In the same list there are two ways, and you can turn on
+   both:
+
+   - **Dynamic Client Registration (DCR)**. This is the method that was checked. The MCP
+     specification deprecated it in revision 2026-07-28, and Auth0 recommends CIMD instead for
+     production.
+   - **Client ID Metadata Document (CIMD) Registration** and, beneath it, **Dynamic CIMD
+     Registration**, which was marked Early Access and comes with trial terms to accept. This is
+     the method the specification now recommends, and a client that can use it does so before
+     DCR. It has not been checked with Instant MCP. Auth0's documentation says CIMD clients are
+     third-party applications in strict mode, and that their sign-in fails while the tenant has
+     active Rules; move those to Actions first.
+
+   Until CIMD has been checked here, DCR is the way known to work. Once your clients connect
+   through CIMD, turn DCR off: it is an endpoint anyone can register a client at.
 
    To see what the tenant now offers, read its metadata:
 
@@ -204,7 +220,7 @@ Auth0 has a free plan and supports the client registration that Claude and ChatG
    **Promote Connection to Domain Level**. Third-party applications can only use domain-level
    connections.
 7. **Decide who can sign in.** A new tenant lets anyone create an account, and with step 5 any
-   client can register, so at this point anyone can get a token for your API. Do one of these
+   client can register (with CIMD as much as with DCR), so at this point anyone can get a token for your API. Do one of these
    before the server is reachable:
 
    - **Turn off sign-ups.** Under Authentication → Database, open the connection you promoted
@@ -278,38 +294,108 @@ Auth0 has a free plan and supports the client registration that Claude and ChatG
 ## Client registration
 
 Before a client can send anyone to sign in, the identity provider has to know that client. This
-happens between the client and the provider; Instant MCP takes no part in it. When it is missing,
-the client reports an error such as "does not support dynamic client registration".
+happens between the client and the provider; Instant MCP takes no part in it and says nothing
+about it in its own metadata. Clients read what the provider supports from the provider's
+metadata (`<issuer>/.well-known/oauth-authorization-server` or `openid-configuration`). When no
+way is available, the client reports an error such as "does not support dynamic client
+registration".
 
-| Way to register                         | What it means                                                                                   |
-| --------------------------------------- | ----------------------------------------------------------------------------------------------- |
-| Client ID Metadata Documents (CIMD)     | The client identifies itself with a URL the provider fetches. Preferred by the MCP specification. |
-| Dynamic Client Registration (DCR)       | The client registers itself through an API of the provider.                                     |
-| An OAuth client you create by hand      | You create the application at the provider and type its client id into the MCP client.          |
+The MCP specification names three ways. Since revision 2026-07-28 it recommends the first and
+deprecates the third:
 
-What the clients use, from their own documentation as of December 2026:
+| Way to register                      | What it means                                                                                                                              | In the specification                                                  | The provider says it supports it with        |
+| ------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------ | --------------------------------------------------------------------- | -------------------------------------------- |
+| Client ID Metadata Documents (CIMD)  | The client's id is an https URL. The provider fetches a small document from it that names the client and its redirect URLs. Nothing is stored per installation. | Recommended.                                                          | `"client_id_metadata_document_supported": true` |
+| A client you create by hand          | You create the application at the provider and enter its client id, and secret if it has one, in the MCP client.                            | Supported. A client uses it first when it has one for the server.     | Nothing; it always works.                    |
+| Dynamic Client Registration (DCR)    | The client creates a new client record through an open API of the provider, usually one per installation.                                   | Deprecated in 2026-07-28. Kept for providers without CIMD.            | `registration_endpoint`                      |
 
-| Client  | Registration                                                                                                                                                             | Redirect URL to allow                                                             |
-| ------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | --------------------------------------------------------------------------------- |
-| Claude  | CIMD when the provider's metadata advertises it, otherwise DCR. A client id you created can be entered instead.                                                          | `https://claude.ai/api/mcp/auth_callback`                                         |
-| ChatGPT | CIMD (preferred), DCR, or a predefined client.                                                                                                                           | Shown on the connector's page in ChatGPT; copy it from there.                     |
+A client that supports all three tries them in this order: a client id it was given for this
+server, then CIMD if the provider advertises it, then DCR if the provider has a registration
+endpoint, then it asks the person for a client id.
+
+What this means for you:
+
+- **Turn on CIMD if your provider has it.** At most providers it is off until an administrator
+  turns it on; the table below says where.
+- **Leave DCR off unless a client you need cannot use CIMD.** DCR is an endpoint anyone can write
+  to, and it leaves one client record per installation at the provider. It will stay in the
+  specification for at least twelve months after 2026-07-28, so nothing stops working today.
+- **Check what the provider advertises** after you change a setting:
+
+  ```sh
+  curl -s https://auth.example.com/.well-known/oauth-authorization-server \
+    | jq '{client_id_metadata_document_supported, registration_endpoint, token_endpoint_auth_methods_supported, authorization_response_iss_parameter_supported}'
+  ```
+
+  If that path answers 404, use `<issuer>/.well-known/openid-configuration`. Claude uses CIMD only
+  when `token_endpoint_auth_methods_supported` also contains `"none"`.
+  `authorization_response_iss_parameter_supported: true` means the provider names itself in its
+  answer to the client, which clients check since 2026-07-28; turn it on where the provider
+  offers it.
+- **Changing `issuer` makes every client register and sign in again.** Clients keep what they
+  registered under the issuer they registered it with, and must not reuse it with another.
+
+### What the clients use
+
+From each client's own documentation, read on 2026-12-08. Only Claude Desktop has been connected
+to Instant MCP through a real identity provider; see
+[#88](https://github.com/AIProductLabs/instant-mcp/issues/88).
+
+| Client                              | Registration                                                                                                                                                              | Redirect URL to allow                                                                                                                              | Source                                                                                                                                                         |
+| ----------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Claude (web, desktop, mobile)       | A client id you enter, else CIMD when the provider advertises it and `none` as a token endpoint authentication method, else DCR. It reads only the first authorization server in the metadata; Instant MCP names one. | `https://claude.ai/api/mcp/auth_callback`                                                                                                           | [Authentication for connectors](https://claude.com/docs/connectors/building/authentication)                                                                   |
+| Claude Code                         | Its own CIMD, DCR, or a client id you pass with `--client-id`.                                                                                                             | A loopback address with a port that changes: allow `http://localhost/callback` and `http://127.0.0.1/callback` with any port, or fix the port with `--callback-port`. | [Connect Claude Code to tools via MCP](https://code.claude.com/docs/en/mcp)                                                                                    |
+| ChatGPT                             | CIMD first when the provider advertises it; DCR; or a predefined client.                                                                                                   | Shown on the server's management page in ChatGPT; copy it from there. It is `https://chatgpt.com/connector_platform_oauth_redirect` or one specific to the connection. | [Authentication](https://developers.openai.com/plugins/build/auth.md)                                                                                         |
+| VS Code                             | A client id set in `mcp.json`, else a registration it saved, else CIMD when the provider advertises it, else DCR.                                                          | `http://127.0.0.1:33418/` and `https://vscode.dev/redirect`                                                                                         | [Integrate MCP servers with Copilot](https://code.visualstudio.com/api/extension-guides/ai/mcp)                                                                |
 
 Seen on 2026-12-08 with Claude Desktop and an Auth0 tenant that offered DCR only: Claude
 registered through DCR under the name `Claude`, used the redirect URL in the table, and asked
 for `scope=mcp:tools offline_access` with `resource` set to the server's URL and PKCE (`S256`).
-It registered again on each attempt to connect. ChatGPT's row is still from its documentation.
+It registered again on each attempt to connect, which is the one record per installation that
+CIMD avoids. The other rows, and Claude with CIMD, are from the documentation only.
 
-What providers offer, from their own documentation as of December 2026. Only Auth0 with DCR has
-been tested with Instant MCP:
+### What the providers offer
 
-| Provider          | CIMD                         | DCR | Notes                                                                                                   |
-| ----------------- | ---------------------------- | --- | ------------------------------------------------------------------------------------------------------- |
-| Auth0             | yes (Early Access to register dynamically) | yes | See the worked example. DCR checked on 2026-12-08.                                        |
-| Descope           | yes                          | yes |                                                                                                         |
-| WorkOS AuthKit    | yes (turn it on)             | yes |                                                                                                         |
-| Stytch            | beta                         | yes |                                                                                                         |
-| Keycloak          | experimental                 | yes | Add an audience mapper so that `aud` contains the server's URL.                                         |
-| Microsoft Entra ID | not documented              | no  | Create the client by hand. `aud` is the application's id, so set `audience` to it and `resource` to the URL. |
+From each provider's own documentation, read on 2026-12-08. "Admin must" is what an administrator
+has to do before a client can register that way. Only Auth0 with DCR has been tested with
+Instant MCP (2026-12-08). Products change quickly here: follow the source before you rely on a
+row.
+
+| Provider           | CIMD                                   | Admin must, for CIMD                                                                                                   | DCR                                  | Admin must, for DCR                                                                             | Source                                                                                                                                                                                                                                               |
+| ------------------ | -------------------------------------- | ---------------------------------------------------------------------------------------------------------------------- | ------------------------------------ | ----------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Auth0              | Yes. Self-registration is Early Access. | Turn on **Client ID Metadata Document (CIMD) Registration**, then **Dynamic CIMD Registration** beneath it, under Settings → Advanced. | Yes. Auth0 recommends CIMD instead.  | Turn on **Dynamic Client Registration**; it is off by default. Checked on 2026-12-08.          | [CIMD](https://auth0.com/docs/get-started/auth0-overview/create-applications/cimd-overview), [DCR](https://auth0.com/ai/docs/mcp/guides/registering-your-mcp-client-application/dynamic-client-registration)                                          |
+| Amazon Cognito     | Yes, since 2026-11-19. Public clients. | Create a CIMD policy for the user pool (MCP Auth). Essentials or Plus plan.                                              | Yes, since 2026-11-19.               | Turn it on, and **Enable open registration**; it is off by default.                             | [CIMD](https://docs.aws.amazon.com/cognito/latest/developerguide/cognito-user-pools-client-id-metadata.html), [DCR](https://docs.aws.amazon.com/cognito/latest/developerguide/cognito-user-pools-dynamic-client-registration.html)                  |
+| Clerk              | Yes. Public clients.                   | Turn on **Publish CIMD support** under OAuth applications → Settings; it is off by default.                              | Yes. Clerk says to prefer CIMD.      | Turn on **Publish DCR support**.                                                                | [CIMD](https://clerk.com/docs/guides/configure/auth-strategies/oauth/client-id-metadata-documents)                                                                                                                                                  |
+| Descope            | Yes.                                   | Add an approved domain, then turn it on under Project Settings → OIDC → Client Registration.                             | Yes, "primarily for backwards compatibility". | The **Enable DCR** switch in the same place. Descope's pages disagree on whether it starts on.  | [Registration methods](https://docs.descope.com/agentic-identity-hub/mcp-servers/registration-methods), [settings](https://docs.descope.com/agentic-identity-hub/mcp-servers/settings)                                                              |
+| Google             | Not documented.                        | Create an OAuth client by hand in the Google Cloud console.                                                              | Not documented.                      |                                                                                                 | [Google's note on its own MCP servers](https://docs.cloud.google.com/mcp/set-up-authentication-mcp-servers); Google's metadata advertises neither.                                                                                                  |
+| Keycloak           | Experimental.                          | Start with `--features=cimd`, then add a client profile and a client policy for it.                                      | Yes.                                 | Add the hosts that may register to the anonymous client registration policy; none is trusted by default. | [MCP](https://www.keycloak.org/securing-apps/mcp-authz-server), [client registration](https://www.keycloak.org/securing-apps/client-registration)                                                                                                    |
+| Microsoft Entra ID | Public preview. See the note below.    | None to turn on; the tenant's consent policy decides who may add a client.                                               | No.                                  |                                                                                                 | [CIMD](https://learn.microsoft.com/en-us/entra/agent-id/client-id-metadata-documents), [MCP](https://learn.microsoft.com/en-us/entra/agent-id/secure-mcp-server-with-entra-id)                                                                      |
+| Okta               | Yes, one client at a time.             | Register each client's CIMD URL on an OIDC application. Okta's pages give different release stages.                      | An API exists; not documented as open to clients. |                                                                                                 | [CIMD](https://developer.okta.com/docs/guides/app-cimd-registration/main/), [release notes](https://developer.okta.com/docs/release-notes/2026-okta-identity-engine/)                                                                               |
+| Ory                | Yes, on paid plans; not in open-source Hydra. | Set **Client ID metadata documents** to Allowlist or Open; it is off by default. Then give CIMD clients an audience and scopes. | Yes. Ory says to prefer CIMD.        | Set `oidc.dynamic_client_registration.enabled`.                                                 | [OAuth2 clients](https://www.ory.com/docs/hydra/guides/oauth2-clients)                                                                                                                                                                              |
+| Scalekit           | Yes.                                   | Choose it when you add the MCP server in the dashboard.                                                                  | Yes.                                 | Choose it in the same place.                                                                    | [Quickstart](https://docs.scalekit.com/authenticate/mcp/quickstart/)                                                                                                                                                                                |
+| Stytch             | Beta.                                  | Turn it on under Connected Apps.                                                                                         | Yes. Stytch recommends CIMD.         | Turn it on under Connected Apps.                                                                | [Client types](https://stytch.com/docs/connected-apps/oauth-learn-more/client-types), [FAQ](https://stytch.com/docs/connected-apps/resources/faq)                                                                                                   |
+| WorkOS AuthKit     | Yes.                                   | Turn it on under Connect → Configuration; it is off by default.                                                          | Yes, "for backwards compatibility".  | Turn it on in the same place.                                                                   | [MCP](https://workos.com/docs/authkit/mcp)                                                                                                                                                                                                          |
+| ZITADEL            | No, in released versions.              |                                                                                                                          | Yes.                                 | Turn on `dynamicClientRegistration` in the instance's security settings, with unauthenticated registration allowed; it is off by default. | [DCR](https://zitadel.com/docs/guides/integrate/dynamic-client-registration)                                                                                                                                                                        |
+
+What a token's `aud` holds also differs by provider, and decides `audience` and `resource`; see
+[Settings other providers need](#settings-other-providers-need). From the same sources:
+
+- **`aud` is the server's URL** when the client sends `resource`: Auth0 (with the Resource
+  Parameter Compatibility Profile on), Amazon Cognito (with managed login), WorkOS AuthKit (add
+  the URL as a resource indicator), Scalekit, Descope, and Keycloak with the experimental
+  `--features=resource-indicators`. Without that feature Keycloak needs an audience mapper.
+- **`aud` is something else**: Microsoft Entra ID (the application's client id) and ZITADEL (its
+  client and project ids). Set `audience` to that value and `resource` to the URL.
+- **Not documented**: Clerk, Okta, Ory and Stytch. Decode a token and look.
+
+**Microsoft Entra ID and CIMD.** Entra's CIMD preview asks the server's metadata to name the
+authorization server as `https://login.microsoftonline.com/<tenant>/oauth21/2026-08`, while its
+tokens carry `https://login.microsoftonline.com/<tenant>/v2.0` in `iss`. Instant MCP has one
+`issuer` for both, so it cannot be set up for that preview. Use a client you create by hand, with
+the `v2.0` issuer, as in [point 3 below](#settings-other-providers-need). Entra also names scopes
+with the application's URI in front when a client asks for them and without it in the token's
+`scp`; with `requiredScopes` the name clients are told to ask for is the short one, which Entra
+may refuse. This has not been tried.
 
 ## Settings other providers need
 
@@ -334,11 +420,43 @@ tokens (it is three base64url parts separated by dots) and compare:
    ```
 
 4. **It has not expired** (`exp`; 30 seconds of clock difference are allowed).
-5. **It carries every scope in `requiredScopes`**, in `scope` (separated by spaces) or `scp`.
+5. **It carries every scope in `requiredScopes`**, in `scope` (separated by spaces) or `scp`,
+   or a scope that [implies it](#scopes).
 
 An identity provider on your own network, or one that only speaks plain http during
 development, needs `allowPrivateNetwork: true` under `server.auth`. Without it the provider must
 be reached over https at a public address.
+
+## Scopes
+
+`requiredScopes` are names you choose at the identity provider. Instant MCP gives them no
+meaning: a token either carries each one or is refused with `403`.
+
+- **Every challenge names all of them.** The `401` for a request without a token and the `403`
+  for a token that lacks a scope both carry `scope="..."` with the whole list, so a client asks
+  for everything in one sign-in.
+- **A broader scope.** Some providers have scopes that include others: an `mcp:admin` that covers
+  `mcp:tools`. The provider may then put only `mcp:admin` in the token. Instant MCP cannot know
+  that from the names, so say it:
+
+  ```yaml
+  auth:
+    type: oauth
+    issuer: https://auth.example.com/
+    audience: https://mcp.example.com/mcp
+    requiredScopes: [mcp:tools]
+    impliedScopes:
+      mcp:admin: [mcp:tools] # a token with mcp:admin is accepted
+  ```
+
+  It works over several steps (`a` implies `b`, `b` implies `c`), and only downwards: a token
+  with `mcp:tools` does not satisfy a requirement for `mcp:admin`. Clients are still told to ask
+  for `mcp:tools`. Without `impliedScopes`, scopes are compared by name.
+- **`offline_access` is not a requirement.** A client adds that scope by itself when it wants a
+  refresh token and the provider offers one; Claude Desktop was seen doing so. It is not needed to
+  call this server, and the MCP specification says a server should not ask for it, so
+  `requiredScopes` refuses it. Whether
+  people stay signed in is a setting of the provider (refresh tokens for the API or the client).
 
 ## Check that it worked
 
@@ -379,7 +497,7 @@ A refused token gets a reason in the same header:
 | 401    | `invalid_token`      | `the token was not signed with a key of the issuer` | The key is not in the provider's key set.                                         |
 | 401    | `invalid_token`      | `the token's signature is not valid`                | The token was changed, or signed with a different key that has the same key id.   |
 | 401    | `invalid_token`      | `the token is not valid`                            | Not a JWT (an opaque token), or no `exp`.                                         |
-| 403    | `insufficient_scope` | `the token does not carry a required scope`         | The provider did not grant a scope in `requiredScopes`.                           |
+| 403    | `insufficient_scope` | `the token does not carry a required scope`         | The provider did not grant a scope in `requiredScopes`, or it granted a broader one that is not in [`impliedScopes`](#scopes). |
 
 ### Check who is refused
 
@@ -419,7 +537,8 @@ Each tool call is logged with the token's subject, so the log says who called:
 
 ## Related
 
-- [OAuth](../configuration.md#oauth) in the configuration reference
+- [OAuth](../configuration.md#oauth) in the configuration reference, which states the revision
+  of the MCP authorization specification this was checked against
 - [Require a token over HTTP](require-a-token.md): the simpler choice for clients that can send a
   header
 - [Read the logs](read-the-logs.md)
