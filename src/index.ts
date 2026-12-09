@@ -81,6 +81,13 @@ export {
   type HttpHandlerOptions,
   type McpServerOptions,
 } from "./lib/server.js";
+export { systemKeychain } from "./lib/keychain.js";
+export type {
+  Keychain,
+  KeychainErrorCode,
+  KeychainReadOptions,
+  SecretName,
+} from "./keychain/index.js";
 export type { Runtime } from "./runtime/index.js";
 export type { ExecuteOptions } from "./executor/index.js";
 export type { ToolCallLogEntry } from "./transport/log.js";
@@ -91,6 +98,7 @@ export {
   DescriptionFetchError,
   type DescriptionFetchErrorCode,
 } from "./fetch/index.js";
+export { KeychainError } from "./keychain/index.js";
 export { OpenApiLoadError } from "./openapi/index.js";
 export { UnknownToolError } from "./runtime/index.js";
 export { InboundAuthError } from "./transport/auth.js";

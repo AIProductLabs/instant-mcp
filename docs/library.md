@@ -23,13 +23,14 @@ Available after 0.5.0. The library needs Node.js 22.12 or later and is an ES mod
 ## What is stable
 
 - **One entry.** `import ... from "instant-mcp"` is the only import. A path inside the package, such as `instant-mcp/dist/cli/run.js`, does not resolve: Node.js answers `ERR_PACKAGE_PATH_NOT_EXPORTED`. Before this entry existed such an import worked by accident and could break in any release.
-- **Semantic versioning covers the names this page lists**: the seven functions, the error classes and their codes, and the types. A test compares the exported names with [`test/library-exports.json`](../test/library-exports.json), so a name cannot be added or removed without that file changing. Until 1.0 a minor version may still change them, and the [changelog](../CHANGELOG.md) says so when one does.
+- **Semantic versioning covers the names this page lists**: the eight functions, the error classes and their codes, and the types. A test compares the exported names with [`test/library-exports.json`](../test/library-exports.json), so a name cannot be added or removed without that file changing. Until 1.0 a minor version may still change them, and the [changelog](../CHANGELOG.md) says so when one does.
 - **Not covered:** anything on a returned object that this page does not describe, the wording of messages, and the files under `dist/`.
 
 ## What the library does not do by itself
 
 - **Importing it does nothing.** No file or environment variable is read and nothing is written.
 - **It does not read `process.env`.** Each function that needs a secret or an override takes an `env` object. Pass `process.env` for what the CLI does, or an object with only the variables you mean to give it.
+- **It does not touch the operating system's keychain.** A configuration with `credentials.keychain` reads a keychain only when you pass one to `createRuntime`: `systemKeychain()` for the one of this machine, as the CLI uses.
 - **It writes nothing to stdout or stderr.** Tool calls are logged to the logger you pass to `createRuntime`. Warnings about a description are in `description.warnings`.
 - **The safety rules are the configuration's, as for the CLI.** Only listed operations become tools, a write needs `allowWrite: true`, requests go only to `api.baseUrl`, and a private address is refused unless the configuration says `http.allowPrivateNetwork: true`. Nothing in an options object widens what a configuration exposes.
 
@@ -155,10 +156,23 @@ const result = await runtime.callTool("point", { latitude: 39.7, longitude: -104
 | Option | Meaning |
 | --- | --- |
 | `env` | Where the upstream credential is read from: the variable `credentials.env` names. It is read on every call, so a value you change in the object later is used. Default: none, and every call of a configuration with `credentials` answers `credential-unavailable`. |
+| `keychain` | Where an entry named by `credentials.keychain` is read from, when a tool is called: `systemKeychain()`, or an object of your own with `get`, `set`, `delete` and `list`. Default: none, no keychain is touched, and every call of such a configuration answers `credential-unavailable`. `createRuntime` does not check that the entry exists; `keychain.get(name)` does. |
 | `logger` | Receives one entry per tool call: operation, method, path without the query string, status, outcome, duration, sizes, and over HTTP the request id and the OAuth subject. No header, body or argument value. Default: nothing is logged. |
 | `description` | A description from `loadApiDescription` to use in place of the file. `api.source.sha256` is then not checked; pass `sha256` to `loadApiDescription`. |
 
 A runtime has `description`, `tools` (what `tools/list` returns) and `callTool(name, args, options)`. `callTool` resolves to an MCP tool result; a refused or failed call is a result with `isError: true`. It rejects with `UnknownToolError` for a name that is not a listed tool. `options.signal` cancels the upstream request.
+
+## `systemKeychain`
+
+The keychain of the operating system this process runs on: the macOS Keychain, Windows Credential Manager, or the Secret Service on Linux. See [The operating system's keychain](configuration.md#the-operating-systems-keychain).
+
+```ts
+import { createRuntime, systemKeychain } from "instant-mcp";
+
+const runtime = await createRuntime(config, { keychain: systemKeychain() });
+```
+
+Calling it starts nothing. Its methods take a name as `{ service, account }` and start the platform's own command: `get` resolves to the value, or `undefined` when there is no entry; `set` stores one; `delete` resolves to whether there was one; `list` resolves to the names the CLI's `secret set` stored. Each rejects with `KeychainError` when the keychain cannot be used.
 
 ## `createMcpServer`
 
@@ -223,6 +237,7 @@ A configuration that is not valid is returned, not thrown. Everything else that 
 | `CatalogError` | `invalid-catalog`; the problems are in `issues` | `buildCatalog`, `createRuntime` |
 | `InboundAuthError` | `invalid-server-auth` | `createHttpHandler` |
 | `UnknownToolError` | `unknown-tool`; the name is in `toolName` | `runtime.callTool` |
+| `KeychainError` | `unavailable` (there is no keychain here: no command, no service, no session), `failed` (it is there and refused or failed) | the methods of `systemKeychain()` |
 
 Some messages name the CLI's flag for a setting (`--allow-private-network`, `--max-document-bytes`); the option of the same name is the library's. A `TypeError` or `RangeError` means an argument your program passed is not one the function takes.
 

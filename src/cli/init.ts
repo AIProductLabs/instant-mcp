@@ -87,6 +87,8 @@ export interface BuildArgs {
   /** Already normalized by {@link normalizeBaseUrl}. */
   readonly baseUrl?: string;
   readonly tokenEnv?: string;
+  /** A keychain entry to read the credential from, in place of a variable. */
+  readonly keychain?: string;
   readonly operations: readonly string[];
   readonly tags: readonly string[];
   readonly maxOperations: number;
@@ -105,6 +107,13 @@ export interface InitArgs extends BuildArgs {
 }
 
 export const CONFIG_FILE_NAME = "instant-mcp.yaml";
+
+/** The platforms whose keychain `credentials.keychain` can name. */
+export const KEYCHAIN_PLATFORMS: readonly NodeJS.Platform[] = [
+  "darwin",
+  "win32",
+  "linux",
+];
 
 /** Where a description is looked for under an API base URL, in order. */
 export const COMMON_DESCRIPTION_PATHS = [
@@ -340,10 +349,22 @@ function credentialPlan(
   choice: Extract<SchemeChoice, { ok: true }>,
   tokenEnv: string | undefined,
   defaultToken: BuildTarget["defaultToken"],
+  keychain?: string,
 ): CredentialPlan {
   // The scheme comes from the security of the selected operations, so the
   // credential is sent the way those operations take it.
   const { schemes, scheme: usable } = choice;
+  // The operator names a keychain entry, as --token-env names a variable.
+  if (keychain !== undefined) {
+    return usable?.proposal !== undefined
+      ? {
+          state: "written",
+          proposal: usable.proposal,
+          keychain,
+          scheme: usable,
+        }
+      : { state: "written", proposal: { type: "bearer" }, keychain };
+  }
   // With a default variable, the credential is written when the selected
   // operations need one, or when the variable is set and the document has a
   // scheme to send it with. Otherwise it stays a comment, as without a
@@ -400,7 +421,11 @@ function describeCredentials(plan: CredentialPlan): string[] {
           ? "bearer token"
           : `${plan.proposal.header} header`;
       return [
-        `Credentials: ${how} from the environment variable ${plan.env}` +
+        `Credentials: ${how} from ${
+          plan.keychain !== undefined
+            ? `the keychain entry ${plan.keychain}`
+            : `the environment variable ${plan.env}`
+        }` +
           (plan.scheme === undefined
             ? " (the document declares no scheme init can use; a bearer token was assumed)"
             : ` (scheme ${plan.scheme.name})`),
@@ -596,6 +621,7 @@ export function buildConfiguration(
     choice,
     args.tokenEnv,
     target.defaultToken,
+    args.keychain,
   );
 
   const text = renderConfig({
@@ -757,7 +783,9 @@ function credentialFields(plan: CredentialPlan): Record<string, unknown> {
     case "written":
       return {
         state: plan.state,
-        env: plan.env,
+        ...(plan.keychain !== undefined
+          ? { keychain: plan.keychain }
+          : { env: plan.env }),
         ...proposal(plan.proposal),
         ...(plan.scheme !== undefined && { scheme: plan.scheme.name }),
       };
@@ -839,6 +867,8 @@ export async function initCommand(
   const sha256 = sha256Hex(bytes);
   const credentialEnv =
     credentials.state === "written" ? credentials.env : undefined;
+  const credentialKeychain =
+    credentials.state === "written" ? credentials.keychain : undefined;
   const reads = description.operations.filter((op) => !op.isWrite).length;
   const written = !dryRun;
   out.warnLoad(description);
@@ -1060,6 +1090,7 @@ export async function initCommand(
         ? ["--base-url", quoteArg(args.baseUrl, platform)]
         : []),
       ...(args.tokenEnv !== undefined ? ["--token-env", args.tokenEnv] : []),
+      ...(args.keychain !== undefined ? ["--keychain", args.keychain] : []),
       ...(args.allowPrivateNetwork ? ["--allow-private-network"] : []),
       ...(args.maxDocumentBytes !== undefined
         ? ["--max-document-bytes", String(args.maxDocumentBytes)]
@@ -1105,6 +1136,18 @@ export async function initCommand(
     lines.push(
       "",
       `Set ${credentialEnv} in the environment before running validate or serve. Its value is never written to a file.`,
+      // On a desktop, the token need not be in the client's entry at all.
+      ...(KEYCHAIN_PLATFORMS.includes(platform)
+        ? [
+            `Or keep it in the operating system's keychain, so that no file holds it: run init again with --keychain <service>/<account> (for example --keychain instant-mcp/${serverName(description.title)}) and --force.`,
+          ]
+        : []),
+    );
+  if (credentialKeychain !== undefined)
+    lines.push(
+      "",
+      `Store the credential before running validate or serve: instant-mcp secret set ${credentialKeychain}`,
+      "It is kept in the operating system's keychain: no file holds it, and the client entry below needs no token.",
     );
   lines.push(
     "",

@@ -595,7 +595,8 @@ export async function prepareApi(
     }
   }
 
-  if (credentials.state === "written") {
+  // Built without --keychain, so a written credential names a variable.
+  if (credentials.state === "written" && credentials.env !== undefined) {
     if (!args.printConfig && envValue(env, credentials.env) === undefined)
       return fail(
         (credentials.scheme !== undefined

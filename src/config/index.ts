@@ -34,6 +34,7 @@ export {
   TOOL_MODES,
   type ApiSourcePin,
   type BearerAuthRef,
+  type CredentialSource,
   type CredentialsRef,
   type HttpSettings,
   type OAuthAuthRef,
