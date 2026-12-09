@@ -40,6 +40,7 @@ Any builder workflow should produce a proposed configuration for the CLI/runtime
 | Configuration | Local file and environment variables | Mounted configuration or another operator-managed source | Keep one schema across operating environments |
 | API descriptions | OpenAPI file | Additional structured API description formats | Add input formats without changing tool execution |
 | Credentials | `bearer` or `header` value from the environment or a mounted secret | Credentials that are fetched, expire, or differ by caller | Keep secret retrieval separate from tool definitions and from the executor |
+| Secret store | One local file, each record encrypted with a key from the environment (`store`) | A database | Keep what a credential provider obtains at run time across restarts without putting it on disk in plain text |
 | MCP transport | stdio and Streamable HTTP (`serve --transport http`) | Further transports | Let the same runtime serve local and container clients |
 | Outbound API client | Standard HTTP client with bounded timeouts | Operator-selected egress proxy | Centralize destination checks, retries, and network policy |
 | Authorization policy | Per-operation allowlist | More detailed local policy providers | Enforce permissions in the runtime, not just in tool descriptions |

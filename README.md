@@ -167,6 +167,7 @@ Until 1.0 the configuration schema may still change.
 | `serve --api`: run from an API URL with no configuration file            | Available                                                               |
 | `serve` from environment variables alone, and `env` to print them for a configuration | Available since 0.5.0; see [Configure a hosted server from environment variables](docs/how-to/configure-from-environment.md) |
 | `serve --log-file` and `stats`: a report of which exposed tools an agent uses, from the server's own log | Available after 0.5.0; see [See which tools are used](docs/how-to/see-which-tools-are-used.md) |
+| `store`: an encrypted local file for secrets obtained while the server runs, and the `store` command | Available after 0.5.0; no credential type uses it yet. See [Keep secrets between restarts](docs/how-to/keep-secrets-between-restarts.md) |
 | `serve --transport http`: Streamable HTTP on loopback, `/healthz`        | Available                                                               |
 | `server.auth`: bearer token for the HTTP transport, `token` command      | Available                                                               |
 | `tools.mode: search`: serve a large allowlist through three tools | Available since 0.5.0; see [Serve a large API through three tools](docs/how-to/serve-a-large-api.md) |

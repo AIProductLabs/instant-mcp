@@ -674,6 +674,54 @@ const tools = z
     direct: v?.direct ?? [],
   }));
 
+export const DEFAULT_STORE_UNUSED_DAYS = 90;
+export const MAX_STORE_UNUSED_DAYS = 3650;
+
+/** Where secrets obtained at run time are kept, encrypted. */
+const store = z
+  .strictObject(
+    {
+      path: z
+        .string({ error: "must be a string path to the store file" })
+        .min(1, { error: "must not be empty" })
+        .refine((v) => !URL_SCHEME.test(v), {
+          error: "must be a local file path, not a URL",
+        })
+        .describe(
+          "The file the store is kept in. Instant MCP creates it, readable by its owner only. A relative path resolves from the directory of the configuration file.",
+        ),
+      keyEnv: z
+        .union(
+          [
+            envVarName,
+            z
+              .array(envVarName)
+              .min(1, { error: "must name at least one environment variable" })
+              .meta({ uniqueItems: true }),
+          ],
+          {
+            error:
+              "must be an environment variable name or a list of environment variable names",
+          },
+        )
+        .transform((v): readonly string[] => (typeof v === "string" ? [v] : v))
+        .refine((v) => new Set(v).size === v.length, {
+          error: "must not name the same environment variable twice",
+        })
+        .describe(
+          "Name of the environment variable that holds the key, or a list of names. The first encrypts and must be set; every one that is set decrypts, which is how a key is replaced. A key is 32 random bytes in base64url: 'instant-mcp store key' prints one. The key itself never goes in this file.",
+        ),
+      deleteUnusedAfterDays: positiveInt(MAX_STORE_UNUSED_DAYS, "days")
+        .optional()
+        .default(DEFAULT_STORE_UNUSED_DAYS)
+        .describe(
+          "A record that was not read or written for this many days is deleted, whatever its own expiry.",
+        ),
+    },
+    { error: "must be a mapping with path and keyEnv" },
+  )
+  .optional();
+
 /** Zod schema for a version 1 configuration document (before path resolution). */
 export const configDocumentSchema = z.strictObject({
   version: z
@@ -734,6 +782,11 @@ export const configDocumentSchema = z.strictObject({
     title: "tools",
     description:
       "How the allowlist is presented to the client: one tool per operation (the default), or three fixed tools that search, describe and call the read operations.",
+  }),
+  store: store.meta({
+    title: "store",
+    description:
+      "Where secrets Instant MCP obtains while it runs are kept between restarts: one local file, each record encrypted with a key from the environment.",
   }),
 });
 
@@ -830,6 +883,16 @@ export interface ServerSettings {
   readonly cors?: ServerCors;
 }
 
+/** The `store` section: the file for secrets obtained at run time. Holds no key. */
+export interface StoreSettings {
+  /** Absolute path of the store file. */
+  readonly path: string;
+  /** The variables that hold the keys: the first encrypts, all decrypt. */
+  readonly keyEnv: readonly string[];
+  /** Days after which a record nothing read or wrote is deleted. */
+  readonly deleteUnusedAfterDays: number;
+}
+
 /** Where `api.openapi` was downloaded from, and the hash it is pinned to. */
 export interface ApiSourcePin {
   /** The URL `instant-mcp refresh` downloads from. Never contacted by `serve` or `validate`. */
@@ -861,4 +924,6 @@ export interface RuntimeConfig {
   readonly server: ServerSettings;
   /** Absent means `direct` mode: one tool per operation. */
   readonly tools?: ToolSettings;
+  /** Absent: nothing obtained at run time is kept between restarts. */
+  readonly store?: StoreSettings;
 }
