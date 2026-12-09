@@ -3,7 +3,11 @@ import { dirname, extname, resolve } from "node:path";
 import { parse as parseYaml, YAMLParseError } from "yaml";
 import type { z } from "zod";
 import { ConfigError, type ConfigIssue } from "./errors.js";
-import { configDocumentSchema, type RuntimeConfig } from "./schema.js";
+import {
+  configDocumentSchema,
+  OAUTH_CLIENT_CREDENTIALS,
+  type RuntimeConfig,
+} from "./schema.js";
 
 /** Environment-variable overrides. Only these settings may be overridden. */
 export const ENV_OVERRIDES = {
@@ -142,16 +146,41 @@ export function parseConfig(
   }
 
   const parsed = result.data;
+  const credentials = parsed.credentials;
+  if (
+    credentials?.type === OAUTH_CLIENT_CREDENTIALS &&
+    !parsed.http.allowPrivateNetwork &&
+    new URL(credentials.tokenUrl).protocol !== "https:"
+  ) {
+    throw new ConfigError(source, [
+      {
+        path: "credentials.tokenUrl",
+        message:
+          "must use https; plain http is accepted only with http.allowPrivateNetwork: true",
+      },
+    ]);
+  }
   // A keychain entry is looked for by whatever starts the server: the
   // loader reads no keychain.
-  if (parsed.credentials?.env !== undefined && requireCredentialEnv) {
-    if (readEnv(env, parsed.credentials.env) === undefined) {
-      throw new ConfigError(source, [
-        {
-          path: "credentials.env",
-          message: `environment variable ${parsed.credentials.env} is not set`,
-        },
-      ]);
+  if (credentials !== undefined && requireCredentialEnv) {
+    const named =
+      credentials.type === OAUTH_CLIENT_CREDENTIALS
+        ? ([
+            ["clientIdEnv", credentials.clientIdEnv],
+            ["clientSecretEnv", credentials.clientSecretEnv],
+          ] as const)
+        : credentials.env !== undefined
+          ? ([["env", credentials.env]] as const)
+          : [];
+    const unset = named.filter(([, name]) => readEnv(env, name) === undefined);
+    if (unset.length > 0) {
+      throw new ConfigError(
+        source,
+        unset.map(([field, name]) => ({
+          path: `credentials.${field}`,
+          message: `environment variable ${name} is not set`,
+        })),
+      );
     }
   }
 
@@ -189,7 +218,7 @@ export function parseConfig(
     http: parsed.http,
     server: parsed.server,
     tools: parsed.tools,
-    ...(parsed.credentials ? { credentials: parsed.credentials } : {}),
+    ...(credentials !== undefined && { credentials }),
     ...(parsed.store !== undefined && {
       store: {
         ...parsed.store,

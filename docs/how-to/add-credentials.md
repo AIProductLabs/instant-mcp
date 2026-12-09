@@ -27,6 +27,10 @@ credentials:
   env: MY_API_TOKEN
 ```
 
+For an API that gives you a client id and secret and issues short-lived tokens, use
+`type: oauth2-client-credentials`:
+[Call an API that issues short-lived tokens](use-oauth-client-credentials.md).
+
 `env` is the variable's name; choose any name. The value is sent as it is, so store only the token
 or key, without a `Bearer` prefix. One configuration has one credential, and it is sent with every
 operation.

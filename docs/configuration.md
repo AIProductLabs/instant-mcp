@@ -81,9 +81,14 @@ store:
 | `operations.<id>.response.select` | no | List of paths to keep in a successful JSON result; everything else is left out. See [Response shaping](#response-shaping). |
 | `operations.<id>.response.omit` | no  | List of paths to leave out of a successful JSON result. With `select` as well, `select` applies first. |
 | `operations.<id>.response.maxBytes` | no | Cut the operation's successful JSON result to its first `maxBytes` bytes, after `select` and `omit`. Integer from 1 to 104857600. |
-| `credentials.type`         | no       | `bearer` (sends `Authorization: Bearer <value>`) or `header` (sends the value in `credentials.header`).                                                                                                                     |
-| `credentials.env`          | with `credentials`, unless `keychain` is given | Name of the environment variable holding the secret. The variable must be set and non-empty when the configuration loads. Its value is read again when a request is made and never stored in the loaded configuration. |
-| `credentials.keychain`     | in place of `env` | Name of an entry in the operating system's keychain, as `<service>/<account>`, for example `instant-mcp/github`. `instant-mcp secret set` stores it. For a server on your own machine; see [The operating system's keychain](#the-operating-systems-keychain). Exactly one of `env` and `keychain` is given. |
+| `credentials.type`         | no       | `bearer` (sends `Authorization: Bearer <value>`), `header` (sends the value in `credentials.header`), or `oauth2-client-credentials` (obtains a short-lived access token from `credentials.tokenUrl` and sends it as a bearer token; see [OAuth client credentials](#oauth-client-credentials)). |
+| `credentials.env`          | with `type: bearer` or `header`, unless `keychain` is given | Name of the environment variable holding the secret. The variable must be set and non-empty when the configuration loads. Its value is read again when a request is made and never stored in the loaded configuration. |
+| `credentials.keychain`     | in place of `env` | Name of an entry in the operating system's keychain, as `<service>/<account>`, for example `instant-mcp/github`. `instant-mcp secret set` stores it. For a server on your own machine; see [The operating system's keychain](#the-operating-systems-keychain). Exactly one of `env` and `keychain` is given. Not with `type: oauth2-client-credentials`. |
+| `credentials.tokenUrl`     | with `type: oauth2-client-credentials` | The authorization server's token endpoint: an absolute `https` URL without user info or a fragment. Plain `http` is accepted only with `http.allowPrivateNetwork: true`, and a private, loopback or link-local address is refused without it. The client secret is sent there and nowhere else. |
+| `credentials.clientIdEnv`  | with `type: oauth2-client-credentials` | Name of the environment variable holding the client id. Must be set and non-empty when the configuration loads. |
+| `credentials.clientSecretEnv` | with `type: oauth2-client-credentials` | Name of the environment variable holding the client secret. Must be set and non-empty when the configuration loads. The secret itself never goes in the file. |
+| `credentials.scopes`       | no       | With `type: oauth2-client-credentials`: list of scopes to ask for, at most 64. Default: none, and the authorization server decides. |
+| `credentials.audience`     | no       | With `type: oauth2-client-credentials`: sent as the `audience` parameter of the token request, for an authorization server that needs one. |
 | `credentials.header`       | with `type: header` | Header name, for example `X-API-Key`. Headers the HTTP client manages (`Host`, `Content-Length`, `Connection`, `Cookie`, and similar) are rejected.                                                       |
 | `http.timeoutMs`           | no       | Integer from 1 to 300000. Default 30000.                                                                                                                                                                                    |
 | `http.maxResponseBytes`    | no       | Integer from 1 to 104857600 (100 MiB). Default 5242880 (5 MiB).                                                                                                                                                             |
@@ -108,6 +113,33 @@ store:
 | `store.deleteUnusedAfterDays` | no    | A record that nothing read or wrote for this many days is deleted, whatever its own expiry. A whole number from 1 to 3650. Default `90`. |
 
 Fields not listed above are rejected. Because of that, a secret placed inline (for example `credentials.value` or `token`) causes an error instead of being ignored.
+
+### OAuth client credentials
+
+For an API that has no long-lived token and issues short-lived access tokens for a client id and secret (the OAuth 2.0 client credentials grant, RFC 6749 section 4.4):
+
+```yaml
+credentials:
+  type: oauth2-client-credentials
+  tokenUrl: https://auth.example.com/oauth/token
+  clientIdEnv: EXAMPLE_CLIENT_ID
+  clientSecretEnv: EXAMPLE_CLIENT_SECRET
+  scopes: [read:items] # optional
+  audience: https://api.example.com # optional, for providers that need it
+```
+
+- **When a token is asked for.** On the first tool call, not at startup. It is kept in memory, used for every call and every caller, and replaced shortly before it expires (60 seconds before, or a tenth of its lifetime if that is less). Concurrent calls share one token request. The token is never written to disk.
+- **After a `401` from the API.** One new token is asked for. A read is sent once more with it; a write is never sent twice.
+- **The token request.** `POST` to `tokenUrl` with `grant_type=client_credentials`, `scope` and `audience` in the form body, and the client id and secret in an HTTP Basic `Authorization` header. It has the time limit of `http.timeoutMs` and the address rule of `http.allowPrivateNetwork`, and a redirect is not followed.
+- **What is never shown.** The client secret and the access token are not logged, and both are replaced with `[REDACTED]` in a tool result. A token request that fails is a `credential-unavailable` tool error with a fixed message: the token endpoint's status code, and nothing else it answered.
+- **Checking it.** `validate` checks that both variables are set. `validate --check-credentials` also asks for a token; see [`validate`](#validate---check-credentials).
+
+[Call an API that issues short-lived tokens](how-to/use-oauth-client-credentials.md) is the guide. This is separate from [`server.auth`](#oauth), which decides who may call Instant MCP.
+
+### `validate --check-credentials`
+
+`validate` makes no network request by default. With `--check-credentials` and credentials of type `oauth2-client-credentials`, it asks the token endpoint for a token, as the first tool call would, prints `Credentials: the token endpoint <url> gave an access token`, and exits 1 with the reason when none is given. The token is dropped and never printed, and the API itself is not called. For `bearer` and `header` there is nothing to ask: the line says that the variable is set.
+
 
 ### Editor support
 
@@ -219,7 +251,7 @@ Values are never transformed, renamed, or summarized, and results of several cal
 | `collectionFormat: multi` (query only) | The name repeated once per value. |
 | An `in: body` parameter | The JSON request body, with its `schema`. With no `consumes`, the body is JSON. |
 | `definitions` and `#/definitions/...` references | Schemas, inlined as for OpenAPI 3. |
-| `securityDefinitions` (`apiKey`, `basic`, `oauth2`) | What `init` and `serve --api` read to propose a credential. |
+| `securityDefinitions` (`apiKey`, `basic`, `oauth2`) | What `init` and `serve --api` read to propose a credential. `flow: application` is the client credentials flow. |
 | `produces` | Not used: the runtime sets `Accept` itself, as for OpenAPI 3. |
 
 What cannot be sent is not guessed. Each case is reported by `validate` as a warning:
@@ -597,7 +629,7 @@ Rules:
 
 Prints, as `NAME=value` lines on stdout, the variables that make `serve` from the environment expose what a read-only configuration exposes. `INSTANT_MCP_API` is `api.source.url`, or the path of the local document when the file records no URL; `INSTANT_MCP_API_SHA256` is the hash of the local document; `INSTANT_MCP_BASE_URL` is `api.baseUrl`. No secret is read or printed: stderr names the variables to set them in.
 
-A configuration that says something no variable can say is refused with exit status 1, and nothing is printed: an operation with `allowWrite: true` or a `response` section, `server.cors`, more than one `server.auth` token, OAuth `requiredScopes` or `impliedScopes`, a `resource` that differs from the audience, or `allowPrivateNetwork`, and a credential sent another way than the OpenAPI document declares for the selected operations. A write operation listed without `allowWrite` is not exposed by the file and is left out.
+A configuration that says something no variable can say is refused with exit status 1, and nothing is printed: an operation with `allowWrite: true` or a `response` section, `server.cors`, more than one `server.auth` token, OAuth `requiredScopes` or `impliedScopes`, a `resource` that differs from the audience, or `allowPrivateNetwork`, a credential of type `oauth2-client-credentials`, and a credential sent another way than the OpenAPI document declares for the selected operations. A write operation listed without `allowWrite` is not exposed by the file and is left out.
 
 ### `instant-mcp fetch <url>`
 

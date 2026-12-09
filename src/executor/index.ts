@@ -3,8 +3,13 @@
 export {
   ApiExecutor,
   DEFAULT_MAX_REDIRECTS,
+  unavailableMessage,
   type ApiExecutorOptions,
 } from "./executor.js";
+export {
+  OAuthClientCredentialsProvider,
+  type OAuthClientCredentialsOptions,
+} from "./client-credentials.js";
 export {
   ArgumentValidator,
   buildInputSchema,
@@ -21,6 +26,7 @@ export {
   KeychainCredentialProvider,
   NoopCacheProvider,
   noopLogger,
+  type CredentialProviderOptions,
   type KeychainCredentialOptions,
 } from "./defaults.js";
 export {
@@ -58,4 +64,5 @@ export {
   type HttpClientErrorCode,
   type HttpRequest,
   type HttpResponse,
+  type TokenEndpointProblem,
 } from "./types.js";

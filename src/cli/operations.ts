@@ -112,6 +112,12 @@ function credentialFields(located: Located): Record<string, unknown> | null {
     ...(scheme.proposal.type === "header" && {
       header: scheme.proposal.header,
     }),
+    // Only when it is the token endpoint of the scheme the read operations
+    // name, which the choice decides; not any scheme that has one.
+    ...(choice.ok &&
+      choice.clientCredentials !== undefined && {
+        clientCredentials: { tokenUrl: choice.clientCredentials.tokenUrl },
+      }),
     // Known only when one scheme serves every read operation.
     required: choice.ok ? choice.required : null,
   };

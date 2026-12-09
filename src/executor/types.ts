@@ -102,7 +102,23 @@ export type CredentialUnavailable =
   | {
       /** The credential could not be obtained for this request. */
       readonly unavailable: "not-obtained";
+    }
+  | {
+      /** A token endpoint did not give a token. */
+      readonly unavailable: "token-endpoint";
+      readonly problem: TokenEndpointProblem;
     };
+
+/**
+ * How a token request failed, without anything the endpoint sent but its
+ * status code.
+ */
+export type TokenEndpointProblem =
+  | { readonly kind: "status"; readonly status: number }
+  | { readonly kind: "unreachable"; readonly code: HttpClientErrorCode }
+  | { readonly kind: "invalid-response" }
+  /** The answer took longer to arrive than the token it carried lives. */
+  | { readonly kind: "expired" };
 
 /**
  * The upstream credential, asked for once per upstream request. Everything

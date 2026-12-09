@@ -9,6 +9,7 @@ import {
   MAX_PORT,
   type RuntimeConfig,
   type ServerTransport,
+  credentialEnvNames,
 } from "../config/index.js";
 import {
   commandLine,
@@ -210,18 +211,23 @@ export async function connectCommand(
         "--url is the address of a server over http; it is not used with --transport stdio",
       );
     const { source } = config;
-    const credentialEnv = config.credentials?.env;
-    const command = (value: string) =>
+    const credentialEnvs =
+      config.credentials === undefined
+        ? []
+        : credentialEnvNames(config.credentials);
+    const command = (value: (name: string) => string) =>
       serveCommand({
         version: readVersion(),
         configPath: source,
         forceStdio: config.server.transport !== "stdio",
-        env: credentialEnv === undefined ? {} : { [credentialEnv]: value },
+        env: Object.fromEntries(
+          credentialEnvs.map((name) => [name, value(name)]),
+        ),
         platform: where.platform,
       });
     let shown;
     try {
-      shown = command("");
+      shown = command(() => "");
     } catch (error) {
       if (!(error instanceof UnsafeCommandError)) throw error;
       return fail(
@@ -233,7 +239,7 @@ export async function connectCommand(
       transport,
       name,
       command,
-      ...(credentialEnv !== undefined && { credentialEnv }),
+      credentialEnvs,
       install: (client) =>
         commandLine(
           [

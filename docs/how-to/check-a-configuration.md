@@ -221,6 +221,13 @@ The `sleep` keeps the connection open until the answer arrives; the server exits
 closes. Replace the third line with `{"jsonrpc":"2.0","id":2,"method":"tools/list"}` to list the
 tools.
 
+### 4. Check that a token can be obtained
+
+Only for `credentials.type: oauth2-client-credentials`. `validate --check-credentials` asks the
+token endpoint for a token, which is the one network request `validate` makes, and exits 1 when
+none is given. See
+[Call an API that issues short-lived tokens](use-oauth-client-credentials.md#3-check-that-a-token-is-given).
+
 ## Check it worked
 
 The call prints the tool result, which is what the agent would receive: the HTTP status line, the

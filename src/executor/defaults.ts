@@ -1,9 +1,16 @@
-import type { CredentialsRef } from "../config/index.js";
+import {
+  DEFAULT_TIMEOUT_MS,
+  OAUTH_CLIENT_CREDENTIALS,
+  type CredentialsRef,
+  type HttpSettings,
+  type ValueCredentialsRef,
+} from "../config/index.js";
 import {
   parseSecretName,
   type Keychain,
   type SecretName,
 } from "../keychain/index.js";
+import { OAuthClientCredentialsProvider } from "./client-credentials.js";
 import type {
   AppliedCredential,
   CachedResult,
@@ -12,12 +19,13 @@ import type {
   CredentialUnavailable,
   ExecutionLogEntry,
   ExecutionLogger,
+  HttpClient,
 } from "./types.js";
 
 type Env = Readonly<Record<string, string | undefined>>;
 
 function headersFor(
-  ref: CredentialsRef,
+  ref: ValueCredentialsRef,
   value: string,
 ): AppliedCredential["headers"] {
   return ref.type === "bearer"
@@ -33,7 +41,7 @@ function headersFor(
  */
 export class EnvCredentialProvider implements CredentialProvider {
   constructor(
-    private readonly ref: CredentialsRef & { readonly env: string },
+    private readonly ref: ValueCredentialsRef & { readonly env: string },
     private readonly env: Env = process.env,
   ) {}
 
@@ -89,7 +97,7 @@ export class KeychainCredentialProvider implements CredentialProvider {
   #reading: Promise<string | undefined> | undefined;
 
   constructor(
-    private readonly ref: CredentialsRef & { readonly keychain: string },
+    private readonly ref: ValueCredentialsRef & { readonly keychain: string },
     private readonly keychain: Keychain | undefined,
     options: KeychainCredentialOptions = {},
   ) {
@@ -167,6 +175,17 @@ export class KeychainCredentialProvider implements CredentialProvider {
   }
 }
 
+/** What a provider that makes requests of its own needs. */
+export interface CredentialProviderOptions {
+  /**
+   * The `http` section: a token request has the time limit and the address
+   * rule of an upstream request. Default: 30 seconds, no private address.
+   */
+  readonly http?: Pick<HttpSettings, "timeoutMs" | "allowPrivateNetwork">;
+  /** Sends token requests. Default: a client honoring `http.allowPrivateNetwork`. */
+  readonly httpClient?: HttpClient;
+}
+
 /**
  * The provider for a `credentials` section. Every credential type the
  * configuration can name is mapped to its implementation here. Without a
@@ -177,7 +196,18 @@ export function credentialProviderFor(
   ref: CredentialsRef,
   env: Env = process.env,
   keychain?: Keychain,
+  options: CredentialProviderOptions = {},
 ): CredentialProvider {
+  if (ref.type === OAUTH_CLIENT_CREDENTIALS)
+    return new OAuthClientCredentialsProvider(ref, env, {
+      http: options.http ?? {
+        timeoutMs: DEFAULT_TIMEOUT_MS,
+        allowPrivateNetwork: false,
+      },
+      ...(options.httpClient !== undefined && {
+        httpClient: options.httpClient,
+      }),
+    });
   return ref.keychain !== undefined
     ? new KeychainCredentialProvider(ref, keychain)
     : new EnvCredentialProvider(ref, env);

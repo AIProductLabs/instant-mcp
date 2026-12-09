@@ -4,7 +4,11 @@
 import { yamlSchemaComment } from "../config/json-schema.js";
 import type { ApiDescription, NormalizedOperation } from "../openapi/index.js";
 import { sanitizeLine } from "../openapi/sanitize.js";
-import type { CredentialProposal, SecurityScheme } from "./document.js";
+import type {
+  ClientCredentialsProposal,
+  CredentialProposal,
+  SecurityScheme,
+} from "./document.js";
 
 export interface RenderInput {
   readonly description: ApiDescription;
@@ -43,6 +47,12 @@ export type CredentialPlan =
       readonly state: "commented";
       readonly proposal: CredentialProposal;
       readonly scheme: SecurityScheme;
+      /**
+       * Set when the scheme has a client credentials flow: the comment then
+       * proposes `oauth2-client-credentials`, so that the token is obtained
+       * and renewed, in place of a token the operator would fetch by hand.
+       */
+      readonly clientCredentials?: ClientCredentialsProposal;
     }
   /** A note only: the document's schemes are ones instant-mcp cannot send. */
   | {
@@ -107,7 +117,8 @@ function credentialLines(plan: CredentialPlan): string[] {
       .join(", ");
     return [
       `# No credentials section: the document asks for ${kinds},`,
-      "# which init cannot set up. instant-mcp sends a bearer token or one header;",
+      "# which init cannot set up. instant-mcp sends a bearer token, one header, or",
+      "# a token it gets with OAuth client credentials;",
       "# see docs/how-to/add-credentials.md.",
     ];
   }
@@ -134,6 +145,26 @@ function credentialLines(plan: CredentialPlan): string[] {
           "# itself never goes in this file.",
           ...section(plan.env),
         ];
+  }
+  if (plan.clientCredentials !== undefined) {
+    const { tokenUrl, scopes } = plan.clientCredentials;
+    return [
+      `# The document asks for a credential: ${comment(plan.scheme.name)} (${comment(plan.scheme.kind)}),`,
+      "# with the client credentials flow. Instant MCP can get the access token",
+      '# itself and renew it. To use that, remove the "# " from the lines below and',
+      "# name the environment variables that hold the client id and the client",
+      "# secret. Check tokenUrl first: it comes from the document, and the client",
+      "# secret is sent there. If you have a long-lived token instead, run init again",
+      "# with --token-env.",
+      "# credentials:",
+      "#   type: oauth2-client-credentials",
+      `#   tokenUrl: ${yamlString(tokenUrl)}`,
+      "#   clientIdEnv: YOUR_CLIENT_ID_VARIABLE",
+      "#   clientSecretEnv: YOUR_CLIENT_SECRET_VARIABLE",
+      ...(scopes.length === 0
+        ? []
+        : [`#   scopes: [${scopes.map(yamlString).join(", ")}]`]),
+    ];
   }
   return [
     `# The document asks for a credential: ${comment(plan.scheme.name)} (${comment(plan.scheme.kind)}).`,
