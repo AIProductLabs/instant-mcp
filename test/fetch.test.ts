@@ -14,6 +14,7 @@ import {
 import type { ServerResponse } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { CAN_DENY_ACCESS } from "./helpers/permissions.js";
 import { afterEach, describe, expect, it } from "vitest";
 import { run, type CliIo } from "../src/cli/run.js";
 import {
@@ -563,7 +564,7 @@ describe("refresh", () => {
     expect(readFileSync(openapi, "utf8")).toBe(V1);
   });
 
-  it.skipIf(process.getuid?.() === 0)(
+  it.skipIf(!CAN_DENY_ACCESS)(
     "leaves the document and its pin alone when the configuration cannot be written",
     async () => {
       const { url, state } = await serveDocument(V1);

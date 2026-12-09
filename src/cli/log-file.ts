@@ -141,6 +141,10 @@ export class RotatingLogFile {
     try {
       // The paths in a log can contain identifiers: readable by the owner only.
       appendFileSync(path, "", { mode: 0o600 });
+      // Windows opens a directory and appends no bytes to it without an
+      // error; the first line would then fail, after the server had started.
+      if (statSync(path).isDirectory())
+        throw Object.assign(new Error("a directory"), { code: "EISDIR" });
     } catch (error) {
       throw new LogFileError(reason(error));
     }

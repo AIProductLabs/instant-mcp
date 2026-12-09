@@ -5,6 +5,7 @@ import {
   mkdtempSync,
   readdirSync,
   readFileSync,
+  realpathSync,
   rmSync,
   statSync,
   symlinkSync,
@@ -45,7 +46,11 @@ function capture(): CliIo & { out: string; err: string } {
 
 const dirs: string[] = [];
 function tempDir(): string {
-  const dir = mkdtempSync(join(tmpdir(), "instant-mcp-install-"));
+  // The path as `install` prints it: it resolves links in a client's file,
+  // which on Windows also writes a short name (RUNNER~1) out in full.
+  const dir = realpathSync.native(
+    mkdtempSync(join(tmpdir(), "instant-mcp-install-")),
+  );
   dirs.push(dir);
   return dir;
 }
@@ -459,24 +464,27 @@ describe("install on Windows: characters cmd does not pass on", () => {
     return { t, config };
   }
 
-  it.each(["a&b", "a|b", "a>b", "a^b", "%PATH%", "a!b", "a b&calc"])(
-    "refuses a configuration path with %s and writes nothing",
-    async (dir) => {
-      const { t, config } = setupAt("win32", dir);
-      writeClientFile(t.desktopFile, "{}");
-      for (const client of ["claude-desktop", "cursor", "vscode"]) {
-        const result = await t.cli("install", client, "--config", config);
-        expect(result.code).toBe(1);
-        expect(result.err).toContain("Windows command interpreter");
-        expect(result.err).toContain(config);
-        expect(result.err).toContain("nothing was changed");
-        expect(result.out).toBe("");
-      }
-      expect(readFileSync(t.desktopFile, "utf8")).toBe("{}");
-      expect(readdirSync(dirname(t.desktopFile))).toHaveLength(1);
-      expect(existsSync(join(t.home, ".cursor"))).toBe(false);
-    },
-  );
+  it.each(
+    ["a&b", "a|b", "a>b", "a^b", "%PATH%", "a!b", "a b&calc"].filter(
+      // Windows does not allow these in a file name, so no configuration can
+      // be at such a path there. The rule itself is checked below.
+      (dir) => process.platform !== "win32" || !/[|<>]/.test(dir),
+    ),
+  )("refuses a configuration path with %s and writes nothing", async (dir) => {
+    const { t, config } = setupAt("win32", dir);
+    writeClientFile(t.desktopFile, "{}");
+    for (const client of ["claude-desktop", "cursor", "vscode"]) {
+      const result = await t.cli("install", client, "--config", config);
+      expect(result.code).toBe(1);
+      expect(result.err).toContain("Windows command interpreter");
+      expect(result.err).toContain(config);
+      expect(result.err).toContain("nothing was changed");
+      expect(result.out).toBe("");
+    }
+    expect(readFileSync(t.desktopFile, "utf8")).toBe("{}");
+    expect(readdirSync(dirname(t.desktopFile))).toHaveLength(1);
+    expect(existsSync(join(t.home, ".cursor"))).toBe(false);
+  });
 
   it("neither runs nor prints a claude command for such a path", async () => {
     const { t, config } = setupAt("win32", "a&b");
@@ -532,6 +540,9 @@ describe("install on Windows: characters cmd does not pass on", () => {
 
   it("names the character", () => {
     expect(cmdSpecialCharacter("C:\\work\\a&b\\config.yaml")).toBe("&");
+    // Every character cmd changes, without a file at such a path.
+    for (const character of ["&", "|", "<", ">", "^", "%", "!", '"'])
+      expect(cmdSpecialCharacter(`C:\\work\\a${character}b`)).toBe(character);
     expect(cmdSpecialCharacter("C:\\Users\\me (x)\\config.yaml")).toBe(
       undefined,
     );
@@ -650,16 +661,32 @@ describe("install cursor and vscode", () => {
   });
 });
 
-describe("install claude-code", () => {
-  function withClaude(t: ReturnType<typeof setup>): string {
-    const path = join(t.bin, "claude");
-    writeFileSync(path, "#!/bin/sh\nexit 1\n");
-    chmodSync(path, 0o755);
-    return path;
-  }
+/**
+ * The platform to give `install` when it has to find `claude` on PATH. The
+ * directory is one of this machine's, and on Windows its path has the ":"
+ * that separates the entries of a POSIX PATH, so there the tests that run
+ * `claude` are for Windows, with `claude.exe`.
+ */
+const HOST: NodeJS.Platform = process.platform === "win32" ? "win32" : "linux";
 
+/** Puts a `claude` that `install` can start in the directory on PATH. */
+function withClaude(t: ReturnType<typeof setup>): string {
+  const path = join(t.bin, HOST === "win32" ? "claude.exe" : "claude");
+  writeFileSync(path, "#!/bin/sh\nexit 1\n");
+  chmodSync(path, 0o755);
+  return path;
+}
+
+/** The command a client starts the server with on {@link HOST}. */
+function launch(config: string): string[] {
+  return HOST === "win32"
+    ? ["cmd", "/c", "npx", ...serveArgs(config)]
+    : ["npx", ...serveArgs(config)];
+}
+
+describe("install claude-code", () => {
   it("runs 'claude mcp add' when claude is on PATH", async () => {
-    const t = setup();
+    const t = setup({ platform: HOST });
     const claude = withClaude(t);
     const result = await t.cli(
       "install",
@@ -673,10 +700,12 @@ describe("install claude-code", () => {
     expect(t.calls).toEqual([
       {
         file: claude,
-        args: ["mcp", "add", "weather", "--", "npx", ...serveArgs(t.config)],
+        args: ["mcp", "add", "weather", "--", ...launch(t.config)],
       },
     ]);
-    expect(result.out).toContain("claude mcp add weather -- npx -y");
+    expect(result.out).toContain(
+      `claude mcp add weather -- ${launch(t.config).slice(0, -4).join(" ")}`,
+    );
   });
 
   it("prints the command when claude is not found", async () => {
@@ -693,7 +722,7 @@ describe("install claude-code", () => {
     expect(t.calls).toEqual([]);
     expect(result.out).toContain("not found on PATH");
     expect(result.out).toContain(
-      `claude mcp add weather -- npx -y instant-mcp@${readVersion()} serve --config ${t.config}`,
+      `claude mcp add weather -- npx -y instant-mcp@${readVersion()} serve --config ${quoteArg(t.config, "linux")}`,
     );
   });
 
@@ -732,7 +761,11 @@ describe("install claude-code", () => {
   });
 
   it("passes the value with --copy-env and keeps it out of the output", async () => {
-    const t = setup({ config: WITH_TOKEN, env: { PETSTORE_TOKEN: SECRET } });
+    const t = setup({
+      platform: HOST,
+      config: WITH_TOKEN,
+      env: { PETSTORE_TOKEN: SECRET },
+    });
     withClaude(t);
     t.results.push({ code: 1, stdout: "", stderr: `bad env ${SECRET}` });
     const failed = await t.cli(
@@ -769,7 +802,7 @@ describe("install claude-code", () => {
   });
 
   it("removes the old entry first with --force", async () => {
-    const t = setup();
+    const t = setup({ platform: HOST });
     withClaude(t);
     const result = await t.cli(
       "install",
@@ -873,15 +906,13 @@ describe("uninstall", () => {
   });
 
   it("runs 'claude mcp remove' for claude-code, or prints it", async () => {
-    const t = setup();
+    const t = setup({ platform: HOST });
     const printed = await t.cli("uninstall", "claude-code", "--name", "a");
     expect(printed.code).toBe(0);
     expect(printed.out).toContain("claude mcp remove a");
     expect(t.calls).toEqual([]);
 
-    const claude = join(t.bin, "claude");
-    writeFileSync(claude, "");
-    chmodSync(claude, 0o755);
+    const claude = withClaude(t);
     expect((await t.cli("uninstall", "claude-code", "--name", "a")).code).toBe(
       0,
     );

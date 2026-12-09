@@ -3,7 +3,7 @@
 // revision is in the repository. A later check changes that one line and
 // adds a checklist; this fails when a second page starts to name a revision.
 import { existsSync, readdirSync, readFileSync } from "node:fs";
-import { join, relative, resolve } from "node:path";
+import { join, relative, resolve, sep } from "node:path";
 import { describe, expect, it } from "vitest";
 
 const ROOT = resolve(__dirname, "..");
@@ -38,7 +38,8 @@ describe("the authorization revision checked against", () => {
     ...markdownFiles(join(ROOT, "docs")),
   ].flatMap((file) =>
     authorizationRevisions(readFileSync(file, "utf8")).map((revision) => ({
-      file: relative(ROOT, file),
+      // With "/" on every platform, as the paths are written in the docs.
+      file: relative(ROOT, file).split(sep).join("/"),
       revision,
     })),
   );

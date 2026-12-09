@@ -16,6 +16,7 @@ import {
 import type { ServerResponse } from "node:http";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
+import { CAN_DENY_ACCESS } from "./helpers/permissions.js";
 import { Ajv } from "ajv";
 import { afterEach, describe, expect, it } from "vitest";
 import { listOperations } from "../src/cli/operations.js";
@@ -621,7 +622,7 @@ describe("init --json and --dry-run", () => {
     expect((await text(fresh, dir)).code).toBe(0);
   });
 
-  it.skipIf(process.getuid?.() === 0)(
+  it.skipIf(!CAN_DENY_ACCESS)(
     "with --dry-run fails when the directory cannot be written",
     async () => {
       const dir = tempDir();
@@ -1057,7 +1058,7 @@ describe("arguments that are wrong, with --json", () => {
     },
   );
 
-  it.skipIf(process.getuid?.() === 0)(
+  it.skipIf(!CAN_DENY_ACCESS)(
     "answers an output directory below one that cannot be entered",
     async () => {
       const dir = tempDir();

@@ -116,6 +116,17 @@ cannot do what a test needs, check the rule another way, as the test for `127.0.
 `test/transport/http.test.ts` does: macOS has no such address, so there the test checks that the
 refusal came from the system and not from the loopback rule.
 
+A few tests need something the platform does not have, and say so where they are skipped:
+
+- **A directory that cannot be written.** The tests make one with `chmod`, which root ignores and
+  which on Windows leaves a directory writable. They run where
+  [`CAN_DENY_ACCESS`](test/helpers/permissions.ts) finds that `chmod` works.
+- **SIGTERM.** Windows has no signals: stopping a process there ends it at once, with no exit code.
+  The end-to-end test of a tool call that finishes after SIGTERM does not run on Windows; the same
+  shutdown, started without a signal, is tested on every platform in
+  `test/transport/http.test.ts`.
+- **File permission bits**, which Windows does not have.
+
 [`.gitattributes`](.gitattributes) checks text files out with LF line endings on every platform,
 Windows included, so the formatting check and the tests that compare committed files read the same
 bytes everywhere.

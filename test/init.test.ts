@@ -13,6 +13,7 @@ import {
 import type { ServerResponse } from "node:http";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
+import { quoteArg } from "../src/clients/shared.js";
 import { Ajv } from "ajv";
 import { afterEach, describe, expect, it } from "vitest";
 import { parse as parseYaml } from "yaml";
@@ -96,6 +97,11 @@ function document(ops: Op[], more: Record<string, unknown> = {}): string {
 
 const dirs: string[] = [];
 const servers: TestServer[] = [];
+
+/** As `init` prints an argument in a command: quoted for this platform's shell. */
+function shown(arg: string): string {
+  return quoteArg(arg, process.platform);
+}
 
 function tempDir(): string {
   const dir = mkdtempSync(join(tmpdir(), "instant-mcp-init-"));
@@ -217,7 +223,10 @@ describe("init from an API base URL", () => {
     expect(io.out).toContain('"mcpServers"');
     expect(io.out).toContain(join(dir, "instant-mcp.yaml"));
     expect(io.out).toContain(
-      'claude mcp add init-test -e PET_TOKEN="$PET_TOKEN" -- npx -y instant-mcp serve --config',
+      // cmd and PowerShell would not expand "$PET_TOKEN": a placeholder there.
+      process.platform === "win32"
+        ? 'claude mcp add init-test -e "PET_TOKEN=<your token>" -- npx -y instant-mcp serve --config'
+        : 'claude mcp add init-test -e PET_TOKEN="$PET_TOKEN" -- npx -y instant-mcp serve --config',
     );
 
     const checked = await validate(dir, { PET_TOKEN: token });
@@ -390,7 +399,7 @@ describe("init from an API base URL", () => {
     ]);
     expect(code).toBe(1);
     expect(io.err).toContain(
-      `instant-mcp init ${server.origin} --out ${dir} --token-env T --allow-private-network --max-document-bytes 100000 --operations <id>,<id> --force`,
+      `instant-mcp init ${server.origin} --out ${shown(dir)} --token-env T --allow-private-network --max-document-bytes 100000 --operations <id>,<id> --force`,
     );
   });
 
@@ -730,6 +739,47 @@ describe("init: selection", () => {
     expect((await validate(dir)).code).toBe(0);
   });
 
+  it("quotes the commands it prints for the platform's shell", async () => {
+    const dir = join(tempDir(), "my api");
+    mkdirSync(dir);
+    writeFileSync(
+      join(dir, "api.json"),
+      document(many(true), {
+        components: {
+          securitySchemes: { key: { type: "http", scheme: "bearer" } },
+        },
+        security: [{ key: [] }],
+      }),
+    );
+    const base = ["init", join(dir, "api.json"), "--out", dir];
+    const more = ["--base-url", "https://api.example.com"];
+    const printed = async (platform: NodeJS.Platform, args: string[]) => {
+      const io = capture();
+      await run([...base, ...more, ...args, "--force"], io, {
+        env: {},
+        platform,
+      });
+      return io.out + io.err;
+    };
+    // cmd and PowerShell do not read single quotes as a POSIX shell does.
+    const none = ["--max-operations", "2"];
+    expect(await printed("win32", none)).toContain(
+      `instant-mcp init "${join(dir, "api.json")}" --out "${dir}" --base-url`,
+    );
+    expect(await printed("linux", none)).toContain(
+      `instant-mcp init '${join(dir, "api.json")}' --out '${dir}' --base-url`,
+    );
+    // The token: a variable the shell expands, or on Windows a placeholder.
+    const all = ["--token-env", "T"];
+    const config = join(dir, "instant-mcp.yaml");
+    expect(await printed("win32", all)).toContain(
+      `-e "T=<your token>" -- npx -y instant-mcp serve --config "${config}"`,
+    );
+    expect(await printed("linux", all)).toContain(
+      `-e T="$T" -- npx -y instant-mcp serve --config '${config}'`,
+    );
+  });
+
   it("prints tags with counts, and --tag selects by tag", async () => {
     const dir = tempDir();
     writeFileSync(
@@ -753,7 +803,7 @@ describe("init: selection", () => {
     expect(io.out).toContain("Tags (read operations):");
     // The suggested command keeps the options that decide where and how.
     expect(io.err).toContain(
-      `instant-mcp init ${join(dir, "api.json")} --out ${dir} --base-url https://api.example.com --tag <name> --force`,
+      `instant-mcp init ${shown(join(dir, "api.json"))} --out ${shown(dir)} --base-url https://api.example.com --tag <name> --force`,
     );
     expect(io.out).toMatch(/^ {2}first {3}3$/m);
     expect(io.out).toMatch(/^ {2}second {2}2$/m);
