@@ -1,0 +1,1131 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://raw.githubusercontent.com/AIProductLabs/instant-mcp/main/schema/cli-output.v1.schema.json",
+  "title": "Instant MCP command output",
+  "description": "What init, operations, validate, fetch and refresh print on stdout with --json: one document, also on failure. Within a major version fields are only added, so a reader must ignore fields it does not know. See docs/json-output.md.",
+  "type": "object",
+  "properties": {
+    "ok": {
+      "type": "boolean",
+      "description": "True when the command did what it was asked. False exactly when errors is not empty."
+    },
+    "command": {
+      "enum": [
+        "init",
+        "operations",
+        "fetch",
+        "refresh",
+        "validate"
+      ],
+      "description": "The command that ran. Absent when the arguments named none."
+    },
+    "warnings": {
+      "type": "array",
+      "items": {
+        "$ref": "#/definitions/issue"
+      }
+    },
+    "errors": {
+      "type": "array",
+      "items": {
+        "$ref": "#/definitions/issue"
+      }
+    }
+  },
+  "required": [
+    "ok",
+    "warnings",
+    "errors"
+  ],
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "command": {
+            "const": "init"
+          }
+        },
+        "required": [
+          "command"
+        ]
+      },
+      "then": {
+        "$ref": "#/definitions/init"
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "command": {
+            "const": "init"
+          },
+          "ok": {
+            "const": true
+          }
+        },
+        "required": [
+          "command",
+          "ok"
+        ]
+      },
+      "then": {
+        "required": [
+          "dryRun",
+          "api",
+          "document",
+          "baseUrl",
+          "baseUrlFrom",
+          "credential",
+          "selection",
+          "selected",
+          "notSelected",
+          "files",
+          "configuration"
+        ]
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "command": {
+            "const": "operations"
+          }
+        },
+        "required": [
+          "command"
+        ]
+      },
+      "then": {
+        "$ref": "#/definitions/operations"
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "command": {
+            "const": "operations"
+          },
+          "ok": {
+            "const": true
+          }
+        },
+        "required": [
+          "command",
+          "ok"
+        ]
+      },
+      "then": {
+        "required": [
+          "api",
+          "document",
+          "baseUrl",
+          "baseUrlFrom",
+          "credential",
+          "securitySchemes",
+          "counts",
+          "operations"
+        ]
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "command": {
+            "const": "fetch"
+          }
+        },
+        "required": [
+          "command"
+        ]
+      },
+      "then": {
+        "$ref": "#/definitions/fetch"
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "command": {
+            "const": "fetch"
+          },
+          "ok": {
+            "const": true
+          }
+        },
+        "required": [
+          "command",
+          "ok"
+        ]
+      },
+      "then": {
+        "required": [
+          "path",
+          "url",
+          "sha256",
+          "bytes",
+          "api",
+          "operations"
+        ]
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "command": {
+            "const": "refresh"
+          }
+        },
+        "required": [
+          "command"
+        ]
+      },
+      "then": {
+        "$ref": "#/definitions/refresh"
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "command": {
+            "const": "refresh"
+          },
+          "ok": {
+            "const": true
+          }
+        },
+        "required": [
+          "command",
+          "ok"
+        ]
+      },
+      "then": {
+        "required": [
+          "configuration",
+          "source",
+          "local",
+          "changed",
+          "pinChanged",
+          "sha256",
+          "api",
+          "operations",
+          "compared",
+          "added",
+          "removed",
+          "changedOperations",
+          "affected",
+          "written"
+        ]
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "command": {
+            "const": "validate"
+          }
+        },
+        "required": [
+          "command"
+        ]
+      },
+      "then": {
+        "$ref": "#/definitions/validate"
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "command": {
+            "const": "validate"
+          },
+          "ok": {
+            "const": true
+          }
+        },
+        "required": [
+          "command",
+          "ok"
+        ]
+      },
+      "then": {
+        "required": [
+          "configuration",
+          "api",
+          "upstream",
+          "tools",
+          "toolMode",
+          "searchable",
+          "toolList",
+          "notExposed"
+        ]
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "ok": {
+            "const": true
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "errors": {
+            "type": "array",
+            "maxItems": 0
+          }
+        }
+      },
+      "else": {
+        "properties": {
+          "errors": {
+            "type": "array",
+            "minItems": 1
+          }
+        }
+      }
+    }
+  ],
+  "definitions": {
+    "issue": {
+      "type": "object",
+      "properties": {
+        "code": {
+          "type": "string",
+          "description": "Stable identifier of the problem. Does not change within a major version."
+        },
+        "message": {
+          "type": "string",
+          "description": "The sentence a person reads. Its wording may change between releases."
+        },
+        "path": {
+          "type": "string",
+          "description": "With code invalid-config: the field in the configuration."
+        },
+        "operation": {
+          "type": "string",
+          "description": "With a warning from the loader: METHOD /path of the operation."
+        }
+      },
+      "required": [
+        "code",
+        "message"
+      ],
+      "description": "One error or warning."
+    },
+    "api": {
+      "type": "object",
+      "properties": {
+        "title": {
+          "type": "string"
+        },
+        "version": {
+          "type": "string"
+        },
+        "format": {
+          "enum": [
+            "OpenAPI 3.0",
+            "OpenAPI 3.1",
+            "Swagger 2.0"
+          ]
+        }
+      },
+      "required": [
+        "title",
+        "version",
+        "format"
+      ],
+      "description": "The API the description is of."
+    },
+    "operationRef": {
+      "type": "object",
+      "properties": {
+        "operationId": {
+          "type": "string"
+        },
+        "method": {
+          "type": "string"
+        },
+        "path": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "operationId",
+        "method",
+        "path"
+      ]
+    },
+    "endpoint": {
+      "type": "object",
+      "properties": {
+        "method": {
+          "type": "string"
+        },
+        "path": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "method",
+        "path"
+      ]
+    },
+    "baseUrlFrom": {
+      "enum": [
+        "--base-url",
+        "servers",
+        "argument",
+        null
+      ],
+      "description": "Where the base URL came from: the option, the document's servers entry, or the URL argument."
+    },
+    "init": {
+      "type": "object",
+      "properties": {
+        "dryRun": {
+          "type": "boolean",
+          "description": "True with --dry-run: no file was written."
+        },
+        "api": {
+          "$ref": "#/definitions/api"
+        },
+        "document": {
+          "type": "object",
+          "properties": {
+            "url": {
+              "type": "string"
+            },
+            "path": {
+              "type": "string",
+              "description": "Where the description is, or would be saved."
+            },
+            "sha256": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{64}$"
+            },
+            "bytes": {
+              "type": "integer",
+              "minimum": 0
+            }
+          },
+          "required": [
+            "path",
+            "sha256",
+            "bytes"
+          ]
+        },
+        "baseUrl": {
+          "type": "string"
+        },
+        "baseUrlFrom": {
+          "$ref": "#/definitions/baseUrlFrom"
+        },
+        "credential": {
+          "type": "object",
+          "properties": {
+            "state": {
+              "enum": [
+                "none",
+                "written",
+                "commented",
+                "unsupported"
+              ],
+              "description": "written: the configuration names the variable in env. commented: the section is a comment. unsupported: the description asks for schemes instant-mcp cannot send."
+            },
+            "env": {
+              "type": "string",
+              "description": "Name of the environment variable. Never its value."
+            },
+            "type": {
+              "enum": [
+                "bearer",
+                "header"
+              ]
+            },
+            "header": {
+              "type": "string"
+            },
+            "scheme": {
+              "type": "string"
+            },
+            "schemes": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "name": {
+                    "type": "string"
+                  },
+                  "kind": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "name",
+                  "kind"
+                ]
+              }
+            }
+          },
+          "required": [
+            "state"
+          ]
+        },
+        "selection": {
+          "enum": [
+            "explicit",
+            "all-reads",
+            "over-limit",
+            "no-reads"
+          ],
+          "description": "Why selected is what it is."
+        },
+        "selected": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "operationId": {
+                "type": "string"
+              },
+              "toolName": {
+                "type": "string"
+              },
+              "method": {
+                "type": "string"
+              },
+              "path": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "operationId",
+              "toolName",
+              "method",
+              "path"
+            ]
+          }
+        },
+        "notSelected": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "operationId": {
+                "type": "string"
+              },
+              "method": {
+                "type": "string"
+              },
+              "path": {
+                "type": "string"
+              },
+              "reason": {
+                "enum": [
+                  "write",
+                  "over-limit",
+                  "not-chosen"
+                ]
+              }
+            },
+            "required": [
+              "operationId",
+              "method",
+              "path",
+              "reason"
+            ]
+          }
+        },
+        "files": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "kind": {
+                "enum": [
+                  "configuration",
+                  "description"
+                ]
+              },
+              "path": {
+                "type": "string"
+              },
+              "written": {
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "kind",
+              "path",
+              "written"
+            ]
+          },
+          "description": "The files of the result. written is false with --dry-run. Empty when a write failed."
+        },
+        "configuration": {
+          "type": "string",
+          "description": "The text of the configuration file."
+        }
+      }
+    },
+    "operations": {
+      "type": "object",
+      "properties": {
+        "api": {
+          "$ref": "#/definitions/api"
+        },
+        "document": {
+          "type": "object",
+          "properties": {
+            "url": {
+              "type": "string",
+              "description": "The URL that answered with the document, when it was downloaded."
+            },
+            "path": {
+              "type": "string",
+              "description": "The local file, when the argument was one."
+            },
+            "sha256": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{64}$"
+            },
+            "bytes": {
+              "type": "integer",
+              "minimum": 0
+            }
+          },
+          "required": [
+            "sha256",
+            "bytes"
+          ]
+        },
+        "baseUrl": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "The base URL init would use; null when it cannot be worked out (a warning says so)."
+        },
+        "baseUrlFrom": {
+          "$ref": "#/definitions/baseUrlFrom"
+        },
+        "credential": {
+          "description": "How the API takes a credential, as the description declares it; null when it declares none instant-mcp can send. Never a value.",
+          "oneOf": [
+            {
+              "type": "null"
+            },
+            {
+              "type": "object",
+              "properties": {
+                "scheme": {
+                  "type": "string"
+                },
+                "kind": {
+                  "type": "string"
+                },
+                "type": {
+                  "enum": [
+                    "bearer",
+                    "header"
+                  ]
+                },
+                "header": {
+                  "type": "string"
+                },
+                "required": {
+                  "type": [
+                    "boolean",
+                    "null"
+                  ]
+                }
+              },
+              "required": [
+                "scheme",
+                "kind",
+                "type",
+                "required"
+              ]
+            }
+          ]
+        },
+        "securitySchemes": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "name": {
+                "type": "string"
+              },
+              "kind": {
+                "type": "string"
+              },
+              "supported": {
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "name",
+              "kind",
+              "supported"
+            ]
+          }
+        },
+        "counts": {
+          "type": "object",
+          "properties": {
+            "operations": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "read": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "write": {
+              "type": "integer",
+              "minimum": 0
+            }
+          },
+          "required": [
+            "operations",
+            "read",
+            "write"
+          ]
+        },
+        "operations": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "operationId": {
+                "type": "string"
+              },
+              "toolName": {
+                "type": "string",
+                "description": "The MCP tool name the operation gets when it is exposed."
+              },
+              "method": {
+                "type": "string"
+              },
+              "path": {
+                "type": "string"
+              },
+              "tags": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "summary": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "access": {
+                "enum": [
+                  "read",
+                  "write"
+                ]
+              },
+              "exposable": {
+                "type": "boolean",
+                "description": "False when no tool can be made from the operation."
+              },
+              "reason": {
+                "type": "string",
+                "description": "Why not, when exposable is false."
+              },
+              "toolNameSharedWith": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                },
+                "description": "Other operationIds with the same tool name; only one of them can be exposed."
+              },
+              "bytes": {
+                "type": [
+                  "integer",
+                  "null"
+                ],
+                "minimum": 0,
+                "description": "UTF-8 bytes of the tool's entry in the tool list; null when exposable is false."
+              },
+              "approxTokens": {
+                "type": [
+                  "integer",
+                  "null"
+                ],
+                "minimum": 0,
+                "description": "bytes divided by 4, rounded up; null when exposable is false."
+              }
+            },
+            "required": [
+              "operationId",
+              "toolName",
+              "method",
+              "path",
+              "tags",
+              "summary",
+              "access",
+              "exposable",
+              "bytes",
+              "approxTokens"
+            ]
+          }
+        }
+      }
+    },
+    "fetch": {
+      "type": "object",
+      "properties": {
+        "path": {
+          "type": "string",
+          "description": "Where the document was saved."
+        },
+        "url": {
+          "type": "string",
+          "description": "The URL downloaded."
+        },
+        "sha256": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "bytes": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "api": {
+          "$ref": "#/definitions/api"
+        },
+        "operations": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Number of operations in the document."
+        }
+      }
+    },
+    "refresh": {
+      "type": "object",
+      "properties": {
+        "configuration": {
+          "type": "string"
+        },
+        "source": {
+          "type": "string",
+          "description": "api.source.url"
+        },
+        "local": {
+          "type": "string",
+          "description": "api.openapi"
+        },
+        "changed": {
+          "type": "boolean",
+          "description": "The downloaded document differs from the local file."
+        },
+        "pinChanged": {
+          "type": "boolean",
+          "description": "api.source.sha256 is not the hash of the downloaded document."
+        },
+        "sha256": {
+          "type": "object",
+          "properties": {
+            "old": {
+              "oneOf": [
+                {
+                  "type": "null"
+                },
+                {
+                  "type": "string",
+                  "pattern": "^[0-9a-f]{64}$"
+                }
+              ],
+              "description": "Hash of the local file; null when it cannot be read."
+            },
+            "new": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{64}$"
+            },
+            "pinned": {
+              "oneOf": [
+                {
+                  "type": "null"
+                },
+                {
+                  "type": "string",
+                  "pattern": "^[0-9a-f]{64}$"
+                }
+              ],
+              "description": "api.source.sha256 before this run; null when not set."
+            }
+          },
+          "required": [
+            "old",
+            "new",
+            "pinned"
+          ]
+        },
+        "api": {
+          "$ref": "#/definitions/api"
+        },
+        "operations": {
+          "type": "object",
+          "properties": {
+            "before": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "minimum": 0
+            },
+            "after": {
+              "type": "integer",
+              "minimum": 0
+            }
+          },
+          "required": [
+            "before",
+            "after"
+          ]
+        },
+        "compared": {
+          "type": "boolean",
+          "description": "False when the lists below are empty because nothing was compared: the document did not change, or the local file does not load."
+        },
+        "added": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/operationRef"
+          }
+        },
+        "removed": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/operationRef"
+          }
+        },
+        "changedOperations": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "operationId": {
+                "type": "string"
+              },
+              "before": {
+                "$ref": "#/definitions/endpoint"
+              },
+              "after": {
+                "$ref": "#/definitions/endpoint"
+              }
+            },
+            "required": [
+              "operationId",
+              "before",
+              "after"
+            ]
+          },
+          "description": "Same operationId, different method or path."
+        },
+        "affected": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "operationId": {
+                "type": "string"
+              },
+              "effect": {
+                "enum": [
+                  "removed",
+                  "changed"
+                ]
+              }
+            },
+            "required": [
+              "operationId",
+              "effect"
+            ]
+          },
+          "description": "Allowlisted operations among the removed and changed ones."
+        },
+        "written": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Paths written. Empty without --write."
+        }
+      }
+    },
+    "validate": {
+      "type": "object",
+      "properties": {
+        "configuration": {
+          "type": "string"
+        },
+        "api": {
+          "$ref": "#/definitions/api"
+        },
+        "upstream": {
+          "type": "string"
+        },
+        "tools": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "name": {
+                "type": "string"
+              },
+              "operationId": {
+                "type": "string"
+              },
+              "access": {
+                "enum": [
+                  "read",
+                  "write"
+                ]
+              },
+              "method": {
+                "type": "string"
+              },
+              "path": {
+                "type": "string"
+              },
+              "bytes": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "approxTokens": {
+                "type": "integer",
+                "minimum": 0
+              }
+            },
+            "required": [
+              "name",
+              "access",
+              "bytes",
+              "approxTokens"
+            ]
+          }
+        },
+        "toolMode": {
+          "enum": [
+            "direct",
+            "search"
+          ]
+        },
+        "searchable": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "operationId": {
+                "type": "string"
+              },
+              "method": {
+                "type": "string"
+              },
+              "path": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "id",
+              "operationId",
+              "method",
+              "path"
+            ]
+          }
+        },
+        "modes": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "mode": {
+                "enum": [
+                  "direct",
+                  "search"
+                ]
+              },
+              "inUse": {
+                "type": "boolean"
+              },
+              "available": {
+                "type": "boolean"
+              },
+              "tools": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "bytes": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "approxTokens": {
+                "type": "integer",
+                "minimum": 0
+              }
+            },
+            "required": [
+              "mode",
+              "inUse",
+              "available"
+            ]
+          }
+        },
+        "toolList": {
+          "type": "object",
+          "properties": {
+            "bytes": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "approxTokens": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "maxToolTokens": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "overLimit": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "bytes",
+            "approxTokens",
+            "maxToolTokens",
+            "overLimit"
+          ]
+        },
+        "notExposed": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "operationId": {
+                "type": "string"
+              },
+              "reason": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "operationId",
+              "reason"
+            ]
+          }
+        }
+      }
+    }
+  }
+}

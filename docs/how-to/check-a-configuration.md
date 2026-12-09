@@ -100,6 +100,8 @@ PETSTORE_TOKEN=example-token npx instant-mcp validate --json --config instant-mc
 
 ```json
 {
+  "ok": true,
+  "command": "validate",
   "configuration": "/path/to/instant-mcp/examples/petstore/instant-mcp.yaml",
   "api": {
     "title": "Petstore",
@@ -158,14 +160,25 @@ PETSTORE_TOKEN=example-token npx instant-mcp validate --json --config instant-mc
       "operationId": "deletePet",
       "reason": "write-not-allowed"
     }
-  ]
+  ],
+  "warnings": [
+    {
+      "code": "missing-operation-id",
+      "message": "GET /health skipped: no operationId",
+      "operation": "GET /health"
+    }
+  ],
+  "errors": []
 }
 ```
 
 `toolList.overLimit` is `true` when the estimate is above `maxToolTokens`. `modes` has the size of
 the list in each mode; with `tools.mode: search`, `searchable` lists the operations behind
 `call_operation`, and a search tool's entry in `tools` has no `operationId`, `method`, or `path`. Warnings and errors still
-go to stderr as text. If the configuration is invalid, stdout is empty and the exit status is 1.
+go to stderr as text, and are also in `warnings` and `errors`, each with a `code` that does not
+change between releases. If the configuration is invalid, the exit status is 1 and stdout is
+`{"ok": false, ...}` with one error per problem. `init`, `operations`, `fetch` and `refresh` print
+the same format: see [JSON output for scripts and tools](../json-output.md).
 
 For example, to fail a CI job when the list grows past a budget (with [jq](https://jqlang.org/)):
 

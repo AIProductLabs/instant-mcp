@@ -74,8 +74,9 @@ directory, and runs the installed `instant-mcp`: `--help`, `--version`, `validat
 `examples/nws`, then `serve` over HTTP (on a free loopback port) and over stdio, sending
 `initialize` and `tools/list` to each and comparing the tool names. Nothing calls the upstream API.
 It also fails if the tarball contains anything other than `dist/`, `README.md`, `LICENSE`,
-`package.json`, and `schema/instant-mcp.v1.schema.json`. CI runs the same checks. After a release, `node scripts/published-smoke.mjs <version>`
-runs them against the version installed from npm.
+`package.json`, and the two schemas, `schema/instant-mcp.v1.schema.json` and
+`schema/cli-output.v1.schema.json`. CI runs the same checks. After a release,
+`node scripts/published-smoke.mjs <version>` runs them against the version installed from npm.
 
 `npm run smoke:extension` builds the [Claude Desktop extension](#claude-desktop-extension) from the
 checkout, validates its manifest with the packaging tool, and starts the packed server. It

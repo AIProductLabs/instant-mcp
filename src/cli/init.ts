@@ -6,10 +6,23 @@
 // `serve --api` (specs/026-serve-from-api-url) builds its configuration with
 // the same two steps, locate and {@link buildConfiguration}; only where the
 // result is kept differs.
-import { mkdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
-import { isAbsolute, join, relative, resolve, sep } from "node:path";
+import { constants } from "node:fs";
+import {
+  access,
+  mkdir,
+  readFile,
+  rename,
+  rm,
+  stat,
+  writeFile,
+} from "node:fs/promises";
+import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { parse as parseYaml } from "yaml";
-import { buildToolCatalog, CatalogError } from "../catalog/index.js";
+import {
+  buildToolCatalog,
+  CatalogError,
+  toolNameFor,
+} from "../catalog/index.js";
 import {
   ConfigError,
   configSchemaUrl,
@@ -27,6 +40,7 @@ import {
   selectOperations,
   tagCounts,
   type CredentialPlan,
+  type CredentialProposal,
   type SchemeChoice,
   type Selection,
   type SelectionNames,
@@ -52,6 +66,7 @@ import {
   replaceFile,
   stageFile,
 } from "./fetch.js";
+import { apiFields, CommandOutput } from "./output.js";
 import { readVersion } from "./version.js";
 import type { CliDeps, CliIo } from "./run.js";
 import {
@@ -82,6 +97,10 @@ export interface InitArgs extends BuildArgs {
   /** Target directory. Default: the current directory. */
   readonly out?: string;
   readonly force: boolean;
+  /** Do everything except write. */
+  readonly dryRun?: boolean;
+  /** Print the result as one JSON document. */
+  readonly json?: boolean;
 }
 
 export const CONFIG_FILE_NAME = "instant-mcp.yaml";
@@ -122,7 +141,12 @@ export interface Located {
 
 export type Outcome<T> =
   | { readonly ok: true; readonly value: T }
-  | { readonly ok: false; readonly message: string };
+  | {
+      readonly ok: false;
+      readonly message: string;
+      /** Stable across releases; `--json` reports it. */
+      readonly code?: string;
+    };
 
 /**
  * Parse and normalize a document; the file name only decides JSON or YAML.
@@ -168,7 +192,11 @@ export async function locateByUrl(
   try {
     base = new URL(rawUrl);
   } catch {
-    return { ok: false, message: "the URL must be an absolute https URL" };
+    return {
+      ok: false,
+      code: "invalid-url",
+      message: "the URL must be an absolute https URL",
+    };
   }
   base.hash = "";
   const basePath = base.pathname.replace(/\/+$/, "");
@@ -225,7 +253,7 @@ export async function locateByUrl(
         (error.code === "blocked-destination" &&
           error.message.startsWith(`${base.origin}/`))
       )
-        return { ok: false, message: error.message };
+        return { ok: false, code: error.code, message: error.message };
       tried.push(
         `${shown}: ${error.message.startsWith(`${shown} `) ? error.message.slice(shown.length + 1) : error.message.replace(`: ${shown}`, "")}`,
       );
@@ -258,6 +286,7 @@ export async function locateByUrl(
   }
   return {
     ok: false,
+    code: "description-not-found",
     message: [
       `no OpenAPI description found from ${display(base)}. Tried:`,
       ...tried.map((line) => `  ${line}`),
@@ -285,6 +314,7 @@ export async function locateFile(
     if (!(error instanceof OpenApiLoadError)) throw error;
     return {
       ok: false,
+      code: error.code,
       message: `cannot load the OpenAPI document: ${error.message}`,
     };
   }
@@ -474,6 +504,45 @@ export interface Built {
 }
 
 /**
+ * Where the API is served: the option, then the document, then the argument.
+ */
+export function resolveBaseUrl(
+  located: Located,
+  args: Pick<BuildArgs, "source" | "baseUrl">,
+): Outcome<Pick<Built, "baseUrl" | "baseUrlFrom">> {
+  const fail = (message: string) => ({
+    ok: false as const,
+    code: "base-url-unknown",
+    message,
+  });
+  if (args.baseUrl !== undefined)
+    return {
+      ok: true,
+      value: { baseUrl: args.baseUrl, baseUrlFrom: "--base-url" },
+    };
+  const fromServers = firstAbsoluteServer(located.document);
+  if (fromServers !== undefined)
+    return {
+      ok: true,
+      value: { baseUrl: fromServers, baseUrlFrom: "servers" },
+    };
+  if (!URL_SCHEME.test(args.source))
+    return fail(
+      "the document has no absolute servers entry, so the base URL is unknown; pass --base-url <url>",
+    );
+  const argument = new URL(args.source);
+  // An API base URL is used as given; a document URL only lends its origin.
+  const fallback = normalizeBaseUrl(
+    located.download?.probed === true
+      ? `${argument.origin}${argument.pathname}`
+      : argument.origin,
+  );
+  if (fallback === undefined)
+    return fail("cannot work out the base URL; pass --base-url <url>");
+  return { ok: true, value: { baseUrl: fallback, baseUrlFrom: "argument" } };
+}
+
+/**
  * The one place a configuration is generated from a description: base URL,
  * read-only selection, credential reference, and the file's text. The text is
  * read back and compared with the selection before it is returned, so it
@@ -485,37 +554,16 @@ export function buildConfiguration(
   args: BuildArgs,
   target: BuildTarget,
 ): Outcome<Built> {
-  const fail = (message: string) => ({ ok: false as const, message });
+  const fail = (code: string, message: string) => ({
+    ok: false as const,
+    code,
+    message,
+  });
   const { bytes, document, description, download } = located;
-  const isUrl = URL_SCHEME.test(args.source);
 
-  // Base URL: the option, then the document, then the argument.
-  let baseUrl: string;
-  let baseUrlFrom: Built["baseUrlFrom"];
-  const fromServers = firstAbsoluteServer(document);
-  if (args.baseUrl !== undefined) {
-    baseUrl = args.baseUrl;
-    baseUrlFrom = "--base-url";
-  } else if (fromServers !== undefined) {
-    baseUrl = fromServers;
-    baseUrlFrom = "servers";
-  } else if (isUrl) {
-    const argument = new URL(args.source);
-    // An API base URL is used as given; a document URL only lends its origin.
-    const fallback = normalizeBaseUrl(
-      download?.probed === true
-        ? `${argument.origin}${argument.pathname}`
-        : argument.origin,
-    );
-    if (fallback === undefined)
-      return fail("cannot work out the base URL; pass --base-url <url>");
-    baseUrl = fallback;
-    baseUrlFrom = "argument";
-  } else {
-    return fail(
-      "the document has no absolute servers entry, so the base URL is unknown; pass --base-url <url>",
-    );
-  }
+  const base = resolveBaseUrl(located, args);
+  if (!base.ok) return base;
+  const { baseUrl, baseUrlFrom } = base.value;
 
   const selection = selectOperations(description, {
     operations: args.operations,
@@ -523,11 +571,11 @@ export function buildConfiguration(
     maxOperations: args.maxOperations,
     ...(args.selectionNames !== undefined && { names: args.selectionNames }),
   });
-  if (!selection.ok) return fail(selection.message);
+  if (!selection.ok) return fail(selection.code, selection.message);
   const selected = new Set(selection.selected.map((op) => op.operationId));
 
   const choice = chooseCredentialScheme(document, selection.selected);
-  if (!choice.ok) return fail(choice.message);
+  if (!choice.ok) return fail("credential-conflict", choice.message);
   const credentials = credentialPlan(
     choice,
     args.tokenEnv,
@@ -568,6 +616,7 @@ export function buildConfiguration(
   } catch (error) {
     if (!(error instanceof ConfigError) || selected.size > 0)
       return fail(
+        "generated-config-invalid",
         `the generated configuration does not load, so nothing was written: ${(error as Error).message}`,
       );
   }
@@ -578,6 +627,7 @@ export function buildConfiguration(
     const anyWrite = [...config.operations.values()].some((p) => p.allowWrite);
     if (!same || anyWrite || selected.size === 0)
       return fail(
+        "generated-config-invalid",
         "the generated configuration does not select what was chosen, so nothing was written; please report this",
       );
   }
@@ -601,7 +651,7 @@ export function buildConfiguration(
       });
     } catch (error) {
       if (!(error instanceof CatalogError)) throw error;
-      return fail(`${error.message}\nNothing was written.`);
+      return fail("invalid-catalog", `${error.message}\nNothing was written.`);
     }
   }
   return {
@@ -619,16 +669,95 @@ export function buildConfiguration(
   };
 }
 
+/**
+ * Why the files could not be written, found without writing anything:
+ * undefined when nothing that can be seen beforehand is in the way. A dry run
+ * checks this in place of the writes a real run makes. `outDir` is known to
+ * be a directory when it exists, and without --force no file is at `paths`.
+ */
+async function writeBlocker(
+  outDir: string,
+  paths: readonly string[],
+): Promise<string | undefined> {
+  const codeOf = (error: unknown) =>
+    (error as NodeJS.ErrnoException).code ?? "error";
+  // The directory files are created in: `outDir`, or the nearest directory
+  // above it that exists, where the missing ones would be made.
+  let dir = outDir;
+  for (;;) {
+    try {
+      if (!(await stat(dir)).isDirectory())
+        return `cannot create ${outDir}: ${dir} is not a directory`;
+      break;
+    } catch (error) {
+      const code = codeOf(error);
+      const parent = dirname(dir);
+      if ((code !== "ENOENT" && code !== "ENOTDIR") || parent === dir)
+        return `cannot create ${outDir} (${code})`;
+      dir = parent;
+    }
+  }
+  try {
+    await access(dir, constants.W_OK | constants.X_OK);
+  } catch (error) {
+    return dir === outDir
+      ? `cannot write the files in ${outDir} (${codeOf(error)})`
+      : `cannot create ${outDir}: ${dir} cannot be written (${codeOf(error)})`;
+  }
+  // With --force a file at a path is replaced. A directory there cannot be.
+  for (const path of paths) {
+    try {
+      if ((await stat(path)).isDirectory())
+        return `cannot replace ${path}: it is a directory`;
+    } catch (error) {
+      if (codeOf(error) !== "ENOENT")
+        return `cannot write ${path} (${codeOf(error)})`;
+    }
+  }
+  return undefined;
+}
+
+/**
+ * How the credential is set up, for `--json`: the variable's name and how it
+ * is sent. Never a value; init does not read one.
+ */
+function credentialFields(plan: CredentialPlan): Record<string, unknown> {
+  const proposal = (p: CredentialProposal) =>
+    p.type === "bearer" ? { type: p.type } : { type: p.type, header: p.header };
+  switch (plan.state) {
+    case "none":
+      return { state: plan.state };
+    case "unsupported":
+      return {
+        state: plan.state,
+        schemes: plan.schemes.map((s) => ({ name: s.name, kind: s.kind })),
+      };
+    case "commented":
+      return {
+        state: plan.state,
+        ...proposal(plan.proposal),
+        scheme: plan.scheme.name,
+      };
+    case "written":
+      return {
+        state: plan.state,
+        env: plan.env,
+        ...proposal(plan.proposal),
+        ...(plan.scheme !== undefined && { scheme: plan.scheme.name }),
+      };
+  }
+}
+
 /** `instant-mcp init <source>`. */
 export async function initCommand(
   args: InitArgs,
   io: CliIo,
   deps: CliDeps,
 ): Promise<number> {
-  const fail = (message: string) => {
-    io.stderr(`instant-mcp init: ${message}\n`);
-    return 1;
-  };
+  const out = new CommandOutput("init", io, args.json ?? false);
+  const dryRun = args.dryRun ?? false;
+  out.set({ dryRun });
+  const fail = (code: string, message: string) => out.fail(code, message);
   const cwd = deps.cwd ?? process.cwd();
   const outDir = resolve(cwd, args.out ?? ".");
   const configPath = join(outDir, CONFIG_FILE_NAME);
@@ -637,18 +766,30 @@ export async function initCommand(
   // A local document at the configuration's path would be replaced by it.
   if (!isUrl && samePath(resolve(cwd, args.source), configPath))
     return fail(
+      "config-path-conflict",
       `${configPath} is where the configuration is written, so it cannot also be the OpenAPI document; rename the document or choose another directory with --out`,
     );
 
   // Fail before any download when the result could not be written.
   try {
     if (!(await stat(outDir)).isDirectory())
-      return fail(`${outDir} is not a directory`);
+      return fail("not-a-directory", `${outDir} is not a directory`);
   } catch (error) {
-    if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+    const code = (error as NodeJS.ErrnoException).code;
+    // A file somewhere above it: the directory can never be created.
+    if (code === "ENOTDIR")
+      return fail(
+        "not-a-directory",
+        `${outDir} cannot be created: part of its path is not a directory`,
+      );
+    // Anything else, such as a directory above it that cannot be entered:
+    // nothing can be written there, and nothing was.
+    if (code !== "ENOENT")
+      return fail("write-failed", `cannot use ${outDir} (${code ?? "error"})`);
   }
   if (!args.force && (await exists(configPath)))
     return fail(
+      "file-exists",
       `${configPath} already exists; pass --force to replace it, or choose another directory with --out`,
     );
 
@@ -659,42 +800,107 @@ export async function initCommand(
         deps.downloadTimeoutMs ?? DEFAULT_TIMEOUT_MS,
       )
     : await locateFile(resolve(cwd, args.source), args);
-  if (!located.ok) return fail(located.message);
+  if (!located.ok) return fail(located.code ?? "failed", located.message);
   const { bytes, description, download, file } = located.value;
 
   const documentPath =
     download !== undefined ? join(outDir, download.fileName) : (file ?? "");
   if (download !== undefined && !args.force && (await exists(documentPath)))
-    return fail(alreadyExists(documentPath));
+    return fail("file-exists", alreadyExists(documentPath));
 
   const built = buildConfiguration(located.value, args, {
     configPath,
     openapi: openapiReference(outDir, documentPath),
   });
-  if (!built.ok) return fail(built.message);
+  if (!built.ok) return fail(built.code ?? "failed", built.message);
   const { baseUrl, baseUrlFrom, selection, selected, credentials, text } =
     built.value;
   const { summary, sizeWarning } = built.value;
 
+  const sha256 = sha256Hex(bytes);
+  const credentialEnv =
+    credentials.state === "written" ? credentials.env : undefined;
+  const reads = description.operations.filter((op) => !op.isWrite).length;
+  const written = !dryRun;
+  out.warnLoad(description);
+  out.set({
+    api: apiFields(description),
+    document: {
+      ...(download !== undefined && { url: download.url }),
+      path: documentPath,
+      sha256,
+      bytes: bytes.byteLength,
+    },
+    baseUrl,
+    baseUrlFrom,
+    credential: credentialFields(credentials),
+    selection: selection.how,
+    selected: selection.selected.map((op) => ({
+      operationId: op.operationId,
+      toolName: toolNameFor(op.operationId),
+      method: op.method,
+      path: op.pathTemplate,
+    })),
+    notSelected: description.operations
+      .filter((op) => !selected.has(op.operationId))
+      .map((op) => ({
+        operationId: op.operationId,
+        method: op.method,
+        path: op.pathTemplate,
+        // init never selects a write, whatever was asked for.
+        reason: op.isWrite
+          ? "write"
+          : selection.how === "over-limit"
+            ? "over-limit"
+            : "not-chosen",
+      })),
+    files: [
+      ...(download !== undefined
+        ? [{ kind: "description", path: documentPath, written }]
+        : []),
+      { kind: "configuration", path: configPath, written },
+    ],
+    configuration: text,
+  });
+
   const codeOf = (error: unknown) =>
     (error as NodeJS.ErrnoException).code ?? "error";
+  // What a failed write leaves behind is said in its message; the document
+  // then reports no file as written.
+  const failWrite = (code: string, message: string) => {
+    out.set({ files: [] });
+    return fail(code, message);
+  };
   const configBytes = Buffer.from(text, "utf8");
-  try {
-    await mkdir(outDir, { recursive: true });
-  } catch (error) {
-    return fail(`cannot create ${outDir} (${codeOf(error)})`);
-  }
-  if (!args.force) {
+  if (dryRun) {
+    // Everything above ran as it does for a real run; only the files differ.
+    // What would stop the writes is looked for without writing, so that a
+    // preview that succeeds is one the same command can apply.
+    const blocker = await writeBlocker(outDir, [
+      ...(download !== undefined ? [documentPath] : []),
+      configPath,
+    ]);
+    if (blocker !== undefined) return failWrite("write-failed", blocker);
+  } else if (!args.force) {
+    try {
+      await mkdir(outDir, { recursive: true });
+    } catch (error) {
+      return failWrite(
+        "write-failed",
+        `cannot create ${outDir} (${codeOf(error)})`,
+      );
+    }
     // Nothing exists at either path, so there is nothing to put back.
     if (download !== undefined) {
       try {
         await writeFile(documentPath, bytes, { flag: "wx" });
       } catch (error) {
-        return fail(
-          codeOf(error) === "EEXIST"
-            ? alreadyExists(documentPath)
-            : `cannot write ${documentPath} (${codeOf(error)})`,
-        );
+        return codeOf(error) === "EEXIST"
+          ? failWrite("file-exists", alreadyExists(documentPath))
+          : failWrite(
+              "write-failed",
+              `cannot write ${documentPath} (${codeOf(error)})`,
+            );
       }
     }
     try {
@@ -702,13 +908,25 @@ export async function initCommand(
     } catch (error) {
       // The document was created just now; do not leave it alone.
       if (download !== undefined) await rm(documentPath, { force: true });
-      return fail(
-        codeOf(error) === "EEXIST"
-          ? `${configPath} already exists; pass --force to replace it`
-          : `cannot write ${configPath} (${codeOf(error)})`,
-      );
+      return codeOf(error) === "EEXIST"
+        ? failWrite(
+            "file-exists",
+            `${configPath} already exists; pass --force to replace it`,
+          )
+        : failWrite(
+            "write-failed",
+            `cannot write ${configPath} (${codeOf(error)})`,
+          );
     }
   } else {
+    try {
+      await mkdir(outDir, { recursive: true });
+    } catch (error) {
+      return failWrite(
+        "write-failed",
+        `cannot create ${outDir} (${codeOf(error)})`,
+      );
+    }
     // As `refresh --write` does: stage both files before replacing either,
     // so a destination that cannot be written is found while the existing
     // document and the configuration that pins it still agree.
@@ -731,7 +949,8 @@ export async function initCommand(
       for (const staged of [stagedDocument, stagedConfig]) {
         if (staged !== undefined) await rm(staged, { force: true });
       }
-      return fail(
+      return failWrite(
+        "write-failed",
         `cannot write the files in ${outDir} (${codeOf(error)}); nothing was changed`,
       );
     }
@@ -751,7 +970,8 @@ export async function initCommand(
           // Reported below.
         }
       }
-      return fail(
+      return failWrite(
+        "write-failed",
         restored
           ? `cannot replace ${configPath} (${codeOf(error)}); nothing was changed`
           : `cannot replace ${configPath} (${codeOf(error)}), and the previous document could not be put back: ${documentPath} now holds the new one`,
@@ -768,7 +988,7 @@ export async function initCommand(
 
   const lines = [
     download !== undefined
-      ? `Description: ${download.url} (saved to ${documentPath}, SHA-256 ${sha256Hex(bytes)})`
+      ? `Description: ${download.url} (${dryRun ? "would be saved" : "saved"} to ${documentPath}, SHA-256 ${sha256})`
       : `Description: ${documentPath}`,
     `Base URL: ${baseUrl} (from ${
       baseUrlFrom === "servers"
@@ -778,13 +998,28 @@ export async function initCommand(
           : baseUrlFrom
     })`,
   ];
-  if (isUrl && new URL(baseUrl).origin !== new URL(args.source).origin)
+  if (isUrl && new URL(baseUrl).origin !== new URL(args.source).origin) {
     lines.push(
       "  This is a different origin from the URL you gave. Check it before adding a credential.",
     );
-  lines.push(...describeCredentials(credentials), `Wrote: ${configPath}`);
-
-  const reads = description.operations.filter((op) => !op.isWrite).length;
+    out.warn({
+      code: "base-url-other-origin",
+      message: `the base URL ${baseUrl} is a different origin from the URL given; check it before adding a credential`,
+    });
+  }
+  lines.push(
+    ...describeCredentials(credentials),
+    `${dryRun ? "Would write" : "Wrote"}: ${configPath}`,
+  );
+  // What a dry run ends with: the text a real run puts in the file.
+  const preview = dryRun
+    ? [
+        "",
+        "Nothing was written (--dry-run). The configuration would be:",
+        "",
+        text.trimEnd(),
+      ]
+    : [];
   if (selected.size === 0) {
     lines.push(
       "",
@@ -792,8 +1027,9 @@ export async function initCommand(
         ? `No operations are selected: the document has ${reads} read operations, more than the limit of ${args.maxOperations} (--max-operations), and init does not pick a subset for you.`
         : "No operations are selected: the document has no read operations, and init never selects a write.",
       ...choices(description),
+      ...preview,
     );
-    io.stdout(`${lines.join("\n")}\n`);
+    out.text(lines);
     // The same command, with every option that decides where and how.
     const again = [
       "instant-mcp init",
@@ -809,6 +1045,7 @@ export async function initCommand(
         : []),
     ].join(" ");
     return fail(
+      "no-operations-selected",
       [
         `no operations selected, so ${configPath} is not usable yet.`,
         ...(reads > 0
@@ -837,23 +1074,22 @@ export async function initCommand(
       `Note: ${selected.size} tools is more than the usual limit of ${args.maxOperations}; every tool takes room in the agent's context.`,
     );
   // The same figures and default limit as validate.
-  if (sizeWarning !== undefined)
+  if (sizeWarning !== undefined) {
     lines.push(
       `Note: ${sizeWarning}, or select fewer with --operations or --tag.`,
     );
-  if (credentials.state === "written")
+    out.warn({ code: "tool-list-too-large", message: sizeWarning });
+  }
+  if (credentialEnv !== undefined)
     lines.push(
       "",
-      `Set ${credentials.env} in the environment before running validate or serve. Its value is never written to a file.`,
+      `Set ${credentialEnv} in the environment before running validate or serve. Its value is never written to a file.`,
     );
   lines.push(
     "",
-    ...clientSetup(
-      serverName(description.title),
-      configPath,
-      credentials.state === "written" ? credentials.env : undefined,
-    ),
+    ...clientSetup(serverName(description.title), configPath, credentialEnv),
+    ...preview,
   );
-  io.stdout(`${lines.join("\n")}\n`);
-  return 0;
+  out.text(lines);
+  return out.end(0);
 }

@@ -22,8 +22,12 @@ import {
 
 const pkg = JSON.parse(readFileSync(join(ROOT, "package.json"), "utf8"));
 
-// The configuration's JSON Schema, which editors read from node_modules.
-const SCHEMA = "schema/instant-mcp.v1.schema.json";
+// The JSON Schemas the package ships: the configuration's, which editors read
+// from node_modules, and the one for the CLI's --json output.
+const SCHEMAS = [
+  "schema/instant-mcp.v1.schema.json",
+  "schema/cli-output.v1.schema.json",
+];
 
 function fail(message) {
   process.stderr.write(`pack-smoke: ${message}\n`);
@@ -49,7 +53,7 @@ try {
   const unexpected = paths.filter(
     (path) =>
       !path.startsWith("dist/") &&
-      !["package.json", "README.md", "LICENSE", SCHEMA].includes(path),
+      !["package.json", "README.md", "LICENSE", ...SCHEMAS].includes(path),
   );
   if (unexpected.length > 0) {
     fail(`unexpected files in the tarball: ${unexpected.join(", ")}`);
@@ -59,7 +63,7 @@ try {
     "README.md",
     "LICENSE",
     "dist/cli/main.js",
-    SCHEMA,
+    ...SCHEMAS,
   ]) {
     if (!paths.includes(required)) {
       fail(`the tarball is missing ${required}`);

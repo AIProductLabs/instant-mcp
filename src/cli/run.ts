@@ -72,6 +72,14 @@ import {
   RotatingLogFile,
   rotatedPath,
 } from "./log-file.js";
+import { operationsCommand } from "./operations.js";
+import {
+  catalogIssues,
+  CommandOutput,
+  configIssues,
+  failureDocument,
+  type OutputIssue,
+} from "./output.js";
 import { statsCommand } from "./stats.js";
 import {
   installCommand,
@@ -143,6 +151,8 @@ Commands:
   init             Create a configuration from an API URL or an OpenAPI document
   serve            Run the MCP server for a configuration, straight from
                    an API URL (--api), or from environment variables alone
+  operations       List every operation of an API, to choose from; writes
+                   nothing
   validate         Check a configuration and list the tools it exposes
   fetch            Download an OpenAPI document, check it, and print its SHA-256
   refresh          Download api.source.url again and show what changed
@@ -156,6 +166,9 @@ Commands:
                    configuration, to run it on a host with no file
   stats            Report, from a server's log, how often each allowlisted
                    operation was called and which were never used
+
+init, operations, validate, fetch and refresh take --json: stdout is then one
+JSON document, also on failure (see docs/json-output.md).
 
 Options:
   -h, --help       Show help
@@ -280,7 +293,8 @@ too.
 
 Options:
   -c, --config <path>             Configuration file (YAML or JSON)
-      --json                      Print the result as JSON
+      --json                      Print the result as one JSON document, also
+                                  when the configuration is invalid
       --max-tool-tokens <n>       Warn when the tool list is estimated above
                                   this many tokens (default ${DEFAULT_MAX_TOOL_TOKENS})
       --max-document-bytes <n>    Largest OpenAPI document to load, in bytes
@@ -293,6 +307,7 @@ const INIT_HELP = `Usage: instant-mcp init <url-or-file> [--out <dir>] [--base-u
                         [--token-env <NAME>] [--operations <id>,<id>...]
                         [--tag <name>] [--max-operations <n>] [--force]
                         [--allow-private-network] [--max-document-bytes <n>]
+                        [--dry-run] [--json]
 
 Create instant-mcp.yaml from an API. The argument is a local OpenAPI file, the
 URL of an OpenAPI document, or an API base URL; for a base URL the document is
@@ -325,11 +340,46 @@ Options:
       --max-document-bytes <n>    Largest document to load, in bytes
                                   (default ${DEFAULT_MAX_DOCUMENT_BYTES}; at most
                                   ${MAX_DOCUMENT_BYTES_LIMIT})
+      --dry-run                   Do everything except write, and print the
+                                  configuration that would be written
+      --json                      Print the result as one JSON document, with
+                                  the configuration's text
+  -h, --help                      Show help
+`;
+
+const OPERATIONS_HELP = `Usage: instant-mcp operations <url-or-file> [--json] [--base-url <url>]
+                              [--allow-private-network]
+                              [--max-document-bytes <n>]
+
+List every operation of an API, to choose which to expose. The argument is
+what init takes: a local OpenAPI file, the URL of an OpenAPI document, or an
+API base URL. The description is loaded exactly as init loads it. Nothing is
+written.
+
+Each operation is listed with its operationId, whether it is a read or a
+write, the approximate number of tokens its tool takes in an agent's context,
+its method and its path. With --json the list also has the MCP tool name, the
+tags, the summary, and whether a tool can be made from the operation; and the
+document has the API's title and version, the base URL init would use, the
+credential scheme the description declares (its type and header name; no
+value is read), and the document's URL and SHA-256.
+
+Options:
+      --json                      Print the result as one JSON document
+      --base-url <url>            Where the API is served. Default: the
+                                  document's first absolute servers entry,
+                                  then the URL argument
+      --allow-private-network     Allow plain http, and private, loopback and
+                                  link-local addresses (for a local server)
+      --max-document-bytes <n>    Largest document to load, in bytes
+                                  (default ${DEFAULT_MAX_DOCUMENT_BYTES}; at most
+                                  ${MAX_DOCUMENT_BYTES_LIMIT})
   -h, --help                      Show help
 `;
 
 const FETCH_HELP = `Usage: instant-mcp fetch <url> [--out <file>] [--force]
                          [--allow-private-network] [--max-document-bytes <n>]
+                         [--json]
 
 Download an OpenAPI document once, check that it loads, save it, and print its
 title, version, operation count and SHA-256. Nothing is saved if the document
@@ -344,11 +394,13 @@ Options:
       --max-document-bytes <n>    Largest document to download, in bytes
                                   (default ${DEFAULT_MAX_DOCUMENT_BYTES}; at most
                                   ${MAX_DOCUMENT_BYTES_LIMIT})
+      --json                      Print the result as one JSON document
   -h, --help                      Show help
 `;
 
 const REFRESH_HELP = `Usage: instant-mcp refresh --config <path> [--write]
                            [--allow-private-network] [--max-document-bytes <n>]
+                           [--json]
 
 Download the document at api.source.url again and compare it with the local
 file. Prints the operationIds that were added, removed, or changed method or
@@ -364,6 +416,7 @@ Options:
       --max-document-bytes <n>    Largest document to download, in bytes
                                   (overrides api.maxDocumentBytes; at most
                                   ${MAX_DOCUMENT_BYTES_LIMIT})
+      --json                      Print the result as one JSON document
   -h, --help                      Show help
 `;
 
@@ -578,6 +631,18 @@ const COMMANDS: Readonly<Record<string, CommandSpec>> = {
       "operations",
       "tag",
       "max-operations",
+      "dry-run",
+      "json",
+    ],
+    positional: "url-or-file",
+  },
+  operations: {
+    help: OPERATIONS_HELP,
+    options: [
+      "allow-private-network",
+      "max-document-bytes",
+      "base-url",
+      "json",
     ],
     positional: "url-or-file",
   },
@@ -601,12 +666,24 @@ const COMMANDS: Readonly<Record<string, CommandSpec>> = {
   },
   fetch: {
     help: FETCH_HELP,
-    options: ["out", "force", "allow-private-network", "max-document-bytes"],
+    options: [
+      "out",
+      "force",
+      "allow-private-network",
+      "max-document-bytes",
+      "json",
+    ],
     positional: "url",
   },
   refresh: {
     help: REFRESH_HELP,
-    options: ["config", "write", "allow-private-network", "max-document-bytes"],
+    options: [
+      "config",
+      "write",
+      "allow-private-network",
+      "max-document-bytes",
+      "json",
+    ],
   },
   token: { help: TOKEN_HELP, options: [] },
   install: {
@@ -629,11 +706,52 @@ const COMMANDS: Readonly<Record<string, CommandSpec>> = {
   stats: { help: STATS_HELP, options: ["config", "log", "json"] },
 };
 
+/**
+ * The commands whose --json is the shared format of docs/json-output.md.
+ * `stats --json` is older and prints its report alone.
+ */
+const JSON_COMMANDS: readonly string[] = [
+  "init",
+  "operations",
+  "validate",
+  "fetch",
+  "refresh",
+];
+
 /** Runs the CLI with the given arguments (excluding node and script path) and resolves to an exit code. */
 export async function run(
   argv: readonly string[],
   io: CliIo = defaultIo,
   deps: CliDeps = {},
+): Promise<number> {
+  const asked: JsonRequest = {};
+  try {
+    return await runCommand(argv, io, deps, asked);
+  } catch (error) {
+    // Without --json this is reported by the caller, as it always was.
+    if (asked.command === undefined) throw error;
+    // With --json stdout still gets its one document. A command writes its
+    // own only as its last step, so none has been written when it throws.
+    // The message is the error's own, as the caller prints it: no stack.
+    const message = `unexpected error: ${error instanceof Error ? error.message : "unknown error"}`;
+    io.stderr(`instant-mcp ${asked.command}: ${message}\n`);
+    io.stdout(
+      failureDocument(asked.command, [{ code: "unexpected-error", message }]),
+    );
+    return 1;
+  }
+}
+
+/** Set once the arguments say a command was run with --json. */
+interface JsonRequest {
+  command?: string;
+}
+
+async function runCommand(
+  argv: readonly string[],
+  io: CliIo,
+  deps: CliDeps,
+  asked: JsonRequest,
 ): Promise<number> {
   let parsed;
   try {
@@ -676,7 +794,11 @@ export async function run(
       },
     });
   } catch (err) {
-    io.stderr(`instant-mcp: ${(err as Error).message}\n\n${HELP}`);
+    const message = (err as Error).message;
+    io.stderr(`instant-mcp: ${message}\n\n${HELP}`);
+    // The arguments did not parse, so --json is looked for as it was typed.
+    if (argv.includes("--json"))
+      io.stdout(failureDocument(undefined, [{ code: "usage", message }]));
     return 2;
   }
 
@@ -699,7 +821,10 @@ export async function run(
 
   const spec = Object.hasOwn(COMMANDS, command) ? COMMANDS[command] : undefined;
   if (spec === undefined) {
-    io.stderr(`instant-mcp: unknown command '${command}'\n\n${HELP}`);
+    const message = `unknown command '${command}'`;
+    io.stderr(`instant-mcp: ${message}\n\n${HELP}`);
+    if (values.json)
+      io.stdout(failureDocument(undefined, [{ code: "usage", message }]));
     return 2;
   }
   const { help } = spec;
@@ -707,8 +832,13 @@ export async function run(
     io.stdout(help);
     return 0;
   }
+  // With --json a command that takes it answers with one document, whatever
+  // went wrong; the exit status and stderr are the same without it.
+  const json = (values.json ?? false) && JSON_COMMANDS.includes(command);
+  if (json) asked.command = command;
   const usage = (message: string) => {
     io.stderr(`instant-mcp ${command}: ${message}\n\n${help}`);
+    if (json) io.stdout(failureDocument(command, [{ code: "usage", message }]));
     return 2;
   };
   for (const name of Object.keys(values)) {
@@ -965,6 +1095,21 @@ export async function run(
         source: positional ?? "",
         ...(values.out !== undefined && { out: values.out }),
         force: values.force ?? false,
+        dryRun: values["dry-run"] ?? false,
+        json,
+      },
+      io,
+      deps,
+    );
+  }
+  if (command === "operations") {
+    return operationsCommand(
+      {
+        source: positional ?? "",
+        allowPrivateNetwork,
+        ...(maxDocumentBytes !== undefined && { maxDocumentBytes }),
+        ...(baseUrl !== undefined && { baseUrl }),
+        json,
       },
       io,
       deps,
@@ -978,6 +1123,7 @@ export async function run(
         force: values.force ?? false,
         allowPrivateNetwork,
         ...(maxDocumentBytes !== undefined && { maxDocumentBytes }),
+        json,
       },
       io,
       deps,
@@ -991,6 +1137,7 @@ export async function run(
         write: values.write ?? false,
         allowPrivateNetwork,
         ...(maxDocumentBytes !== undefined && { maxDocumentBytes }),
+        json,
       },
       io,
       deps,
@@ -1127,10 +1274,12 @@ export async function run(
     logger,
     maxDocumentBytes,
   );
-  if (loaded === undefined) return 1;
+  if ("failed" in loaded) {
+    if (json) io.stdout(failureDocument(command, loaded.failed));
+    return 1;
+  }
 
-  if (command !== "serve")
-    return validate(loaded, io, maxToolTokens, values.json ?? false);
+  if (command !== "serve") return validate(loaded, io, maxToolTokens, json);
 
   const settings = loaded.config.server;
   if ((transport ?? settings.transport) === "stdio") {
@@ -1237,7 +1386,7 @@ async function load(
   deps: CliDeps,
   logger: ExecutionLogger,
   maxDocumentBytes: number | undefined,
-): Promise<Loaded | undefined> {
+): Promise<Loaded | { readonly failed: readonly OutputIssue[] }> {
   try {
     const loaded = await readConfig();
     // The command-line flag wins over the configuration file.
@@ -1272,13 +1421,17 @@ async function load(
   } catch (error) {
     if (error instanceof ConfigError || error instanceof CatalogError) {
       io.stderr(`instant-mcp ${command}: ${error.message}\n`);
-      return undefined;
+      return {
+        failed:
+          error instanceof ConfigError
+            ? configIssues(error)
+            : catalogIssues(error),
+      };
     }
     if (error instanceof OpenApiLoadError) {
-      io.stderr(
-        `instant-mcp ${command}: cannot load the OpenAPI document: ${error.message}\n`,
-      );
-      return undefined;
+      const message = `cannot load the OpenAPI document: ${error.message}`;
+      io.stderr(`instant-mcp ${command}: ${message}\n`);
+      return { failed: [{ code: error.code, message }] };
     }
     throw error;
   }
@@ -1301,13 +1454,15 @@ function validate(
     exposure: runtime.exposure,
     modes,
   };
-  io.stdout(
-    json
-      ? `${JSON.stringify(summaryJson(summary, maxToolTokens), null, 2)}\n`
-      : `${summaryLines(summary).join("\n")}\n`,
-  );
+  // The fields validate --json has always had, in the format every command
+  // with --json shares.
+  const out = new CommandOutput("validate", io, json);
+  out.set(summaryJson(summary, maxToolTokens));
+  out.warnLoad(runtime.description);
+  out.text(summaryLines(summary));
   const warning = toolListWarning(size, maxToolTokens, "--max-tool-tokens");
   if (warning !== undefined) {
+    out.warn({ code: "tool-list-too-large", message: warning });
     io.stderr(`instant-mcp validate: warning: ${warning}\n`);
     // The other way to shrink the list, when it would.
     const search = modes.find((m) => m.mode === "search" && !m.inUse)?.size;
@@ -1316,9 +1471,11 @@ function validate(
         `instant-mcp validate: with tools.mode: search the list would be ${search.tools} tool(s), about ${search.approxTokens} tokens\n`,
       );
   }
-  for (const line of responsePathWarnings(config, runtime.description))
+  for (const line of responsePathWarnings(config, runtime.description)) {
+    out.warn({ code: "response-path-unmatched", message: line });
     io.stderr(`instant-mcp validate: warning: ${line}\n`);
-  return 0;
+  }
+  return out.end(0);
 }
 
 /** In search mode, how many operations are behind the three tools. */

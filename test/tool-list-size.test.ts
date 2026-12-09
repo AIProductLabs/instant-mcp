@@ -290,14 +290,22 @@ describe("validate", () => {
     });
   });
 
-  it("prints nothing on stdout with --json when the configuration is invalid", async () => {
+  it("prints one document with the errors on stdout with --json when the configuration is invalid", async () => {
     const dir = mkdtempSync(join(tmpdir(), "instant-mcp-size-"));
     dirs.push(dir);
     const path = join(dir, "config.yaml");
     writeFileSync(path, "version: 2\n");
     const io = capture();
     expect(await run(["validate", "-c", path, "--json"], io)).toBe(1);
-    expect(io.out).toBe("");
+    expect(JSON.parse(io.out)).toMatchObject({
+      ok: false,
+      command: "validate",
+      errors: [
+        { code: "invalid-config", path: "version" },
+        { code: "invalid-config", path: "api" },
+        { code: "invalid-config", path: "operations" },
+      ],
+    });
     expect(io.err).toContain("Invalid configuration");
   });
 

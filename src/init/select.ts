@@ -37,7 +37,12 @@ export type Selection =
       /** Why `selected` is what it is. */
       readonly how: "explicit" | "all-reads" | "over-limit" | "no-reads";
     }
-  | { readonly ok: false; readonly message: string };
+  | {
+      readonly ok: false;
+      /** Stable across releases; `--json` reports it. */
+      readonly code: "unknown-operation" | "write-operation" | "unknown-tag";
+      readonly message: string;
+    };
 
 export function selectOperations(
   description: ApiDescription,
@@ -70,12 +75,14 @@ export function selectOperations(
   if (unknown.length > 0) {
     return {
       ok: false,
+      code: "unknown-operation",
       message: `${names.operations} names ${unknown.length === 1 ? "an operationId" : "operationIds"} the document does not have: ${unknown.map(quote).join(", ")}`,
     };
   }
   if (writes.length > 0) {
     return {
       ok: false,
+      code: "write-operation",
       message:
         `${names.operations} names ${writes.length === 1 ? "a write operation" : "write operations"}: ${writes.map(quote).join(", ")}. ` +
         "Only read operations (GET, HEAD, OPTIONS) are selected this way; add a write to a configuration file by hand with allowWrite: true",
@@ -87,6 +94,7 @@ export function selectOperations(
       const known = tagCounts(reads).map((t) => quote(t.tag));
       return {
         ok: false,
+        code: "unknown-tag",
         message:
           `${names.tag} ${quote(tag)} matches no read operation. ` +
           (known.length > 0

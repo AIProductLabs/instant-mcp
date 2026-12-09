@@ -202,6 +202,19 @@ export function buildToolCatalog(
   });
 }
 
+/**
+ * The tool one operation would be if it were allowlisted, or why it cannot be
+ * a tool. Policy is not consulted: this says what an operation would cost and
+ * whether it can be offered, not whether it is exposed.
+ */
+export function toolForOperation(
+  operation: NormalizedOperation,
+): { readonly tool: CatalogTool } | { readonly issues: readonly string[] } {
+  const issues: string[] = [];
+  const tool = buildTool(operation, issues);
+  return tool === undefined ? { issues } : { tool };
+}
+
 function buildTool(
   operation: NormalizedOperation,
   issues: string[],
