@@ -6,6 +6,7 @@ import {
   DEFAULT_MAX_DOCUMENT_BYTES,
   MAX_DOCUMENT_BYTES_LIMIT,
   MAX_PORT,
+  OAUTH_CLIENT_CREDENTIALS,
   SERVER_TRANSPORTS,
   isEnvVarName,
   type RuntimeConfig,
@@ -20,6 +21,10 @@ import {
   type ConfigResult,
   type ToolCallLogger,
 } from "../index.js";
+import {
+  credentialProviderFor,
+  unavailableMessage,
+} from "../executor/index.js";
 import {
   isSecretName,
   systemKeychain,
@@ -318,7 +323,7 @@ Options with --api only:
 `;
 
 const VALIDATE_HELP = `Usage: instant-mcp validate --config <path> [--json] [--max-tool-tokens <n>]
-                            [--max-document-bytes <n>]
+                            [--max-document-bytes <n>] [--check-credentials]
 
 Load a configuration and its OpenAPI document, then list the tools it exposes.
 Exits non-zero if anything is invalid.
@@ -342,6 +347,12 @@ Options:
       --max-document-bytes <n>    Largest OpenAPI document to load, in bytes
                                   (overrides api.maxDocumentBytes; at most
                                   ${MAX_DOCUMENT_BYTES_LIMIT})
+      --check-credentials         For credentials of type
+                                  oauth2-client-credentials: ask the token
+                                  endpoint for a token, and exit non-zero if
+                                  none is given. This is the one network
+                                  request validate makes; the API itself is
+                                  not called, and the token is not printed
   -h, --help                      Show help
 `;
 
@@ -695,6 +706,7 @@ type OptionName =
   | "name"
   | "dry-run"
   | "copy-env"
+  | "check-credentials"
   | "list"
   | "max-tool-tokens"
   | "json"
@@ -779,7 +791,13 @@ const COMMANDS: Readonly<Record<string, CommandSpec>> = {
   },
   validate: {
     help: VALIDATE_HELP,
-    options: ["config", "max-document-bytes", "max-tool-tokens", "json"],
+    options: [
+      "config",
+      "max-document-bytes",
+      "max-tool-tokens",
+      "check-credentials",
+      "json",
+    ],
   },
   fetch: {
     help: FETCH_HELP,
@@ -910,6 +928,7 @@ async function runCommand(
         name: { type: "string" },
         "dry-run": { type: "boolean" },
         "copy-env": { type: "boolean" },
+        "check-credentials": { type: "boolean" },
         list: { type: "boolean" },
         "max-tool-tokens": { type: "string" },
         json: { type: "boolean" },
@@ -1506,7 +1525,11 @@ async function runCommand(
     return 1;
   }
 
-  if (command !== "serve") return validate(loaded, io, maxToolTokens, json);
+  if (command !== "serve")
+    return validate(loaded, io, maxToolTokens, json, {
+      check: values["check-credentials"] ?? false,
+      env,
+    });
 
   // The store is opened last before the server starts, and released when
   // it stops, however it stops.
@@ -1653,12 +1676,54 @@ async function load(
   }
 }
 
-function validate(
+/**
+ * What `validate --check-credentials` found, as one line and as fields.
+ * Only an `oauth2-client-credentials` section has something to ask: a token
+ * is requested as a tool call would request it, and dropped.
+ */
+async function checkCredentials(
+  config: RuntimeConfig,
+  env: Readonly<Record<string, string | undefined>>,
+): Promise<
+  | { readonly line: string; readonly fields: Record<string, unknown> }
+  | { readonly failed: string }
+> {
+  const ref = config.credentials;
+  if (ref === undefined)
+    return {
+      line: "Credentials: none to check (the configuration has no credentials section)",
+      fields: { checked: false },
+    };
+  if (ref.type !== OAUTH_CLIENT_CREDENTIALS)
+    return {
+      line:
+        ref.keychain !== undefined
+          ? `Credentials: read from the keychain entry ${ref.keychain}. Its value is sent as it is, so there is nothing more to check without calling the API`
+          : `Credentials: ${ref.env} is set. Its value is sent as it is, so there is nothing more to check without calling the API`,
+      fields: { type: ref.type, checked: false },
+    };
+  const endpoint = new URL(ref.tokenUrl);
+  const where = `${endpoint.origin}${endpoint.pathname}`;
+  const answer = await credentialProviderFor(ref, env, undefined, {
+    http: config.http,
+  }).resolve({ signal: AbortSignal.timeout(config.http.timeoutMs) });
+  if ("unavailable" in answer) return { failed: unavailableMessage(answer) };
+  return {
+    line: `Credentials: the token endpoint ${where} gave an access token`,
+    fields: { type: ref.type, checked: true, tokenUrl: where },
+  };
+}
+
+async function validate(
   { config, runtime }: Loaded,
   io: CliIo,
   maxToolTokens: number,
   json: boolean,
-): number {
+  credentials: {
+    readonly check: boolean;
+    readonly env: Readonly<Record<string, string | undefined>>;
+  },
+): Promise<number> {
   const size = toolListSize(runtime.tools);
   const modes = modeCosts(runtime.catalog, runtime.exposure, config.tools);
   const summary = {
@@ -1675,7 +1740,18 @@ function validate(
   const out = new CommandOutput("validate", io, json);
   out.set(summaryJson(summary, maxToolTokens));
   out.warnLoad(runtime.description);
-  out.text(summaryLines(summary));
+  let credentialLine: string | undefined;
+  if (credentials.check) {
+    const checked = await checkCredentials(config, credentials.env);
+    if ("failed" in checked)
+      return out.fail("credential-unavailable", checked.failed);
+    out.set({ credentials: checked.fields });
+    credentialLine = checked.line;
+  }
+  out.text([
+    ...summaryLines(summary),
+    ...(credentialLine === undefined ? [] : [credentialLine]),
+  ]);
   const warning = toolListWarning(size, maxToolTokens, "--max-tool-tokens");
   if (warning !== undefined) {
     out.warn({ code: "tool-list-too-large", message: warning });

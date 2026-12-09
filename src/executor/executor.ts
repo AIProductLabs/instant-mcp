@@ -40,9 +40,10 @@ const REDIRECT_STATUSES = new Set([301, 302, 303, 307, 308]);
 
 /**
  * The message for each reason a credential is unavailable. Fixed text plus,
- * at most, a name from the configuration: never anything a provider said.
+ * at most, a name from the configuration or a status code: never anything a
+ * provider or a token endpoint said.
  */
-function unavailableMessage(reason: CredentialUnavailable): string {
+export function unavailableMessage(reason: CredentialUnavailable): string {
   switch (reason.unavailable) {
     case "env-unset":
       return `the upstream credential is not available (environment variable ${reason.env} is unset or empty)`;
@@ -50,6 +51,22 @@ function unavailableMessage(reason: CredentialUnavailable): string {
       return `the upstream credential is not available (the keychain has no entry named ${reason.keychain}; store it with: instant-mcp secret set ${reason.keychain})`;
     case "not-obtained":
       return "the upstream credential could not be obtained";
+    case "token-endpoint": {
+      const { problem } = reason;
+      const why =
+        problem.kind === "status"
+          ? `the token endpoint answered ${problem.status}`
+          : problem.kind === "invalid-response"
+            ? "the token endpoint's answer was not a bearer access token"
+            : problem.kind === "expired"
+              ? "the token endpoint's token had already expired when it arrived"
+              : problem.code === "blocked-destination"
+                ? "the token endpoint's address is private, loopback, link-local, or reserved; set http.allowPrivateNetwork to allow it"
+                : problem.code === "timeout"
+                  ? "the token endpoint did not answer in time"
+                  : `the token endpoint could not be reached (${problem.code})`;
+      return `the upstream credential could not be obtained: ${why}`;
+    }
   }
 }
 

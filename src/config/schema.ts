@@ -270,6 +270,58 @@ const headerName = z
     error: "must not be a header managed by the HTTP client",
   });
 
+/** The `credentials.type` that obtains its token from a token endpoint. */
+export const OAUTH_CLIENT_CREDENTIALS = "oauth2-client-credentials";
+
+// RFC 6749 scope-token: visible ASCII without space, quote or backslash.
+const SCOPE_TOKEN = /^[\x21\x23-\x5b\x5d-\x7e]+$/;
+const MAX_AUTH_VALUE_LENGTH = 2048;
+
+const scopeName = z
+  .string({ error: "must be a scope name" })
+  .regex(SCOPE_TOKEN, {
+    error: "must be a scope name without spaces or quotes",
+  });
+
+/** True when `credentials.scopes` accepts this name. */
+export function isScopeName(value: string): boolean {
+  return SCOPE_TOKEN.test(value);
+}
+
+/** The most scopes `credentials.scopes` lists. */
+export const MAX_CREDENTIAL_SCOPES = 64;
+
+/**
+ * Why a value is not a token endpoint URL, or undefined when it is one.
+ * Whether plain http is acceptable depends on http.allowPrivateNetwork, so
+ * the loader checks that.
+ */
+export function tokenUrlProblem(value: string): string | undefined {
+  let url: URL;
+  try {
+    url = new URL(value);
+  } catch {
+    return "must be an absolute https URL";
+  }
+  if (url.protocol !== "http:" && url.protocol !== "https:")
+    return "must be an https URL";
+  if (url.username !== "" || url.password !== "")
+    return "must not contain credentials";
+  if (url.hash !== "" || value.includes("#"))
+    return "must not contain a fragment";
+  return undefined;
+}
+
+/** A token endpoint, kept as written. A query is allowed (RFC 6749, 3.2). */
+const tokenUrl = z
+  .string({ error: "must be an https URL string" })
+  .max(MAX_AUTH_VALUE_LENGTH, { error: "is too long" })
+  .superRefine((value, ctx) => {
+    const problem = tokenUrlProblem(value);
+    if (problem !== undefined)
+      ctx.addIssue({ code: "custom", message: problem });
+  });
+
 const CREDENTIALS_ENV =
   "Name of the environment variable that holds the secret. The secret itself never goes in this file. Give env or keychain, not both.";
 
@@ -325,10 +377,52 @@ const credentials = z
           ),
         })
         .meta(ONE_SOURCE),
+      z.strictObject({
+        type: z
+          .literal(OAUTH_CLIENT_CREDENTIALS)
+          .describe(
+            'Obtains a short-lived access token from tokenUrl with the OAuth 2.0 client credentials grant, and sends it as "Authorization: Bearer <token>". The token is kept in memory and replaced shortly before it expires.',
+          ),
+        tokenUrl: tokenUrl.describe(
+          "The authorization server's token endpoint, an https URL. The client secret is sent there, and nowhere else. Plain http is accepted only with http.allowPrivateNetwork: true, and a private, loopback or link-local address is refused without it.",
+        ),
+        clientIdEnv: envVarName.describe(
+          "Name of the environment variable that holds the client id.",
+        ),
+        clientSecretEnv: envVarName.describe(
+          "Name of the environment variable that holds the client secret. The secret itself never goes in this file.",
+        ),
+        scopes: z
+          .array(scopeName, { error: "must be a list of scope names" })
+          .max(MAX_CREDENTIAL_SCOPES, {
+            error: `must not list more than ${MAX_CREDENTIAL_SCOPES} scopes`,
+          })
+          .refine((v) => new Set(v).size === v.length, {
+            error: "must not name the same scope twice",
+          })
+          .meta({ uniqueItems: true })
+          .optional()
+          .default([])
+          .describe(
+            "Scopes to ask for. Default: none, and the authorization server decides.",
+          ),
+        audience: z
+          .string({ error: "must be a string" })
+          .min(1, { error: "must not be empty" })
+          .max(MAX_AUTH_VALUE_LENGTH, { error: "is too long" })
+          .optional()
+          .describe(
+            "Sent as the audience parameter of the token request, for an authorization server that needs one (Auth0, for example).",
+          ),
+      }),
     ],
-    { error: "type must be 'bearer' or 'header'" },
+    {
+      error: `type must be 'bearer', 'header' or '${OAUTH_CLIENT_CREDENTIALS}'`,
+    },
   )
   .superRefine((value, ctx) => {
+    // The token endpoint's credential names its two variables itself.
+    if (value.type === OAUTH_CLIENT_CREDENTIALS) return;
     if (value.env !== undefined && value.keychain !== undefined)
       ctx.addIssue({
         code: "custom",
@@ -342,6 +436,11 @@ const credentials = z
       });
   })
   .transform((value): CredentialsRef => {
+    if (value.type === OAUTH_CLIENT_CREDENTIALS) {
+      // No key that is present but undefined.
+      const { audience, ...rest } = value;
+      return audience === undefined ? rest : { ...rest, audience };
+    }
     const how =
       value.type === "bearer"
         ? { type: value.type }
@@ -391,9 +490,6 @@ export const MAX_PORT = 65_535;
 /** Shortest inbound secret `serve` accepts, in characters. */
 export const MIN_SERVER_TOKEN_LENGTH = 32;
 
-// RFC 6749 scope-token: visible ASCII without space, quote or backslash.
-const SCOPE_TOKEN = /^[\x21\x23-\x5b\x5d-\x7e]+$/;
-const MAX_AUTH_VALUE_LENGTH = 2048;
 /**
  * The scope a client adds to ask for a refresh token. It is not something a
  * token needs in order to call this server, and the MCP authorization
@@ -401,12 +497,6 @@ const MAX_AUTH_VALUE_LENGTH = 2048;
  * metadata.
  */
 export const REFRESH_TOKEN_SCOPE = "offline_access";
-
-const scopeName = z
-  .string({ error: "must be a scope name" })
-  .regex(SCOPE_TOKEN, {
-    error: "must be a scope name without spaces or quotes",
-  });
 
 /** An http(s) URL kept exactly as written: it is compared with token claims. */
 const authUrl = z
@@ -822,7 +912,7 @@ export const configDocumentSchema = z.strictObject({
   credentials: credentials.optional().meta({
     title: "credentials",
     description:
-      "The credential sent to the upstream API: a reference to an environment variable or to an entry in the operating system's keychain, never the secret itself.",
+      "The credential sent to the upstream API: references to environment variables or to an entry in the operating system's keychain, never the secret itself.",
   }),
   http: http.meta({
     title: "http",
@@ -875,11 +965,40 @@ export type CredentialSource =
   | { readonly env: string; readonly keychain?: undefined }
   | { readonly keychain: string; readonly env?: undefined };
 
-export type CredentialsRef = (
+/** A credential that is one value, sent as it is. */
+export type ValueCredentialsRef = (
   | { readonly type: "bearer" }
   | { readonly type: "header"; readonly header: string }
 ) &
   CredentialSource;
+
+/** A token obtained with the OAuth 2.0 client credentials grant (RFC 6749, 4.4). */
+export interface OAuthClientCredentialsRef {
+  readonly type: typeof OAUTH_CLIENT_CREDENTIALS;
+  /** The token endpoint, as written. */
+  readonly tokenUrl: string;
+  readonly clientIdEnv: string;
+  readonly clientSecretEnv: string;
+  /** Scopes to ask for. May be empty. */
+  readonly scopes: readonly string[];
+  /** The `audience` parameter, for an authorization server that needs it. */
+  readonly audience?: string;
+  /** Never set: its secret is not one value from a variable or the keychain. */
+  readonly env?: undefined;
+  readonly keychain?: undefined;
+}
+
+export type CredentialsRef = ValueCredentialsRef | OAuthClientCredentialsRef;
+
+/**
+ * The environment variables a `credentials` section reads, in the order it
+ * names them. None for a value kept in the keychain.
+ */
+export function credentialEnvNames(ref: CredentialsRef): readonly string[] {
+  if (ref.type === OAUTH_CLIENT_CREDENTIALS)
+    return [ref.clientIdEnv, ref.clientSecretEnv];
+  return ref.env === undefined ? [] : [ref.env];
+}
 
 export interface HttpSettings {
   readonly timeoutMs: number;

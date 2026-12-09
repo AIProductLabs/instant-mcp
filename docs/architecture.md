@@ -39,7 +39,7 @@ Any builder workflow should produce a proposed configuration for the CLI/runtime
 | --- | --- | --- | --- |
 | Configuration | Local file and environment variables | Mounted configuration or another operator-managed source | Keep one schema across operating environments |
 | API descriptions | OpenAPI file | Additional structured API description formats | Add input formats without changing tool execution |
-| Credentials | `bearer` or `header` value from the environment or a mounted secret, or on a desktop from the operating system's keychain | Credentials that are fetched, expire, or differ by caller | Keep secret retrieval separate from tool definitions and from the executor |
+| Credentials | `bearer` or `header` value from the environment or a mounted secret, or on a desktop from the operating system's keychain; `oauth2-client-credentials`, a token fetched from a token endpoint and renewed in memory | Credentials that differ by caller | Keep secret retrieval separate from tool definitions and from the executor |
 | Secret store | One local file, each record encrypted with a key from the environment (`store`) | A database | Keep what a credential provider obtains at run time across restarts without putting it on disk in plain text |
 | MCP transport | stdio and Streamable HTTP (`serve --transport http`) | Further transports | Let the same runtime serve local and container clients |
 | Outbound API client | Standard HTTP client with bounded timeouts | Operator-selected egress proxy | Centralize destination checks, retries, and network policy |
@@ -72,6 +72,7 @@ Other performance controls can include connection reuse, per-upstream concurrenc
 - The executor asks one interface (`CredentialProvider`) for the credential before each upstream request and reads none itself. The provider is given the caller's subject when inbound OAuth established one, says which values to redact for that request, and may say that a credential the upstream refused with `401` has been replaced. In that case the request is repeated once, and only if it is a read.
 - The operating system's keychain is one more source behind that interface (`credentials.keychain`), for a server on the operator's own machine. It is reached through the platform's own command (`security`, Windows PowerShell, `secret-tool`), with the secret on standard input and output and never in an argument, so no native module is needed. Nothing touches a keychain unless a configuration names an entry.
 - A credential that cannot be provided is a tool error with a fixed message. What a provider reports or throws is never shown.
+- `oauth2-client-credentials` is a provider that makes a request of its own, to the token endpoint. It sends it through the same outbound HTTP boundary as upstream requests, so the private-network rule and the time limit are the same, and it follows no redirect. It holds one token in memory, shares one token request between concurrent calls, and gives the executor a closed reason when no token is given: a status code, a transport error code, or "not a token". Nothing else the token endpoint answers leaves the provider.
 - Separate MCP client authentication from authentication to the upstream API.
 - Never pass an MCP access token upstream as an API credential.
 - Do not log authorization headers, raw secrets, or full request/response bodies by default.

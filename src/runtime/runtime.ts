@@ -72,7 +72,8 @@ export interface RuntimeOptions {
   readonly httpClient?: HttpClient;
   /**
    * Passed to the default executor. Default: the provider for
-   * `config.credentials` on `process.env`, or none without that section.
+   * `config.credentials` on `process.env`, or none without that section. A
+   * provider that makes requests of its own sends them with `httpClient`.
    */
   readonly credentialProvider?: CredentialProvider;
 }
@@ -292,7 +293,12 @@ export async function createRuntime(options: RuntimeOptions): Promise<Runtime> {
     options.credentialProvider ??
     (config.credentials === undefined
       ? undefined
-      : credentialProviderFor(config.credentials));
+      : credentialProviderFor(config.credentials, process.env, undefined, {
+          http: config.http,
+          ...(options.httpClient !== undefined && {
+            httpClient: options.httpClient,
+          }),
+        }));
   const executor =
     options.executor ??
     new ApiExecutor({

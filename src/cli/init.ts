@@ -394,7 +394,14 @@ function credentialPlan(
         { state: "written", proposal: { type: "bearer" }, env: tokenEnv };
   }
   if (usable?.proposal !== undefined)
-    return { state: "commented", proposal: usable.proposal, scheme: usable };
+    return {
+      state: "commented",
+      proposal: usable.proposal,
+      scheme: usable,
+      ...(choice.clientCredentials !== undefined && {
+        clientCredentials: choice.clientCredentials,
+      }),
+    };
   return schemes.length > 0
     ? { state: "unsupported", schemes }
     : { state: "none" };
@@ -411,6 +418,12 @@ function describeCredentials(plan: CredentialPlan): string[] {
           .join(", ")}, which init cannot set up`,
       ];
     case "commented":
+      if (plan.clientCredentials !== undefined)
+        return [
+          `Credentials: written as a comment. The document asks for ${plan.scheme.name} (${plan.scheme.kind}) with the client credentials flow;`,
+          "  edit the file to name the variables that hold the client id and secret, after checking tokenUrl,",
+          "  or run again with --token-env <NAME> if you have a token",
+        ];
       return [
         `Credentials: written as a comment. The document asks for ${plan.scheme.name} (${plan.scheme.kind});`,
         "  run again with --token-env <NAME>, or edit the file, if your calls need it",
@@ -779,6 +792,9 @@ function credentialFields(plan: CredentialPlan): Record<string, unknown> {
         state: plan.state,
         ...proposal(plan.proposal),
         scheme: plan.scheme.name,
+        ...(plan.clientCredentials !== undefined && {
+          clientCredentials: plan.clientCredentials,
+        }),
       };
     case "written":
       return {

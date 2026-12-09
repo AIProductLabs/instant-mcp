@@ -1,7 +1,12 @@
 // What `init` reads from an OpenAPI document besides its operations: where
 // the API is served and which credential it asks for. The document is
 // untrusted; everything returned here is validated or reduced to one line.
-import { isCredentialHeaderName } from "../config/index.js";
+import {
+  isCredentialHeaderName,
+  isScopeName,
+  MAX_CREDENTIAL_SCOPES,
+  tokenUrlProblem,
+} from "../config/index.js";
 import {
   derefObject,
   isObject,
@@ -54,6 +59,19 @@ export interface SecurityScheme {
   readonly kind: string;
   /** Present when instant-mcp can send this credential. */
   readonly proposal?: CredentialProposal;
+  /**
+   * Present for an OAuth 2.0 scheme with a client credentials flow whose
+   * token endpoint is an https URL: instant-mcp can obtain the token itself.
+   */
+  readonly clientCredentials?: { readonly tokenUrl: string };
+}
+
+/** What `credentials` of type `oauth2-client-credentials` takes from a document. */
+export interface ClientCredentialsProposal {
+  /** The flow's token endpoint. It is where the client secret would be sent. */
+  readonly tokenUrl: string;
+  /** The scopes the selected operations ask for with this scheme. */
+  readonly scopes: readonly string[];
 }
 
 const MAX_SCHEMES = 32;
@@ -226,6 +244,8 @@ export type SchemeChoice =
       readonly schemes: readonly SecurityScheme[];
       /** The scheme to send the one credential with, when one can be sent. */
       readonly scheme?: SecurityScheme;
+      /** Present when the chosen scheme has a client credentials flow. */
+      readonly clientCredentials?: ClientCredentialsProposal;
       /** True when one of the operations cannot be called without it. */
       readonly required: boolean;
     }
@@ -253,7 +273,14 @@ export function chooseCredentialScheme(
 
   // For each operation that requires a credential, the credentials that
   // meet one of its alternatives alone.
-  const needs: { op: SecuredOperation; keys: Set<string> }[] = [];
+  // `names` are the schemes of those alternatives, by their key in the
+  // document: two schemes can put the same thing on the wire and still be
+  // different schemes, with different token endpoints and scopes.
+  const needs: {
+    op: SecuredOperation;
+    keys: Set<string>;
+    names: Set<string>;
+  }[] = [];
   for (const op of operations) {
     const alternatives = credentialAlternatives(
       document,
@@ -261,6 +288,7 @@ export function chooseCredentialScheme(
     );
     if (alternatives === undefined) continue;
     const keys = new Set<string>();
+    const names = new Set<string>();
     for (const alternative of alternatives) {
       const wanted = new Set(
         alternative.map((name) => {
@@ -269,11 +297,16 @@ export function chooseCredentialScheme(
         }),
       );
       const [only] = wanted;
-      if (wanted.size === 1 && only !== undefined) keys.add(only);
+      if (wanted.size === 1 && only !== undefined) {
+        keys.add(only);
+        // Only an alternative that is one scheme names the scheme to use.
+        const [name] = alternative;
+        if (alternative.length === 1 && name !== undefined) names.add(name);
+      }
     }
     // An operation no credential instant-mcp sends can satisfy does not
     // decide the choice; its calls are refused upstream.
-    if (keys.size > 0) needs.push({ op, keys });
+    if (keys.size > 0) needs.push({ op, keys, names });
   }
 
   const common = needs.reduce<Set<string> | undefined>(
@@ -302,17 +335,88 @@ export function chooseCredentialScheme(
         ". Select operations that share a credential with --operations or --tag",
     };
   }
-  const chosen = entries.find(
+  const sendable = entries.filter(
     ({ scheme }) =>
       scheme.proposal !== undefined &&
       (common === undefined || common.has(proposalKey(scheme.proposal))),
   );
+  // The scheme the operations name comes before one that only sends the
+  // same thing: a document can declare a scheme no selected operation uses.
+  const namedByAll = (key: string) =>
+    needs.every((need) => need.names.has(key));
+  const namedBySome = (key: string) =>
+    needs.some((need) => need.names.has(key));
+  const chosen =
+    sendable.find(({ key }) => namedByAll(key)) ??
+    sendable.find(({ key }) => namedBySome(key)) ??
+    sendable[0];
+  // A token endpoint is proposed only when it is the endpoint of the scheme
+  // every operation that needs a credential names: a token from another
+  // scheme's endpoint, or one that serves only some of them, is no use.
+  const flow =
+    chosen !== undefined && namedByAll(chosen.key)
+      ? chosen.scheme.clientCredentials
+      : undefined;
   return {
     ok: true,
     schemes,
     ...(chosen !== undefined && { scheme: chosen.scheme }),
+    ...(chosen !== undefined &&
+      flow !== undefined && {
+        clientCredentials: {
+          tokenUrl: flow.tokenUrl,
+          scopes: requestedScopes(document, operations, chosen.key),
+        },
+      }),
     required: needs.length > 0,
   };
+}
+
+/**
+ * The scopes the operations' security asks for with one scheme, in the
+ * order they are met. Not every scope the flow declares: a token for read
+ * operations should not carry the scopes of the writes.
+ */
+function requestedScopes(
+  document: Json,
+  operations: readonly SecuredOperation[],
+  key: string,
+): string[] {
+  const scopes = new Set<string>();
+  for (const op of operations) {
+    const security = effectiveSecurity(document, op);
+    if (!Array.isArray(security)) continue;
+    for (const alternative of security) {
+      if (!isObject(alternative) || !Object.hasOwn(alternative, key)) continue;
+      const named = alternative[key];
+      if (!Array.isArray(named)) continue;
+      for (const scope of named) {
+        if (
+          typeof scope === "string" &&
+          isScopeName(scope) &&
+          scopes.size < MAX_CREDENTIAL_SCOPES
+        )
+          scopes.add(scope);
+      }
+    }
+  }
+  return [...scopes];
+}
+
+/** The token endpoint of an OAuth 2.0 scheme's client credentials flow, when usable. */
+function clientCredentialsTokenUrl(raw: Json): string | undefined {
+  const flows = isObject(raw) ? raw["flows"] : undefined;
+  const flow = isObject(flows) ? flows["clientCredentials"] : undefined;
+  const tokenUrl = isObject(flow) ? flow["tokenUrl"] : undefined;
+  if (
+    typeof tokenUrl !== "string" ||
+    tokenUrl.length > 2048 ||
+    /[\s\\]/.test(tokenUrl) ||
+    tokenUrlProblem(tokenUrl) !== undefined ||
+    new URL(tokenUrl).protocol !== "https:"
+  )
+    return undefined;
+  return tokenUrl;
 }
 
 function describeScheme(
@@ -346,12 +450,16 @@ function describeScheme(
     };
   }
   if (type === "oauth2" || type === "openIdConnect") {
-    // The access token is sent as a bearer token; getting one is up to the
+    // The access token is sent as a bearer token. With a client credentials
+    // flow instant-mcp can get it; otherwise getting one is up to the
     // operator.
+    const tokenUrl =
+      type === "oauth2" ? clientCredentialsTokenUrl(raw) : undefined;
     return {
       name,
       kind: type === "oauth2" ? "OAuth 2.0" : "OpenID Connect",
       proposal: { type: "bearer" },
+      ...(tokenUrl !== undefined && { clientCredentials: { tokenUrl } }),
     };
   }
   return { name, kind: "unsupported" };
