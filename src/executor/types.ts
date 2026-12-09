@@ -2,7 +2,6 @@
  * Internal boundaries of the API executor (see docs/architecture.md,
  * "Provider boundaries"): outbound HTTP, credentials, cache, and logging.
  */
-import type { CredentialsRef } from "../config/index.js";
 import type { HttpMethod } from "../openapi/index.js";
 
 export interface HttpRequest {
@@ -55,15 +54,71 @@ export class HttpClientError extends Error {
   }
 }
 
-export interface ResolvedCredential {
-  /** Lower-case header name. */
-  readonly header: string;
-  readonly value: string;
+/** Who an upstream request is made for. */
+export interface CredentialContext {
+  /**
+   * The caller, when inbound OAuth identified one. Absent over stdio and
+   * with a shared bearer token, which identifies the deployment.
+   */
+  readonly subject?: string;
 }
 
-/** Resolves the upstream credential at invocation time. */
+/**
+ * What a provider is given when the executor waits for it. The executor
+ * stops waiting when `signal` aborts, whether or not the provider does.
+ */
+export interface CredentialRequest extends CredentialContext {
+  /** Aborted when the call is cancelled or its time budget is spent. */
+  readonly signal: AbortSignal;
+}
+
+/** What a credential adds to one upstream request. */
+export interface AppliedCredential {
+  /**
+   * Headers to set, by name. A credential header wins over a header
+   * parameter of the same name.
+   */
+  readonly headers: Readonly<Record<string, string>>;
+}
+
+/**
+ * Why no credential can be added. A closed set of reasons, not free text:
+ * the executor turns each into a fixed message, so nothing a provider met
+ * while failing (a token, a token endpoint's answer) can reach the agent.
+ */
+export type CredentialUnavailable =
+  | {
+      /** The environment variable the credential is read from has no value. */
+      readonly unavailable: "env-unset";
+      /** The variable's name, from the configuration. */
+      readonly env: string;
+    }
+  | {
+      /** The credential could not be obtained for this request. */
+      readonly unavailable: "not-obtained";
+    };
+
+/**
+ * The upstream credential, asked for once per upstream request. Everything
+ * that knows where a credential comes from (the environment, later a token
+ * endpoint) is behind this interface; the executor only applies the answer.
+ */
 export interface CredentialProvider {
-  resolve(ref: CredentialsRef): Promise<ResolvedCredential | undefined>;
+  /** What to add to the request, or a reason it cannot be provided. */
+  resolve(
+    context: CredentialRequest,
+  ): Promise<AppliedCredential | CredentialUnavailable>;
+  /**
+   * Called after a 401 from the upstream. Returns true if `resolve` may now
+   * give a credential that works, so that a retry may succeed. If it has
+   * not answered when `signal` aborts, the call ends without a retry.
+   */
+  invalidate?(context: CredentialRequest): Promise<boolean>;
+  /**
+   * Values to redact from the log line and the result of this request,
+   * besides the header values `resolve` returned.
+   */
+  secrets(context: CredentialContext): readonly string[];
 }
 
 /**
@@ -119,6 +174,11 @@ export interface ExecuteOptions {
    * cancelled or disconnected, or the server is shutting down.
    */
   readonly signal?: AbortSignal;
+  /**
+   * The authenticated caller, when the transport identified one. It is
+   * given to the credential provider and to nothing else.
+   */
+  readonly subject?: string;
 }
 
 export interface ExecutionLogger {

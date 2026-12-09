@@ -36,7 +36,10 @@ export function setRequestCaller(caller: {
   if (caller.token !== undefined) store.token = caller.token;
 }
 
-/** The authenticated caller of the current request, when it has an identity. */
+/**
+ * The authenticated caller of the current request, when it has an identity:
+ * the exact verified subject. Clean it (`sanitizeLine`) before printing it.
+ */
 export function currentSubject(): string | undefined {
   return storage.getStore()?.subject;
 }

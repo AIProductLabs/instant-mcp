@@ -6,7 +6,12 @@ import {
   type ToolCatalog,
 } from "../catalog/index.js";
 import type { RuntimeConfig, ToolSettings } from "../config/index.js";
-import { ApiExecutor, errorResult, noopLogger } from "../executor/index.js";
+import {
+  ApiExecutor,
+  credentialProviderFor,
+  errorResult,
+  noopLogger,
+} from "../executor/index.js";
 import { emptyRecord, setOwn } from "../executor/own.js";
 import type {
   ExecuteOptions,
@@ -65,7 +70,10 @@ export interface RuntimeOptions {
   readonly logger?: ExecutionLogger;
   /** Passed to the default executor. */
   readonly httpClient?: HttpClient;
-  /** Passed to the default executor. */
+  /**
+   * Passed to the default executor. Default: the provider for
+   * `config.credentials` on `process.env`, or none without that section.
+   */
   readonly credentialProvider?: CredentialProvider;
 }
 
@@ -272,21 +280,21 @@ export async function createRuntime(options: RuntimeOptions): Promise<Runtime> {
       policy.response === undefined ? [] : [[id, policy.response] as const],
     ),
   );
+  const credentialProvider =
+    options.credentialProvider ??
+    (config.credentials === undefined
+      ? undefined
+      : credentialProviderFor(config.credentials));
   const executor =
     options.executor ??
     new ApiExecutor({
       baseUrl: config.api.baseUrl,
       http: config.http,
       ...(responses.size > 0 && { responses }),
-      ...(config.credentials !== undefined && {
-        credentials: config.credentials,
-      }),
       ...(options.httpClient !== undefined && {
         httpClient: options.httpClient,
       }),
-      ...(options.credentialProvider !== undefined && {
-        credentialProvider: options.credentialProvider,
-      }),
+      ...(credentialProvider !== undefined && { credentialProvider }),
       ...(options.logger !== undefined && { logger: options.logger }),
     });
   return new Runtime(

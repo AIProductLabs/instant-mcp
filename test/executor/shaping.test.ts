@@ -183,8 +183,10 @@ describe("ApiExecutor: response shaping", () => {
       `{"plain":"Bearer ${secret}","escaped":"${escaped}","dropped":1}`,
     );
     const { executor } = setup(s.origin, {
-      credentials: { type: "bearer", env: "TOKEN" },
-      credentialProvider: new EnvCredentialProvider({ TOKEN: secret }),
+      credentialProvider: new EnvCredentialProvider(
+        { type: "bearer", env: "TOKEN" },
+        { TOKEN: secret },
+      ),
       responses: new Map([["forecast", { omit: ["dropped"] }]]),
     });
     const text = textOf(await executor.execute(getForecast, {}));
@@ -196,8 +198,10 @@ describe("ApiExecutor: response shaping", () => {
   // been written back; the limit and the size are those of what is returned.
   const ESCAPED = `{"x":"${"\\u0061bc123".repeat(10)}","dropped":1}`;
   const withKey = {
-    credentials: { type: "header", header: "X-Api-Key", env: "KEY" },
-    credentialProvider: new EnvCredentialProvider({ KEY: "abc123" }),
+    credentialProvider: new EnvCredentialProvider(
+      { type: "header", header: "X-Api-Key", env: "KEY" },
+      { KEY: "abc123" },
+    ),
   } as const;
 
   it("holds maxBytes, and logs the size, of the redacted body", async () => {
