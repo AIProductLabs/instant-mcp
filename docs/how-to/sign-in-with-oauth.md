@@ -73,6 +73,7 @@ server:
 | `audience`       | The value a token must carry in `aud`. With most providers this is the server's public URL, the one you give to clients.                                                                                            |
 | `resource`       | Only when `audience` is not the server's public URL (some providers put an application id in `aud`). Then `resource` is the public URL and `audience` is what the provider puts in `aud`. Default: `audience`.      |
 | `requiredScopes` | Scopes every token must carry. Leave it out to accept any token for this audience. A scope does not limit who can sign in: the provider grants it to whoever it lets in, unless you set the provider up otherwise. Do not list `offline_access`; it is refused, see [Scopes](#scopes). |
+| `writeScopes`    | Scopes a token must carry as well to call a write tool. Leave it out and everyone who signs in can call every tool. See [A separate scope for write tools](#a-separate-scope-for-write-tools). |
 | `impliedScopes`  | Only when your provider has a broader scope that includes one you require. See [Scopes](#scopes).                                                                                                                 |
 
 Nothing here is a secret, and no environment variable is needed for it.
@@ -455,8 +456,56 @@ meaning: a token either carries each one or is refused with `403`.
 - **`offline_access` is not a requirement.** A client adds that scope by itself when it wants a
   refresh token and the provider offers one; Claude Desktop was seen doing so. It is not needed to
   call this server, and the MCP specification says a server should not ask for it, so
-  `requiredScopes` refuses it. Whether
+  `requiredScopes` and `writeScopes` refuse it. Whether
   people stay signed in is a setting of the provider (refresh tokens for the API or the client).
+
+### A separate scope for write tools
+
+Without more configuration, everyone who signs in can call every tool, including the ones with
+`allowWrite: true`. To let everyone read and only some people write, name a scope for writes:
+
+```yaml
+auth:
+  type: oauth
+  issuer: https://auth.example.com/
+  audience: https://mcp.example.com/mcp
+  requiredScopes: [mcp:tools]
+  writeScopes: [mcp:write]
+```
+
+At the identity provider, define `mcp:write` on the API and grant it only to the people who may
+change things. How that is done depends on the provider; it is usually a role or a group that
+carries the scope. A scope the provider gives to everyone who asks separates nobody, so check it
+with an account that must not have it.
+
+- **A token without `mcp:write` still works.** It lists every tool, write tools included, and
+  calls the read tools. The list is the same for everyone, so a client can show a write tool and
+  ask for the scope when the person first uses it.
+- **A call to a write tool without the scope is answered `403`,** with the scopes to ask for:
+
+  ```text
+  HTTP/1.1 403 Forbidden
+  www-authenticate: Bearer error="insufficient_scope", error_description="the token does not carry a scope required for write operations", scope="mcp:tools mcp:write", resource_metadata="https://mcp.example.com/.well-known/oauth-protected-resource/mcp"
+  ```
+
+  Nothing is sent to your API. A client that supports step-up authorization sends the person
+  through sign-in again for the listed scopes and repeats the call. A client that does not shows
+  an error; the person then has no way to get the scope from that client. This has not been tried
+  with Claude or ChatGPT.
+- **The log says who was refused and which tool:**
+
+  ```json
+  {"event":"tool-call","tool":"deletePet","operationId":"deletePet","method":"DELETE","outcome":"rejected","errorCode":"insufficient-scope","durationMs":0,"requestId":"...","subject":"auth0|6650f1c2a9"}
+  ```
+
+- **The first sign-in asks for `requiredScopes` only.** The `401` names those, so people who never
+  write are never asked for the write scope. `scopes_supported` in the metadata lists both. If
+  `requiredScopes` is empty, the `401` names no scope, and a client then asks for everything in
+  `scopes_supported`, the write scope included; the provider still decides who gets it.
+- **`impliedScopes` applies:** with `mcp:admin: [mcp:tools, mcp:write]`, a token that carries
+  `mcp:admin` can write.
+- **It needs OAuth.** A shared token (`type: bearer`) carries no scopes, and `writeScopes` is
+  refused there. Over stdio there is no token at all.
 
 ## Check that it worked
 
@@ -498,6 +547,7 @@ A refused token gets a reason in the same header:
 | 401    | `invalid_token`      | `the token's signature is not valid`                | The token was changed, or signed with a different key that has the same key id.   |
 | 401    | `invalid_token`      | `the token is not valid`                            | Not a JWT (an opaque token), or no `exp`.                                         |
 | 403    | `insufficient_scope` | `the token does not carry a required scope`         | The provider did not grant a scope in `requiredScopes`, or it granted a broader one that is not in [`impliedScopes`](#scopes). |
+| 403    | `insufficient_scope` | `the token does not carry a scope required for write operations` | The call names a write tool and the token lacks a scope in [`writeScopes`](#a-separate-scope-for-write-tools). Read tools work with the same token. |
 
 ### Check who is refused
 
@@ -529,8 +579,9 @@ Each tool call is logged with the token's subject, so the log says who called:
 - **An authorization server.** Instant MCP does not sign people in or issue tokens.
 - **Per-user upstream credentials.** Your API sees one credential for the whole deployment, not
   the person who signed in.
-- **Per-user or per-scope tools.** Everyone who signs in gets every tool in the configuration. A
-  separate scope for write operations is planned, not available.
+- **Per-user tool lists.** Everyone who signs in is shown every tool in the configuration.
+  [`writeScopes`](#a-separate-scope-for-write-tools) limits who can call the write tools; there is
+  no scope per operation.
 - **A list of allowed people.** Instant MCP accepts every token your identity provider issues for
   this audience. [Restrict sign-in at the provider](#3-decide-who-can-sign-in).
 - **Opaque tokens** (token introspection).

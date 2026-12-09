@@ -4,6 +4,7 @@ interface RequestContext {
   readonly requestId: string;
   subject?: string;
   token?: string;
+  writeChallenge?: string;
 }
 
 const storage = new AsyncLocalStorage<RequestContext>();
@@ -29,11 +30,14 @@ export function currentRequestId(): string | undefined {
 export function setRequestCaller(caller: {
   readonly subject?: string;
   readonly token?: string;
+  readonly writeChallenge?: string;
 }): void {
   const store = storage.getStore();
   if (store === undefined) return;
   if (caller.subject !== undefined) store.subject = caller.subject;
   if (caller.token !== undefined) store.token = caller.token;
+  if (caller.writeChallenge !== undefined)
+    store.writeChallenge = caller.writeChallenge;
 }
 
 /**
@@ -47,4 +51,14 @@ export function currentSubject(): string | undefined {
 /** The access token the current request carried, to redact; never to forward. */
 export function currentRequestToken(): string | undefined {
   return storage.getStore()?.token;
+}
+
+/**
+ * Set when the caller of the current request may not call a tool whose
+ * operation is a write: the `WWW-Authenticate` value that says which scopes
+ * such a call needs. Undefined when the caller may call every tool, and
+ * outside an HTTP request.
+ */
+export function currentWriteChallenge(): string | undefined {
+  return storage.getStore()?.writeChallenge;
 }

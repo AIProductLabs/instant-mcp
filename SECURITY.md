@@ -57,7 +57,8 @@ A report is in scope when Instant MCP fails to enforce a limit it documents. Exa
   HTTP transport listen beyond loopback without `server.auth`.
 - With `server.auth.type: oauth`: having a token accepted that is expired, forged, signed with
   an algorithm that is not public-key, or issued by another issuer or for another audience; or
-  making Instant MCP send a caller's access token to the upstream API.
+  making Instant MCP send a caller's access token to the upstream API; or, with
+  `server.auth.writeScopes`, calling a write tool with a token that lacks one of those scopes.
 - Code execution, or exhaustion of memory, CPU, or disk, caused by a crafted OpenAPI document.
 
 The limits are described in [docs/configuration.md](docs/configuration.md).

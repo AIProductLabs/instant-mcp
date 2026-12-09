@@ -333,6 +333,10 @@ export async function envCommand(
       problems.push(
         "server.auth.requiredScopes: no variable states the scopes a token must carry",
       );
+    if (server.auth.writeScopes.length > 0)
+      problems.push(
+        "server.auth.writeScopes: no variable states the scopes a write tool needs",
+      );
     if (Object.keys(server.auth.impliedScopes).length > 0)
       problems.push(
         "server.auth.impliedScopes: no variable states which scopes imply others",

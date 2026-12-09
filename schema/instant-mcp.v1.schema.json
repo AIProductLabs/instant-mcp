@@ -408,6 +408,16 @@
                   },
                   "uniqueItems": true
                 },
+                "writeScopes": {
+                  "default": [],
+                  "description": "Scopes a token must carry, in addition to requiredScopes, to call a tool whose operation is a write (allowWrite: true). A token without them can list every tool and call the read tools. Default: none; every accepted token can call every tool.",
+                  "type": "array",
+                  "items": {
+                    "type": "string",
+                    "pattern": "^[\\x21\\x23-\\x5b\\x5d-\\x7e]+$"
+                  },
+                  "uniqueItems": true
+                },
                 "impliedScopes": {
                   "default": {},
                   "description": "For an identity provider whose scopes form a hierarchy: each key is a broader scope, and its value lists the scopes it implies. A token that carries the broader scope is treated as carrying those too. Default: none; scopes are compared by name.",

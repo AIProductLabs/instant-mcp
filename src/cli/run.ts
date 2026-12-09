@@ -591,9 +591,9 @@ downloads is another one.
 
 A configuration that says something no variable can say is refused, and
 nothing is printed: an operation with allowWrite: true or a response section,
-server.cors, several server.auth tokens, OAuth requiredScopes, impliedScopes
-or resource, a store section, or a credential sent another way than the
-OpenAPI document declares.
+server.cors, several server.auth tokens, OAuth requiredScopes, writeScopes,
+impliedScopes or resource, a store section, or a credential sent another way
+than the OpenAPI document declares.
 
 Options:
   -c, --config <path>             Configuration file (YAML or JSON)
@@ -1913,6 +1913,7 @@ async function serveHttp(
     host: listen.host,
     port: listen.port,
     ...(auth !== undefined && { auth: auth.check }),
+    refuseWrite: (toolName) => runtime.refuseWrite(toolName),
     ...(cors !== undefined && { corsOrigins: cors.allowedOrigins }),
     requestTimeoutMs: config.http.timeoutMs + REQUEST_TIMEOUT_MARGIN_MS,
   });

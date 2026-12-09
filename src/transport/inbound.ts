@@ -33,7 +33,11 @@ export async function resolveInboundAuth(
     return {
       tokens: [],
       check,
-      notice: `callers of /mcp must send an access token from ${ref.issuer}`,
+      notice:
+        `callers of /mcp must send an access token from ${ref.issuer}` +
+        (ref.writeScopes.length > 0
+          ? `; a write tool also needs ${ref.writeScopes.length === 1 ? "scope" : "scopes"} ${ref.writeScopes.join(" ")}`
+          : ""),
       // Instant MCP does not check who the person is. Without a required
       // scope the issuer and the audience are all that limit access.
       ...(ref.requiredScopes.length === 0 && {

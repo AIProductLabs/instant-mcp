@@ -62,6 +62,11 @@ export interface OAuthTokenAuthOptions {
   /** Scopes every token must carry. */
   readonly requiredScopes?: readonly string[];
   /**
+   * Scopes a token must carry as well to call a tool whose operation is a
+   * write. Default: none, and every accepted token may call every tool.
+   */
+  readonly writeScopes?: readonly string[];
+  /**
    * The issuer's scope hierarchy: a broader scope, and the scopes it
    * implies. A token that carries the broader scope satisfies a requirement
    * for an implied one. Default: none.
@@ -90,6 +95,9 @@ export interface OAuthTokenAuthOptions {
  * A token is a JWT. It is accepted when its signature verifies against a key
  * the issuer publishes, its `iss` is the configured issuer, it has not
  * expired, its `aud` names this server, and it carries every required scope.
+ * With `writeScopes`, a token that lacks one of them is still accepted, and
+ * the decision carries the challenge that refuses a call to a write tool;
+ * the HTTP transport sends it once it has read which tool is called.
  *
  * The keys are downloaded once by {@link start}, kept in memory, and
  * downloaded again when a token names a key that is not among them (a
@@ -102,6 +110,9 @@ export class OAuthTokenAuth implements InboundAuthenticator {
   readonly #issuer: string;
   readonly #audience: string;
   readonly #scopes: readonly string[];
+  readonly #writeScopes: readonly string[];
+  /** What a write needs: the required scopes, then the write scopes. */
+  readonly #allScopes: readonly string[];
   readonly #implied: ReadonlyMap<string, readonly string[]>;
   readonly #allowPrivateNetwork: boolean;
   readonly #client: HttpClient;
@@ -125,6 +136,8 @@ export class OAuthTokenAuth implements InboundAuthenticator {
     this.#issuer = options.issuer;
     this.#audience = options.audience;
     this.#scopes = options.requiredScopes ?? [];
+    this.#writeScopes = options.writeScopes ?? [];
+    this.#allScopes = [...new Set([...this.#scopes, ...this.#writeScopes])];
     // A Map, so that a scope named like an object member finds nothing.
     this.#implied = new Map(Object.entries(options.impliedScopes ?? {}));
     this.#client =
@@ -154,7 +167,9 @@ export class OAuthTokenAuth implements InboundAuthenticator {
         resource,
         authorization_servers: [this.#issuer],
         bearer_methods_supported: ["header"],
-        ...(this.#scopes.length > 0 && { scopes_supported: [...this.#scopes] }),
+        ...(this.#allScopes.length > 0 && {
+          scopes_supported: [...this.#allScopes],
+        }),
       },
     };
   }
@@ -219,7 +234,23 @@ export class OAuthTokenAuth implements InboundAuthenticator {
       typeof payload.sub === "string" && payload.sub !== ""
         ? payload.sub
         : undefined;
-    return { ok: true, token, ...(subject !== undefined && { subject }) };
+    // Decided here, where the scopes are known; used only if the request
+    // turns out to call a write tool. The challenge names everything such a
+    // call needs, so a client that asks for exactly these scopes gets a
+    // token that also passes the check above.
+    const mayWrite = this.#writeScopes.every((scope) => granted.has(scope));
+    return {
+      ok: true,
+      token,
+      ...(subject !== undefined && { subject }),
+      ...(!mayWrite && {
+        writeChallenge: this.#challenge(
+          this.#allScopes,
+          "insufficient_scope",
+          "the token does not carry a scope required for write operations",
+        ),
+      }),
+    };
   }
 
   /** The key for a token, after one download when the key id is new. */
@@ -383,15 +414,26 @@ export class OAuthTokenAuth implements InboundAuthenticator {
     error?: "invalid_token" | "insufficient_scope",
     description?: string,
   ): AuthDecision {
+    return {
+      ok: false,
+      status,
+      challenge: this.#challenge(this.#scopes, error, description),
+    };
+  }
+
+  #challenge(
+    scopes: readonly string[],
+    error?: "invalid_token" | "insufficient_scope",
+    description?: string,
+  ): string {
     const parts: string[] = [];
     if (error !== undefined) parts.push(`error="${error}"`);
     if (description !== undefined)
       parts.push(`error_description="${description}"`);
     // Scope names and the URL cannot contain a quote or a backslash.
-    if (this.#scopes.length > 0)
-      parts.push(`scope="${this.#scopes.join(" ")}"`);
+    if (scopes.length > 0) parts.push(`scope="${scopes.join(" ")}"`);
     parts.push(`resource_metadata="${this.#metadataUrl}"`);
-    return { ok: false, status, challenge: `Bearer ${parts.join(", ")}` };
+    return `Bearer ${parts.join(", ")}`;
   }
 }
 

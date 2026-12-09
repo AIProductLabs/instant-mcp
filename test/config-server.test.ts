@@ -72,6 +72,7 @@ describe("parseConfig: server", () => {
       audience: "https://mcp.example.com/mcp",
       resource: "https://mcp.example.com/mcp",
       requiredScopes: [],
+      writeScopes: [],
       impliedScopes: {},
       allowPrivateNetwork: false,
     });
@@ -83,6 +84,7 @@ describe("parseConfig: server", () => {
           audience: "api://instant-mcp",
           resource: "http://localhost:3000/mcp",
           requiredScopes: ["mcp:tools", "mcp:read"],
+          writeScopes: ["mcp:write"],
           impliedScopes: { "mcp:admin": ["mcp:tools", "mcp:read"] },
           allowPrivateNetwork: true,
         },
@@ -93,6 +95,7 @@ describe("parseConfig: server", () => {
       audience: "api://instant-mcp",
       resource: "http://localhost:3000/mcp",
       requiredScopes: ["mcp:tools", "mcp:read"],
+      writeScopes: ["mcp:write"],
       impliedScopes: { "mcp:admin": ["mcp:tools", "mcp:read"] },
       allowPrivateNetwork: true,
     });
@@ -143,6 +146,20 @@ describe("parseConfig: server", () => {
       { ...OAUTH, requiredScopes: ["mcp:tools", "offline_access"] },
       "server.auth.requiredScopes[1]",
     ],
+    [{ ...OAUTH, writeScopes: "mcp:write" }, "server.auth.writeScopes"],
+    [{ ...OAUTH, writeScopes: ["a b"] }, "server.auth.writeScopes[0]"],
+    [{ ...OAUTH, writeScopes: ["a", "a"] }, "server.auth.writeScopes"],
+    [
+      { ...OAUTH, writeScopes: ["mcp:write", "offline_access"] },
+      "server.auth.writeScopes[1]",
+    ],
+    // A scope every token carries separates nobody.
+    [
+      { ...OAUTH, requiredScopes: ["mcp:tools"], writeScopes: ["mcp:tools"] },
+      "server.auth.writeScopes[0]",
+    ],
+    // A shared token identifies the deployment: there is no scope to ask for.
+    [{ type: "bearer", env: "T1", writeScopes: ["mcp:write"] }, "server.auth"],
     [{ ...OAUTH, impliedScopes: ["mcp:admin"] }, "server.auth.impliedScopes"],
     [
       { ...OAUTH, impliedScopes: { "mcp:admin": "mcp:tools" } },

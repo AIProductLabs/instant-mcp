@@ -132,7 +132,7 @@ upstream API.
   Which tool a request calls is in the body. A write scope therefore needs a second enforcement
   point inside the MCP server and a decision on what `tools/list` shows a caller without it. That
   is a design of its own and is left to a follow-up issue. This version has one `requiredScopes`
-  for every request.
+  for every request. Done since in [091-write-scope](../091-write-scope/spec.md): `writeScopes`.
 - **One shared set of tools for every signed-in user: yes,** as the issue proposes.
 - **Identity provider for the worked example: Auth0.** It has a free plan and supports both Client
   ID Metadata Documents and Dynamic Client Registration, and its issuer has the trailing slash the

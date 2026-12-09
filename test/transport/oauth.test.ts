@@ -369,6 +369,105 @@ describe("OAuthTokenAuth: refused tokens", () => {
   });
 });
 
+describe("OAuthTokenAuth: write scopes", () => {
+  const WRITE_CHALLENGE =
+    'Bearer error="insufficient_scope", ' +
+    'error_description="the token does not carry a scope required for write operations", ' +
+    `scope="mcp:tools mcp:write", resource_metadata="${METADATA_URL}"`;
+
+  it("accepts a token without the write scope, with the challenge for a write", async () => {
+    const auth = await authServer();
+    const check = await started(auth, {
+      requiredScopes: ["mcp:tools"],
+      writeScopes: ["mcp:write"],
+    });
+    const token = await auth.sign();
+    expect(await check.authenticate(bearer(token))).toEqual({
+      ok: true,
+      subject: "user-123",
+      token,
+      writeChallenge: WRITE_CHALLENGE,
+    });
+  });
+
+  it("gives no challenge to a token that carries every write scope", async () => {
+    const auth = await authServer();
+    const check = await started(auth, {
+      requiredScopes: ["mcp:tools"],
+      writeScopes: ["mcp:write", "mcp:delete"],
+    });
+    const some = await check.authenticate(
+      bearer(await auth.sign({ scope: "mcp:tools mcp:write" })),
+    );
+    expect(some).toMatchObject({ ok: true });
+    expect(some).toHaveProperty("writeChallenge");
+    const all = await check.authenticate(
+      bearer(
+        await auth.sign({ scp: ["mcp:tools", "mcp:delete", "mcp:write"] }),
+      ),
+    );
+    expect(all).toMatchObject({ ok: true });
+    expect(all).not.toHaveProperty("writeChallenge");
+  });
+
+  it("counts a broader scope as the write scope it implies", async () => {
+    const auth = await authServer();
+    const check = await started(auth, {
+      requiredScopes: ["mcp:tools"],
+      writeScopes: ["mcp:write"],
+      impliedScopes: { "mcp:admin": ["mcp:tools", "mcp:write"] },
+    });
+    expect(
+      await check.authenticate(bearer(await auth.sign({ scope: "mcp:admin" }))),
+    ).not.toHaveProperty("writeChallenge");
+  });
+
+  it("still refuses a token without a required scope, naming the required scopes only", async () => {
+    const auth = await authServer();
+    const check = await started(auth, {
+      requiredScopes: ["mcp:tools"],
+      writeScopes: ["mcp:write"],
+    });
+    const decision = refused(
+      await check.authenticate(bearer(await auth.sign({ scope: "mcp:write" }))),
+    );
+    expect(decision.status).toBe(403);
+    expect(decision.challenge).toBe(
+      'Bearer error="insufficient_scope", ' +
+        'error_description="the token does not carry a required scope", ' +
+        `scope="mcp:tools", resource_metadata="${METADATA_URL}"`,
+    );
+    // So does the challenge a caller without a token gets.
+    expect(refused(await check.authenticate(undefined)).challenge).toBe(
+      `Bearer scope="mcp:tools", resource_metadata="${METADATA_URL}"`,
+    );
+  });
+
+  it("names the write scopes alone when no scope is required", async () => {
+    const auth = await authServer();
+    const check = await started(auth, { writeScopes: ["mcp:write"] });
+    expect(
+      await check.authenticate(bearer(await auth.sign({ scope: null }))),
+    ).toMatchObject({
+      ok: true,
+      writeChallenge: expect.stringContaining('scope="mcp:write", ') as string,
+    });
+  });
+
+  it("lists the write scopes in the metadata, after the required ones", () => {
+    const check = new OAuthTokenAuth({
+      issuer: "https://auth.example.com/",
+      audience: "https://mcp.example.com/mcp",
+      requiredScopes: ["mcp:tools"],
+      writeScopes: ["mcp:write"],
+    });
+    expect(check.metadata.body["scopes_supported"]).toEqual([
+      "mcp:tools",
+      "mcp:write",
+    ]);
+  });
+});
+
 describe("OAuthTokenAuth: protected resource metadata", () => {
   it("describes the resource, the issuer and the scopes", () => {
     const check = new OAuthTokenAuth({

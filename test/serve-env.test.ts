@@ -613,6 +613,7 @@ describe("serve from the environment: transport and inbound authentication", () 
             audience: "https://mcp.example.com/mcp",
             resource: "https://mcp.example.com/mcp",
             requiredScopes: [],
+            writeScopes: [],
             impliedScopes: {},
             allowPrivateNetwork: false,
           },
@@ -869,6 +870,19 @@ describe("env --config", () => {
         "    requiredScopes: [pets.read]",
       ],
       "server.auth.requiredScopes",
+    ],
+    [
+      "an OAuth scope for writes",
+      [
+        "server:",
+        "  transport: http",
+        "  auth:",
+        "    type: oauth",
+        "    issuer: https://login.example.com/",
+        "    audience: https://mcp.example.com/mcp",
+        "    writeScopes: [pets.write]",
+      ],
+      "server.auth.writeScopes",
     ],
     [
       "an OAuth scope hierarchy",

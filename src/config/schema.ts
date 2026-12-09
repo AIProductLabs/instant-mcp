@@ -561,6 +561,11 @@ const bearerAuth = z.strictObject({
     ),
 });
 
+/** A scope a challenge or the metadata may name: any but the refresh token's. */
+const challengeScope = scopeName.refine((v) => v !== REFRESH_TOKEN_SCOPE, {
+  error: `must not be ${REFRESH_TOKEN_SCOPE}: it asks the identity provider for a refresh token, which a client requests by itself; it is not needed to call this server`,
+});
+
 const oauthAuth = z.strictObject({
   type: z
     .literal("oauth")
@@ -583,12 +588,7 @@ const oauthAuth = z.strictObject({
       "This server's public URL, when it differs from audience. Defaults to audience.",
     ),
   requiredScopes: z
-    .array(
-      scopeName.refine((v) => v !== REFRESH_TOKEN_SCOPE, {
-        error: `must not be ${REFRESH_TOKEN_SCOPE}: it asks the identity provider for a refresh token, which a client requests by itself; it is not needed to call this server`,
-      }),
-      { error: "must be a list of scope names" },
-    )
+    .array(challengeScope, { error: "must be a list of scope names" })
     .refine((v) => new Set(v).size === v.length, {
       error: "must not name the same scope twice",
     })
@@ -597,6 +597,17 @@ const oauthAuth = z.strictObject({
     .default([])
     .describe(
       "Scopes every token must carry. When empty, every token the issuer gives for the audience is accepted.",
+    ),
+  writeScopes: z
+    .array(challengeScope, { error: "must be a list of scope names" })
+    .refine((v) => new Set(v).size === v.length, {
+      error: "must not name the same scope twice",
+    })
+    .meta({ uniqueItems: true })
+    .optional()
+    .default([])
+    .describe(
+      "Scopes a token must carry, in addition to requiredScopes, to call a tool whose operation is a write (allowWrite: true). A token without them can list every tool and call the read tools. Default: none; every accepted token can call every tool.",
     ),
   impliedScopes: z
     .record(
@@ -645,6 +656,16 @@ const serverAuth = z
           message: `${problem}, or set resource to this server's URL`,
         });
     }
+    // Every token carries a required scope, so it would separate nobody.
+    v.writeScopes.forEach((scope, index) => {
+      if (v.requiredScopes.includes(scope))
+        ctx.addIssue({
+          code: "custom",
+          path: ["writeScopes", index],
+          message:
+            "must not also be in requiredScopes: every accepted token carries it, so it would not limit who can call a write tool",
+        });
+    });
     if (v.allowPrivateNetwork) return;
     for (const key of ["issuer", "resource"] as const) {
       if (v[key] !== undefined && isPlainHttp(v[key]))
@@ -672,6 +693,7 @@ const serverAuth = z
           audience: v.audience,
           resource: v.resource ?? v.audience,
           requiredScopes: v.requiredScopes,
+          writeScopes: v.writeScopes,
           impliedScopes: v.impliedScopes,
           allowPrivateNetwork: v.allowPrivateNetwork,
         },
@@ -1031,6 +1053,11 @@ export interface OAuthAuthRef {
   readonly resource: string;
   /** Scopes every token must carry. May be empty. */
   readonly requiredScopes: readonly string[];
+  /**
+   * Scopes a token must carry as well to call a tool whose operation is a
+   * write. May be empty: every accepted token then calls every tool.
+   */
+  readonly writeScopes: readonly string[];
   /**
    * The identity provider's scope hierarchy: a broader scope, and the scopes
    * a token that carries it is treated as carrying too. May be empty.
