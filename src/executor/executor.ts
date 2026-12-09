@@ -3,6 +3,7 @@ import type { HttpSettings, ResponseOptions } from "../config/index.js";
 import type { HttpMethod, NormalizedOperation } from "../openapi/index.js";
 import { readVersion } from "../cli/version.js";
 import { ResponseShaper } from "../response/index.js";
+import { collectStoreReads } from "../store/index.js";
 import { ArgumentValidator } from "./arguments.js";
 import { noopLogger } from "./defaults.js";
 import { NodeHttpClient } from "./node-http-client.js";
@@ -112,20 +113,34 @@ export class ApiExecutor {
     }
   }
 
-  async execute(
+  execute(
     operation: NormalizedOperation,
     args: unknown,
     options: ExecuteOptions = {},
+  ): Promise<CallToolResult> {
+    // Credential strings to redact from anything the upstream sends back,
+    // including redirect paths that reach the log. They are this request's:
+    // what the provider gave for this caller, on every attempt, and every
+    // value read from the store while the call ran, whether or not the
+    // provider lists it.
+    const secrets: string[] = [];
+    return collectStoreReads(
+      (value) => secrets.push(value),
+      () => this.run(operation, args, options, secrets),
+    );
+  }
+
+  private async run(
+    operation: NormalizedOperation,
+    args: unknown,
+    options: ExecuteOptions,
+    secrets: string[],
   ): Promise<CallToolResult> {
     const { signal } = options;
     const started = Date.now();
     const provider = this.credentialProvider;
     const context: CredentialContext =
       options.subject === undefined ? {} : { subject: options.subject };
-    // Credential strings to redact from anything the upstream sends back,
-    // including redirect paths that reach the log. They are this request's:
-    // what the provider gave for this caller, on every attempt.
-    const secrets: string[] = [];
     const log = (
       entry: Omit<ExecutionLogEntry, "operationId" | "durationMs">,
     ) =>

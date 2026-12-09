@@ -56,6 +56,12 @@ server:
 tools:
   mode: direct # or search; see "Search mode" below
   direct: [] # with mode: search, operations that stay tools of their own
+
+# Optional, no default. Where secrets obtained while the server runs are kept.
+store:
+  path: ./instant-mcp-store.db # a file Instant MCP creates
+  keyEnv: INSTANT_MCP_STORE_KEY # the variable that holds the key
+  deleteUnusedAfterDays: 90
 ```
 
 ## Fields
@@ -94,6 +100,9 @@ tools:
 | `server.cors.allowedOrigins` | no     | Origins of the web pages that may call `/mcp` from a browser, for example `https://inspector.example.com`. Each is matched exactly; `*` is rejected. Default: none. See [Clients in a browser page](#clients-in-a-browser-page-cors). |
 | `tools.mode`               | no       | `direct` (default): one tool per allowlisted operation. `search`: read operations are reached through three fixed tools, so the tool list stays small for a large allowlist. See [Search mode](#search-mode). |
 | `tools.direct`             | no       | With `mode: search`: a list of operationIds that stay tools of their own beside the three search tools. Each must be listed under `operations`, and none twice. Default: none. With `mode: direct` it has no effect. |
+| `store.path`               | with `store` | The file of the [encrypted store](#the-encrypted-store). Instant MCP creates it, readable by its owner only. A relative path resolves from the directory of the configuration file. URLs are rejected. |
+| `store.keyEnv`             | with `store` | Name of the environment variable that holds the key, or a list of names, none twice. The first encrypts and must be set; every one that is set decrypts. A key is 32 random bytes in base64url (43 characters): `instant-mcp store key` prints one. The key itself never goes in this file. |
+| `store.deleteUnusedAfterDays` | no    | A record that nothing read or wrote for this many days is deleted, whatever its own expiry. A whole number from 1 to 3650. Default `90`. |
 
 Fields not listed above are rejected. Because of that, a secret placed inline (for example `credentials.value` or `token`) causes an error instead of being ignored.
 
@@ -397,6 +406,48 @@ With `--log-file <path>`, over either transport, each tool-call line is also app
 ### Shutdown
 
 On `SIGTERM` or `SIGINT` the server stops accepting connections and lets requests in flight finish. Requests still running after 10 seconds are closed and their upstream requests are cancelled, so nothing keeps the process running. The process then exits 0.
+
+## The encrypted store
+
+Some credentials are obtained while the server runs, for example a refresh token. Kept only in memory they are lost on restart, and they must not be on disk in plain text. The `store` section names a file to keep them in, and the environment variable that holds the key they are encrypted with. Without the section there is no store. A `bearer` or `header` credential does not use it, and no credential type writes to it yet: this section describes the store itself. [Keep secrets between restarts](how-to/keep-secrets-between-restarts.md) is the guide.
+
+`serve` opens the store before it listens. It stops with exit status 1 when the first key variable is unset or does not hold a key, when the file is not safe or not a store, when records in it were encrypted with a key that is not set, or when another process has it open. `validate` checks the section and reads neither the key nor the file. From environment variables alone (`serve` with `INSTANT_MCP_API`, or `--api`) there is no store, and `env` refuses a configuration that has one.
+
+### What is encrypted
+
+- **Each record's value is encrypted on its own** with AES-256-GCM, under a 256-bit key and a new random nonce for every write.
+- **What identifies a record is not encrypted, and is bound to the value**: its kind, owner and name, the times it was created and written, and its expiry. Changing any of them in the file, or copying one record's value into another record, makes that record fail to decrypt. So a record cannot be moved to another owner.
+- **The last-used time is not bound**, because a read changes it. Someone who can write the file can make a record look used or unused, which at most deletes it early or keeps it until its expiry. They can delete it anyway.
+- **Each record carries the id of its key**: 16 hex characters derived from the key with HMAC-SHA-256. It says which key, and nothing about the key.
+- **A record is read whole or not at all.** A wrong key, a changed record, or a file that is not a store gives an error that names the file or the record (kind, name and owner), never a value.
+- **What the file shows without the key**: how many records there are, their kinds, owners, names and times, and roughly how long each value is.
+
+### The file
+
+- **Owner only.** The file and its lock are created with mode `0600`. On macOS and Linux, a file that the group or other users can read or write is refused (`chmod 600` it), and so is a symbolic link.
+- **Windows** has no such permission bits, so there is no check: the file gets the permissions of its directory. Keep it in a directory only the server's account can read, such as one under `%LOCALAPPDATA%`.
+- **Written atomically.** Every change writes a new file beside the store and renames it over it once it is on disk, so a crash leaves the old file or the new one.
+- **One process.** The server keeps the records in memory and holds `<path>.lock` while it runs. A second process that opens the store to write is refused with a message that names the first, and so is a second open in the same process, also through another path to the same file; a lock left by a process that no longer runs is taken over, by one process at a time (`<path>.lock.takeover` exists for that moment). Sharing one store between several server instances is not supported: give each its own file.
+- **Limits.** The file is at most 33554432 bytes (32 MiB): a change that would take it past that is refused with `the store <path> is full`, and the file keeps what it had. A value is at most 65536 bytes of well-formed text. An expiry is at most 8640000000000000 milliseconds since the epoch, the last time a date can hold. A kind is 1 to 64 of `a-z`, `0-9`, `.`, `_`, `-`. An owner is at most 1024 characters and a name 256.
+
+### Housekeeping
+
+A record past its expiry, or not read or written for `store.deleteUnusedAfterDays` days, is not returned from that moment. It is removed from the file when `serve` starts and once an hour while it runs. A record's last-used time is written at most once a minute, so reading a token on every call does not rewrite the file on every call.
+
+### Logs and results
+
+No log line or message contains a key or a record's value. A value read from the store while a tool call runs is added to what is redacted for that call: it is replaced in the result the agent gets and in the call's log line, like the credential that was sent.
+
+### `instant-mcp store <action>`
+
+| Command | What it does |
+| --- | --- |
+| `store key` | Prints a new key: 32 random bytes in base64url. It is not saved anywhere. |
+| `store list --config <path>` | Prints each record's kind, owner, name, key id, and the times it was created, last used and expires. No value. An owner and a name are printed in full, as JSON strings, so that `\"`, `\\` and `\uXXXX` stand for one character each. It reads the file only: it needs no key, takes no lock, and works while a server runs. With the key variables set, it also names them with their key ids, and marks records that none of them opens. |
+| `store rotate --config <path>` | Encrypts with the first key of `store.keyEnv` every record another key encrypted, after which the other variables can be removed. It changes every record or none. |
+| `store delete --config <path> --owner <subject>` | Deletes every record of one owner, given exactly: the text `list` prints between the quotes, with the character itself wherever `list` shows an escape. `--owner ""` is the server's own records. It needs no key. |
+
+`rotate` and `delete` change the file, so they are refused while a server has the store open. `rotate` reads every record first, also those the first key already encrypted, and changes nothing when one does not decrypt. To replace a key: put the new variable first in `store.keyEnv` and keep the old one after it, restart, run `store rotate`, then remove the old one.
 
 ## Usage report
 
