@@ -160,7 +160,19 @@ const result = await runtime.callTool("point", { latitude: 39.7, longitude: -104
 | `logger` | Receives one entry per tool call: operation, method, path without the query string, status, outcome, duration, sizes, and over HTTP the request id and the OAuth subject. No header, body or argument value. Default: nothing is logged. |
 | `description` | A description from `loadApiDescription` to use in place of the file. `api.source.sha256` is then not checked; pass `sha256` to `loadApiDescription`. |
 
-A runtime has `description`, `tools` (what `tools/list` returns) and `callTool(name, args, options)`. `callTool` resolves to an MCP tool result; a refused or failed call is a result with `isError: true`. It rejects with `UnknownToolError` for a name that is not a listed tool. `options.signal` cancels the upstream request.
+A runtime has `description`, `tools` (what `tools/list` returns) and `callTool(name, args, options)`. `callTool` resolves to a result that belongs to no protocol (`OperationResult`); `createMcpServer` turns it into an MCP tool result. It rejects with `UnknownToolError` for a name that is not a listed tool. `options.signal` cancels the upstream request.
+
+| Field | Meaning |
+| --- | --- |
+| `ok` | `true` for a 2xx response. `false` for any other response and for a call that was refused or failed. |
+| `status`, `statusText`, `contentType` | The upstream response's, when there was one. |
+| `body` | The response body as text, with a note when it was truncated or shaped; a binary body is summarized. For a call without a response, the error message. |
+| `truncated` | Whether the body was cut at `http.maxResponseBytes`. |
+| `errorCode` | Why a call ended without a response: `invalid-arguments`, `credential-unavailable`, `request-rejected`, `redirect-refused`, `too-many-redirects`, `blocked-destination`, `timeout`, `network`, `cancelled` or `invalid-response`. |
+
+In search mode, `search_operations` and `describe_operation` answer from the catalog: `ok` is `true`, `body` is JSON, and there is no `status`.
+
+Up to 0.6.0 `callTool` resolved to an MCP tool result (`isError`, `content`). Read `ok` in place of `!isError`, and `body` for the text; the status line and content type that were the first lines of the text are now `status`, `statusText` and `contentType`.
 
 ## `systemKeychain`
 
@@ -243,7 +255,7 @@ Some messages name the CLI's flag for a setting (`--allow-private-network`, `--m
 
 ## Types
 
-The types of every argument and result are exported: `RuntimeConfig` and the types of its sections, `ConfigResult`, `ConfigIssue`, `ApiDescription`, `NormalizedOperation`, `LoadWarning`, `Catalog`, `ExposedTool`, `Runtime`, `ToolCallLogEntry`, and the option types of each function. The declarations ship in the package, so no `@types` package is needed.
+The types of every argument and result are exported: `RuntimeConfig` and the types of its sections, `ConfigResult`, `ConfigIssue`, `ApiDescription`, `NormalizedOperation`, `LoadWarning`, `Catalog`, `ExposedTool`, `Runtime`, `OperationResult`, `ToolCallLogEntry`, and the option types of each function. The declarations ship in the package, so no `@types` package is needed.
 
 ## Check it worked
 

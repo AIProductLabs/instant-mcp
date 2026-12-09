@@ -499,7 +499,7 @@ describe("createRuntime", () => {
       "showPetById",
     ]);
     const result = await runtime.callTool("showPetById", { petId: "42" });
-    expect(result.isError).toBeFalsy();
+    expect(result.ok).toBe(true);
     expect(textOf(result)).toContain('"url":"/v1/pets/42"');
     expect(upstream.requests[0]?.headers.authorization).toBe(
       `Bearer ${UPSTREAM_TOKEN}`,
@@ -519,7 +519,7 @@ describe("createRuntime", () => {
     try {
       const runtime = await createRuntime(localConfig(upstream));
       const result = await runtime.callTool("showPetById", { petId: "42" });
-      expect(result.isError).toBe(true);
+      expect(result.ok).toBe(false);
       expect(textOf(result)).toContain("credential-unavailable");
       expect(upstream.requests).toHaveLength(0);
     } finally {
@@ -549,7 +549,7 @@ describe("createRuntime", () => {
     const moved = await runtime.callTool("showPetById", {
       petId: "../../admin",
     });
-    expect(moved.isError).toBe(true);
+    expect(moved.ok).toBe(false);
     expect(upstream.requests).toHaveLength(0);
 
     // The mock API is on a loopback address: without
@@ -562,7 +562,7 @@ describe("createRuntime", () => {
       ),
     );
     const refused = await closed.callTool("showPetById", { petId: "1" });
-    expect(refused.isError).toBe(true);
+    expect(refused.ok).toBe(false);
     expect(upstream.requests).toHaveLength(0);
   });
 

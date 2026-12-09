@@ -1,4 +1,3 @@
-import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import type { HttpSettings, ResponseOptions } from "../config/index.js";
 import type { HttpMethod, NormalizedOperation } from "../openapi/index.js";
 import { readVersion } from "../cli/version.js";
@@ -19,6 +18,7 @@ import {
   encodedForms,
   renderResponse,
   type ExecutorErrorCode,
+  type OperationResult,
 } from "./result.js";
 import {
   HttpClientError,
@@ -70,9 +70,9 @@ export function unavailableMessage(reason: CredentialUnavailable): string {
   }
 }
 
-/** A call that ends without a response: the tool error to return. */
+/** A call that ends without a response: the error result to return. */
 interface Refused {
-  readonly refused: CallToolResult;
+  readonly refused: OperationResult;
 }
 
 /** One upstream exchange, after its redirects. */
@@ -140,7 +140,7 @@ export class ApiExecutor {
     operation: NormalizedOperation,
     args: unknown,
     options: ExecuteOptions = {},
-  ): Promise<CallToolResult> {
+  ): Promise<OperationResult> {
     // Credential strings to redact from anything the upstream sends back,
     // including redirect paths that reach the log. They are this request's:
     // what the provider gave for this caller, on every attempt, and every
@@ -158,7 +158,7 @@ export class ApiExecutor {
     args: unknown,
     options: ExecuteOptions,
     secrets: string[],
-  ): Promise<CallToolResult> {
+  ): Promise<OperationResult> {
     const { signal } = options;
     const started = Date.now();
     const provider = this.credentialProvider;

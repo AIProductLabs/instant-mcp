@@ -1,4 +1,3 @@
-import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import { JSON_RESPONSE_TYPE } from "../openapi/response-schema.js";
 import { sanitizeLine } from "../openapi/sanitize.js";
 import { shapingNote, type ResponseShaper } from "../response/index.js";
@@ -19,15 +18,47 @@ export type ExecutorErrorCode =
   | "cancelled"
   | "invalid-response";
 
-/** A tool error result. `message` must never contain secrets. */
+/**
+ * What a call gave, in no protocol's terms. A front end (the MCP transport
+ * is the one there is) turns it into its own result. It is one of three:
+ *
+ * - an upstream response: `status` is set, `ok` says whether it is 2xx, and
+ *   `body` is the response body as text;
+ * - a call that ended without a response: `errorCode` is set, `ok` is false,
+ *   and `body` is the message;
+ * - an answer the runtime made itself (search mode's own tools): neither is
+ *   set, `ok` is true, and `body` is the answer.
+ *
+ * No field holds a secret: the executor redacts every upstream-controlled
+ * string before it is put here.
+ */
+export interface OperationResult {
+  /** False for a non-2xx response and for a call that ended without one. */
+  readonly ok: boolean;
+  /** The upstream response's HTTP status. */
+  readonly status?: number;
+  /** The response's status text, cut to one line. With `status` only. */
+  readonly statusText?: string;
+  /** The response's `Content-Type`, cut to one line. */
+  readonly contentType?: string;
+  /**
+   * The text for the agent: the response body (a binary body is summarized,
+   * an empty one is said to be empty) with a note when it was truncated or
+   * shaped, or the message of an error.
+   */
+  readonly body: string;
+  /** Whether the upstream body was cut at `http.maxResponseBytes`. */
+  readonly truncated: boolean;
+  /** Why the call ended without a response. */
+  readonly errorCode?: ExecutorErrorCode;
+}
+
+/** A call that ended without a response. `message` must never contain secrets. */
 export function errorResult(
   code: ExecutorErrorCode,
   message: string,
-): CallToolResult {
-  return {
-    isError: true,
-    content: [{ type: "text", text: `Error (${code}): ${message}` }],
-  };
+): OperationResult {
+  return { ok: false, body: message, truncated: false, errorCode: code };
 }
 
 export const REDACTED = "[REDACTED]";
@@ -85,15 +116,15 @@ export function redactPath(path: string, secrets: readonly string[]): string {
 }
 
 export interface RenderedResponse {
-  readonly result: CallToolResult;
+  readonly result: OperationResult;
   /** Size of the body in `result`, when `shaper` applied to it. */
   readonly returnedBytes?: number;
 }
 
 /**
- * Map an upstream response to a tool result: status line, content type, and
+ * Map an upstream response to a neutral result: status, content type, and
  * the body as text (binary bodies are summarized, not returned). Non-2xx
- * responses are tool errors. Response headers other than Content-Type are
+ * responses are not `ok`. Response headers other than Content-Type are
  * not returned. Every upstream-controlled string (status text, content type,
  * body) has each of `secrets` redacted, so an upstream that echoes the
  * request's credential does not hand it to the agent.
@@ -108,14 +139,12 @@ export function renderResponse(
   secrets: readonly string[] = [],
   shaper?: ResponseShaper,
 ): RenderedResponse {
-  const status = `HTTP ${response.status}${
-    response.statusText
-      ? ` ${sanitizeLine(response.statusText, 100) ?? ""}`
-      : ""
-  }`;
+  // Kept apart from "no status text": a status text that sanitizes to
+  // nothing is "", which a front end can still tell from none.
+  const statusText = response.statusText
+    ? (sanitizeLine(response.statusText, 100) ?? "")
+    : undefined;
   const contentType = sanitizeLine(response.headers["content-type"], 200);
-  const lines = [status];
-  if (contentType !== undefined) lines.push(`Content-Type: ${contentType}`);
 
   const ok = response.status >= 200 && response.status < 300;
   let body: string;
@@ -150,13 +179,16 @@ export function renderResponse(
   if (note !== undefined) body += `\n\n${note}`;
   return {
     result: {
-      ...(!ok && { isError: true }),
-      content: [
-        {
-          type: "text",
-          text: redact(`${lines.join("\n")}\n\n${body}`, secrets),
-        },
-      ],
+      ok,
+      status: response.status,
+      ...(statusText !== undefined && {
+        statusText: redact(statusText, secrets),
+      }),
+      ...(contentType !== undefined && {
+        contentType: redact(contentType, secrets),
+      }),
+      body: redact(body, secrets),
+      truncated: response.truncated,
     },
     ...(returnedBytes !== undefined && { returnedBytes }),
   };

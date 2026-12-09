@@ -144,7 +144,7 @@ describe("Swagger 2.0: the same operations as the OpenAPI 3 form", () => {
         ];
         for (const [name, args] of calls) {
           const result = await runtime.callTool(name, args);
-          expect(result.isError, JSON.stringify(result.content)).toBeFalsy();
+          expect(result.ok, result.body).toBe(true);
         }
         return {
           tools: runtime.tools,

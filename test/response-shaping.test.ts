@@ -175,7 +175,7 @@ describe("the NWS forecast with select", () => {
       upstream(200, body),
     );
     const result = await runtime.callTool("gridpoint_forecast", ARGS);
-    expect(result.isError).toBeUndefined();
+    expect(result.ok).toBe(true);
 
     const [, json = "", note = ""] = textOf(result).split("\n\n");
     const shaped = JSON.parse(json) as {
@@ -214,7 +214,7 @@ describe("the NWS forecast with select", () => {
       upstream(404, problem),
     );
     const result = await runtime.callTool("gridpoint_forecast", ARGS);
-    expect(result.isError).toBe(true);
+    expect(result.ok).toBe(false);
     expect(textOf(result)).toBe(
       `HTTP 404 Not Found\nContent-Type: application/problem+json\n\n${problem}`,
     );

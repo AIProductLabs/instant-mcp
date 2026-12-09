@@ -8,3 +8,4 @@ export {
   type OperationExecutor,
   type RuntimeOptions,
 } from "./runtime.js";
+export type { OperationResult } from "../executor/index.js";

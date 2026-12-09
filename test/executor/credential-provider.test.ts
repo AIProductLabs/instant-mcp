@@ -92,7 +92,7 @@ describe("ApiExecutor: a credential per caller", () => {
     const results = new Map<string, string>();
     for (const subject of ["alice", "bob"]) {
       const result = await executor.execute(read, {}, { subject });
-      expect(result.isError).toBeUndefined();
+      expect(result.ok).toBe(true);
       results.set(subject, textOf(result));
     }
 
@@ -214,7 +214,7 @@ describe("ApiExecutor: retry after a 401", () => {
     expect(invalidated).toEqual([
       { subject: "alice", signal: expect.any(AbortSignal) as AbortSignal },
     ]);
-    expect(result.isError).toBeUndefined();
+    expect(result.ok).toBe(true);
     expect(textOf(result)).toContain("welcome [REDACTED]");
     // One call, one log line: the answer the agent was given.
     expect(logs).toEqual([
@@ -231,7 +231,7 @@ describe("ApiExecutor: retry after a 401", () => {
     const result = await executor.execute(write, { body: { name: "x" } });
     expect(s.requests).toHaveLength(1);
     expect(invalidated).toHaveLength(1);
-    expect(result.isError).toBe(true);
+    expect(result.ok).toBe(false);
     expect(textOf(result)).toContain("HTTP 401");
     expect(textOf(result)).not.toContain("rotating-token-1");
     expect(logs).toEqual([
@@ -254,7 +254,7 @@ describe("ApiExecutor: retry after a 401", () => {
     const result = await executor.execute(read, {});
     expect(s.requests).toHaveLength(2);
     expect(invalidated).toHaveLength(1);
-    expect(result.isError).toBe(true);
+    expect(result.ok).toBe(false);
     expect(textOf(result)).toContain("refused [REDACTED], [REDACTED]");
   });
 
@@ -328,7 +328,7 @@ describe("ApiExecutor: a credential that cannot be provided", () => {
       },
     });
     const result = await executor.execute(read, {});
-    expect(result.isError).toBe(true);
+    expect(result.ok).toBe(false);
     expect(textOf(result)).toBe(
       "Error (credential-unavailable): the upstream credential could not be obtained",
     );
@@ -425,7 +425,7 @@ describe("ApiExecutor: a provider that does not answer", () => {
       const started = Date.now();
       const result = await executor.execute(op, args);
       expect(Date.now() - started).toBeLessThan(1_500);
-      expect(result.isError).toBe(true);
+      expect(result.ok).toBe(false);
       expect(textOf(result)).toContain("HTTP 401");
       expect(s.requests).toHaveLength(1);
       expect(logs).toEqual([

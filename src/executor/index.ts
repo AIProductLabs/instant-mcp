@@ -46,6 +46,7 @@ export {
   redactPath,
   renderResponse,
   type ExecutorErrorCode,
+  type OperationResult,
   type RenderedResponse,
 } from "./result.js";
 export {

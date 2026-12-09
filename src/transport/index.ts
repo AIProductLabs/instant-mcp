@@ -5,6 +5,7 @@ export {
   callRuntimeTool,
   createMcpServer,
   toMcpTool,
+  toMcpToolResult,
   type McpServerOptions,
   type Server,
 } from "./server.js";

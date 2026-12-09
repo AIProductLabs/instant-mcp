@@ -89,7 +89,11 @@ export type {
   SecretName,
 } from "./keychain/index.js";
 export type { Runtime } from "./runtime/index.js";
-export type { ExecuteOptions } from "./executor/index.js";
+export type {
+  ExecuteOptions,
+  ExecutorErrorCode,
+  OperationResult,
+} from "./executor/index.js";
 export type { ToolCallLogEntry } from "./transport/log.js";
 
 // Errors. Each has a `code` that does not change between releases.

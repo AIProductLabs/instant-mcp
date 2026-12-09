@@ -44,7 +44,7 @@ async function start(options: Partial<HttpTransportOptions> = {}) {
     executor: {
       execute() {
         calls += 1;
-        return Promise.resolve({ content: [{ type: "text", text: "ok" }] });
+        return Promise.resolve({ ok: true, body: "ok", truncated: false });
       },
     },
   });
