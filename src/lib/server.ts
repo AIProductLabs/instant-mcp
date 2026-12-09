@@ -24,8 +24,10 @@ export interface McpServerOptions {
   /**
    * Strings to replace in every tool result and error message: the tokens
    * that authenticate callers of your transport, so that a caller who puts
-   * one in a tool call does not get it back. The upstream credential is
-   * always redacted.
+   * one in a tool call does not get it back, and it does not reach the
+   * runtime's logger either: an argument is encoded into the logged path.
+   * They stay registered with the runtime for as long as it lives. The
+   * upstream credential is always redacted.
    */
   readonly redact?: readonly string[];
 }
@@ -40,12 +42,23 @@ export function createMcpServer(
   runtime: Runtime,
   options: McpServerOptions = {},
 ): Server {
-  runtimeState(runtime);
+  registerSecrets(runtime, options.redact ?? []);
   return buildMcpServer(runtime, {
     ...(options.name !== undefined && { name: options.name }),
     version: options.version ?? readVersion(),
     ...(options.redact !== undefined && { redact: options.redact }),
   });
+}
+
+/**
+ * Tell the runtime's logger about tokens that authenticate callers. Every
+ * place in this module that learns such a token goes through here, so that
+ * what is redacted from a result is redacted from the log entry too.
+ */
+function registerSecrets(runtime: Runtime, tokens: readonly string[]): void {
+  const { secrets } = runtimeState(runtime);
+  for (const token of tokens)
+    if (token !== "" && !secrets.includes(token)) secrets.push(token);
 }
 
 export interface HttpHandlerOptions {
@@ -106,8 +119,7 @@ export async function createHttpHandler(
       ? undefined
       : await resolveInboundAuth(server.auth, options.env ?? {});
   const tokens = auth?.tokens ?? [];
-  for (const token of tokens)
-    if (!state.secrets.includes(token)) state.secrets.push(token);
+  registerSecrets(runtime, tokens);
 
   const version = options.version ?? readVersion();
   const hosts = new Set(

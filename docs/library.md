@@ -172,7 +172,7 @@ const server = createMcpServer(runtime, { name: "weather" });
 await server.connect(new StdioServerTransport());
 ```
 
-Options: `name` and `version` (what `initialize` reports; default `instant-mcp` and the package's version), and `redact`, a list of strings to replace in every result. Put the tokens that authenticate callers of your transport there, so that a caller who passes one as a tool argument does not get it back. The upstream credential is always redacted.
+Options: `name` and `version` (what `initialize` reports; default `instant-mcp` and the package's version), and `redact`, a list of strings to replace in every result. Put the tokens that authenticate callers of your transport there, so that a caller who passes one as a tool argument does not get it back and does not put it in a log entry: they are replaced in what the runtime's logger receives too. The upstream credential is always redacted.
 
 ## `createHttpHandler`
 

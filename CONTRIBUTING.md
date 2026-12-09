@@ -200,6 +200,10 @@ the only module `exports` in `package.json` lets one reach. Users read about it 
   client, cache) stay internal (constitution, principle IV).
 - **No side effects on import, and no `process.env`.** A function that needs a secret or an
   override takes an `env` argument; nothing in `src/lib/` writes to stdout or stderr.
+- **A token that authenticates a caller is redacted in two places:** the tool result and the
+  log entry, because an argument is encoded into the logged path. A function in `src/lib/` that
+  is given such a token, or reads one, passes it to `registerSecrets` in
+  [`src/lib/server.ts`](src/lib/server.ts), and its test asserts that the token is in neither.
 - **`@internal` in a doc comment** removes a member from the published declarations
   (`stripInternal` in `tsconfig.build.json`). `Runtime.catalog` and `Runtime.exposure` are marked
   so: the CLI uses them, a host does not.

@@ -599,8 +599,10 @@ describe("createRuntime", () => {
 describe("createMcpServer", () => {
   it("serves the runtime's tools over a transport the host supplies", async () => {
     const upstream = await upstreamApi();
+    const entries: ToolCallLogEntry[] = [];
     const runtime = await createRuntime(localConfig(upstream), {
       env: { LIBRARY_API_TOKEN: UPSTREAM_TOKEN },
+      logger: { log: (entry) => entries.push(entry) },
     });
     const secret = "host-transport-token-123456";
     const server = createMcpServer(runtime, {
@@ -624,6 +626,11 @@ describe("createMcpServer", () => {
     });
     expect(JSON.stringify(result)).not.toContain(secret);
     expect(JSON.stringify(result)).toContain("[REDACTED]");
+    // The argument is in the logged path: the host's token is kept out of
+    // the log entry as it is kept out of the result.
+    expect(entries).toHaveLength(1);
+    expect(JSON.stringify(entries)).not.toContain(secret);
+    expect(entries[0]?.path).toContain("[REDACTED]");
   });
 
   it("names itself instant-mcp with the package's version by default", async () => {
