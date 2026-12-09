@@ -79,6 +79,46 @@ describe("OAuthTokenAuth: accepted tokens", () => {
     expect(auth.jwksRequests()).toBe(1);
   });
 
+  // The subject may select the caller's upstream credential, so it is the
+  // signed value and nothing else: subjects that differ only in what a log
+  // line would drop, or beyond where one would be cut, stay different.
+  it("reports the subject exactly as signed", async () => {
+    const auth = await authServer();
+    const check = await started(auth);
+    const long = "u".repeat(300);
+    const subjects = [
+      "alice",
+      "alice ",
+      " alice",
+      "ali  ce",
+      "alice\n",
+      "alice\u200b",
+      `${long}1`,
+      `${long}2`,
+    ];
+    const reported: unknown[] = [];
+    for (const sub of subjects) {
+      const decision = await check.authenticate(
+        bearer(await auth.sign({ sub })),
+      );
+      reported.push(decision.ok ? decision.subject : decision);
+    }
+    expect(reported).toEqual(subjects);
+    expect(new Set(reported).size).toBe(subjects.length);
+  });
+
+  it("reports no subject for one that is empty or not a string", async () => {
+    const auth = await authServer();
+    const check = await started(auth);
+    for (const sub of ["", 42]) {
+      const decision = await check.authenticate(
+        bearer(await auth.sign({ sub })),
+      );
+      expect(decision).not.toHaveProperty("subject");
+      expect(decision.ok).toBe(true);
+    }
+  });
+
   it("accepts RSA signatures, and an audience given as a list", async () => {
     const auth = await authServer({ alg: "RS256" });
     const check = await started(auth);

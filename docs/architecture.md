@@ -38,7 +38,7 @@ Any builder workflow should produce a proposed configuration for the CLI/runtime
 | --- | --- | --- | --- |
 | Configuration | Local file and environment variables | Mounted configuration or another operator-managed source | Keep one schema across operating environments |
 | API descriptions | OpenAPI file | Additional structured API description formats | Add input formats without changing tool execution |
-| Credentials | Environment or mounted secret | Other operator-managed secret providers | Keep secret retrieval separate from tool definitions |
+| Credentials | `bearer` or `header` value from the environment or a mounted secret | Credentials that are fetched, expire, or differ by caller | Keep secret retrieval separate from tool definitions and from the executor |
 | MCP transport | stdio and Streamable HTTP (`serve --transport http`) | Further transports | Let the same runtime serve local and container clients |
 | Outbound API client | Standard HTTP client with bounded timeouts | Operator-selected egress proxy | Centralize destination checks, retries, and network policy |
 | Authorization policy | Per-operation allowlist | More detailed local policy providers | Enforce permissions in the runtime, not just in tool descriptions |
@@ -65,6 +65,8 @@ Other performance controls can include connection reuse, per-upstream concurrenc
 
 - Use a versioned runtime configuration schema.
 - Keep secrets out of ordinary configuration documents where possible. Resolve them at invocation time through a credential provider.
+- The executor asks one interface (`CredentialProvider`) for the credential before each upstream request and reads none itself. The provider is given the caller's subject when inbound OAuth established one, says which values to redact for that request, and may say that a credential the upstream refused with `401` has been replaced. In that case the request is repeated once, and only if it is a read.
+- A credential that cannot be provided is a tool error with a fixed message. What a provider reports or throws is never shown.
 - Separate MCP client authentication from authentication to the upstream API.
 - Never pass an MCP access token upstream as an API credential.
 - Do not log authorization headers, raw secrets, or full request/response bodies by default.

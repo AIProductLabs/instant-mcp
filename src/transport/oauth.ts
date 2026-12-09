@@ -212,7 +212,13 @@ export class OAuthTokenAuth implements InboundAuthenticator {
         "the token does not carry a required scope",
       );
 
-    const subject = sanitizeLine(payload.sub, 200);
+    // Exactly as the authorization server signed it. It selects the
+    // caller's upstream credential, so two subjects that only look alike
+    // must stay two; it is cleaned where it is written to the log.
+    const subject =
+      typeof payload.sub === "string" && payload.sub !== ""
+        ? payload.sub
+        : undefined;
     return { ok: true, token, ...(subject !== undefined && { subject }) };
   }
 
