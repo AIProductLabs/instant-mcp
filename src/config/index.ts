@@ -5,6 +5,7 @@ export {
   LocalFileConfigProvider,
   loadConfigFile,
   parseConfig,
+  parseConfigText,
   type ConfigProvider,
   type LocalFileConfigProviderOptions,
   type ParseConfigOptions,

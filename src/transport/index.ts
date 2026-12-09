@@ -25,8 +25,15 @@ export {
   HttpTransportAdapter,
   isLoopbackAddress,
   MCP_PATH,
+  McpRequestHandler,
+  REQUEST_TIMEOUT_MARGIN_MS,
+  urlHostname,
   type HttpTransportOptions,
+  type LocalEndpoint,
+  type McpRequestHandlerOptions,
 } from "./http.js";
+export { resolveInboundAuth, type InboundAuth } from "./inbound.js";
+export { redactingLogger, type ToolCallLogEntry } from "./log.js";
 export {
   BearerTokenAuth,
   generateToken,

@@ -5,6 +5,13 @@
   "mcpName": "io.github.AIProductLabs/instant-mcp",
   "license": "Apache-2.0",
   "type": "module",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    }
+  },
+  "types": "./dist/index.d.ts",
   "bin": {
     "instant-mcp": "dist/cli/main.js"
   },

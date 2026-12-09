@@ -1,0 +1,265 @@
+# Use Instant MCP from another program
+
+The npm package is a command and a library. A program that wants to check a configuration, list an API's operations, see which tools a configuration exposes, or run the server in its own process imports the package instead of starting `instant-mcp` as a child process:
+
+```ts
+import { loadConfig, loadApiDescription, buildCatalog } from "instant-mcp";
+```
+
+Available after 0.5.0. The library needs Node.js 22.12 or later and is an ES module; there is no browser build. For a script that only needs a command's result, [`--json`](json-output.md) is simpler.
+
+| Function | What it does |
+| --- | --- |
+| [`validateConfig(object)`](#validateconfig) | Checks a configuration that is already an object. |
+| [`loadConfig(source)`](#loadconfig) | Reads and checks a configuration file, or the text of one. |
+| [`loadApiDescription(source, options)`](#loadapidescription) | Loads an OpenAPI or Swagger document from a file, a URL or a string. |
+| [`buildCatalog(config, description)`](#buildcatalog) | The tools a configuration would expose, and what it leaves out. |
+| [`createRuntime(config, options)`](#createruntime) | The part of `serve` that runs tools. |
+| [`createMcpServer(runtime, options)`](#createmcpserver) | An MCP server for a transport of your own. |
+| [`createHttpHandler(runtime, options)`](#createhttphandler) | The request handler of `serve --transport http`, for your own HTTP server. |
+
+`validate` and `serve` are built on these functions, so the command and the library cannot come to differ.
+
+## What is stable
+
+- **One entry.** `import ... from "instant-mcp"` is the only import. A path inside the package, such as `instant-mcp/dist/cli/run.js`, does not resolve: Node.js answers `ERR_PACKAGE_PATH_NOT_EXPORTED`. Before this entry existed such an import worked by accident and could break in any release.
+- **Semantic versioning covers the names this page lists**: the seven functions, the error classes and their codes, and the types. A test compares the exported names with [`test/library-exports.json`](../test/library-exports.json), so a name cannot be added or removed without that file changing. Until 1.0 a minor version may still change them, and the [changelog](../CHANGELOG.md) says so when one does.
+- **Not covered:** anything on a returned object that this page does not describe, the wording of messages, and the files under `dist/`.
+
+## What the library does not do by itself
+
+- **Importing it does nothing.** No file or environment variable is read and nothing is written.
+- **It does not read `process.env`.** Each function that needs a secret or an override takes an `env` object. Pass `process.env` for what the CLI does, or an object with only the variables you mean to give it.
+- **It writes nothing to stdout or stderr.** Tool calls are logged to the logger you pass to `createRuntime`. Warnings about a description are in `description.warnings`.
+- **The safety rules are the configuration's, as for the CLI.** Only listed operations become tools, a write needs `allowWrite: true`, requests go only to `api.baseUrl`, and a private address is refused unless the configuration says `http.allowPrivateNetwork: true`. Nothing in an options object widens what a configuration exposes.
+
+## `validateConfig`
+
+Checks a configuration object and returns it with defaults filled in, or returns the problems. It does not throw for an invalid configuration, so it can run on every edit in a form.
+
+```ts
+import { validateConfig } from "instant-mcp";
+
+const result = validateConfig({
+  version: 1,
+  api: { openapi: "./openapi.json", baseUrl: "https://api.weather.gov" },
+  operations: { point: {} },
+});
+
+if (result.ok) {
+  console.log(result.config.api.baseUrl); // https://api.weather.gov
+} else {
+  for (const issue of result.issues) console.log(issue.path, issue.message);
+}
+```
+
+| Option | Meaning |
+| --- | --- |
+| `env` | Environment to check against: the [override variables](configuration.md) are applied from it, and the variable `credentials.env` names must be set in it. Default: none. |
+| `requireCredentialEnv` | Report a credential variable that is not set in `env`. Default: true when `env` is given. |
+| `path` | The file the object is taken to be. A relative `api.openapi` is resolved from its directory. Default: `instant-mcp.yaml` in the working directory. |
+
+A problem is `{ path, message }`: `path` is the field (`api.baseUrl`), an environment variable's name, or `""` for the whole document. Messages name fields and rules, never a value.
+
+## `loadConfig`
+
+Reads a `.yaml`, `.yml` or `.json` file and checks it. The result is the same as `validateConfig`'s. A file that is missing or does not parse is reported as a problem too.
+
+```ts
+import { loadConfig } from "instant-mcp";
+
+const result = await loadConfig("instant-mcp.yaml", { env: process.env });
+if (!result.ok) throw new Error(`${result.source} is not valid`);
+const config = result.config;
+```
+
+For text that is not in a file, such as the content of an editor, pass the text:
+
+```ts
+const result = await loadConfig({ text: editor.getValue(), path: "/srv/app/instant-mcp.yaml" });
+```
+
+Options are `env` and `requireCredentialEnv` as above, and `cwd`, from which a relative path is resolved.
+
+## `loadApiDescription`
+
+Loads an OpenAPI 3.0 or 3.1 or Swagger 2.0 document, in JSON or YAML, and returns its operations and the warnings about what was left out.
+
+```ts
+import { loadApiDescription } from "instant-mcp";
+
+const fromFile = await loadApiDescription("./openapi.json");
+const fromUrl = await loadApiDescription("https://api.weather.gov/openapi.json");
+const fromText = await loadApiDescription({ text: documentText });
+
+console.log(fromFile.title, fromFile.format, fromFile.operations.length);
+for (const warning of fromFile.warnings) console.log(warning.code, warning.message);
+```
+
+| Option | Meaning |
+| --- | --- |
+| `maxDocumentBytes` | Largest document accepted. Default 5 MiB, at most 64 MiB. A download stops once it is longer. |
+| `allowPrivateNetwork` | For a URL: allow plain `http:` and a private, loopback or link-local address. Default false. |
+| `timeoutMs` | For a URL: the time for the whole download. Default 30 seconds. |
+| `sha256` | The SHA-256 the document must have, as `api.source.sha256` pins it. |
+| `cwd` | Where a relative file path is resolved from. |
+
+- The limits and the network rules are the CLI's. A URL is downloaded with no credentials; every address that is connected to is checked, also after a redirect.
+- A URL must be the document's own. The search for a description under an API's base URL, which `init` does, is not part of this function.
+- The document is untrusted input: every text taken from it is cleaned, and its schemas are bounded.
+- It rejects with `OpenApiLoadError` when the document cannot be read or is not a description, and with `DescriptionFetchError` when a download fails.
+
+Keep the returned object as it is. `buildCatalog` and `createRuntime` accept only an object this function returned, not a copy or one made by hand, because only that object is known to have been checked.
+
+## `buildCatalog`
+
+Answers "what would an agent be given?" without starting anything.
+
+```ts
+import { buildCatalog, loadApiDescription, loadConfig } from "instant-mcp";
+
+const loaded = await loadConfig("examples/nws/instant-mcp.yaml");
+if (!loaded.ok) throw new Error("not valid");
+const description = await loadApiDescription(loaded.config.api.openapi);
+
+const catalog = buildCatalog(loaded.config, description);
+console.log(catalog.tools.map((tool) => tool.name));
+// [ 'alerts_active_area', 'gridpoint_forecast', 'point' ]
+```
+
+| Field | Meaning |
+| --- | --- |
+| `mode` | `direct` or `search` ([Serve a large API through three tools](how-to/serve-a-large-api.md)). |
+| `tools` | The tools a client is given, in the order `tools/list` returns them. Each has `name`, `title`, `description`, `inputSchema`, `annotations`, and `operation` (`operationId`, `method`, `path`, `isWrite`). |
+| `searchable` | In search mode, the operations reached through `call_operation`. Empty in direct mode. |
+| `excluded` | Listed operations that are not exposed, each with a `reason`. A write without `allowWrite: true` is `write-not-allowed`. |
+
+It throws `CatalogError` when the configuration cannot be applied to the description, for example when it lists an operationId the description does not have. `error.issues` has one line per problem.
+
+## `createRuntime`
+
+Loads the description `config.api.openapi` names, builds the catalog and wires the part that calls the upstream API.
+
+```ts
+import { createRuntime } from "instant-mcp";
+
+const runtime = await createRuntime(config, {
+  env: { WEATHER_TOKEN: await secrets.get("weather") },
+  logger: { log: (entry) => myLog.info(entry) },
+});
+
+console.log(runtime.tools.length);
+const result = await runtime.callTool("point", { latitude: 39.7, longitude: -104.9 });
+```
+
+| Option | Meaning |
+| --- | --- |
+| `env` | Where the upstream credential is read from: the variable `credentials.env` names. It is read on every call, so a value you change in the object later is used. Default: none, and every call of a configuration with `credentials` answers `credential-unavailable`. |
+| `logger` | Receives one entry per tool call: operation, method, path without the query string, status, outcome, duration, sizes, and over HTTP the request id and the OAuth subject. No header, body or argument value. Default: nothing is logged. |
+| `description` | A description from `loadApiDescription` to use in place of the file. `api.source.sha256` is then not checked; pass `sha256` to `loadApiDescription`. |
+
+A runtime has `description`, `tools` (what `tools/list` returns) and `callTool(name, args, options)`. `callTool` resolves to an MCP tool result; a refused or failed call is a result with `isError: true`. It rejects with `UnknownToolError` for a name that is not a listed tool. `options.signal` cancels the upstream request.
+
+## `createMcpServer`
+
+An MCP server, as the official SDK defines it, that lists the runtime's tools and runs them. Connect it to any SDK transport. One server serves one connection.
+
+```ts
+import { createMcpServer } from "instant-mcp";
+import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
+
+const server = createMcpServer(runtime, { name: "weather" });
+await server.connect(new StdioServerTransport());
+```
+
+Options: `name` and `version` (what `initialize` reports; default `instant-mcp` and the package's version), and `redact`, a list of strings to replace in every result. Put the tokens that authenticate callers of your transport there, so that a caller who passes one as a tool argument does not get it back. The upstream credential is always redacted.
+
+## `createHttpHandler`
+
+The request handling of `serve --transport http` without the listener, for a `node:http` or `node:https` server you already have.
+
+```ts
+import http from "node:http";
+import { createHttpHandler, createRuntime } from "instant-mcp";
+
+const runtime = await createRuntime(config, { env: process.env });
+const handler = await createHttpHandler(runtime, { env: process.env });
+
+http
+  .createServer((req, res) => {
+    if (req.url?.startsWith("/mcp") || req.url === "/healthz") return handler(req, res);
+    myApp(req, res);
+  })
+  .listen(3000, "127.0.0.1");
+```
+
+The handler answers `POST /mcp` (Streamable HTTP, stateless, one JSON response per request), `GET /healthz`, with OAuth the protected resource metadata under `/.well-known/`, and `404` for any other path. Authentication is `server.auth` and CORS is `server.cors`, from the runtime's configuration; the 4 MiB request limit, the time limit (`http.timeoutMs` plus five seconds) and the redaction of inbound tokens from results and log entries are those of `serve`.
+
+| Option | Meaning |
+| --- | --- |
+| `env` | Where the tokens `server.auth` names are read from, once, when the handler is made. |
+| `allowUnauthenticated` | See below. Default false. |
+| `allowedHosts` | More names accepted in `Host` and `Origin` on a loopback connection. |
+| `maxRequestBytes` | Largest request body. Default 4 MiB. |
+| `name`, `version` | As for `createMcpServer`. |
+
+Two rules replace the one `serve` applies when it listens:
+
+- **Without `server.auth`, only a connection that arrives on a loopback address is answered.** `serve` refuses to listen anywhere else without authentication, because anyone who reaches the port can use the upstream credential. The handler cannot choose where your server listens, so it checks each connection and answers the others `403`. If something in front of the handler has already decided who may call it, set `allowUnauthenticated: true`.
+- **On a loopback connection the `Host` and `Origin` headers must name `localhost`, `127.0.0.1` or `::1`.** This is what stops a web page from reaching a server on the visitor's machine. When a proxy on the same machine forwards a public name to the handler, list the name in `allowedHosts`. Without `server.auth` that makes the tools available to everyone who can reach the proxy, so list a name only when the proxy or `server.auth` checks callers.
+
+Your server keeps its own limits: set `headersTimeout` and `requestTimeout` on it as you would for any handler, and close it yourself on shutdown.
+
+It rejects with `InboundAuthError` when `server.auth` cannot be set up: a token variable that is not set in `env`, a token shorter than 32 characters, or an OAuth issuer whose metadata cannot be read.
+
+## Errors
+
+A configuration that is not valid is returned, not thrown. Everything else that can go wrong for a reason outside your program is one of these classes, each with a `code` that does not change between releases:
+
+| Class | `code` | Thrown by |
+| --- | --- | --- |
+| `OpenApiLoadError` | `file-not-found`, `not-a-file`, `too-large`, `hash-mismatch`, `parse-error`, `invalid-document`, `unsupported-version`, `limit-exceeded` | `loadApiDescription`, `createRuntime` |
+| `DescriptionFetchError` | `invalid-url`, `insecure-url`, `blocked-destination`, `timeout`, `network`, `http-status`, `redirect-refused`, `too-many-redirects`, `too-large`, `unsupported-encoding` | `loadApiDescription` with a URL |
+| `CatalogError` | `invalid-catalog`; the problems are in `issues` | `buildCatalog`, `createRuntime` |
+| `InboundAuthError` | `invalid-server-auth` | `createHttpHandler` |
+| `UnknownToolError` | `unknown-tool`; the name is in `toolName` | `runtime.callTool` |
+
+Some messages name the CLI's flag for a setting (`--allow-private-network`, `--max-document-bytes`); the option of the same name is the library's. A `TypeError` or `RangeError` means an argument your program passed is not one the function takes.
+
+## Types
+
+The types of every argument and result are exported: `RuntimeConfig` and the types of its sections, `ConfigResult`, `ConfigIssue`, `ApiDescription`, `NormalizedOperation`, `LoadWarning`, `Catalog`, `ExposedTool`, `Runtime`, `ToolCallLogEntry`, and the option types of each function. The declarations ship in the package, so no `@types` package is needed.
+
+## Check it worked
+
+In an empty directory:
+
+```sh
+npm init -y && npm pkg set type=module
+npm install instant-mcp
+curl -o openapi.json https://api.weather.gov/openapi.json
+```
+
+Save as `list.js`:
+
+```js
+import { buildCatalog, loadApiDescription, validateConfig } from "instant-mcp";
+
+const result = validateConfig({
+  version: 1,
+  api: { openapi: "./openapi.json", baseUrl: "https://api.weather.gov" },
+  operations: { point: {}, gridpoint_forecast: {}, alerts_active_area: {} },
+});
+if (!result.ok) throw new Error(JSON.stringify(result.issues));
+const description = await loadApiDescription(result.config.api.openapi);
+console.log(buildCatalog(result.config, description).tools.map((tool) => tool.name));
+```
+
+`node list.js` prints `[ 'alerts_active_area', 'gridpoint_forecast', 'point' ]`.
+
+## Related
+
+- [JSON output for scripts and tools](json-output.md): the same information from the command line.
+- [Configuration reference](configuration.md): every field of the object `validateConfig` takes.
+- [Require a token over HTTP](how-to/require-a-token.md) and [Let people sign in with OAuth](how-to/sign-in-with-oauth.md): the `server.auth` section the HTTP handler reads.
+- [Read the logs](how-to/read-the-logs.md): the fields of a tool call's log entry.

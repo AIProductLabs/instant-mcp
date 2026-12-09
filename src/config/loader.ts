@@ -80,9 +80,7 @@ export class LocalFileConfigProvider implements ConfigProvider {
       throw new ConfigError(source, [{ path: "", message: reason }]);
     }
 
-    const raw =
-      format === "json" ? parseJson(text, source) : parseYamlText(text, source);
-    return parseConfig(raw, {
+    return parseConfig(parseConfigText(text, format, source), {
       source,
       env,
       ...(requireCredentialEnv !== undefined && { requireCredentialEnv }),
@@ -96,6 +94,20 @@ export function loadConfigFile(
   options: Omit<LocalFileConfigProviderOptions, "path"> = {},
 ): Promise<RuntimeConfig> {
   return new LocalFileConfigProvider({ ...options, path }).load();
+}
+
+/**
+ * Parse the text of a configuration file. Throws {@link ConfigError}; the
+ * message gives a position and never quotes the text.
+ */
+export function parseConfigText(
+  text: string,
+  format: "json" | "yaml",
+  source: string,
+): unknown {
+  return format === "json"
+    ? parseJson(text, source)
+    : parseYamlText(text, source);
 }
 
 /** Validates an already-parsed configuration document. Throws {@link ConfigError}. */
