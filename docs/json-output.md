@@ -45,7 +45,7 @@ The rules a reader can rely on:
 - **A `code` does not change.** Decide on `code`, show `message`. The wording of a message may change in any release.
 - **Fields are only added within a major version.** A field is not removed, renamed, or given another type, and a code keeps its meaning. A reader must ignore fields and codes it does not know. (Instant MCP is before 1.0; this rule holds from the release that introduced the format.)
 - **On failure the result fields may be missing.** When `ok` is `false`, read `errors` first. A command that failed part of the way keeps what it had worked out: `init` that selected nothing still reports the file it wrote.
-- **No credential value is in any output.** The commands do not read one. A credential appears as the name of an environment variable, a type (`bearer` or `header`) and a header name.
+- **No credential value is in any output.** The commands do not read one. A credential appears as the name of an environment variable or of a keychain entry, a type (`bearer` or `header`) and a header name.
 - **Text from the API description is cleaned** as it is in the text output and in tool metadata: titles, summaries and tags are single lines without control, zero-width or direction-changing characters, cut to a bounded length. They are still untrusted text: escape them before putting them in a page.
 
 The format is described by a JSON Schema, [`schema/cli-output.v1.schema.json`](../schema/cli-output.v1.schema.json), which is also in the npm package at `node_modules/instant-mcp/schema/cli-output.v1.schema.json`. The tests check the output of every command against it.
@@ -129,7 +129,7 @@ npx instant-mcp init https://api.weather.gov --operations point,alerts_active_ar
 | ----- | ------- |
 | `dryRun` | `true` with `--dry-run`. |
 | `api`, `document`, `baseUrl`, `baseUrlFrom` | As for `operations`. `document.path` is where the description is, or would be saved. |
-| `credential` | `state` is `written` (the configuration names the variable `env`), `commented` (the section is a comment, because no variable was named), `unsupported` (the description asks for `schemes` Instant MCP cannot send) or `none`. With `type` and `header` where there is one. `env` is the variable's name, never its value. |
+| `credential` | `state` is `written` (the configuration names the variable `env`), `commented` (the section is a comment, because no variable was named), `unsupported` (the description asks for `schemes` Instant MCP cannot send) or `none`. With `type` and `header` where there is one. `env` is the variable's name, never its value. With `--keychain`, `keychain` is the name of the keychain entry and there is no `env`. |
 | `selection` | `explicit` (`--operations` or `--tag`), `all-reads`, `over-limit` (more read operations than `--max-operations`; none selected) or `no-reads`. |
 | `selected` | The operations in the allowlist: `operationId`, `toolName`, `method`, `path`. |
 | `notSelected` | Every other operation, with `reason`: `write` (`init` never selects one), `over-limit`, or `not-chosen`. |

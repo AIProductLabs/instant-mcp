@@ -79,7 +79,8 @@ operations:
 - NWS needs no key, so there is no `credentials` section. NWS asks callers for an identifying
   `User-Agent`; Instant MCP sends `instant-mcp/<version>` on every request.
 
-An API that needs a key adds a `credentials` section that names an **environment variable**. The
+An API that needs a key adds a `credentials` section that names an **environment variable** (or,
+on your own machine, [an entry in the keychain](how-to/keep-a-token-in-the-keychain.md)). The
 key itself never goes in the file:
 
 ```yaml

@@ -18,6 +18,12 @@ import { afterEach, describe, expect, it } from "vitest";
 import { ConfigError, parseConfig } from "../src/config/index.js";
 import { run, type CliDeps, type CliIo } from "../src/cli/run.js";
 import { readSecret, type SecretInput } from "../src/cli/secret.js";
+import {
+  createRuntime,
+  KeychainError as ExportedKeychainError,
+  systemKeychain,
+  validateConfig,
+} from "../src/index.js";
 import { KeychainError } from "../src/keychain/index.js";
 import { startServer, type TestServer } from "./executor/helpers.js";
 import { MemoryKeychain } from "./helpers/keychain.js";
@@ -689,5 +695,48 @@ describe("install, for a configuration that names a keychain entry", () => {
     expect(result.out).toContain(
       'store it in the operating system\'s keychain with "instant-mcp secret set <service>/<account>"',
     );
+  });
+});
+
+describe("the library entry", () => {
+  const textOf = (result: { content: unknown }) =>
+    (result.content as { text: string }[])[0]?.text ?? "";
+
+  it("reads a keychain only when it is given one", async () => {
+    upstream = await startServer((req, res) => {
+      res.setHeader("content-type", "application/json");
+      res.end(JSON.stringify({ echoed: req.headers.authorization }));
+    });
+    const checked = validateConfig({
+      version: 1,
+      api: { openapi: PETSTORE, baseUrl: `${upstream.origin}/v1` },
+      operations: { showPetById: {} },
+      credentials: { type: "bearer", keychain: ENTRY },
+      http: { allowPrivateNetwork: true },
+    });
+    if (!checked.ok) throw new Error(JSON.stringify(checked.issues));
+
+    const without = await createRuntime(checked.config);
+    expect(textOf(await without.callTool("showPetById", { petId: "1" }))).toBe(
+      "Error (credential-unavailable): the upstream credential could not be obtained",
+    );
+    expect(upstream.requests).toHaveLength(0);
+
+    const keychain = new MemoryKeychain({ [ENTRY]: TOKEN });
+    const runtime = await createRuntime(checked.config, { keychain });
+    const result = await runtime.callTool("showPetById", { petId: "1" });
+    expect(textOf(result)).toContain("[REDACTED]");
+    expect(textOf(result)).not.toContain(TOKEN);
+    expect(upstream.requests[0]?.headers.authorization).toBe(`Bearer ${TOKEN}`);
+  });
+
+  it("exports the keychain of this system, which starts nothing when made", () => {
+    const keychain = systemKeychain();
+    expect(typeof keychain.get).toBe("function");
+    expect(keychain.label).not.toBe("");
+    expect(new ExportedKeychainError("unavailable", "x").code).toBe(
+      "unavailable",
+    );
+    expect(ExportedKeychainError).toBe(KeychainError);
   });
 });
