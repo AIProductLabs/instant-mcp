@@ -5,6 +5,8 @@
 // access.
 import { createHash } from "node:crypto";
 import {
+  chmodSync,
+  mkdirSync,
   mkdtempSync,
   readdirSync,
   readFileSync,
@@ -555,6 +557,98 @@ describe("init --json and --dry-run", () => {
     expect((await json([...args, "--force"], dir)).code).toBe(0);
     expect(readFileSync(join(dir, "instant-mcp.yaml"), "utf8")).toBe("mine\n");
   });
+
+  it("with --dry-run fails as the real run would when a destination cannot be written", async () => {
+    const dir = tempDir();
+    writeFileSync(join(dir, "openapi.json"), DOCUMENT);
+    writeFileSync(join(dir, "a-file"), "");
+    const base = [
+      "init",
+      "openapi.json",
+      "--base-url",
+      "https://api.example.com",
+    ];
+    // Each real run is tried after its dry run, so the dry run is known to
+    // have refused something that does fail, with the same exit status.
+    const refused = async (
+      args: string[],
+      listing: string[],
+      error = "write-failed",
+    ) => {
+      const { code, doc } = await json([...args, "--dry-run"], dir);
+      expect(code).toBe(1);
+      expect(doc).toMatchObject({ ok: false, dryRun: true });
+      expect(doc.errors.map((e) => e.code)).toEqual([error]);
+      expect(doc["files"] ?? []).toEqual([]);
+      expect(readdirSync(dir).sort()).toEqual(listing);
+      expect((await text(args, dir)).code).toBe(1);
+    };
+
+    // --force passes the check for an existing file; a directory at the
+    // configuration's path still cannot be replaced.
+    mkdirSync(join(dir, "taken", "instant-mcp.yaml"), { recursive: true });
+    await refused(
+      [...base, "--out", "taken", "--force"],
+      ["a-file", "openapi.json", "taken"],
+    );
+    expect(readdirSync(join(dir, "taken", "instant-mcp.yaml"))).toEqual([]);
+
+    // A directory that would have to be created under a file.
+    await refused(
+      [...base, "--out", join("a-file", "sub", "deeper")],
+      ["a-file", "openapi.json", "taken"],
+      "not-a-directory",
+    );
+
+    // The same for the description, when it is downloaded.
+    const server = await serveFiles({ "/openapi.json": DOCUMENT });
+    mkdirSync(join(dir, "doc", "openapi.json"), { recursive: true });
+    await refused(
+      ["init", server.origin, PRIVATE, "--out", "doc", "--force"],
+      ["a-file", "doc", "openapi.json", "taken"],
+    );
+    expect(readdirSync(join(dir, "doc"))).toEqual(["openapi.json"]);
+
+    // A directory that does not exist yet is not a blocker.
+    const fresh = [...base, "--out", join("new", "deeper")];
+    expect((await json([...fresh, "--dry-run"], dir)).code).toBe(0);
+    expect(readdirSync(dir).sort()).toEqual([
+      "a-file",
+      "doc",
+      "openapi.json",
+      "taken",
+    ]);
+    expect((await text(fresh, dir)).code).toBe(0);
+  });
+
+  it.skipIf(process.getuid?.() === 0)(
+    "with --dry-run fails when the directory cannot be written",
+    async () => {
+      const dir = tempDir();
+      writeFileSync(join(dir, "openapi.json"), DOCUMENT);
+      mkdirSync(join(dir, "locked"));
+      chmodSync(join(dir, "locked"), 0o555);
+      try {
+        for (const out of ["locked", join("locked", "sub")]) {
+          const args = [
+            "init",
+            "openapi.json",
+            "--base-url",
+            "https://api.example.com",
+            "--out",
+            out,
+          ];
+          const { code, doc } = await json([...args, "--dry-run"], dir);
+          expect(code).toBe(1);
+          expect(doc.errors.map((e) => e.code)).toEqual(["write-failed"]);
+          expect((await text(args, dir)).code).toBe(1);
+        }
+        expect(readdirSync(join(dir, "locked"))).toEqual([]);
+      } finally {
+        chmodSync(join(dir, "locked"), 0o755);
+      }
+    },
+  );
 
   it("reports no selection as an error, with the file it still wrote and the same exit status", async () => {
     const dir = tempDir();

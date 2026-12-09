@@ -6,8 +6,17 @@
 // `serve --api` (specs/026-serve-from-api-url) builds its configuration with
 // the same two steps, locate and {@link buildConfiguration}; only where the
 // result is kept differs.
-import { mkdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
-import { isAbsolute, join, relative, resolve, sep } from "node:path";
+import { constants } from "node:fs";
+import {
+  access,
+  mkdir,
+  readFile,
+  rename,
+  rm,
+  stat,
+  writeFile,
+} from "node:fs/promises";
+import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { parse as parseYaml } from "yaml";
 import {
   buildToolCatalog,
@@ -661,6 +670,54 @@ export function buildConfiguration(
 }
 
 /**
+ * Why the files could not be written, found without writing anything:
+ * undefined when nothing that can be seen beforehand is in the way. A dry run
+ * checks this in place of the writes a real run makes. `outDir` is known to
+ * be a directory when it exists, and without --force no file is at `paths`.
+ */
+async function writeBlocker(
+  outDir: string,
+  paths: readonly string[],
+): Promise<string | undefined> {
+  const codeOf = (error: unknown) =>
+    (error as NodeJS.ErrnoException).code ?? "error";
+  // The directory files are created in: `outDir`, or the nearest directory
+  // above it that exists, where the missing ones would be made.
+  let dir = outDir;
+  for (;;) {
+    try {
+      if (!(await stat(dir)).isDirectory())
+        return `cannot create ${outDir}: ${dir} is not a directory`;
+      break;
+    } catch (error) {
+      const code = codeOf(error);
+      const parent = dirname(dir);
+      if ((code !== "ENOENT" && code !== "ENOTDIR") || parent === dir)
+        return `cannot create ${outDir} (${code})`;
+      dir = parent;
+    }
+  }
+  try {
+    await access(dir, constants.W_OK | constants.X_OK);
+  } catch (error) {
+    return dir === outDir
+      ? `cannot write the files in ${outDir} (${codeOf(error)})`
+      : `cannot create ${outDir}: ${dir} cannot be written (${codeOf(error)})`;
+  }
+  // With --force a file at a path is replaced. A directory there cannot be.
+  for (const path of paths) {
+    try {
+      if ((await stat(path)).isDirectory())
+        return `cannot replace ${path}: it is a directory`;
+    } catch (error) {
+      if (codeOf(error) !== "ENOENT")
+        return `cannot write ${path} (${codeOf(error)})`;
+    }
+  }
+  return undefined;
+}
+
+/**
  * How the credential is set up, for `--json`: the variable's name and how it
  * is sent. Never a value; init does not read one.
  */
@@ -718,7 +775,14 @@ export async function initCommand(
     if (!(await stat(outDir)).isDirectory())
       return fail("not-a-directory", `${outDir} is not a directory`);
   } catch (error) {
-    if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+    const code = (error as NodeJS.ErrnoException).code;
+    // A file somewhere above it: the directory can never be created.
+    if (code === "ENOTDIR")
+      return fail(
+        "not-a-directory",
+        `${outDir} cannot be created: part of its path is not a directory`,
+      );
+    if (code !== "ENOENT") throw error;
   }
   if (!args.force && (await exists(configPath)))
     return fail(
@@ -807,6 +871,13 @@ export async function initCommand(
   const configBytes = Buffer.from(text, "utf8");
   if (dryRun) {
     // Everything above ran as it does for a real run; only the files differ.
+    // What would stop the writes is looked for without writing, so that a
+    // preview that succeeds is one the same command can apply.
+    const blocker = await writeBlocker(outDir, [
+      ...(download !== undefined ? [documentPath] : []),
+      configPath,
+    ]);
+    if (blocker !== undefined) return failWrite("write-failed", blocker);
   } else if (!args.force) {
     try {
       await mkdir(outDir, { recursive: true });

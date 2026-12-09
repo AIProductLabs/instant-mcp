@@ -119,7 +119,7 @@ Operations the loader skipped (no operationId, a construct that cannot be sent) 
 
 ## `init <url-or-file> --json`, and `--dry-run`
 
-`init --dry-run` does everything except write: it finds and checks the description, works out the base URL, the selection and the credential, and builds the configuration. It fails where the real run would fail, including when a file is in the way and `--force` was not given. With `--json`, the configuration's text is in the output, so a program can show the result before applying it, then run the same command without `--dry-run`.
+`init --dry-run` does everything except write: it finds and checks the description, works out the base URL, the selection and the credential, and builds the configuration. It fails where the real run would fail, as far as that can be seen without writing: a file in the way when `--force` was not given, a directory where a file would go, an output directory that cannot be created or written. (A disk that fills up, or a file that appears between the preview and the real run, is found only by the real run.) With `--json`, the configuration's text is in the output, so a program can show the result before applying it, then run the same command without `--dry-run`.
 
 ```sh
 npx instant-mcp init https://api.weather.gov --operations point,alerts_active_area --dry-run --json
