@@ -150,7 +150,8 @@ What it showed (29 checks, all passing, on each of several runs):
    return `credential-unavailable`, but the request itself was still accepted until their access
    token expired. Because the authorization server and the resource server are one process, the
    check can ask whether the subject still has a grant, on every request. The spec requires it
-   (D-18).
+   (D-18). The prototype removed the person inside the server's own process. A command is another
+   process, which the prototype did not try: see "Design decisions" for how the server sees it.
 4. **The HTTP transport needs one way to hand a path to a handler.** The prototype put a small
    router in front of `HttpTransportAdapter`, which answers 404 for everything but its own paths.
    The product needs the adapter to route `/.well-known/oauth-authorization-server` and `/oauth/*`
@@ -193,6 +194,9 @@ Three things had to be found out:
 - **Fetching a metadata document over the network.** The documents came from memory. The address
   guard that would be used exists and is tested (`NodeHttpClient`), but not on this path.
 - **Restart, a damaged store, two instances, key rotation, a refused upstream refresh.**
+- **A command run beside the server**, and **a refresh token replayed after a restart**. The
+  prototype kept refresh tokens in memory and forgot a token once it was used, so it could not
+  tell a replay from an unknown token. The spec requires both to work and names the tests.
 
 ## Build or adopt
 
@@ -252,15 +256,33 @@ It would bring its own HTTP, around the address guard, for a part that is small.
 - **Consent every time.** Nothing to remember, nothing to bind to a person who is not yet known,
   and no cookie that says "this browser approved that client". The person meets the page once per
   client until their refresh token ends.
-- **Access is checked at `/mcp` against the store** on every request (finding 3). The lookup is in
-  memory, loaded at start and kept current by the same process that writes it.
+- **Access is checked at `/mcp` against the store** on every request (finding 3). The server
+  answers from a copy in memory, and that copy is not kept current by the server alone: the
+  `auth` commands are other processes. So the store has a change counter that every writer
+  raises, the server compares it on every request to `/mcp` and to the token endpoint (one
+  `stat`), and reads the store again when it has moved. An admin endpoint on the server was
+  considered instead; it would be a second way in that needs its own authentication, and the
+  commands would not work with the server stopped.
+- **Every write holds the store's lock**, by a command or by the server, and the server checks
+  under the lock that a person's record is still there before it writes renewed tokens to it. A
+  removal cannot be undone by a renewal that was in flight.
+- **Reuse detection is state, and it is on disk.** One record per sign-in holds the digest of the
+  current refresh token and the digests of spent ones, each kept for the refresh token lifetime
+  after it was spent. Access tokens name their sign-in (`sid`), so ending a sign-in ends them at
+  their next request too. With `oidc-provider` this is its adapter: it keeps a consumed refresh
+  token until it expires and ends tokens by grant, and it requires `consume` to be atomic, which
+  the lock gives. The adapter is written on the file store, not on the library's in-memory one.
+- **Only what can be lost without breaking a promise is in memory**: requests in progress, codes,
+  the document cache. Each is refused when unknown, so a restart only turns a detected replay
+  into an unknown one.
 - **`allow` is required.** The safe default for "who may sign in" is nobody.
 - **Loopback redirect URIs ignore the port**, as OAuth 2.1 says, because Claude Code listens on a
   port that changes. Everything else is an exact string.
 - **The store is a directory of small encrypted files**, one per person, written by rename. No
   database. The format has a version.
-- **Commands**: `instant-mcp auth list`, `auth remove <subject>`, `auth rotate-key`. They read the
-  same configuration and key as `serve`.
+- **Commands**: `instant-mcp auth list`, `auth remove <subject>`, `auth rotate-key` (and
+  `--now`). They read the same configuration and key as `serve`, write through the lock and the
+  counter, and need no running server.
 
 ## Proposed layout
 
@@ -287,7 +309,8 @@ directory.
    Small, in `src/executor`, useful to #41 as well. No dependency on the rest.
 2. **Configuration for the mode**: schema, JSON schema, startup checks, `instant-mcp env` refusal.
    No runtime.
-3. **The encrypted store** and `instant-mcp auth list`, `remove`, `rotate-key`.
+3. **The encrypted store**, with its lock and change counter, and `instant-mcp auth list`,
+   `remove`, `rotate-key`, tested against a running server.
 4. **The upstream OAuth client and the `person` credential provider**, against the offline test
    provider. Blocked by 1, 2, 3.
 5. **The authorization server**: the library, the consent page, the callback, the routes, D-01 to

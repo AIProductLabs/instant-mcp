@@ -184,7 +184,7 @@ Further defenses that the guidance places on authorization servers, which Instan
 | D-10 | PKCE. Clients "**MUST** use the `S256` code challenge method"; metadata must include `code_challenge_methods_supported`. | `S256` is required on every authorization request; `plain` and a missing challenge are refused. A code works once, also when two requests redeem it at the same moment, and only for the client and redirect URI it was issued to. |
 | D-11 | SEC: "Authorization servers **MUST** take precautions to prevent redirecting user agents to untrusted URI's". | As D-07. Error responses go to the redirect URI only after it has been validated for that client. |
 | D-12 | Client ID Metadata Documents: "**MUST** validate that the fetched document's `client_id` matches the URL exactly"; "**MUST** validate redirect URIs presented in an authorization request against those in the metadata document"; "**MUST** validate the document structure is valid JSON and contains required fields"; "**SHOULD** consider Server-Side Request Forgery (SSRF) risks". | See "Registration". |
-| D-13 | SEC: "For public clients, authorization servers **MUST** rotate refresh tokens". | Every refresh returns a new refresh token. A refresh token that is used twice ends every token that came from the same sign-in. |
+| D-13 | SEC: "For public clients, authorization servers **MUST** rotate refresh tokens". | Every refresh returns a new refresh token. A refresh token that is used twice ends the sign-in it came from: its refresh tokens and its access tokens. Spent tokens are remembered in the store, so this is also true after a restart, and when the thief used the token first. |
 | D-14 | Audience. Clients send `resource`; tokens are bound to it. | A `resource` other than this server's URL is refused. Every access token carries this server's URL in `aud`. |
 | D-15 | AUTH: "MCP authorization servers **SHOULD** include the `iss` parameter in authorization responses, including error responses". | Sent on every authorization response, and advertised. |
 | D-16 | BCP: "MCP servers that implement authorization **MUST** verify all inbound requests. MCP servers **MUST NOT** treat possession of a state handle as authentication." | Unchanged: every request to `/mcp` is checked. The consent, state and code values authorize one step of one flow and nothing else. |
@@ -194,7 +194,7 @@ Not in the guidance, and needed here:
 | Id | Defense |
 | --- | --- |
 | D-17 | A person who is not allowed to sign in gets no code, and nothing about them is stored. |
-| D-18 | A removed person's next request is refused, without waiting for their access token to expire. |
+| D-18 | A removed person's next request is refused, without waiting for their access token to expire, also when they were removed by a command while the server was running. A renewal in flight does not bring them back. |
 | D-19 | A stored record decrypts only under its own id and only with the key. |
 | D-20 | The upstream provider's answer is checked: PKCE is used towards it where it supports PKCE, its `iss` response parameter is compared when it sends one, and an ID token is verified against the provider's keys, issuer, audience and nonce. |
 
@@ -244,24 +244,39 @@ frame-ancestors 'none'; form-action 'self'`, `X-Frame-Options: DENY`, `Cache-Con
 
 | | |
 | --- | --- |
-| Access token | A JWT (`typ: at+jwt`), signed with ES256. Claims: `iss` (this server's origin), `aud` (this server's URL, exactly as `publicUrl`), `sub` (the subject), `client_id`, `exp`, `iat`, `jti`. |
+| Access token | A JWT (`typ: at+jwt`), signed with ES256. Claims: `iss` (this server's origin), `aud` (this server's URL, exactly as `publicUrl`), `sub` (the subject), `sid` (the sign-in the token came from), `client_id`, `exp`, `iat`, `jti`. |
 | Access token lifetime | 15 minutes by default; `tokens.accessTokenMinutes`, 5 to 60. |
 | Refresh token | 256 random bits. Only its SHA-256 digest is stored. Issued with every access token. |
-| Rotation | Each use returns a new refresh token and ends the old one. Reuse of an ended one ends every token from that sign-in. |
+| Rotation | Each use returns a new refresh token and ends the old one. The digest of the ended one is kept, marked as spent, with the sign-in it belongs to. A spent token that is presented again ends that sign-in: its current refresh token stops working, and so do its access tokens, at their next request. This holds across a restart, because spent digests are in the store. |
+| How long a spent digest is kept | For `tokens.refreshTokenDays` after it was spent, or until its sign-in ends, whichever is first. A sign-in that is not used for that long has ended anyway, so every replay that could still do harm is seen. The number of digests kept for one sign-in is therefore bounded by that time, not by how long the sign-in lives. |
 | Refresh token lifetime | 30 days without use by default; `tokens.refreshTokenDays`. It also ends when the person is removed or the upstream provider refuses to renew their upstream token. |
 | Audience | An authorization or token request whose `resource` is not `publicUrl` is refused with `invalid_target`. |
 | Signing key | One ES256 key pair, made at first start, kept in the store encrypted. The public key is at `/oauth/jwks`. |
-| Key rotation | `instant-mcp auth rotate-key` makes a new key. The old public key stays published for one access-token lifetime, then is dropped. Rotation on a schedule is not in the first version. |
-| Checking | `/mcp` verifies the signature, `iss`, `aud` and `exp` as `oauth` mode does, with the keys read in the process and not over the network. It then requires that the subject still has a stored grant. |
+| Key rotation | `instant-mcp auth rotate-key` writes a new key to the store and records, with the old one, the time one access-token lifetime ahead at which it is withdrawn. A running server picks both up at its next request (see "Commands and a running server"): it signs with the new key and publishes the old public key until that time. `auth rotate-key --now` withdraws the old key at once, which ends every access token in use; that is the form to use after a theft. Rotation on a schedule is not in the first version. |
+| Checking | `/mcp` verifies the signature, `iss`, `aud` and `exp` as `oauth` mode does, with the keys read in the process and not over the network. It then requires that the subject still has a stored grant and that the sign-in named in `sid` has not ended. |
 
 ## Stored upstream tokens
 
 **What is kept, per person**: the upstream access token, the upstream refresh token when the
 provider gave one, the expiry, the scopes granted, the subject, and the claims that `allow` was
-checked against. Also kept: the signing key, and the digest of each live Instant MCP refresh token
-with its subject, client id and expiry. Authorization requests in progress, codes and the metadata
-document cache are held in memory only and are lost at restart, which ends sign-ins that were in
-progress and nothing else.
+checked against.
+
+**Also kept**:
+
+- the signing keys, each with the time it is withdrawn, when it has one;
+- one record per sign-in (one person, one client, one approval): its id, the subject, the client
+  id, when it ends, the digest of its current Instant MCP refresh token, and the digests of its
+  spent ones with the time each was spent. Ending a sign-in deletes the record, after which every
+  token of it is unknown and refused;
+- a change counter, described under "Commands and a running server".
+
+**Held in memory only**: authorization requests in progress, consent and state records,
+authorization codes, and the metadata document cache. They are lost at restart. That ends
+sign-ins that were in progress and weakens no promise made here: each of these values is refused
+when it is not found, so a restart can only turn a replay that would have been detected and
+refused into one that is unknown and refused. Nothing that must be remembered to keep a promise
+(a spent refresh token, an ended sign-in, a removed person, a withdrawn key) is held in memory
+only.
 
 **Encryption**: each record is encrypted with AES-256-GCM under a key derived from the value of
 the environment variable named by `store.keyEnv`. A record's file name is a keyed hash of the
@@ -276,24 +291,54 @@ calls that arrive meanwhile wait for it. This matters because providers end the 
 refresh (GitHub: "that refresh token and the old user access token will no longer work").
 
 **Revocation and removing a person**: `instant-mcp auth remove <subject>` deletes the person's
-upstream tokens and their Instant MCP refresh tokens. Their next request to `/mcp` is refused even
-with an unexpired access token. When `provider.revocationEndpoint` is set (RFC 7009), the upstream
+upstream tokens and their sign-in records. Their next request to `/mcp` is refused even with an
+unexpired access token, also when the command is run while the server is running; the next
+section says how. When `provider.revocationEndpoint` is set (RFC 7009), the upstream
 tokens are revoked there first. `instant-mcp auth list` prints the subjects that have signed in.
 Removing a person does not stop them signing in again: take them off `allow`, or remove their
 access at the upstream provider, for that.
+
+**Commands and a running server**: `instant-mcp auth remove` and `auth rotate-key` are separate
+processes from `serve`. Sharing the configuration and the key does not make the server see what
+they did, so the store carries the means:
+
+- **A change counter**, one small file in the store. Every write to the store, by a command or by
+  the server, replaces it with a higher number, by rename.
+- **The server reads the counter on every request to `/mcp` and to the token endpoint**, before
+  it checks the grant, the sign-in or the key. That is one `stat` of one file. When the counter
+  is not the one it last saw, it reads the store again before it answers. What the server holds
+  in memory is a copy of the store that is never trusted past a change of the counter.
+- **A lock file.** Every write is made while holding it, by a command and by the server alike.
+  Under the lock the writer reads the counter, makes its change, and raises the counter.
+- **The server never puts back what a command removed.** A renewal of a person's upstream token
+  that was in flight when they were removed finishes by taking the lock and finding the record
+  gone. It then discards the new tokens, revoking them where `provider.revocationEndpoint` is
+  set, and the call returns `credential-unavailable`.
+- The commands work the same with no server running. `auth list` only reads; it takes no lock,
+  and sees whole records because records are written by rename.
+
+So FR-009 means: a request that arrives after `auth remove` has returned is refused. A request
+that was already past the check when the command ran is not interrupted; its upstream call may
+complete.
 
 **What an attacker gains from a copy of the store**:
 
 | The attacker has | They can |
 | --- | --- |
 | The store, without the key | See how many people have signed in, and when files changed. No token, no signing key, no subject. Refresh token digests are of 256-bit random values and cannot be reversed. |
-| The store and the key, without the upstream client secret | Use each person's upstream access token at the API until it expires (GitHub: 8 hours; Google: the time it states in `expires_in`). They cannot renew them: both providers require the client secret to refresh. They can also sign Instant MCP access tokens for any subject, which are useful only against this server. |
-| The store, the key and the client secret | Act as every person who signed in, at the API, until each grant is revoked upstream. |
+| The store and the key, without the upstream client secret | Two different things. **Directly at the API**: use each person's upstream access token until it expires (GitHub: 8 hours; Google: the time it states in `expires_in`). They cannot renew them there: both providers require the client secret to refresh. **Through this server, for as long as it stays reachable and unchanged**: the copy holds the signing key, the subjects and the sign-in ids, so they can sign an access token for any person with a stored grant and call every allowlisted tool as that person. The server accepts it, and renews that person's upstream token with its own client secret when it expires. This has no time limit of its own. It ends when the signing key is withdrawn (`auth rotate-key --now`), or for one person when they are removed or their grant is revoked upstream. What they can reach this way is what the allowlist exposes, including any write the operator allowed, not the whole API. |
+| The store, the key and the client secret | Act as every person who signed in, directly at the API and for everything the grant covers, until each grant is revoked upstream. |
 
 So the key and the client secret are kept apart from the store: both come from the environment,
-never from the store or the configuration file. After a suspected theft: revoke the grants at the
-upstream provider, change the client secret, change the store key, and delete the store. Everyone
-signs in again.
+never from the store or the configuration file. Keeping the client secret from an attacker limits
+them to the allowlist; it does not limit them in time.
+
+After a suspected theft, in this order:
+
+1. Stop the server, or run `instant-mcp auth rotate-key --now`. Until one of these is done the
+   attacker can call tools through the server.
+2. Revoke the grants at the upstream provider.
+3. Change the client secret and the store key, and delete the store. Everyone signs in again.
 
 ## Who may sign in
 
@@ -452,6 +497,9 @@ This mode keeps data on disk. `bearer` and `oauth` modes keep none, and that doe
   moment, which ends the grant. Nothing detects a second instance. The guide says so, and the
   startup output names the store path and says one instance.
 - **Restart** keeps everyone signed in. A sign-in that was in progress has to be started again.
+  Spent refresh tokens, ended sign-ins and withdrawn keys are still known afterwards.
+- **A command beside the server is not a second instance.** `auth remove` and `auth rotate-key`
+  write through the store's lock and change counter, and the server sees them at its next request.
 - **Backups** of the store are as sensitive as the store.
 - A store that several instances can share is a later piece of work behind the same internal
   interface. It is not designed here.
@@ -482,6 +530,11 @@ This mode keeps data on disk. `bearer` and `oauth` modes keep none, and that doe
   records, in a checklist in this directory, that the test was seen to fail with the defense taken
   out, and the date. The prototype did this for D-01 and D-08; see plan.md.
 - **End to end**: sign-in, a tool call, expiry and refresh on both sides, removal, restart.
+- **Across processes and restarts**, because a test inside one process cannot show these: a
+  person removed by the command, run as a child process against a running server, is refused at
+  their next request (D-18); a key rotated the same way is used and the old one withdrawn; a
+  renewal held open across a removal leaves no record; and a spent refresh token replayed after
+  the server was restarted ends the sign-in, in both orders of thief and client (D-13).
 - **Real clients**: Claude (web and desktop), Claude Code, ChatGPT and VS Code, each against
   GitHub and Google, recorded in the guide with the date, as #88 does for `oauth` mode. Until a
   pair has been run, the guide says it has not.
@@ -506,7 +559,13 @@ This mode keeps data on disk. `bearer` and `oauth` modes keep none, and that doe
   cannot be decrypted with it.
 - **FR-008**: `allow` MUST be present. A person it does not admit MUST get no code and leave
   nothing stored.
-- **FR-009**: Removing a person MUST take effect on their next request.
+- **FR-009**: Removing a person MUST take effect on the first request that arrives after the
+  command has returned, whether or not a server was running when it ran. The server MUST NOT
+  answer a request to `/mcp` or to the token endpoint from a copy of the store older than the
+  store's change counter, and MUST NOT write back a record that was removed.
+- **FR-014**: Whatever must be remembered to keep a promise in this document (spent refresh token
+  digests with their sign-in, ended sign-ins, removed people, withdrawn keys) MUST be in the
+  store and MUST NOT be held in memory only.
 - **FR-010**: One renewal of a person's upstream token MUST run at a time, and a call MUST NOT
   cause a renewal of a token that has already been renewed.
 - **FR-011**: The allowlist, the write rule, response shaping and search mode MUST behave as
@@ -533,7 +592,8 @@ This mode keeps data on disk. `bearer` and `oauth` modes keep none, and that doe
 One provider. Authorization code with PKCE on both sides. Metadata documents and pre-registered
 clients. The consent page at every sign-in. Identity from an ID token or one endpoint. `allow` by
 subject, claim, or anyone. An encrypted directory, one instance. JWT access tokens and rotating
-refresh tokens. `instant-mcp auth list`, `remove` and `rotate-key`. The guide with GitHub and
+refresh tokens with reuse detection that survives a restart. `instant-mcp auth list`, `remove`
+and `rotate-key`, which a running server obeys at its next request. The guide with GitHub and
 Google.
 
 ## What waits

@@ -49,15 +49,17 @@ Each group is one follow-up issue; plan.md, "Follow-up issues", gives the order.
   before expiry (`src/executor`)
 - [ ] T016 `server.auth.type: upstream` and `credentials.type: person` in the schema, the JSON
   schema and the startup checks; `instant-mcp env` refuses the mode
-- [ ] T017 The encrypted file store; `instant-mcp auth list`, `remove`, `rotate-key`; the
-  constitution amendment for stored credentials
+- [ ] T017 The encrypted file store, its lock and its change counter; sign-in records with
+  current and spent refresh token digests; `instant-mcp auth list`, `remove`, `rotate-key`, each
+  tested as a child process beside a running server; the constitution amendment for stored
+  credentials
 - [ ] T018 The offline test provider in `test/helpers`; the upstream OAuth client; the `person`
   credential provider with one renewal at a time
 - [ ] T019 Settle whether the upstream sign-in fits `oidc-provider`'s interaction with the state
   made only after consent; if not, write the server
 - [ ] T020 The authorization server, the consent page, the callback, the HTTP routes
 - [ ] T021 One test per defense, D-01 to D-20, and the checklist that records each was seen to
-  fail without its defense
+  fail without its defense; D-13 and D-18 also across a restart and across processes
 - [ ] T022 The guide, with GitHub and Google run for real; `docs/configuration.md`,
   `docs/how-to/fix-common-errors.md`, `docs/architecture.md`
 - [ ] T023 Real clients: Claude (web, desktop), Claude Code, ChatGPT, VS Code, each recorded with
