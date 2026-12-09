@@ -428,20 +428,34 @@ export class Manager {
     const { bytes, download } = located;
     const outDir = dirname(configPath);
     // The description is kept next to the configuration, under a name that
-    // never replaces a different file.
+    // never replaces a different file. The configuration and the copy kept
+    // of the previous one are such files whether or not they exist yet: a
+    // description written to either path would be replaced by it, or would
+    // replace it.
     const sha256 = sha256Hex(bytes);
     const named = download?.fileName ?? "openapi.json";
+    const backupPath = `${configPath}.previous`;
+    const ownPath = (path: string) =>
+      [configPath, backupPath].some(
+        // Also on a file system that ignores case.
+        (taken) => taken.toLowerCase() === path.toLowerCase(),
+      );
     let documentPath = join(outDir, named);
     let onDisk: Uint8Array | undefined;
     try {
-      onDisk = await readIfPresent(documentPath);
-      if (onDisk !== undefined && sha256Hex(onDisk) !== sha256) {
+      if (!ownPath(documentPath)) onDisk = await readIfPresent(documentPath);
+      if (
+        ownPath(documentPath) ||
+        (onDisk !== undefined && sha256Hex(onDisk) !== sha256)
+      ) {
         const ext = extname(named);
         documentPath = join(
           outDir,
           `${basename(named, ext)}-${sha256.slice(0, 12)}${ext}`,
         );
-        onDisk = await readIfPresent(documentPath);
+        onDisk = ownPath(documentPath)
+          ? undefined
+          : await readIfPresent(documentPath);
       }
     } catch (error) {
       return refuse(
@@ -449,6 +463,11 @@ export class Manager {
         `cannot read ${documentPath} (${errno(error)})`,
       );
     }
+    if (ownPath(documentPath))
+      return refuse(
+        "file-exists",
+        `the description cannot be kept next to ${configPath}: both names it could have are the configuration's own. A person starts the server with another --config file name`,
+      );
     if (onDisk !== undefined && sha256Hex(onDisk) !== sha256)
       return refuse(
         "file-exists",
@@ -522,7 +541,6 @@ export class Manager {
     const dropped = (this.#options.exposed() ?? []).filter(
       (id) => !chosen.has(id),
     );
-    const backupPath = `${configPath}.previous`;
     const useDialog = this.#options.dialog() !== undefined;
     const id = `p_${randomBytes(4).toString("hex")}`;
     const code = useDialog
@@ -700,6 +718,17 @@ export class Manager {
       }
       // Approved. The approval is used up whatever happens next.
       discard();
+      // The dialog can stay open longer than the proposal lives, so the
+      // time is read again: an answer that comes too late approves nothing.
+      if (proposal.expiresAt <= this.#now()) {
+        notify(
+          `proposal ${proposal.id}: approved after it expired; nothing was changed`,
+        );
+        return refuse(
+          "unknown-proposal",
+          `the proposal expired before it was approved; nothing was changed. Propose again with ${PROPOSE_TOOL}`,
+        );
+      }
 
       let current: Uint8Array | undefined;
       let documentNow: Uint8Array | undefined;

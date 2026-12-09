@@ -119,7 +119,9 @@ without a restart".
   stderr, and `apply_proposal` takes the code. The code has eight characters from an alphabet of 31,
   is compared in constant time, is valid for the proposal it was printed with, and is never in a
   tool result. Three wrong codes discard the proposal.
-- **FR-013** A proposal lives ten minutes and is applied at most once. At most eight wait at a
+- **FR-013** A proposal lives ten minutes and is applied at most once. The ten minutes are measured
+  when the approval arrives, not when it was asked for: a dialog answered after the proposal
+  expired approves nothing. At most eight wait at a
   time; applying one discards the others.
 - **FR-014** The approval text states: the API's title and version; the description's URL and
   SHA-256; the origin calls go to; each operation's method, path and id; that no write is enabled;
@@ -154,7 +156,8 @@ without a restart".
   the tools are unchanged.
 - **FR-031** A proposal replaces the whole configuration. The file it replaces is kept as
   `<config>.previous`. A description file with other content is never replaced: the new one gets
-  a name with part of its hash.
+  a name with part of its hash. The same holds when the description's own file name is the
+  configuration's or that of `<config>.previous`, whether or not those files exist yet.
 - **FR-032** `--config` need not exist when a managed server starts.
 
 ### Untrusted text

@@ -451,6 +451,51 @@ describe("serve --manage: from an API URL to a new tool", () => {
     ).toEqual(["listPets"]);
   });
 
+  it("keeps the description apart from a configuration that has its file name", async () => {
+    const upstream = await petstore();
+    const dir = tempDir();
+    // The pet store's description is served as openapi.yaml too.
+    const config = join(dir, "openapi.yaml");
+    await start(manageArgs(config), { INSTANT_MCP_TOKEN: TOKEN }, async (s) => {
+      const proposed = await propose(s, upstream.origin, ["showPetById"]);
+      expect(proposed.error).toBeUndefined();
+      const applied = await s.call(APPLY_TOOL, {
+        proposal: proposed.value["proposal"],
+        code: s.code(),
+      });
+      expect(applied.value).toMatchObject({ tools: ["showPetById"] });
+      const called = await s.client.callTool({
+        name: "showPetById",
+        arguments: { petId: "1" },
+      });
+      expect(called.isError).not.toBe(true);
+
+      // Nor does a later proposal put it where the previous configuration
+      // is kept.
+      const again = await propose(s, upstream.origin, ["listPets"]);
+      const reapplied = await s.call(APPLY_TOOL, {
+        proposal: again.value["proposal"],
+        code: s.code(),
+      });
+      expect(reapplied.value).toMatchObject({ tools: ["listPets"] });
+    });
+    const files = readdirSync(dir).sort();
+    expect(files).toHaveLength(3);
+    expect(files[0]).toMatch(/^openapi-[0-9a-f]{12}\.yaml$/);
+    expect(files.slice(1)).toEqual(["openapi.yaml", "openapi.yaml.previous"]);
+    expect(readFileSync(join(dir, files[0] ?? ""), "utf8")).toBe(PETSTORE);
+    const written = parseYaml(readFileSync(config, "utf8")) as {
+      api: { openapi: string };
+    };
+    expect(written.api.openapi).toBe(`./${files[0]}`);
+    const check = capture();
+    expect(
+      await run(["validate", "--config", config], check, {
+        env: { INSTANT_MCP_TOKEN: TOKEN },
+      }),
+    ).toBe(0);
+  });
+
   it("puts the files back when the approved configuration does not load", async () => {
     const upstream = await petstore();
     const dir = tempDir();
@@ -874,6 +919,60 @@ describe("Manager", () => {
     ).toMatchObject({ ok: true });
     expect(activated).toBe(1);
     expect(lines.join("\n")).toContain("approved and applied");
+
+    // A dialog that is answered after the proposal has expired.
+    let answerAfterMs = PROPOSAL_TTL_MS;
+    const asking = new Manager({
+      configPath: join(dir, "asked.yaml"),
+      env: { INSTANT_MCP_TOKEN: TOKEN },
+      allowPrivateNetwork: true,
+      downloadTimeoutMs: 2_000,
+      notify: (line) => lines.push(line),
+      exposed: () => undefined,
+      dialog: () => () => {
+        now += answerAfterMs;
+        return Promise.resolve("approved");
+      },
+      activate: () => {
+        activated += 1;
+        return Promise.resolve({ ok: true, value: { tools: ["listPets"] } });
+      },
+      now: () => now,
+    });
+    const ask = async () => {
+      const found = await asking.call(FIND_API_TOOL, {
+        url: `${upstream.origin}/v1`,
+      });
+      if (!found.ok) throw new Error(found.message);
+      const proposed = await asking.call(PROPOSE_TOOL, {
+        api: found.value["api"],
+        operations: ["listPets"],
+      });
+      if (!proposed.ok) throw new Error(proposed.message);
+      return proposed.value["proposal"];
+    };
+    const slow = await ask();
+    now += PROPOSAL_TTL_MS - 1;
+    expect(await asking.call(APPLY_TOOL, { proposal: slow })).toMatchObject({
+      ok: false,
+      code: "unknown-proposal",
+    });
+    expect(activated).toBe(1);
+    expect(existsSync(join(dir, "asked.yaml"))).toBe(false);
+    expect(lines.join("\n")).toContain("approved after it expired");
+    // The late approval is used up, not kept for another try.
+    expect(await asking.call(APPLY_TOOL, { proposal: slow })).toMatchObject({
+      ok: false,
+      code: "unknown-proposal",
+    });
+    // Answered in time, the same dialog applies.
+    answerAfterMs = 1;
+    const quick = await ask();
+    now += PROPOSAL_TTL_MS - 2;
+    expect(await asking.call(APPLY_TOOL, { proposal: quick })).toMatchObject({
+      ok: true,
+    });
+    expect(activated).toBe(2);
 
     expect(await manager.call("other", {})).toMatchObject({
       ok: false,
