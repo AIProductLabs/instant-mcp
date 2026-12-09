@@ -238,7 +238,9 @@ operations:
 
     it("fails when the OpenAPI document cannot be loaded", async () => {
       const io = capture();
-      const path = writeConfig(VALID.replace(PETSTORE, "/nonexistent.yaml"));
+      const path = writeConfig(
+        VALID.replace(JSON.stringify(PETSTORE), "/nonexistent.yaml"),
+      );
       expect(await run(["validate", "--config", path], io)).toBe(1);
       expect(io.err).toContain("cannot load the OpenAPI document");
     });

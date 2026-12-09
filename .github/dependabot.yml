@@ -27,6 +27,12 @@ updates:
       # update cannot install. Remove this once typescript-eslint supports 7.
       - dependency-name: typescript
         versions: [">=7.0.0"]
+      # The type definitions are held at the declared minimum Node.js
+      # ("engines" in package.json), so that using a newer API fails the
+      # typecheck. Raise both together. See "Platforms and Node.js versions"
+      # in CONTRIBUTING.md.
+      - dependency-name: "@types/node"
+        versions: [">=22.13.0"]
 
   # Actions are pinned to commit SHAs; Dependabot moves the SHA and the
   # version comment after it together.

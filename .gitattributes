@@ -1,0 +1,4 @@
+# Text files are checked out with LF line endings on every platform. Git on
+# Windows would otherwise write CRLF, and the formatting check and the tests
+# that compare committed files would read different bytes there.
+* text=auto eol=lf

@@ -18,6 +18,7 @@ import {
 } from "node:fs/promises";
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { parse as parseYaml } from "yaml";
+import { quoteArg } from "../clients/shared.js";
 import {
   buildToolCatalog,
   CatalogError,
@@ -419,17 +420,21 @@ function serverName(title: string): string {
   return slug === "" ? "api" : slug;
 }
 
-function shellQuote(value: string): string {
-  return /^[A-Za-z0-9_@%+=:,./-]+$/.test(value)
-    ? value
-    : `'${value.replaceAll("'", "'\\''")}'`;
-}
-
 function clientSetup(
   name: string,
   configPath: string,
   env: string | undefined,
+  platform: NodeJS.Platform,
 ): string[] {
+  // A POSIX shell expands the variable, so the token is not in the command.
+  // cmd and PowerShell write a variable differently from each other, so on
+  // Windows the command has a placeholder, as the entry above it does.
+  const token =
+    env === undefined
+      ? ""
+      : platform === "win32"
+        ? `-e ${quoteArg(`${env}=<your token>`, platform)} `
+        : `-e ${env}="$${env}" `;
   const entry = {
     mcpServers: {
       [name]: {
@@ -444,10 +449,21 @@ function clientSetup(
     JSON.stringify(entry, null, 2),
     "",
     "Claude Code:",
-    `  claude mcp add ${name} ${
-      env === undefined ? "" : `-e ${env}="$${env}" `
-    }-- npx -y instant-mcp serve --config ${shellQuote(configPath)}`,
+    `  claude mcp add ${name} ${token}-- npx -y instant-mcp serve --config ${quoteArg(configPath, platform)}`,
   ];
+}
+
+/** Whether the nearest path above `dir` that exists is not a directory. */
+async function belowAFile(dir: string): Promise<boolean> {
+  for (let path = dirname(dir); ; path = dirname(path)) {
+    try {
+      return !(await stat(path)).isDirectory();
+    } catch (error) {
+      const code = (error as NodeJS.ErrnoException).code;
+      if (code === "ENOTDIR") return true;
+      if (code !== "ENOENT" || dirname(path) === path) return false;
+    }
+  }
 }
 
 /** What to print when nothing was selected, so the operator can choose. */
@@ -759,6 +775,8 @@ export async function initCommand(
   out.set({ dryRun });
   const fail = (code: string, message: string) => out.fail(code, message);
   const cwd = deps.cwd ?? process.cwd();
+  // The shell that the printed commands are quoted for.
+  const platform = deps.platform ?? process.platform;
   const outDir = resolve(cwd, args.out ?? ".");
   const configPath = join(outDir, CONFIG_FILE_NAME);
   const isUrl = URL_SCHEME.test(args.source);
@@ -776,8 +794,9 @@ export async function initCommand(
       return fail("not-a-directory", `${outDir} is not a directory`);
   } catch (error) {
     const code = (error as NodeJS.ErrnoException).code;
-    // A file somewhere above it: the directory can never be created.
-    if (code === "ENOTDIR")
+    // A file somewhere above it: the directory can never be created. Windows
+    // reports that as a path that does not exist, so the path is looked at.
+    if (code === "ENOTDIR" || (code === "ENOENT" && (await belowAFile(outDir))))
       return fail(
         "not-a-directory",
         `${outDir} cannot be created: part of its path is not a directory`,
@@ -1033,10 +1052,12 @@ export async function initCommand(
     // The same command, with every option that decides where and how.
     const again = [
       "instant-mcp init",
-      shellQuote(args.source),
-      ...(args.out !== undefined ? ["--out", shellQuote(args.out)] : []),
+      quoteArg(args.source, platform),
+      ...(args.out !== undefined
+        ? ["--out", quoteArg(args.out, platform)]
+        : []),
       ...(args.baseUrl !== undefined
-        ? ["--base-url", shellQuote(args.baseUrl)]
+        ? ["--base-url", quoteArg(args.baseUrl, platform)]
         : []),
       ...(args.tokenEnv !== undefined ? ["--token-env", args.tokenEnv] : []),
       ...(args.allowPrivateNetwork ? ["--allow-private-network"] : []),
@@ -1087,7 +1108,12 @@ export async function initCommand(
     );
   lines.push(
     "",
-    ...clientSetup(serverName(description.title), configPath, credentialEnv),
+    ...clientSetup(
+      serverName(description.title),
+      configPath,
+      credentialEnv,
+      platform,
+    ),
     ...preview,
   );
   out.text(lines);

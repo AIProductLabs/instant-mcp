@@ -33,6 +33,14 @@ const LIBRARY = pathToFileURL(join(ROOT, "dist/index.js")).href;
 type Library = typeof import("../../src/index.js");
 const PETSTORE = join(ROOT, "test/openapi/fixtures/petstore.yaml");
 const TOKEN = "e2e-secret-token-7f3a";
+/**
+ * Windows has no signals. There `child.kill("SIGTERM")` ends the process at
+ * once: no handler runs in it, and it has no exit code. Ctrl+C in a terminal
+ * still reaches the server as SIGINT, which a test cannot send.
+ */
+const WINDOWS = process.platform === "win32";
+/** The exit code of a server stopped with SIGTERM. */
+const STOPPED = WINDOWS ? null : 0;
 
 let upstream: TestServer;
 let dir: string;
@@ -448,7 +456,7 @@ describe("instant-mcp serve over http", () => {
     );
 
     served.child.kill("SIGTERM");
-    expect(await served.exited).toBe(0);
+    expect(await served.exited).toBe(STOPPED);
     expect(served.stderr()).toContain("must send a bearer token (1 accepted)");
     expect(served.stderr()).not.toContain(serverToken);
     expect(served.stderr()).not.toContain(TOKEN);
@@ -471,7 +479,7 @@ describe("instant-mcp serve over http", () => {
     });
     expect(same.status).toBe(200);
     served.child.kill("SIGTERM");
-    expect(await served.exited).toBe(0);
+    expect(await served.exited).toBe(STOPPED);
   });
 
   it("answers /healthz while the upstream API is unreachable", async () => {
@@ -509,54 +517,60 @@ describe("instant-mcp serve over http", () => {
     expect((await fetch(`${served.origin}/healthz`)).status).toBe(200);
     expect((await fetch(`${served.origin}/other`)).status).toBe(404);
     served.child.kill("SIGTERM");
-    expect(await served.exited).toBe(0);
+    expect(await served.exited).toBe(STOPPED);
   });
 
-  it("finishes a slow tool call on SIGTERM, then exits 0", async () => {
-    const slow = await startServer((_req, res) => {
-      setTimeout(() => {
-        res.setHeader("content-type", "application/json");
-        res.end('{"slow":true}');
-      }, 700);
-    });
-    try {
-      const path = join(dir, "slow.yaml");
-      writeFileSync(
-        path,
-        [
-          "version: 1",
-          "api:",
-          `  openapi: ${JSON.stringify(PETSTORE)}`,
-          `  baseUrl: ${slow.origin}/v1`,
-          "operations:",
-          "  showPetById: {}",
-          "http:",
-          "  allowPrivateNetwork: true",
-          "",
-        ].join("\n"),
-      );
-      const served = await serveHttp(path);
-      const call = fetch(served.url, {
-        method: "POST",
-        headers: HEADERS,
-        body: callShow("42"),
+  // Not on Windows: a process cannot be sent SIGTERM there (see WINDOWS).
+  // The same shutdown, started without a signal, is tested on every platform
+  // in test/transport/http.test.ts.
+  it.skipIf(WINDOWS)(
+    "finishes a slow tool call on SIGTERM, then exits 0",
+    async () => {
+      const slow = await startServer((_req, res) => {
+        setTimeout(() => {
+          res.setHeader("content-type", "application/json");
+          res.end('{"slow":true}');
+        }, 700);
       });
-      // The call is in flight once the upstream API has received it.
-      await expect.poll(() => slow.requests.length).toBe(1);
-      served.child.kill("SIGTERM");
+      try {
+        const path = join(dir, "slow.yaml");
+        writeFileSync(
+          path,
+          [
+            "version: 1",
+            "api:",
+            `  openapi: ${JSON.stringify(PETSTORE)}`,
+            `  baseUrl: ${slow.origin}/v1`,
+            "operations:",
+            "  showPetById: {}",
+            "http:",
+            "  allowPrivateNetwork: true",
+            "",
+          ].join("\n"),
+        );
+        const served = await serveHttp(path);
+        const call = fetch(served.url, {
+          method: "POST",
+          headers: HEADERS,
+          body: callShow("42"),
+        });
+        // The call is in flight once the upstream API has received it.
+        await expect.poll(() => slow.requests.length).toBe(1);
+        served.child.kill("SIGTERM");
 
-      const res = await call;
-      expect(res.status).toBe(200);
-      const body = (await res.json()) as { result: CallToolResult };
-      expect(body.result.isError).toBeFalsy();
-      expect(text(body.result)).toContain('{"slow":true}');
-      expect(await served.exited).toBe(0);
-      expect(served.stderr()).toContain("shutting down");
-      await expect(fetch(`${served.origin}/healthz`)).rejects.toThrow();
-    } finally {
-      await slow.close();
-    }
-  });
+        const res = await call;
+        expect(res.status).toBe(200);
+        const body = (await res.json()) as { result: CallToolResult };
+        expect(body.result.isError).toBeFalsy();
+        expect(text(body.result)).toContain('{"slow":true}');
+        expect(await served.exited).toBe(0);
+        expect(served.stderr()).toContain("shutting down");
+        await expect(fetch(`${served.origin}/healthz`)).rejects.toThrow();
+      } finally {
+        await slow.close();
+      }
+    },
+  );
 });
 
 // The HTTP-only rules again, for a server this process builds from the

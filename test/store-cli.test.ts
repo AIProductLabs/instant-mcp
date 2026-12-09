@@ -145,8 +145,9 @@ describe("the store section", () => {
   it("is absent by default, and needs no key to be read", () => {
     expect(parse(undefined).store).toBeUndefined();
     // The key is read when the store is opened, not when the file is checked.
+    // resolve: on Windows a path that starts with "/" is on the current drive.
     expect(parse({ path: "./s.db", keyEnv: "STORE_KEY" }).store).toEqual({
-      path: "/etc/instant-mcp/s.db",
+      path: resolve("/etc/instant-mcp/s.db"),
       keyEnv: ["STORE_KEY"],
       deleteUnusedAfterDays: 90,
     });
@@ -157,7 +158,7 @@ describe("the store section", () => {
         deleteUnusedAfterDays: 7,
       }).store,
     ).toEqual({
-      path: "/var/s.db",
+      path: resolve("/var/s.db"),
       keyEnv: ["NEW", "OLD"],
       deleteUnusedAfterDays: 7,
     });

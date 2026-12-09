@@ -1,6 +1,6 @@
 import { mkdtemp, mkdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import {
   ConfigError,
@@ -106,7 +106,8 @@ describe("parseConfig: valid documents", () => {
       base({ api: { openapi: "../specs/api.json", baseUrl: "http://x.test" } }),
       { source: "/srv/app/conf/config.yaml", env: {} },
     );
-    expect(cfg.api.openapi).toBe("/srv/app/specs/api.json");
+    // resolve: on Windows a path that starts with "/" is on the current drive.
+    expect(cfg.api.openapi).toBe(resolve("/srv/app/specs/api.json"));
   });
 
   it("keeps an absolute OpenAPI path", () => {
@@ -114,7 +115,7 @@ describe("parseConfig: valid documents", () => {
       base({ api: { openapi: "/opt/api.yaml", baseUrl: "http://x.test" } }),
       { source: SOURCE, env: {} },
     );
-    expect(cfg.api.openapi).toBe("/opt/api.yaml");
+    expect(cfg.api.openapi).toBe(resolve("/opt/api.yaml"));
   });
 
   it.each([
