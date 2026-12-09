@@ -336,7 +336,7 @@ function samePath(a: string, b: string): boolean {
 }
 
 /** `api.openapi` for a document at `file`, as seen from the configuration's directory. */
-function openapiReference(outDir: string, file: string): string {
+export function openapiReference(outDir: string, file: string): string {
   const rel = relative(outDir, file);
   // A path that climbs far out of the directory is easier to read absolute.
   if (rel === "" || isAbsolute(rel) || rel.startsWith(join("..", "..", "..")))

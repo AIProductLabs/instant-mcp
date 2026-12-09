@@ -24,6 +24,10 @@ These exit with status 2 and print the usage text.
 | `--config is required`, `--config or --api is required` | Add `--config <path>`. `serve` also takes `--api <url>` instead: see [Run from an API URL](run-from-an-api-url.md).     |
 | `--api and --config cannot be used together`    | Use one. A configuration file already says what to serve.                                                                       |
 | `--<option> is only used with --api`            | `--operations`, `--tag`, `--max-operations`, `--token-env`, `--base-url`, `--refresh`, `--print-config` and `--allow-private-network` belong to `serve --api`. With `--config`, set these in the file. |
+| `--manage needs --config, ...`                  | Manager mode writes the configuration a person approves, so it needs the file's path: `serve --manage --config <path>`. The file need not exist. It is not used with `--api` or `INSTANT_MCP_API`. |
+| `--manage serves over stdio only`               | Remove `--transport http`, or `server.transport: http` from the configuration. See [Add an API from inside the chat](add-an-api-from-chat.md#what-it-does-not-do). |
+| `--config must name a .yaml, .yml or .json file: with --manage, ...` | Manager mode writes the file in the format its name says. Give `--config` a name with one of those endings. |
+| `--allow-private-network is only used with --api or --manage` | With `--config` alone, set `http.allowPrivateNetwork` in the file.                                                 |
 | `--api serves over stdio only; ...`             | Serving over HTTP needs a configuration file: `serve --api <url> --print-config > instant-mcp.yaml`, then `serve --config`.     |
 | `unknown command '...'`                         | Use a command listed by `npx instant-mcp --help`. A command from newer documentation may not be in the version you have; check `npx instant-mcp --version`. |
 | `--max-document-bytes must be an integer from 1 to 67108864` | Give a whole number of bytes in that range.                                                                        |
@@ -255,6 +259,26 @@ The request was made and the API refused it. The body is the API's own explanati
 | `Error (credential-unavailable): the upstream credential could not be obtained` | With `credentials.keychain`: the keychain could not be read for this call, for example because it is locked. Unlock it, or run `instant-mcp secret list` to see what it says. |
 | `Error (credential-unavailable): the upstream credential is not available (environment variable NAME is unset or empty)`             | The variable was there at startup and is not there now. Restart the server with it set.                                                                                    |
 | `Error (request-rejected): operation "..." is a write and allowWrite is not enabled for it`                                          | The write check that runs on every call refused the operation. Opt in with `allowWrite: true` if the agent should have it.                                                 |
+
+### Manager mode
+
+The tools of [`serve --manage`](add-an-api-from-chat.md) answer with these. None of them changes
+anything.
+
+| Message starts with | Meaning and what to do |
+| --- | --- |
+| `Error (not-approved): ...` | `apply_proposal` was called without your approval: no code, a wrong code, or a dialog you declined or did not answer. Approve it if you want the change. |
+| `Error (unknown-proposal): ...` | The proposal expired (ten minutes), was refused, was discarded after three wrong codes, or was already applied. The agent proposes again. |
+| `Error (stale-proposal): ...` | The configuration file, or `INSTANT_MCP_BASE_URL` where the server runs, changed after the proposal was made. The agent proposes again, against things as they are now. |
+| `Error (generated-config-invalid): the configuration would not load where the server runs ...` | An override in the server's environment (`INSTANT_MCP_BASE_URL`, `INSTANT_MCP_HTTP_TIMEOUT_MS`, `INSTANT_MCP_HTTP_MAX_RESPONSE_BYTES`) has a value the loader refuses. Correct it where the server is started. |
+| `Error (write-operation): ...` | The agent proposed a write. [Allow it by hand](allow-a-write.md) if you want it. |
+| `Error (credential-not-set): ...` | The API needs a credential and the variable it is read from is not set where the server runs, or the agent sent something that is not the name of a set variable. Set the variable in the client's entry for the server and restart it. |
+| `Error (insecure-url)`, `Error (blocked-destination)` | The URL is plain `http:` or a private, loopback or link-local address. For an API on your network, start the server with `--allow-private-network`. |
+| `Error (description-not-found): ...` | No OpenAPI document at the URL or at the common paths under it. Give the agent the document's URL. |
+| `Error (base-url-unknown): ...` | The description does not say where the API is served. Create the configuration with `instant-mcp init <url> --base-url <url>`. |
+| `Error (name-conflict): ...` | An operation would get the name of one of the server's own tools. Leave it out. |
+| `Error (invalid-arguments): ...` | The agent sent an argument the tool does not have, or one of the wrong kind. The message does not repeat it. |
+| `Error (unknown-tool): this server has no API tools yet` | The agent called an API tool before a proposal was applied. |
 
 A result ending in `[response truncated: only the first N bytes are shown]` is not an error: the
 body was longer than `http.maxResponseBytes`. Raise the limit, or have the agent ask for less (a

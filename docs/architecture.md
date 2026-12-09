@@ -29,9 +29,9 @@ The CLI is the operator interface; MCP is the agent interface. Both use the same
 | CLI | Create, validate, and run configuration | Initial operator workflow |
 | Library | The same steps as functions, for a program that embeds the runtime: `import ... from "instant-mcp"` ([Use Instant MCP from another program](library.md)) | One entry, a small set of functions; `validate` and `serve` are built on them |
 | Execution MCP | Expose selected upstream operations as tools | Initial agent workflow; stdio and Streamable HTTP |
-| Builder MCP | Help an agent inspect an API description and draft configuration | Optional later workflow |
+| Builder MCP | Help an agent inspect an API description and draft configuration | Optional, off by default: `serve --manage` adds four manager tools to a local server over stdio ([Add an API from inside the chat](how-to/add-an-api-from-chat.md)) |
 
-Any builder workflow should produce a proposed configuration for the CLI/runtime to validate. It should not silently enable write operations, persist secrets in generated files, or change the active tool set without operator review.
+Any builder workflow should produce a proposed configuration for the CLI/runtime to validate. It should not silently enable write operations, persist secrets in generated files, or change the active tool set without operator review. Manager mode (`src/manage`) follows this: a proposal is built by the function `init` uses, which selects read operations only; a person approves its exact text, in the client's dialog or with a one-time code on stderr; and the written file is loaded by the code `serve` starts with before its tools replace the current ones.
 
 ## Provider boundaries
 

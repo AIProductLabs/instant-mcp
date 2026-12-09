@@ -106,7 +106,9 @@ logs.
 For your own API, `npx instant-mcp init <api-url>` writes the configuration for you: see
 [Start from an API URL](docs/how-to/start-from-an-api-url.md). To skip the file, a client entry can
 be `serve --api <api-url>` alone, which exposes read operations only: see
-[Run from an API URL](docs/how-to/run-from-an-api-url.md). To serve a client that connects by
+[Run from an API URL](docs/how-to/run-from-an-api-url.md). To have the agent set up an API from
+inside the chat, with nothing applied until you approve it, start the server with `serve --manage`:
+see [Add an API from inside the chat](docs/how-to/add-an-api-from-chat.md). To serve a client that connects by
 URL instead of starting the server itself, run `serve --transport http`: see
 [Serving over HTTP](docs/configuration.md#serving-over-http). On a host that configures a service
 with environment variables and mounts no file, set `INSTANT_MCP_API` and run `serve` alone: see
