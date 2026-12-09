@@ -19,6 +19,7 @@ import {
   FileSecretStore,
   generateStoreKey,
   lockPath,
+  MAX_TIME,
   readStoreKeys,
   SERVER_OWNER,
 } from "../src/store/index.js";
@@ -453,6 +454,25 @@ describe("instant-mcp store list (review findings, PR #143)", () => {
     expect(line).toMatch(/^[\x20-\x7e]+$/);
     const printed = /("eve[^ ]*")/.exec(line)?.[1] ?? "";
     expect(JSON.parse(printed)).toBe(owner);
+  });
+});
+
+describe("instant-mcp store list (review findings, round 2, PR #143)", () => {
+  it("lists a record with the latest expiry the store accepts", async () => {
+    const { config, path } = writeConfig();
+    const store = await FileSecretStore.open({
+      path,
+      keys: readStoreKeys(["K"], { K: generateStoreKey() }),
+    });
+    await store.put({ kind: "k", owner: "a", name: "n" }, "v", {
+      expiresAt: MAX_TIME,
+    });
+    await store.put({ kind: "k", owner: "b", name: "n" }, "v");
+    await store.close();
+    const { code, io } = await cli(["store", "list", "--config", config]);
+    expect(code).toBe(0);
+    expect(io.out).toContain("2 record(s)");
+    expect(io.out).toContain("+275760-09-13T00:00:00Z");
   });
 });
 

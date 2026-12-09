@@ -13,6 +13,7 @@ export {
   MAX_NAME_LENGTH,
   MAX_OWNER_LENGTH,
   MAX_STORE_BYTES,
+  MAX_TIME,
   MAX_VALUE_BYTES,
   TOUCH_INTERVAL_MS,
   type FileSecretStoreOptions,

@@ -111,8 +111,19 @@ function checkKey(key: RecordKey): RecordKey {
   return { kind, owner, name };
 }
 
+/**
+ * The latest time a record can carry: the last one a JavaScript `Date` can
+ * hold. A larger number is a valid integer and no time, and everything that
+ * prints a time would fail on it.
+ */
+export const MAX_TIME = 8_640_000_000_000_000;
+
 function isTime(value: unknown): value is number {
-  return Number.isSafeInteger(value) && (value as number) >= 0;
+  return (
+    Number.isSafeInteger(value) &&
+    (value as number) >= 0 &&
+    (value as number) <= MAX_TIME
+  );
 }
 
 function ioReason(error: unknown): string {
@@ -414,17 +425,20 @@ export class FileSecretStore implements SecretStore {
     if (
       typeof value !== "string" ||
       value === "" ||
+      // Half of a surrogate pair has no UTF-8 form: it would be stored as
+      // another character, and read back as a value that was never written.
+      Buffer.from(value, "utf8").toString("utf8") !== value ||
       Buffer.byteLength(value, "utf8") > MAX_VALUE_BYTES
     )
       throw new StoreError(
         "invalid-record",
-        `a record's value must be a string of 1 to ${MAX_VALUE_BYTES} bytes`,
+        `a record's value must be a string of 1 to ${MAX_VALUE_BYTES} bytes of well-formed text`,
       );
     const { expiresAt } = options;
     if (expiresAt !== undefined && !isTime(expiresAt))
       throw new StoreError(
         "invalid-record",
-        "a record's expiry must be a time in milliseconds since the epoch",
+        `a record's expiry must be a time in milliseconds since the epoch, at most ${MAX_TIME}`,
       );
     const keys = this.#requireKeys();
     const id = idOf(checked);

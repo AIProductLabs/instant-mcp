@@ -25,6 +25,7 @@ import {
   generateStoreKey,
   keyId,
   lockPath,
+  MAX_TIME,
   MAX_VALUE_BYTES,
   takeoverPath,
   readStoreKeys,
@@ -1057,6 +1058,104 @@ describe("review findings (PR #143)", () => {
       expect(error.message).not.toContain("pid");
     },
   );
+});
+
+describe("review findings, round 2 (PR #143)", () => {
+  it.skipIf(!posix)(
+    "refuses a second open of the same file through another path",
+    async () => {
+      const { path, keys } = await seeded();
+      const alias = join(tempDir(), "alias");
+      symlinkSync(join(path, ".."), alias);
+      const viaAlias = join(alias, "store.db");
+      const first = await open({ path, keys });
+      await first.put(
+        { ...ALICE, name: "first" },
+        "written through the real path",
+      );
+      // The lock there names this process, and is this process's lock.
+      const error = await failure(
+        () => FileSecretStore.open({ path: viaAlias, keys }),
+        "in-use",
+      );
+      expect(error.message).toContain("already open in this process");
+      await failure(
+        () =>
+          FileSecretStore.open({
+            path: `${join(path, "..")}/./store.db`,
+            keys,
+          }),
+        "in-use",
+      );
+      // The first writer still holds its lock and its records.
+      expect(readFileSync(lockPath(path), "utf8")).toBe(`${process.pid}\n`);
+      await first.put({ ...ALICE, name: "second" }, "still the only writer");
+      expect(readDoc(path).records).toHaveLength(4);
+      await first.close();
+      // Released, the alias opens; and the real path is then refused in turn.
+      const second = await open({ path: viaAlias, keys });
+      expect(await second.get({ ...ALICE, name: "first" })).toBe(
+        "written through the real path",
+      );
+      await failure(() => FileSecretStore.open({ path, keys }), "in-use");
+    },
+  );
+
+  it.skipIf(!posix)(
+    "still takes over its own process id on a lock it does not hold",
+    async () => {
+      // While it holds another store: the lock of this one is a different file.
+      const held = await seeded();
+      const other = await seeded();
+      const first = await open({ path: held.path, keys: held.keys });
+      writeFileSync(lockPath(other.path), `${process.pid}\n`);
+      const second = await open({ path: other.path, keys: other.keys });
+      expect(await second.get(ALICE)).toBe(VALUE_A);
+      expect(await first.get(ALICE)).toBe(VALUE_A);
+    },
+  );
+
+  it("takes no time a date cannot hold, from a caller or from the file", async () => {
+    const { path, keys } = await seeded();
+    const store = await FileSecretStore.open({ path, keys });
+    for (const expiresAt of [MAX_TIME + 1, Number.MAX_SAFE_INTEGER]) {
+      const error = await failure(
+        () => store.put(ALICE, "v", { expiresAt }),
+        "invalid-record",
+      );
+      expect(error.message).toContain(`at most ${MAX_TIME}`);
+    }
+    await store.put(ALICE, VALUE_A, { expiresAt: MAX_TIME });
+    expect((await store.list({ owner: "alice" }))[0]?.expiresAt).toBe(MAX_TIME);
+    expect(new Date(MAX_TIME).toISOString()).toBe(
+      "+275760-09-13T00:00:00.000Z",
+    );
+    await store.close();
+
+    const original = readFileSync(path, "utf8");
+    for (const field of ["createdAt", "updatedAt", "lastUsedAt", "expiresAt"]) {
+      writeFileSync(path, original);
+      editDoc(path, (records) => {
+        if (records[0] !== undefined)
+          records[0][field] = Number.MAX_SAFE_INTEGER;
+      });
+      await failure(() => FileSecretStore.open({ path, keys }), "damaged");
+    }
+  });
+
+  it("takes no value that would read back as another one", async () => {
+    const path = join(tempDir(), "store.db");
+    const store = await open({ path, keys: keysOf(generateStoreKey()) });
+    for (const value of ["half \ud83d of a pair", "\udc00"]) {
+      const error = await failure(
+        () => store.put(ALICE, value),
+        "invalid-record",
+      );
+      expect(error.message).toContain("well-formed text");
+    }
+    await store.put(ALICE, "whole pair \ud83d\ude00");
+    expect(await store.get(ALICE)).toBe("whole pair \ud83d\ude00");
+  });
 });
 
 describe("values that were read", () => {

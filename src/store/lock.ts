@@ -5,6 +5,7 @@ import {
   openSync,
   readSync,
   rmSync,
+  statSync,
   writeFileSync,
 } from "node:fs";
 import { StoreError } from "./types.js";
@@ -16,7 +17,27 @@ export function lockPath(path: string): string {
 
 // The locks this process holds, so that a second open of the same file in
 // one process is refused too, and so that they are removed when it exits.
-const held = new Set<string>();
+// Each is kept with the identity of its file (device and inode), because a
+// path does not identify a lock: the same file is reached through a linked
+// directory, or under another spelling where names ignore case.
+const held = new Map<string, string>();
+
+/** What identifies the file at `lock`, whatever path leads to it. */
+function fileIdentity(lock: string): string | undefined {
+  try {
+    const stat = statSync(lock, { bigint: true });
+    return `${stat.dev}:${stat.ino}`;
+  } catch {
+    return undefined;
+  }
+}
+
+/** True when the file at `lock` is a lock this process holds. */
+function heldHere(lock: string): boolean {
+  if (held.has(lock)) return true;
+  const identity = fileIdentity(lock);
+  return identity !== undefined && [...held.values()].includes(identity);
+}
 // The takeover file this process holds, for the same reason.
 const takeovers = new Set<string>();
 let exitHook = false;
@@ -69,10 +90,14 @@ function lockOwner(lock: string): number | "released" | undefined {
  * ended, or this process, which does not hold it (in a container the server
  * is process 1 on every start).
  */
-function isStale(owner: number | "released" | undefined): owner is number {
-  return (
-    typeof owner === "number" && (owner === process.pid || !isRunning(owner))
-  );
+function isStale(
+  owner: number | "released" | undefined,
+  lock: string,
+): owner is number {
+  if (typeof owner !== "number") return false;
+  // Its own id says nothing by itself: this process may hold that very
+  // file, opened under another path.
+  return owner === process.pid ? !heldHere(lock) : !isRunning(owner);
 }
 
 function isRunning(pid: number): boolean {
@@ -112,7 +137,7 @@ function removeStaleLock(path: string, lock: string): void {
   }
   takeovers.add(takeover);
   try {
-    if (isStale(lockOwner(lock))) rmSync(lock, { force: true });
+    if (isStale(lockOwner(lock), lock)) rmSync(lock, { force: true });
   } finally {
     takeovers.delete(takeover);
     rmSync(takeover, { force: true });
@@ -127,11 +152,12 @@ function removeStaleLock(path: string, lock: string): void {
  */
 export function acquireStoreLock(path: string): () => void {
   const lock = lockPath(path);
-  if (held.has(lock))
-    throw new StoreError(
+  const openHere = () =>
+    new StoreError(
       "in-use",
       `the store ${path} is already open in this process`,
     );
+  if (held.has(lock)) throw openHere();
   let owner: number | undefined;
   for (const attempt of [1, 2]) {
     try {
@@ -146,15 +172,18 @@ export function acquireStoreLock(path: string): () => void {
       // Released since the attempt above: try once more.
       if (found === "released") continue;
       owner = found;
-      if (!isStale(found) || attempt === 2) break;
+      // The same file under another path: a linked directory, or another
+      // spelling of the name.
+      if (found === process.pid && heldHere(lock)) throw openHere();
+      if (!isStale(found, lock) || attempt === 2) break;
       removeStaleLock(path, lock);
       continue;
     }
-    held.add(lock);
+    held.set(lock, fileIdentity(lock) ?? "");
     if (!exitHook) {
       exitHook = true;
       process.on("exit", () => {
-        for (const path of [...held, ...takeovers])
+        for (const path of [...held.keys(), ...takeovers])
           rmSync(path, { force: true });
       });
     }
