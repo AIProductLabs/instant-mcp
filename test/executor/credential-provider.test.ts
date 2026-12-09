@@ -211,7 +211,9 @@ describe("ApiExecutor: retry after a 401", () => {
       "Bearer rotating-token-1",
       "Bearer rotating-token-2",
     ]);
-    expect(invalidated).toEqual([{ subject: "alice" }]);
+    expect(invalidated).toEqual([
+      { subject: "alice", signal: expect.any(AbortSignal) as AbortSignal },
+    ]);
     expect(result.isError).toBeUndefined();
     expect(textOf(result)).toContain("welcome [REDACTED]");
     // One call, one log line: the answer the agent was given.
@@ -391,6 +393,163 @@ describe("ApiExecutor: a credential that cannot be provided", () => {
       "Error (timeout): no complete response within 50 ms",
     );
     expect(s.requests).toHaveLength(0);
+  });
+});
+
+// A provider is given a signal, and may ignore it. The call ends on time
+// either way: no wait for a provider is longer than the call may last.
+describe("ApiExecutor: a provider that does not answer", () => {
+  const never = () => new Promise<never>(() => undefined);
+  const refuses: Parameters<typeof startServer>[0] = (_req, res) => {
+    res.writeHead(401, { "content-type": "text/plain" });
+    res.end("refused");
+  };
+  const stalledInvalidate: CredentialProvider = {
+    resolve: () =>
+      Promise.resolve({ headers: { authorization: "Bearer stalled-token-1" } }),
+    invalidate: never,
+    secrets: () => [],
+  };
+
+  it.each([
+    ["a read", read, {}],
+    ["a write", write, { body: { name: "x" } }],
+  ] as const)(
+    "gives %s its 401 when invalidate outlasts the time budget",
+    async (_name, op, args) => {
+      const s = await server(refuses);
+      const { executor, logs } = setup(s.origin, {
+        http: httpSettings({ timeoutMs: 300 }),
+        credentialProvider: stalledInvalidate,
+      });
+      const started = Date.now();
+      const result = await executor.execute(op, args);
+      expect(Date.now() - started).toBeLessThan(1_500);
+      expect(result.isError).toBe(true);
+      expect(textOf(result)).toContain("HTTP 401");
+      expect(s.requests).toHaveLength(1);
+      expect(logs).toEqual([
+        expect.objectContaining({ status: 401, outcome: "http-error" }),
+      ]);
+    },
+  );
+
+  it.each([
+    ["a read", read, {}],
+    ["a write", write, { body: { name: "x" } }],
+  ] as const)(
+    "ends %s when it is cancelled while invalidate is pending",
+    async (_name, op, args) => {
+      const s = await server(refuses);
+      const controller = new AbortController();
+      const { executor } = setup(s.origin, {
+        http: httpSettings({ timeoutMs: 60_000 }),
+        credentialProvider: {
+          ...stalledInvalidate,
+          invalidate: () => {
+            setTimeout(() => controller.abort(), 10);
+            return never();
+          },
+        },
+      });
+      const result = await executor.execute(op, args, {
+        signal: controller.signal,
+      });
+      expect(textOf(result)).toContain("HTTP 401");
+      expect(s.requests).toHaveLength(1);
+    },
+  );
+
+  it("does not retry once the time budget is spent, though invalidate then answers", async () => {
+    const s = await server(refuses);
+    const { executor } = setup(s.origin, {
+      http: httpSettings({ timeoutMs: 300 }),
+      credentialProvider: {
+        ...stalledInvalidate,
+        invalidate: ({ signal }) =>
+          new Promise((done) => {
+            signal.addEventListener("abort", () => done(true));
+          }),
+      },
+    });
+    const result = await executor.execute(read, {});
+    expect(textOf(result)).toContain("HTTP 401");
+    expect(s.requests).toHaveLength(1);
+  });
+
+  it("times out when resolve ignores its signal", async () => {
+    const s = await server((_req, res) => res.end());
+    const { executor, logs } = setup(s.origin, {
+      http: httpSettings({ timeoutMs: 50 }),
+      credentialProvider: { resolve: never, secrets: () => [] },
+    });
+    const result = await executor.execute(read, {});
+    expect(textOf(result)).toBe(
+      "Error (timeout): no complete response within 50 ms",
+    );
+    expect(logs).toEqual([
+      expect.objectContaining({ outcome: "failed", errorCode: "timeout" }),
+    ]);
+    expect(s.requests).toHaveLength(0);
+  });
+
+  it("ends when it is cancelled while resolve ignores its signal", async () => {
+    const s = await server((_req, res) => res.end());
+    const controller = new AbortController();
+    const { executor } = setup(s.origin, {
+      http: httpSettings({ timeoutMs: 60_000 }),
+      credentialProvider: {
+        resolve: () => {
+          setTimeout(() => controller.abort(), 10);
+          return never();
+        },
+        secrets: () => [],
+      },
+    });
+    const result = await executor.execute(
+      read,
+      {},
+      { signal: controller.signal },
+    );
+    expect(textOf(result)).toBe("Error (cancelled): the request was cancelled");
+    expect(s.requests).toHaveLength(0);
+  });
+
+  it("asks for no credential when the call is already cancelled", async () => {
+    const s = await server((_req, res) => res.end());
+    let asked = 0;
+    const { executor } = setup(s.origin, {
+      credentialProvider: {
+        resolve: () => {
+          asked++;
+          return Promise.resolve({ headers: {} });
+        },
+        secrets: () => [],
+      },
+    });
+    const result = await executor.execute(
+      read,
+      {},
+      { signal: AbortSignal.abort() },
+    );
+    expect(textOf(result)).toBe("Error (cancelled): the request was cancelled");
+    expect(asked).toBe(0);
+    expect(s.requests).toHaveLength(0);
+  });
+
+  it("treats a provider that throws instead of rejecting as one that failed", async () => {
+    const s = await server((_req, res) => res.end());
+    const { executor } = setup(s.origin, {
+      credentialProvider: {
+        resolve: () => {
+          throw new Error("secret-in-a-throw");
+        },
+        secrets: () => [],
+      },
+    });
+    expect(textOf(await executor.execute(read, {}))).toBe(
+      "Error (credential-unavailable): the upstream credential could not be obtained",
+    );
   });
 });
 

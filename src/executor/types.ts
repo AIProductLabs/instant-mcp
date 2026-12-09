@@ -63,6 +63,15 @@ export interface CredentialContext {
   readonly subject?: string;
 }
 
+/**
+ * What a provider is given when the executor waits for it. The executor
+ * stops waiting when `signal` aborts, whether or not the provider does.
+ */
+export interface CredentialRequest extends CredentialContext {
+  /** Aborted when the call is cancelled or its time budget is spent. */
+  readonly signal: AbortSignal;
+}
+
 /** What a credential adds to one upstream request. */
 export interface AppliedCredential {
   /**
@@ -97,16 +106,14 @@ export type CredentialUnavailable =
 export interface CredentialProvider {
   /** What to add to the request, or a reason it cannot be provided. */
   resolve(
-    context: CredentialContext & {
-      /** Aborted when the call is cancelled or its time budget is spent. */
-      readonly signal: AbortSignal;
-    },
+    context: CredentialRequest,
   ): Promise<AppliedCredential | CredentialUnavailable>;
   /**
    * Called after a 401 from the upstream. Returns true if `resolve` may now
-   * give a credential that works, so that a retry may succeed.
+   * give a credential that works, so that a retry may succeed. If it has
+   * not answered when `signal` aborts, the call ends without a retry.
    */
-  invalidate?(context: CredentialContext): Promise<boolean>;
+  invalidate?(context: CredentialRequest): Promise<boolean>;
   /**
    * Values to redact from the log line and the result of this request,
    * besides the header values `resolve` returned.

@@ -45,6 +45,7 @@ export {
   type CacheProvider,
   type CredentialContext,
   type CredentialProvider,
+  type CredentialRequest,
   type CredentialUnavailable,
   type ExecuteOptions,
   type ExecutionLogEntry,

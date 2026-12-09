@@ -43,7 +43,11 @@ No deviations.
 - **`invalidate` is called after every `401`, also for a write**, so that a refused token is not
   handed out again. Only the repeat of the request is limited to reads (`isWrite` false).
 - **One time budget.** `http.timeoutMs` now starts before the credential is obtained and covers
-  the retry. The provider's signal aborts on cancellation or when the budget is spent.
+  the retry. Every wait for the provider goes through one helper in the executor (`bounded`):
+  it gives the provider a signal that aborts on cancellation or when the budget is spent, and
+  stops waiting when that signal aborts even if the provider does not. `resolve` and
+  `invalidate` are both called through it. When `invalidate` does not answer in time, the agent
+  is given the `401` the upstream sent.
 - **The subject travels in `ExecuteOptions`**, set by the MCP request handler from the request
   context. The executor does not import the transport.
 - **One log line per call**, describing the answer the agent was given.

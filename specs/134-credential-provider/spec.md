@@ -87,8 +87,10 @@ it says a new credential may work the request is repeated once. A write is never
   MUST retry at most once, only when `invalidate` returned true, and only for a read operation.
 - **FR-006**: An unavailable credential MUST be reported with a message chosen by the executor
   from a closed set of reasons.
-- **FR-007**: Obtaining a credential MUST count against the call's time budget and stop when the
-  call is cancelled.
+- **FR-007**: Every wait for the provider (`resolve` and `invalidate`, for a read and for a
+  write) MUST count against the call's time budget and end when the call is cancelled, whether
+  or not the provider honors the signal it is given. When `invalidate` has not answered by then,
+  the call ends without a retry.
 - **FR-008**: No credential type is added.
 
 ## Out of scope

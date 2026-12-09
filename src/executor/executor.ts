@@ -179,25 +179,58 @@ export class ApiExecutor {
       refused: reject(...args),
     });
 
+    /**
+     * Waits for the credential provider, for no longer than the call may
+     * last: until it is cancelled or its time budget is spent. A provider is
+     * given the signal to stop its own work, and the wait ends with the
+     * signal whether or not the provider honors it. What a provider throws
+     * is not kept: it may quote a secret.
+     */
+    const bounded = async <T>(
+      ask: (limit: AbortSignal) => Promise<T>,
+    ): Promise<
+      | { readonly value: T }
+      | { readonly stopped: "cancelled" | "timeout" | "failed" }
+    > => {
+      const budget = AbortSignal.timeout(Math.max(0, deadline - Date.now()));
+      const limit =
+        signal === undefined ? budget : AbortSignal.any([signal, budget]);
+      const why = () =>
+        signal?.aborted ? "cancelled" : budget.aborted ? "timeout" : "failed";
+      if (limit.aborted || Date.now() >= deadline)
+        return { stopped: signal?.aborted ? "cancelled" : "timeout" };
+      const over = new Promise<never>((_resolve, reject) => {
+        limit.addEventListener("abort", () => reject(new Error("over")), {
+          once: true,
+        });
+      });
+      try {
+        // Started inside the promise chain, so a provider that throws
+        // instead of rejecting is handled the same way.
+        const asked = Promise.resolve().then(() => ask(limit));
+        return { value: await Promise.race([asked, over]) };
+      } catch {
+        return { stopped: why() };
+      }
+    };
+
     /** What the provider adds to the next request, or the refusal to return. */
     const credential = async (): Promise<AppliedCredential | Refused> => {
       if (provider === undefined) return { headers: {} };
-      const remainingMs = deadline - Date.now();
-      if (remainingMs <= 0) return { refused: timedOut() };
-      const budget = AbortSignal.timeout(remainingMs);
+      const path = prepared.url.pathname;
+      const answer = await bounded(async (limit) => {
+        const resolved = await provider.resolve({ ...context, signal: limit });
+        return { resolved, listed: provider.secrets(context) };
+      });
       let resolved: AppliedCredential | CredentialUnavailable;
-      try {
-        resolved = await provider.resolve({
-          ...context,
-          signal:
-            signal === undefined ? budget : AbortSignal.any([signal, budget]),
-        });
-        secrets.push(...provider.secrets(context));
-      } catch {
-        // What a provider throws is not shown: it may quote a secret.
-        if (signal?.aborted)
-          return refuse("cancelled", "the request was cancelled");
-        if (budget.aborted) return { refused: timedOut() };
+      if ("value" in answer) {
+        resolved = answer.value.resolved;
+        secrets.push(...answer.value.listed);
+      } else if (answer.stopped === "cancelled") {
+        return refuse("cancelled", "the request was cancelled", path);
+      } else if (answer.stopped === "timeout") {
+        return { refused: timedOut(path) };
+      } else {
         resolved = { unavailable: "not-obtained" };
       }
       if ("unavailable" in resolved) {
@@ -321,13 +354,15 @@ export class ApiExecutor {
       exchange.response.status === 401 &&
       provider?.invalidate !== undefined
     ) {
-      let renewed: boolean;
-      try {
-        renewed = await provider.invalidate(context);
-      } catch {
-        renewed = false;
-      }
-      if (renewed && !operation.isWrite) exchange = await attempt();
+      // Bounded like every other wait of the call, also for a write, which
+      // waits here though it is not repeated. If the provider does not
+      // answer in time, the agent is given the 401 the upstream sent.
+      const invalidate = provider.invalidate.bind(provider);
+      const renewed = await bounded((limit) =>
+        invalidate({ ...context, signal: limit }),
+      );
+      if ("value" in renewed && renewed.value && !operation.isWrite)
+        exchange = await attempt();
     }
     if ("refused" in exchange) return exchange.refused;
     const { response, method, url } = exchange;
