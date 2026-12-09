@@ -834,8 +834,16 @@ describe("install, connect and env with two credential variables", () => {
     const id = "public-client";
     const secret = "public-client-sensitive-suffix";
     const t = setup({ PETS_CLIENT_ID: id, PETS_CLIENT_SECRET: secret });
-    // A claude on PATH that fails and repeats what it was given.
-    const claude = join(t.deps.env?.["PATH"] ?? "", "claude");
+    // A claude on PATH that fails and repeats what it was given. The
+    // directory is one of this machine's, and on Windows its path has the
+    // ":" that separates the entries of a POSIX PATH, so there the platform
+    // is Windows and the file has an extension from PATHEXT.
+    const host: NodeJS.Platform =
+      process.platform === "win32" ? "win32" : "linux";
+    const claude = join(
+      t.deps.env?.["PATH"] ?? "",
+      host === "win32" ? "claude.EXE" : "claude",
+    );
     writeFileSync(claude, "");
     chmodSync(claude, 0o755);
     const { code, io } = await cli(
@@ -850,6 +858,7 @@ describe("install, connect and env with two credential variables", () => {
       ],
       {
         ...t.deps,
+        platform: host,
         exec: (_file, args) =>
           Promise.resolve({
             code: 1,
