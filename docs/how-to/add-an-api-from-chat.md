@@ -88,7 +88,8 @@ not give it: the proposal expires after ten minutes, and three wrong codes disca
 Either way, check these lines before you approve:
 
 - **Calls go to** is the host the new tools will call. It comes from the API description, so make
-  sure it is the API you meant.
+  sure it is the API you meant. If the server was started with `INSTANT_MCP_BASE_URL`, that
+  address is used instead, and the line says so.
 - **Read operations to expose** is everything the agent will be able to call.
 - **Credential** names the variable whose value is sent to that host.
 - **Configuration** says whether a file is replaced, and **No longer exposed** lists the
@@ -112,6 +113,7 @@ start a new session. The tools are served from the file from then on, with or wi
   [`init`](start-from-an-api-url.md) writes for the same operations: every read operation of the
   API on its own line, the chosen ones selected, and the description pinned by its SHA-256. Edit
   it by hand like any other.
+  When the path ends in `.json` the file is JSON: the same values, without the comments.
 - **The description**, next to it.
 - **`<config>.previous`**, when a proposal replaced a configuration: the file as it was.
 

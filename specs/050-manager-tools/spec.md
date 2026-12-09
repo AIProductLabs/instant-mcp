@@ -128,8 +128,13 @@ without a restart".
   the credential (the variable's name and how it is sent, never a value); whether private
   addresses are allowed; the file written and whether it replaces one; and the operations that are
   exposed now and would not be.
-- **FR-015** `apply_proposal` refuses when the configuration file, or the place the description
-  goes, is not as it was when the proposal was made.
+- **FR-015** `apply_proposal` refuses when the configuration file, the place the description
+  goes, or the address calls go to is not as it was when the proposal was made.
+- **FR-016** What is approved is what is loaded. The proposal's text is read as the server reads
+  the file, with the environment's overrides applied, before it is offered. When
+  `INSTANT_MCP_BASE_URL` is set where the server runs, the approval text and the tool's answer
+  give that address as where calls go, and say that it replaces the description's. A text that
+  would not load there is not proposed.
 
 ### What cannot be proposed
 
@@ -158,7 +163,9 @@ without a restart".
   `<config>.previous`. A description file with other content is never replaced: the new one gets
   a name with part of its hash. The same holds when the description's own file name is the
   configuration's or that of `<config>.previous`, whether or not those files exist yet.
-- **FR-032** `--config` need not exist when a managed server starts.
+- **FR-032** `--config` need not exist when a managed server starts. Its name must end in
+  `.yaml`, `.yml` or `.json`, the formats the loader reads. A `.json` file is written as JSON
+  (values only: JSON has no comments), and the text returned by `propose_tools` is that JSON.
 
 ### Untrusted text
 

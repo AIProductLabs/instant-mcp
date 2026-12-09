@@ -496,6 +496,114 @@ describe("serve --manage: from an API URL to a new tool", () => {
     ).toBe(0);
   });
 
+  it("shows the address calls go to when the environment overrides the description's", async () => {
+    const upstream = await petstore();
+    // Where INSTANT_MCP_BASE_URL sends the calls: another server.
+    const other = await api({});
+    const dir = tempDir();
+    const config = join(dir, "instant-mcp.yaml");
+    const env: Record<string, string | undefined> = {
+      INSTANT_MCP_TOKEN: TOKEN,
+      INSTANT_MCP_BASE_URL: `${other.origin}/elsewhere`,
+    };
+    await start(manageArgs(config), env, async (s) => {
+      const found = await s.call(FIND_API_TOOL, {
+        url: `${upstream.origin}/v1`,
+      });
+      expect(found.value["note"]).toContain("INSTANT_MCP_BASE_URL");
+      const proposed = await propose(s, upstream.origin, ["showPetById"]);
+      expect(proposed.value).toMatchObject({
+        callsGoTo: `${other.origin}/elsewhere`,
+        callsGoToSetBy: "INSTANT_MCP_BASE_URL",
+        descriptionSays: `${upstream.origin}/v1`,
+      });
+      // The person approves the address that is used, and is told why it
+      // is not the description's.
+      expect(s.io.err).toContain(`Calls go to:      ${other.origin}/elsewhere`);
+      expect(s.io.err).toContain("set by INSTANT_MCP_BASE_URL");
+      expect(s.io.err).toContain(
+        `${upstream.origin}/v1, which the description`,
+      );
+
+      // The override changes after the proposal: the approval is for
+      // another address than the one that would be called.
+      env["INSTANT_MCP_BASE_URL"] = `${other.origin}/moved`;
+      const stale = await s.call(APPLY_TOOL, {
+        proposal: proposed.value["proposal"],
+        code: s.code(),
+      });
+      expect(stale.error).toContain("stale-proposal");
+      expect(existsSync(config)).toBe(false);
+
+      const again = await propose(s, upstream.origin, ["showPetById"]);
+      expect(again.value["callsGoTo"]).toBe(`${other.origin}/moved`);
+      const applied = await s.call(APPLY_TOOL, {
+        proposal: again.value["proposal"],
+        code: s.code(),
+      });
+      expect(applied.value).toMatchObject({ applied: true });
+      const before = upstream.requests.length;
+      await s.client.callTool({
+        name: "showPetById",
+        arguments: { petId: "1" },
+      });
+      // The call went where the approval said, and nowhere else.
+      expect(upstream.requests).toHaveLength(before);
+      expect(other.requests.at(-1)?.url).toBe("/moved/pets/1");
+
+      // An override that is not a URL: nothing can be proposed.
+      env["INSTANT_MCP_BASE_URL"] = "not a url";
+      const invalid = await propose(s, upstream.origin, ["listPets"]);
+      expect(invalid.error).toContain("generated-config-invalid");
+    });
+  });
+
+  it("writes JSON when the configuration is a .json file", async () => {
+    const upstream = await petstore();
+    const dir = tempDir();
+    const config = join(dir, "config.json");
+    const env = { INSTANT_MCP_TOKEN: TOKEN };
+    await start(manageArgs(config), env, async (s) => {
+      const proposed = await propose(s, upstream.origin, ["showPetById"]);
+      const shown = (proposed.value["configuration"] as { text: string }).text;
+      expect(Object.keys(JSON.parse(shown).operations)).toEqual([
+        "showPetById",
+      ]);
+      const applied = await s.call(APPLY_TOOL, {
+        proposal: proposed.value["proposal"],
+        code: s.code(),
+      });
+      expect(applied.value).toMatchObject({ tools: ["showPetById"] });
+      // What was shown is what was written.
+      expect(readFileSync(config, "utf8")).toBe(shown);
+    });
+    const written = JSON.parse(readFileSync(config, "utf8")) as {
+      api: { source: { sha256: string } };
+      operations: Record<string, unknown>;
+    };
+    expect(written.api.source.sha256).toMatch(/^[0-9a-f]{64}$/);
+    expect(JSON.stringify(written)).not.toContain("allowWrite");
+    const check = capture();
+    expect(await run(["validate", "--config", config], check, { env })).toBe(0);
+
+    // An existing JSON configuration is served, and replaced by JSON.
+    await start(manageArgs(config), env, async (s) => {
+      expect(await s.tools()).toEqual([...MANAGER_TOOL_NAMES, "showPetById"]);
+      const proposed = await propose(s, upstream.origin, ["listPets"]);
+      const applied = await s.call(APPLY_TOOL, {
+        proposal: proposed.value["proposal"],
+        code: s.code(),
+      });
+      expect(applied.value).toMatchObject({ tools: ["listPets"] });
+    });
+    expect(
+      Object.keys(
+        (JSON.parse(readFileSync(config, "utf8")) as { operations: object })
+          .operations,
+      ),
+    ).toEqual(["listPets"]);
+  });
+
   it("puts the files back when the approved configuration does not load", async () => {
     const upstream = await petstore();
     const dir = tempDir();
@@ -860,6 +968,15 @@ describe("serve --manage: the command line", () => {
     writeFileSync(config, "version: 1\n");
     const invalid = await start(["--manage", "--config", config], {}, never);
     expect(invalid.code).toBe(1);
+
+    // A name the loader could never read, whether or not the file exists.
+    const named = await start(
+      ["--manage", "--config", join(dir, "instant-mcp.txt")],
+      {},
+      never,
+    );
+    expect(named.code).toBe(1);
+    expect(named.io.err).toContain("must name a .yaml, .yml or .json file");
   });
 });
 

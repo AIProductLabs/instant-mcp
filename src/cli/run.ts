@@ -1616,6 +1616,14 @@ async function serveManaged(
   deps: CliDeps,
 ): Promise<number> {
   const { configPath } = args;
+  // The name decides how the file is read, so it is checked before a
+  // proposal can be made for a file that could never be loaded.
+  if (!/\.(ya?ml|json)$/i.test(configPath)) {
+    io.stderr(
+      "instant-mcp serve: --config must name a .yaml, .yml or .json file: with --manage, an approved proposal is written to it in that format\n",
+    );
+    return 1;
+  }
   let initial: Loaded | undefined;
   if (await exists(configPath)) {
     const loaded = await args.load();

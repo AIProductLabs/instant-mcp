@@ -14,6 +14,7 @@
 import { randomBytes, randomInt, timingSafeEqual } from "node:crypto";
 import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { basename, dirname, extname, join } from "node:path";
+import { parse as parseYaml } from "yaml";
 import { toolNameFor } from "../catalog/index.js";
 import {
   buildConfiguration,
@@ -27,8 +28,15 @@ import {
   type Outcome,
 } from "../cli/init.js";
 import { replaceFile } from "../cli/fetch.js";
-import { DEFAULT_TOKEN_ENV } from "../cli/serve-api.js";
-import { DEFAULT_TIMEOUT_MS, isEnvVarName } from "../config/index.js";
+import { BASE_URL_ENV, DEFAULT_TOKEN_ENV } from "../cli/serve-api.js";
+import {
+  ConfigError,
+  DEFAULT_TIMEOUT_MS,
+  isEnvVarName,
+  parseConfig,
+  parseConfigText,
+  type RuntimeConfig,
+} from "../config/index.js";
 import { tagCounts } from "../init/index.js";
 import { sha256Hex, type NormalizedOperation } from "../openapi/index.js";
 import { quote, sanitizeLine } from "../openapi/sanitize.js";
@@ -141,7 +149,10 @@ interface LoadedApi {
 
 interface Proposal {
   readonly id: string;
+  /** The file's text, in the format its name says. */
   readonly text: string;
+  /** Where calls go once the file is loaded where the server runs. */
+  readonly callsGoTo: string;
   readonly lines: readonly string[];
   readonly documentPath: string;
   readonly bytes: Uint8Array;
@@ -254,6 +265,27 @@ export class Manager {
     }
   }
 
+  /** True when the variable is set where the server runs. */
+  #isSet(name: string): boolean {
+    const { env } = this.#options;
+    return (
+      Object.hasOwn(env, name) && env[name] !== undefined && env[name] !== ""
+    );
+  }
+
+  /**
+   * The configuration as the server would load it from `text`: with the
+   * environment's overrides applied, which the file's text does not show.
+   * `serve` reads the file the same way. Throws `ConfigError`.
+   */
+  #asLoaded(text: string): RuntimeConfig {
+    const { configPath, env } = this.#options;
+    return parseConfig(
+      parseConfigText(text, configFormat(configPath), configPath),
+      { source: configPath, env, requireCredentialEnv: false },
+    );
+  }
+
   async #findApi(args: unknown): Promise<ManagerResult> {
     const checked = argumentsOf(args, ["url"]);
     if ("ok" in checked) return checked as ManagerResult;
@@ -305,7 +337,12 @@ export class Manager {
           sha256: sha256Hex(bytes),
           bytes: bytes.byteLength,
         },
+        // What the description says. A server started with the override
+        // calls that address instead, and a proposal says which.
         ...(base.ok && { callsGoTo: base.value.baseUrl }),
+        ...(this.#isSet(BASE_URL_ENV) && {
+          note: `The server was started with ${BASE_URL_ENV}, which decides where calls go in place of the description; ${PROPOSE_TOOL} reports the address.`,
+        }),
         operations: {
           read: reads.length,
           write: description.operations.length - reads.length,
@@ -404,10 +441,8 @@ export class Manager {
         "invalid-arguments",
         `operations must be a list of 1 to ${MAX_PROPOSED_OPERATIONS} operation ids`,
       );
-    const { env, configPath, allowPrivateNetwork, maxDocumentBytes } =
-      this.#options;
-    const isSet = (name: string) =>
-      Object.hasOwn(env, name) && env[name] !== undefined && env[name] !== "";
+    const { configPath, allowPrivateNetwork, maxDocumentBytes } = this.#options;
+    const isSet = (name: string) => this.#isSet(name);
     const tokenEnv = own(checked, "tokenEnv");
     if (tokenEnv !== undefined) {
       // Never quoted back: what was sent here may be a token, not a name.
@@ -507,10 +542,40 @@ export class Manager {
             : built.message,
       );
     }
-    const { selection, credentials, text, baseUrl } = built.value;
+    const { selection, credentials, baseUrl } = built.value;
     const selected = selection.selected;
     if (selected.length === 0)
       return refuse("invalid-arguments", "no read operation was selected");
+    // The file is written in the format its name says, which is the one it
+    // is read back in. JSON has no comments, so it carries the values only.
+    const text =
+      configFormat(configPath) === "json"
+        ? `${JSON.stringify(parseYaml(built.value.text), null, 2)}\n`
+        : built.value.text;
+    // Read as the server will read it: what is approved is what is loaded,
+    // overrides from the environment included.
+    let loaded: RuntimeConfig;
+    try {
+      loaded = this.#asLoaded(text);
+    } catch (error) {
+      if (!(error instanceof ConfigError)) throw error;
+      return refuse(
+        "generated-config-invalid",
+        `the configuration would not load where the server runs, so nothing is proposed: ${error.message}`,
+      );
+    }
+    const keys = [...loaded.operations.keys()];
+    if (
+      keys.length !== selected.length ||
+      !selected.every((op) => loaded.operations.has(op.operationId)) ||
+      [...loaded.operations.values()].some((policy) => policy.allowWrite)
+    )
+      return refuse(
+        "generated-config-invalid",
+        "the configuration does not select what was chosen, so nothing is proposed; please report this",
+      );
+    const callsGoTo = loaded.api.baseUrl;
+    const overridden = this.#isSet(BASE_URL_ENV);
     if (credentials.state === "written" && !isSet(credentials.env))
       return refuse(
         "credential-not-set",
@@ -551,7 +616,13 @@ export class Manager {
       `API:              ${line(located.description.title, 80)} ${line(located.description.version, 40)}`,
       `Description:      ${display(new URL(download?.url ?? api.url))}`,
       `                  sha256 ${sha256}`,
-      `Calls go to:      ${baseUrl}`,
+      `Calls go to:      ${callsGoTo}`,
+      ...(overridden
+        ? [
+            `                  set by ${BASE_URL_ENV} where the server runs, in place of`,
+            `                  ${baseUrl}, which the description and the file say`,
+          ]
+        : []),
       `Read operations to expose (${selected.length}):`,
       ...selected.map(
         (op) =>
@@ -574,6 +645,7 @@ export class Manager {
     const proposal: Proposal = {
       id,
       text,
+      callsGoTo,
       lines,
       documentPath,
       bytes,
@@ -603,7 +675,11 @@ export class Manager {
       value: {
         proposal: id,
         expiresInSeconds: PROPOSAL_TTL_MS / 1000,
-        callsGoTo: baseUrl,
+        callsGoTo,
+        ...(overridden && {
+          callsGoToSetBy: BASE_URL_ENV,
+          descriptionSays: baseUrl,
+        }),
         operations: selected.map((op) => ({
           id: op.operationId,
           tool: toolNameFor(op.operationId),
@@ -741,7 +817,16 @@ export class Manager {
           `cannot read the files (${errno(error)}); nothing was changed`,
         );
       }
+      // The environment decides part of what is loaded, so it is read
+      // again: the address that was approved must be the one in effect.
+      let callsGoToNow: string | undefined;
+      try {
+        callsGoToNow = this.#asLoaded(proposal.text).api.baseUrl;
+      } catch (error) {
+        if (!(error instanceof ConfigError)) throw error;
+      }
       const stale =
+        callsGoToNow !== proposal.callsGoTo ||
         (current === undefined ? undefined : sha256Hex(current)) !==
           proposal.replaces ||
         (documentNow === undefined) !== proposal.writeDocument ||
@@ -750,7 +835,7 @@ export class Manager {
       if (stale)
         return refuse(
           "stale-proposal",
-          `the files changed after the proposal was made, so what was approved is no longer what would happen; nothing was changed. Propose again with ${PROPOSE_TOOL}`,
+          `the files or the server's environment changed after the proposal was made, so what was approved is no longer what would happen; nothing was changed. Propose again with ${PROPOSE_TOOL}`,
         );
 
       let createdDocument = false;
@@ -812,6 +897,11 @@ export class Manager {
       this.#applying = false;
     }
   }
+}
+
+/** The format a configuration file is read in, which its name decides. */
+export function configFormat(path: string): "json" | "yaml" {
+  return extname(path).toLowerCase() === ".json" ? "json" : "yaml";
 }
 
 /** How well an operation matches the words of a query. */
