@@ -53,6 +53,13 @@ No deviations.
   token in one variable, and those paths are unchanged. Without a variable the commented section
   is the new type. The scopes are those the selected operations' `security` names, not every
   scope the flow declares: a token for read operations should not carry the write scopes.
+- **A token's life is counted from when it was asked for**, not from when the answer arrived, so
+  a slow token endpoint shortens the time a token is used and never extends it past its expiry.
+- **A token request belongs to the client that started it.** A call whose client id or secret
+  differs waits for it to end and asks for its own token.
+- **The token endpoint `init` proposes is the one of the scheme the operations name.** Two OAuth
+  schemes send the same thing and can have different token endpoints, so the scheme is chosen by
+  its key: one every operation that needs a credential names, else no endpoint is proposed.
 - **`install` and `connect` take a list of variables**; with one, every message is unchanged.
 
 ## Files

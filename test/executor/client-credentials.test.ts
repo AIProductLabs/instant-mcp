@@ -259,6 +259,72 @@ describe("oauth2-client-credentials: obtaining the token", () => {
     });
   });
 
+  it("counts a token's life from when it was asked for, not from when the answer arrived", async () => {
+    const time = clock();
+    // The answer takes ten seconds to arrive.
+    const tokens = await tokenEndpoint((issued) => {
+      time.advance(10_000);
+      return {
+        body: { access_token: `access-token-${issued}`, expires_in: 60 },
+      };
+    });
+    const provider = providerFor(ref(tokens.url), { now: time.now });
+
+    await provider.resolve();
+    // 43 s after it was issued: within its life, less the margin of 6 s.
+    time.advance(33_000);
+    await provider.resolve();
+    expect(tokens.requests).toHaveLength(1);
+    // 55 s after it was issued. Counted from the answer it would be 45 s,
+    // and the token would be sent until 64 s, after it expired.
+    time.advance(12_000);
+    expect(await provider.resolve()).toEqual({
+      headers: { authorization: "Bearer access-token-2" },
+    });
+  });
+
+  it("does not give a call the token of a request another client id started", async () => {
+    let release = () => {};
+    const held = new Promise<void>((resolve) => (release = resolve));
+    const seen: string[] = [];
+    const tokens = await server((req, res) => {
+      const client = Buffer.from(
+        (req.headers.authorization ?? "").replace("Basic ", ""),
+        "base64",
+      )
+        .toString()
+        .split(":")[0];
+      seen.push(client ?? "");
+      void (seen.length === 1 ? held : Promise.resolve()).then(() => {
+        res.writeHead(200, { "content-type": "application/json" });
+        res.end(JSON.stringify({ access_token: `token-of-${client}` }));
+      });
+    });
+    const env: Record<string, string> = {
+      ...ENV,
+      TEST_CLIENT_ID: "old-client",
+    };
+    const provider = providerFor(ref(`${tokens.origin}/token`), { env });
+
+    const before = provider.resolve();
+    // The variables change while the first request is on its way.
+    await expect.poll(() => seen).toEqual(["old-client"]);
+    env["TEST_CLIENT_ID"] = "new-client";
+    const after = provider.resolve();
+    const again = provider.resolve();
+    release();
+
+    expect(await before).toEqual({
+      headers: { authorization: "Bearer token-of-old-client" },
+    });
+    expect(await after).toEqual({
+      headers: { authorization: "Bearer token-of-new-client" },
+    });
+    expect(await again).toEqual(await after);
+    // One request at a time, and one for the two calls of the new client.
+    expect(seen).toEqual(["old-client", "new-client"]);
+  });
+
   it("asks for a new token when the client id or secret changes", async () => {
     const tokens = await tokenEndpoint();
     const env: Record<string, string> = { ...ENV };

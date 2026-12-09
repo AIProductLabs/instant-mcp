@@ -232,10 +232,12 @@ export async function installCommand(
     }
     const run = deps.exec ?? runCommand;
     const redact = (text: string) =>
-      [...(copied?.values() ?? [])].reduce(
-        (shown, secret) => shown.split(secret).join("***"),
-        text,
-      );
+      // Longest first: when one value contains another (a secret that
+      // starts with the client id), replacing the shorter one first would
+      // leave the rest of the longer one in the text.
+      [...(copied?.values() ?? [])]
+        .sort((a, b) => b.length - a.length)
+        .reduce((shown, secret) => shown.split(secret).join("***"), text);
     // `claude mcp add` refuses a name that exists; --force replaces it.
     if (args.force) await run(found.path, client.removeArgs(name));
     const result = await run(found.path, client.addArgs(name, written));

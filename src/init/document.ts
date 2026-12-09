@@ -273,7 +273,14 @@ export function chooseCredentialScheme(
 
   // For each operation that requires a credential, the credentials that
   // meet one of its alternatives alone.
-  const needs: { op: SecuredOperation; keys: Set<string> }[] = [];
+  // `names` are the schemes of those alternatives, by their key in the
+  // document: two schemes can put the same thing on the wire and still be
+  // different schemes, with different token endpoints and scopes.
+  const needs: {
+    op: SecuredOperation;
+    keys: Set<string>;
+    names: Set<string>;
+  }[] = [];
   for (const op of operations) {
     const alternatives = credentialAlternatives(
       document,
@@ -281,6 +288,7 @@ export function chooseCredentialScheme(
     );
     if (alternatives === undefined) continue;
     const keys = new Set<string>();
+    const names = new Set<string>();
     for (const alternative of alternatives) {
       const wanted = new Set(
         alternative.map((name) => {
@@ -289,11 +297,16 @@ export function chooseCredentialScheme(
         }),
       );
       const [only] = wanted;
-      if (wanted.size === 1 && only !== undefined) keys.add(only);
+      if (wanted.size === 1 && only !== undefined) {
+        keys.add(only);
+        // Only an alternative that is one scheme names the scheme to use.
+        const [name] = alternative;
+        if (alternative.length === 1 && name !== undefined) names.add(name);
+      }
     }
     // An operation no credential instant-mcp sends can satisfy does not
     // decide the choice; its calls are refused upstream.
-    if (keys.size > 0) needs.push({ op, keys });
+    if (keys.size > 0) needs.push({ op, keys, names });
   }
 
   const common = needs.reduce<Set<string> | undefined>(
@@ -322,12 +335,28 @@ export function chooseCredentialScheme(
         ". Select operations that share a credential with --operations or --tag",
     };
   }
-  const chosen = entries.find(
+  const sendable = entries.filter(
     ({ scheme }) =>
       scheme.proposal !== undefined &&
       (common === undefined || common.has(proposalKey(scheme.proposal))),
   );
-  const flow = chosen?.scheme.clientCredentials;
+  // The scheme the operations name comes before one that only sends the
+  // same thing: a document can declare a scheme no selected operation uses.
+  const namedByAll = (key: string) =>
+    needs.every((need) => need.names.has(key));
+  const namedBySome = (key: string) =>
+    needs.some((need) => need.names.has(key));
+  const chosen =
+    sendable.find(({ key }) => namedByAll(key)) ??
+    sendable.find(({ key }) => namedBySome(key)) ??
+    sendable[0];
+  // A token endpoint is proposed only when it is the endpoint of the scheme
+  // every operation that needs a credential names: a token from another
+  // scheme's endpoint, or one that serves only some of them, is no use.
+  const flow =
+    chosen !== undefined && namedByAll(chosen.key)
+      ? chosen.scheme.clientCredentials
+      : undefined;
   return {
     ok: true,
     schemes,

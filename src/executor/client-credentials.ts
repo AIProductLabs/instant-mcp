@@ -50,6 +50,7 @@ interface Token {
   readonly value: string;
   /** The client it was issued to, so a changed variable is not served an old token. */
   readonly client: Client;
+  /** When the answer arrived. Its life is counted from when it was asked for. */
   readonly obtainedAt: number;
   /** From here on a new token is asked for. */
   readonly renewAt: number;
@@ -86,7 +87,8 @@ export class OAuthClientCredentialsProvider implements CredentialProvider {
   readonly #now: () => number;
   readonly #userAgent = `instant-mcp/${readVersion()}`;
   #token: Token | undefined;
-  #pending: Promise<Obtained> | undefined;
+  #pending:
+    { readonly client: Client; readonly answer: Promise<Obtained> } | undefined;
   #failed:
     | { readonly at: number; readonly client: Client; readonly why: Obtained }
     | undefined;
@@ -165,9 +167,18 @@ export class OAuthClientCredentialsProvider implements CredentialProvider {
     ];
   }
 
-  /** One token request at a time: whoever asks while it runs gets its answer. */
+  /**
+   * One token request at a time: whoever asks for the same client while it
+   * runs gets its answer. A caller whose client id or secret differs, because
+   * the variables changed meanwhile, waits for it to end and then asks for a
+   * token of its own: it is never given the token of another client.
+   */
   #obtain(client: Client): Promise<Obtained> {
-    if (this.#pending !== undefined) return this.#pending;
+    const running = this.#pending;
+    if (running !== undefined)
+      return sameClient(running.client, client)
+        ? running.answer
+        : running.answer.then(() => this.#obtain(client));
     const failed = this.#failed;
     if (
       failed !== undefined &&
@@ -175,7 +186,7 @@ export class OAuthClientCredentialsProvider implements CredentialProvider {
       this.#now() - failed.at < MIN_REQUEST_INTERVAL_MS
     )
       return Promise.resolve(failed.why);
-    const pending = this.#request(client).then((obtained) => {
+    const answer = this.#request(client).then((obtained) => {
       this.#pending = undefined;
       if ("unavailable" in obtained) {
         this.#failed = { at: this.#now(), client, why: obtained };
@@ -185,8 +196,8 @@ export class OAuthClientCredentialsProvider implements CredentialProvider {
       }
       return obtained;
     });
-    this.#pending = pending;
-    return pending;
+    this.#pending = { client, answer };
+    return answer;
   }
 
   /** Never rejects, and never passes on what the endpoint said. */
@@ -203,6 +214,11 @@ export class OAuthClientCredentialsProvider implements CredentialProvider {
     const basic = Buffer.from(
       `${formEncode(client.id)}:${formEncode(client.secret)}`,
     ).toString("base64");
+    // The token's life is counted from here, not from when the answer
+    // arrives: the authorization server counted from when it issued the
+    // token, which is no earlier than this. A slow answer then shortens the
+    // time the token is used, and never lets it be sent after it expired.
+    const askedAt = this.#now();
     let response;
     try {
       // Not tied to the call that asked first: other calls wait for the
@@ -262,10 +278,8 @@ export class OAuthClientCredentialsProvider implements CredentialProvider {
       client,
       obtainedAt,
       renewAt:
-        obtainedAt +
-        lifetimeMs -
-        Math.min(MAX_RENEW_MARGIN_MS, lifetimeMs / 10),
-      expiresAt: obtainedAt + lifetimeMs,
+        askedAt + lifetimeMs - Math.min(MAX_RENEW_MARGIN_MS, lifetimeMs / 10),
+      expiresAt: askedAt + lifetimeMs,
     };
   }
 }

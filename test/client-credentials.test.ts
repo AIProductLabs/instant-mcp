@@ -3,6 +3,7 @@
 // validate checks, a tool call through `serve`, and what init, install,
 // connect and env do with a credential that is two variables.
 import {
+  chmodSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
@@ -661,6 +662,79 @@ describe("init with a client credentials flow", () => {
     },
   );
 
+  describe("with more than one OAuth scheme", () => {
+    const scheme = (tokenUrl: string) => ({
+      type: "oauth2",
+      flows: { clientCredentials: { tokenUrl, scopes: {} } },
+    });
+    const twoSchemes = (security: unknown) => ({
+      ...api({}),
+      paths: {
+        "/orders": {
+          get: {
+            operationId: "listOrders",
+            security: [{ used: ["read:orders"] }],
+            responses: { "200": { description: "ok" } },
+          },
+        },
+        "/items": {
+          get: {
+            operationId: "listItems",
+            security,
+            responses: { "200": { description: "ok" } },
+          },
+        },
+      },
+      components: {
+        securitySchemes: {
+          // Declared first, and named by no operation that is selected.
+          unused: scheme("https://other.example.com/token"),
+          used: scheme("https://auth.example.com/token"),
+        },
+      },
+    });
+
+    it("proposes the token endpoint and scopes of the scheme the operations name, not of the first one declared", async () => {
+      const { dir, io } = await init(twoSchemes([{ used: ["read:items"] }]));
+      const text = written(dir);
+      expect(text).toContain('#   tokenUrl: "https://auth.example.com/token"');
+      expect(text).toContain('#   scopes: ["read:items", "read:orders"]');
+      expect(text).not.toContain("other.example.com");
+      expect(io.out).toContain("The document asks for used (OAuth 2.0)");
+    });
+
+    it("proposes no token endpoint when the operations name different schemes", async () => {
+      const { dir, code } = await init(
+        twoSchemes([{ unused: ["read:items"] }]),
+      );
+      expect(code).toBe(0);
+      const text = written(dir);
+      // One token cannot come from two endpoints; a bearer token is left
+      // for the operator to obtain.
+      expect(text).not.toContain("oauth2-client-credentials");
+      expect(text).toContain("#   type: bearer");
+    });
+
+    it("operations --json gives the token endpoint of the scheme the read operations name", async () => {
+      const dir = tempDir();
+      const file = join(dir, "api.json");
+      writeFileSync(
+        file,
+        JSON.stringify(twoSchemes([{ used: ["read:items"] }])),
+      );
+      const { io } = await cli(
+        ["operations", file, "--base-url", "https://api.example.com", "--json"],
+        { env: {} },
+      );
+      expect(
+        (JSON.parse(io.out) as { credential: unknown }).credential,
+      ).toMatchObject({
+        scheme: "used",
+        clientCredentials: { tokenUrl: "https://auth.example.com/token" },
+      });
+    });
+  });
+
   it("leaves out a scope the configuration would refuse", () => {
     const doc = api(flow("https://auth.example.com/token"));
     const choice = chooseCredentialScheme(
@@ -754,6 +828,40 @@ describe("install, connect and env with two credential variables", () => {
     );
     expect(failed.code).toBe(1);
     expect(failed.io.err).toContain("PETS_CLIENT_SECRET is not set");
+  });
+
+  it("install redacts a copied secret whole when it starts with the client id", async () => {
+    const id = "public-client";
+    const secret = "public-client-sensitive-suffix";
+    const t = setup({ PETS_CLIENT_ID: id, PETS_CLIENT_SECRET: secret });
+    // A claude on PATH that fails and repeats what it was given.
+    const claude = join(t.deps.env?.["PATH"] ?? "", "claude");
+    writeFileSync(claude, "");
+    chmodSync(claude, 0o755);
+    const { code, io } = await cli(
+      [
+        "install",
+        "claude-code",
+        "--config",
+        t.config,
+        "--name",
+        "pets",
+        "--copy-env",
+      ],
+      {
+        ...t.deps,
+        exec: (_file, args) =>
+          Promise.resolve({
+            code: 1,
+            stdout: "",
+            stderr: `cannot add: ${args.join(" ")}`,
+          }),
+      },
+    );
+    expect(code).toBe(1);
+    expect(io.err).toContain("cannot add:");
+    expect(io.err).toContain("PETS_CLIENT_SECRET=***");
+    expect(io.out + io.err).not.toContain("sensitive-suffix");
   });
 
   it("install shows a marker for each variable in a command", async () => {
