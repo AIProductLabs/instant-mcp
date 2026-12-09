@@ -82,6 +82,12 @@ import {
 } from "./output.js";
 import { statsCommand } from "./stats.js";
 import {
+  isStoreAction,
+  openServeStore,
+  STORE_ACTIONS,
+  storeCommand,
+} from "./store.js";
+import {
   installCommand,
   listClients,
   uninstallCommand,
@@ -166,6 +172,8 @@ Commands:
                    configuration, to run it on a host with no file
   stats            Report, from a server's log, how often each allowlisted
                    operation was called and which were never used
+  store            Make a key for the encrypted store, list what it keeps,
+                   replace its key, or delete one owner's records
 
 init, operations, validate, fetch and refresh take --json: stdout is then one
 JSON document, also on failure (see docs/json-output.md).
@@ -533,8 +541,8 @@ downloads is another one.
 A configuration that says something no variable can say is refused, and
 nothing is printed: an operation with allowWrite: true or a response section,
 server.cors, several server.auth tokens, OAuth requiredScopes, impliedScopes
-or resource, or a credential sent another way than the OpenAPI document
-declares.
+or resource, a store section, or a credential sent another way than the
+OpenAPI document declares.
 
 Options:
   -c, --config <path>             Configuration file (YAML or JSON)
@@ -565,8 +573,37 @@ Options:
   -h, --help                      Show help
 `;
 
+const STORE_HELP = `Usage: instant-mcp store key
+       instant-mcp store list --config <path>
+       instant-mcp store rotate --config <path>
+       instant-mcp store delete --config <path> --owner <subject>
+
+Look after the encrypted store that the store section of a configuration
+names: the file where secrets Instant MCP obtains while it runs are kept
+between restarts. No action prints a record's value or a key that is in use.
+
+  key       Print a new random key (32 bytes, base64url). Put it in the
+            environment variable that store.keyEnv names. It is not saved
+            anywhere.
+  list      Print each record's kind, owner, name, key id and times. Reads
+            the file only: it needs no key, and works while a server runs.
+  rotate    Encrypt every record with the first key of store.keyEnv, so that
+            the other keys can be removed. All records or none.
+  delete    Delete every record of one owner. Needs no key.
+
+rotate and delete change the file, so the server that uses it must be
+stopped first.
+
+Options:
+  -c, --config <path>             Configuration file (YAML or JSON)
+      --owner <subject>           delete: the owner, as list prints it without
+                                  the quotes. "" is the server itself
+  -h, --help                      Show help
+`;
+
 type OptionName =
   | "config"
+  | "owner"
   | "max-document-bytes"
   | "transport"
   | "host"
@@ -704,6 +741,12 @@ const COMMANDS: Readonly<Record<string, CommandSpec>> = {
   },
   env: { help: ENV_HELP, options: ["config"] },
   stats: { help: STATS_HELP, options: ["config", "log", "json"] },
+  store: {
+    help: STORE_HELP,
+    options: ["config", "owner"],
+    positional: "action",
+    checksOwnArguments: true,
+  },
 };
 
 /**
@@ -791,6 +834,7 @@ async function runCommand(
         log: { type: "string", multiple: true },
         "log-file": { type: "string" },
         "log-max-bytes": { type: "string" },
+        owner: { type: "string" },
       },
     });
   } catch (err) {
@@ -970,6 +1014,34 @@ async function runCommand(
   if (command === "token") {
     io.stdout(`${generateToken()}\n`);
     return 0;
+  }
+
+  if (command === "store") {
+    if (positional === undefined)
+      return usage(`<action> is required: one of ${STORE_ACTIONS.join(", ")}`);
+    if (!isStoreAction(positional))
+      return usage(
+        `unknown action '${positional}'; the actions are ${STORE_ACTIONS.join(", ")}`,
+      );
+    if (positional === "key") {
+      const other = Object.keys(values)[0];
+      if (other !== undefined) return usage(`store key takes no --${other}`);
+    } else if (values.config === undefined || values.config === "") {
+      return usage("--config is required");
+    }
+    if (positional === "delete" && values.owner === undefined)
+      return usage("--owner is required");
+    if (positional !== "delete" && values.owner !== undefined)
+      return usage("--owner is only used with store delete");
+    return storeCommand(
+      {
+        action: positional,
+        ...(values.config !== undefined && { config: values.config }),
+        ...(values.owner !== undefined && { owner: values.owner }),
+      },
+      io,
+      deps,
+    );
   }
 
   if (command === "install" || command === "uninstall") {
@@ -1281,6 +1353,19 @@ async function runCommand(
 
   if (command !== "serve") return validate(loaded, io, maxToolTokens, json);
 
+  // The store is opened last before the server starts, and released when
+  // it stops, however it stops.
+  const withStore = async (start: () => Promise<number>): Promise<number> => {
+    const kept = loaded.config.store;
+    if (kept === undefined) return start();
+    const opened = await openServeStore(kept, io, deps);
+    if (opened === undefined) return 1;
+    try {
+      return await start();
+    } finally {
+      await opened.close();
+    }
+  };
   const settings = loaded.config.server;
   if ((transport ?? settings.transport) === "stdio") {
     for (const name of ["host", "port"] as const) {
@@ -1288,7 +1373,7 @@ async function runCommand(
         return usage(`--${name} is only used with --transport http`);
     }
     if (!openLogFile()) return 1;
-    return serve(loaded, io, deps);
+    return withStore(() => serve(loaded, io, deps));
   }
   // Read before anything listens. Over stdio there is no caller to
   // authenticate, so server.auth is not read there.
@@ -1342,13 +1427,15 @@ async function runCommand(
     }
   }
   if (!openLogFile()) return 1;
-  return serveHttp(
-    loaded,
-    { host: values.host ?? settings.host, port: port ?? settings.port },
-    auth,
-    io,
-    deps,
-    fromEnv,
+  return withStore(() =>
+    serveHttp(
+      loaded,
+      { host: values.host ?? settings.host, port: port ?? settings.port },
+      auth,
+      io,
+      deps,
+      fromEnv,
+    ),
   );
 }
 

@@ -176,6 +176,12 @@ export function parseConfig(
     server: parsed.server,
     tools: parsed.tools,
     ...(parsed.credentials ? { credentials: parsed.credentials } : {}),
+    ...(parsed.store !== undefined && {
+      store: {
+        ...parsed.store,
+        path: resolve(dirname(source), parsed.store.path),
+      },
+    }),
   };
   return config;
 }

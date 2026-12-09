@@ -75,6 +75,27 @@ These come from `instant-mcp serve --transport http`.
 | `--port is only used with --transport http`                | Add `--transport http`, or set `server.transport: http` in the file.                                                                                                                                    |
 | The client gets `403`                                      | The server listens on a loopback address and the request's `Host` or `Origin` header names a host other than `localhost` or `127.0.0.1`. Connect to `http://127.0.0.1:<port>/mcp` directly rather than through another name. |
 
+### The store
+
+These come from `instant-mcp serve` when the configuration has a `store` section, and from
+`instant-mcp store`. See [Keep secrets between restarts](keep-secrets-between-restarts.md). None of
+them quotes a key or a record's value.
+
+| Message | What to do |
+| --- | --- |
+| `store.keyEnv: environment variable NAME is not set; ...` | The first variable `store.keyEnv` names holds the key that encrypts, and must be set where the server runs. `instant-mcp store key` makes a key. |
+| `store.keyEnv: environment variable NAME does not hold a store key: ...` | The value is not 43 base64url characters. Paste the key as `store key` printed it, without quotes or a line end. |
+| `the store file <path> can be read or written by other users (mode 644); run: chmod 600 <path>` | Run the command it gives. The file must be the owner's alone. |
+| `the store file <path> is a symbolic link; ...`, `is not a regular file` | `store.path` must name the file itself. |
+| `the store <path> is in use by another instant-mcp process (pid N): ...` | A server has the store open. Stop it before `store rotate` or `store delete`, and give each server its own store. If no such process runs, delete the `.lock` file the message names. |
+| `cannot lock the store <path>: its directory does not exist` (also `permission denied`) | Create the directory of `store.path`, or name a file in a directory the server can write. |
+| `the store file <path> is damaged: ...` | The file is not a store document. Restore it from a backup, or move it away: the server then starts with an empty store and people sign in again. |
+| `the store file <path> has format version N, ...` | A newer version of Instant MCP wrote the file. Run that version. |
+| `N record(s) in the store <path> were encrypted with a key that is not in store.keyEnv (key id ...)` | The key in the environment is not the one the records were written with. Set the right key. `store list` shows which records carry which key id; `store delete --owner` removes records whose key is lost. |
+| `N record(s) in the store <path> cannot be read with the keys given, so nothing was changed: ...` | From `store rotate`. Add the variable that holds the old key to `store.keyEnv`, after the new one, or delete the records it names. |
+| `warning: record "<kind>" "<name>" of owner "<owner>" in the store does not decrypt: ...` | Not an error: `serve` started. That record was changed in the file or is damaged, and reading it fails. Delete it with `store delete --owner`, or restore the file from a backup. |
+| `<file> has no store section` | `instant-mcp store list`, `rotate` and `delete` read `store` from the configuration. Add the section. |
+
 ### Running from an API URL
 
 These come from `instant-mcp serve --api`. See [Run from an API URL](run-from-an-api-url.md).

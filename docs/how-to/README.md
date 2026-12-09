@@ -21,6 +21,7 @@ with [Getting started](../getting-started.md). Every field is described in the
 | Reach an API on my machine or my company's network  | [Use an API on your own network](private-network.md)     |
 | Let a client on another machine connect             | [Require a token over HTTP](require-a-token.md)          |
 | Let people sign in from Claude or ChatGPT           | [Let people sign in with OAuth](sign-in-with-oauth.md)   |
+| Keep what people signed in with when the server restarts | [Keep secrets between restarts](keep-secrets-between-restarts.md) |
 | Run it in a container, without Node.js              | [Run with Docker](run-with-docker.md)                    |
 | Run it on a host that takes variables, not files    | [Configure a hosted server from environment variables](configure-from-environment.md) |
 | Connect a client that runs in a web page            | [Connect a client that runs in a browser](connect-from-a-browser.md) |

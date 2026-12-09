@@ -36,6 +36,7 @@ The first release includes the execution MCP server. An agent-facing builder MCP
 - **Shipped:** Inbound authentication for the HTTP transport: a bearer token, or OAuth access tokens from your identity provider
 - **Shipped:** One OCI container image, `ghcr.io/aiproductlabs/instant-mcp`, for `linux/amd64` and `linux/arm64`, with the same runtime configuration model. It is published with each release, starting with the first release after 0.3.0. See [Run with Docker](how-to/run-with-docker.md).
 - **Planned:** OAuth client credentials for the upstream API ([#41](https://github.com/AIProductLabs/instant-mcp/issues/41))
+- **Shipped:** An encrypted local store for the secrets a credential obtains while the server runs, with the `store` command to make a key, list records, replace the key and delete one owner's records ([#135](https://github.com/AIProductLabs/instant-mcp/issues/135)). No credential type writes to it yet. See [Keep secrets between restarts](how-to/keep-secrets-between-restarts.md).
 - **Shipped:** Mounted configuration and container secret guidance, in [Run with Docker](how-to/run-with-docker.md)
 - **Shipped:** Starting a server from environment variables alone, with no configuration file, and `instant-mcp env` to print them for an existing read-only configuration ([#35](https://github.com/AIProductLabs/instant-mcp/issues/35))
 - **Not built:** Optional in-memory cache for development; documented cache adapter contract
