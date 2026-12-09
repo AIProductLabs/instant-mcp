@@ -1,0 +1,168 @@
+// Library entry: API descriptions (see docs/library.md). One function reads
+// an OpenAPI 3.0/3.1 or Swagger 2.0 document from a file, a URL or a string,
+// under the limits and network rules the CLI applies.
+import { resolve } from "node:path";
+import {
+  DEFAULT_MAX_DOCUMENT_BYTES,
+  DEFAULT_TIMEOUT_MS,
+  MAX_DOCUMENT_BYTES_LIMIT,
+} from "../config/index.js";
+import { downloadDescription } from "../fetch/index.js";
+import {
+  formatForPath,
+  loadOpenApiBytes,
+  OpenApiLoadError,
+  readBoundedBytes,
+  sha256Hex,
+  type ApiDescription,
+  type DocumentFormat,
+} from "../openapi/index.js";
+
+/** Tells a URL from a local path, as the CLI does. */
+const URL_SCHEME = /^[A-Za-z][A-Za-z0-9+.-]*:\/\//;
+
+/** The text of a description that is neither a file nor at a URL. */
+export interface DescriptionText {
+  readonly text: string;
+  /** Default: `json` when the text starts with `{`, otherwise `yaml`. */
+  readonly format?: "json" | "yaml";
+}
+
+/**
+ * Where a description is read from: the path of a local file, an `https:`
+ * URL (as a string or a `URL`), or the document's text.
+ */
+export type DescriptionSource = string | URL | DescriptionText;
+
+export interface LoadApiDescriptionOptions {
+  /**
+   * The largest document accepted, in bytes. Default 5 MiB, at most 64 MiB.
+   * A download stops once it is longer.
+   */
+  readonly maxDocumentBytes?: number;
+  /**
+   * For a URL: allow plain `http:` and a private, loopback, link-local or
+   * reserved address. Default false. Redirects are checked the same way.
+   */
+  readonly allowPrivateNetwork?: boolean;
+  /** For a URL: the time for the whole download, redirects included. Default 30 seconds. */
+  readonly timeoutMs?: number;
+  /**
+   * The lower-case hex SHA-256 the document's bytes must have, as
+   * `api.source.sha256` pins it. Default: not checked.
+   */
+  readonly sha256?: string;
+  /** A relative file path is resolved from here. Default: the working directory. */
+  readonly cwd?: string;
+}
+
+// The descriptions this module returned. What the catalog is built from is
+// untrusted input that must have been validated (constitution, principle
+// II), so the functions that take a description accept these only.
+const loaded = new WeakSet<ApiDescription>();
+
+/** Throws unless `description` came from {@link loadApiDescription}. */
+export function assertLoaded(description: ApiDescription): void {
+  if (!loaded.has(description))
+    throw new TypeError(
+      "the description must be the object loadApiDescription returned: " +
+        "a description is validated when it is loaded, and a copy or a hand-made one was not",
+    );
+}
+
+/** Mark a description this package loaded and validated itself. */
+export function markLoaded(description: ApiDescription): ApiDescription {
+  loaded.add(description);
+  return description;
+}
+
+function sniff(bytes: Uint8Array): DocumentFormat {
+  // YAML is a superset of JSON, so this only picks the parser whose
+  // messages fit the document.
+  for (const byte of bytes) {
+    if (byte === 0x20 || byte === 0x09 || byte === 0x0a || byte === 0x0d)
+      continue;
+    return byte === 0x7b ? "json" : "yaml";
+  }
+  return "yaml";
+}
+
+/**
+ * Load an OpenAPI 3.0/3.1 or Swagger 2.0 document and return its operations
+ * and the warnings about what was left out. The document is untrusted: it is
+ * read up to a size limit, parsed under the loader's limits, and every text
+ * taken from it is cleaned. A URL is downloaded without credentials, and a
+ * private address is refused unless `allowPrivateNetwork` is set.
+ *
+ * Rejects with `OpenApiLoadError` when the document cannot be read or is not
+ * a description, and with `DescriptionFetchError` when a download fails.
+ * Both carry a `code`.
+ */
+export async function loadApiDescription(
+  source: DescriptionSource,
+  options: LoadApiDescriptionOptions = {},
+): Promise<ApiDescription> {
+  const maxBytes = options.maxDocumentBytes ?? DEFAULT_MAX_DOCUMENT_BYTES;
+  if (
+    !Number.isSafeInteger(maxBytes) ||
+    maxBytes < 1 ||
+    maxBytes > MAX_DOCUMENT_BYTES_LIMIT
+  )
+    throw new RangeError(
+      `maxDocumentBytes must be an integer from 1 to ${MAX_DOCUMENT_BYTES_LIMIT}`,
+    );
+
+  let bytes: Uint8Array;
+  let format: DocumentFormat;
+  let what: string;
+  if (
+    source instanceof URL ||
+    (typeof source === "string" && URL_SCHEME.test(source))
+  ) {
+    const { bytes: body, finalUrl } = await downloadDescription(
+      String(source),
+      {
+        maxBytes,
+        timeoutMs: options.timeoutMs ?? DEFAULT_TIMEOUT_MS,
+        allowPrivateNetwork: options.allowPrivateNetwork ?? false,
+      },
+    );
+    bytes = body;
+    format = sniff(bytes);
+    // Without the query string, which may carry a token.
+    what = `${finalUrl.origin}${finalUrl.pathname}`;
+  } else if (typeof source === "string") {
+    const path = resolve(options.cwd ?? process.cwd(), source);
+    bytes = await readBoundedBytes(path, maxBytes);
+    format = formatForPath(path);
+    what = path;
+  } else if (
+    typeof source === "object" &&
+    source !== null &&
+    typeof source.text === "string"
+  ) {
+    bytes = new TextEncoder().encode(source.text);
+    if (bytes.byteLength > maxBytes)
+      throw new OpenApiLoadError(
+        "too-large",
+        `OpenAPI document is ${bytes.byteLength} bytes; the limit is ${maxBytes}`,
+      );
+    format = source.format ?? sniff(bytes);
+    what = "the document";
+  } else {
+    throw new TypeError(
+      "the source must be a file path, a URL, or an object with the document's text",
+    );
+  }
+
+  const expected = options.sha256?.toLowerCase();
+  if (expected !== undefined) {
+    const actual = sha256Hex(bytes);
+    if (actual !== expected)
+      throw new OpenApiLoadError(
+        "hash-mismatch",
+        `${what} does not match the expected SHA-256: expected ${expected}, actual ${actual}`,
+      );
+  }
+  return markLoaded(loadOpenApiBytes(bytes, format));
+}

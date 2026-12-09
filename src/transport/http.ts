@@ -23,6 +23,11 @@ export const CORS_EXPOSED_HEADERS = "WWW-Authenticate, x-request-id";
 export const CORS_MAX_AGE_SECONDS = 600;
 /** Longest a request may take from arrival to its response. */
 export const DEFAULT_REQUEST_TIMEOUT_MS = 35_000;
+/**
+ * Added to the upstream call's own timeout (`http.timeoutMs`) for the limit
+ * on a request: room for the response to be written after the call ends.
+ */
+export const REQUEST_TIMEOUT_MARGIN_MS = 5_000;
 /** How long `close` waits for requests in flight before cutting them off. */
 export const DEFAULT_SHUTDOWN_GRACE_MS = 10_000;
 
@@ -30,7 +35,20 @@ export const DEFAULT_SHUTDOWN_GRACE_MS = 10_000;
 const HEADERS_TIMEOUT_MS = 15_000;
 const RECEIVE_TIMEOUT_MS = 30_000;
 
-export interface HttpTransportOptions {
+/** How the connection a request arrived on is addressed. */
+export interface LocalEndpoint {
+  /**
+   * True when the connection was accepted on a loopback address. The Host
+   * and Origin headers are then checked against `allowedHosts`.
+   */
+  readonly loopback: boolean;
+  /** Host names accepted on a loopback address, as `URL` writes them. */
+  readonly allowedHosts: ReadonlySet<string>;
+  /** Set to refuse the request with `403` and this message. */
+  readonly refuse?: string;
+}
+
+export interface McpRequestHandlerOptions {
   /**
    * Builds the MCP server for one request. The transport is stateless: every
    * request gets its own server and no session is kept between requests.
@@ -38,11 +56,6 @@ export interface HttpTransportOptions {
   readonly createServer: () => Server;
   /** Reported by `GET /healthz`. */
   readonly info: { readonly version: string; readonly toolCount: number };
-  /**
-   * Default 127.0.0.1. Must be a loopback address unless `auth` is set; see
-   * {@link BindRefusedError}.
-   */
-  readonly host?: string;
   /**
    * Inbound authentication for `/mcp`: a shared token or OAuth. Without it
    * every caller is accepted, and the server only binds to a loopback
@@ -56,10 +69,18 @@ export interface HttpTransportOptions {
    * headers. Default: none, and no response from `/mcp` has CORS headers.
    */
   readonly corsOrigins?: readonly string[];
-  /** Default 3000. 0 picks a free port. */
-  readonly port?: number;
   readonly maxRequestBytes?: number;
   readonly requestTimeoutMs?: number;
+}
+
+export interface HttpTransportOptions extends McpRequestHandlerOptions {
+  /**
+   * Default 127.0.0.1. Must be a loopback address unless `auth` is set; see
+   * {@link BindRefusedError}.
+   */
+  readonly host?: string;
+  /** Default 3000. 0 picks a free port. */
+  readonly port?: number;
   readonly shutdownGraceMs?: number;
 }
 
@@ -95,114 +116,31 @@ export function isLoopbackAddress(address: string): boolean {
 }
 
 /**
- * Serves MCP over Streamable HTTP on `POST /mcp`, plus `GET /healthz` and,
- * with OAuth, the protected resource metadata. Everything else is 404.
- * Requests are answered with plain JSON; the server opens no streams and keeps no sessions, so it works behind a load balancer.
+ * Answers the requests of the Streamable HTTP transport: `POST /mcp`, plus
+ * `GET /healthz` and, with OAuth, the protected resource metadata.
+ * Everything else is 404. Requests are answered with plain JSON; no stream is
+ * opened and no session is kept, so it works behind a load balancer. It does
+ * not listen: {@link HttpTransportAdapter} does, and a host that embeds the
+ * runtime passes {@link McpRequestHandler.handle} to its own server.
  */
-export class HttpTransportAdapter {
-  readonly #options: HttpTransportOptions;
+export class McpRequestHandler {
+  readonly #options: McpRequestHandlerOptions;
   readonly #corsOrigins: ReadonlySet<string>;
-  readonly #inFlight = new Set<http.ServerResponse>();
-  #http: http.Server | undefined;
-  #allowedHosts = new Set<string>();
-  /** True while bound to a loopback address; see {@link #route}. */
-  #loopback = true;
-  #closing = false;
-  #closed: Promise<void> | undefined;
+  readonly #local: (req: http.IncomingMessage) => LocalEndpoint;
 
-  constructor(options: HttpTransportOptions) {
+  constructor(
+    options: McpRequestHandlerOptions,
+    local: (req: http.IncomingMessage) => LocalEndpoint,
+  ) {
     this.#options = options;
     this.#corsOrigins = new Set(options.corsOrigins ?? []);
+    this.#local = local;
   }
 
-  /**
-   * Start listening and resolve to the MCP endpoint URL. Throws
-   * {@link BindRefusedError} for a host that is not loopback when there is
-   * no inbound authentication, and {@link HttpListenError} when the address
-   * cannot be used.
-   */
-  async listen(): Promise<string> {
-    if (this.#http !== undefined) throw new Error("already listening");
-    const host = this.#options.host ?? DEFAULT_HTTP_HOST;
-    const address = await resolveBindAddress(
-      host,
-      this.#options.auth !== undefined,
-    );
-    this.#loopback = isLoopbackAddress(address);
-
-    const server = http.createServer((req, res) => this.#onRequest(req, res));
-    server.headersTimeout = HEADERS_TIMEOUT_MS;
-    server.requestTimeout = RECEIVE_TIMEOUT_MS;
-    const port = this.#options.port ?? DEFAULT_HTTP_PORT;
-    await new Promise<void>((resolve, reject) => {
-      server.once("error", (error: NodeJS.ErrnoException) => {
-        const reason =
-          error.code === "EADDRINUSE"
-            ? "the port is already in use"
-            : error.code === "EACCES"
-              ? "permission denied"
-              : (error.code ?? "unknown error");
-        reject(
-          new HttpListenError(`cannot listen on ${host}:${port}: ${reason}`),
-        );
-      });
-      server.listen(port, address, resolve);
-    });
-    this.#http = server;
-    this.#closed = new Promise((resolve) => server.once("close", resolve));
-
-    const bound = server.address() as AddressInfo;
-    const boundHost = bound.family === "IPv6" ? `[${address}]` : address;
-    // Stored the way `URL` writes a host name, which is how the Host and
-    // Origin headers are compared: `[::ffff:127.0.0.1]` becomes
-    // `[::ffff:7f00:1]`, and `LOCALHOST` becomes `localhost`.
-    this.#allowedHosts = new Set(
-      ["localhost", "127.0.0.1", "[::1]", boundHost, host].flatMap((name) => {
-        const hostname = urlHostname(name);
-        return hostname === undefined ? [] : [hostname];
-      }),
-    );
-    return `http://${boundHost}:${bound.port}${MCP_PATH}`;
-  }
-
-  /** Resolves once the server has stopped. */
-  async closed(): Promise<void> {
-    await this.#closed;
-  }
-
-  /**
-   * Stop accepting connections, let requests in flight finish for up to the
-   * grace period, then close what is left. Resolves to the number of
-   * requests that were cut off.
-   */
-  async close(): Promise<number> {
-    const server = this.#http;
-    if (server === undefined) return 0;
-    if (!this.#closing) {
-      this.#closing = true;
-      server.close();
-      server.closeIdleConnections();
-    }
-    let cutOff = 0;
-    const timer = setTimeout(() => {
-      cutOff = this.#inFlight.size;
-      server.closeAllConnections();
-    }, this.#options.shutdownGraceMs ?? DEFAULT_SHUTDOWN_GRACE_MS);
-    await this.#closed;
-    clearTimeout(timer);
-    return cutOff;
-  }
-
-  #onRequest(req: http.IncomingMessage, res: http.ServerResponse): void {
+  /** Answer one request. Never throws and never rejects. */
+  handle(req: http.IncomingMessage, res: http.ServerResponse): void {
     const requestId = randomUUID();
     res.setHeader("x-request-id", requestId);
-    this.#inFlight.add(res);
-    res.once("close", () => {
-      this.#inFlight.delete(res);
-      // A keep-alive connection that has just answered its last request is
-      // idle; close it so shutdown is not held up by it.
-      if (this.#closing) setImmediate(() => this.#http?.closeIdleConnections());
-    });
     withRequestId(requestId, () => {
       this.#route(req, res).catch(() => {
         // No detail: an unexpected error may quote request data.
@@ -230,13 +168,15 @@ export class HttpTransportAdapter {
       origin !== undefined && this.#corsOrigins.has(origin)
         ? origin
         : undefined;
-    if (this.#loopback) {
-      if (!this.#hostAllowed(req.headers.host))
+    const local = this.#local(req);
+    if (local.refuse !== undefined) return fail(res, 403, local.refuse);
+    if (local.loopback) {
+      if (!hostAllowed(req.headers.host, local.allowedHosts))
         return fail(res, 403, "Host header is not allowed");
       if (
         origin !== undefined &&
         corsOrigin === undefined &&
-        !this.#originAllowed(origin)
+        !originAllowed(origin, local.allowedHosts)
       )
         return fail(res, 403, "Origin header is not allowed");
     }
@@ -346,24 +286,144 @@ export class HttpTransportAdapter {
     whenOver.push(closeServer);
     await transport.handleRequest(req, res, message);
   }
+}
 
-  #hostAllowed(header: string | undefined): boolean {
-    if (header === undefined || !/^[A-Za-z0-9.\-:[\]]+$/.test(header))
-      return false;
-    const hostname = urlHostname(header);
-    return hostname !== undefined && this.#allowedHosts.has(hostname);
+function hostAllowed(
+  header: string | undefined,
+  allowedHosts: ReadonlySet<string>,
+): boolean {
+  if (header === undefined || !/^[A-Za-z0-9.\-:[\]]+$/.test(header))
+    return false;
+  const hostname = urlHostname(header);
+  return hostname !== undefined && allowedHosts.has(hostname);
+}
+
+function originAllowed(
+  header: string,
+  allowedHosts: ReadonlySet<string>,
+): boolean {
+  try {
+    const url = new URL(header);
+    return (
+      (url.protocol === "http:" || url.protocol === "https:") &&
+      allowedHosts.has(url.hostname)
+    );
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Listens for the Streamable HTTP transport and hands each request to a
+ * {@link McpRequestHandler}. It owns what a listener decides: the address,
+ * the loopback-only rule, and shutdown.
+ */
+export class HttpTransportAdapter {
+  readonly #options: HttpTransportOptions;
+  readonly #handler: McpRequestHandler;
+  readonly #inFlight = new Set<http.ServerResponse>();
+  #http: http.Server | undefined;
+  #allowedHosts = new Set<string>();
+  /** True while bound to a loopback address; see {@link LocalEndpoint}. */
+  #loopback = true;
+  #closing = false;
+  #closed: Promise<void> | undefined;
+
+  constructor(options: HttpTransportOptions) {
+    this.#options = options;
+    this.#handler = new McpRequestHandler(options, () => ({
+      loopback: this.#loopback,
+      allowedHosts: this.#allowedHosts,
+    }));
   }
 
-  #originAllowed(header: string): boolean {
-    try {
-      const url = new URL(header);
-      return (
-        (url.protocol === "http:" || url.protocol === "https:") &&
-        this.#allowedHosts.has(url.hostname)
-      );
-    } catch {
-      return false;
+  /**
+   * Start listening and resolve to the MCP endpoint URL. Throws
+   * {@link BindRefusedError} for a host that is not loopback when there is
+   * no inbound authentication, and {@link HttpListenError} when the address
+   * cannot be used.
+   */
+  async listen(): Promise<string> {
+    if (this.#http !== undefined) throw new Error("already listening");
+    const host = this.#options.host ?? DEFAULT_HTTP_HOST;
+    const address = await resolveBindAddress(
+      host,
+      this.#options.auth !== undefined,
+    );
+    this.#loopback = isLoopbackAddress(address);
+
+    const server = http.createServer((req, res) => this.#onRequest(req, res));
+    server.headersTimeout = HEADERS_TIMEOUT_MS;
+    server.requestTimeout = RECEIVE_TIMEOUT_MS;
+    const port = this.#options.port ?? DEFAULT_HTTP_PORT;
+    await new Promise<void>((resolve, reject) => {
+      server.once("error", (error: NodeJS.ErrnoException) => {
+        const reason =
+          error.code === "EADDRINUSE"
+            ? "the port is already in use"
+            : error.code === "EACCES"
+              ? "permission denied"
+              : (error.code ?? "unknown error");
+        reject(
+          new HttpListenError(`cannot listen on ${host}:${port}: ${reason}`),
+        );
+      });
+      server.listen(port, address, resolve);
+    });
+    this.#http = server;
+    this.#closed = new Promise((resolve) => server.once("close", resolve));
+
+    const bound = server.address() as AddressInfo;
+    const boundHost = bound.family === "IPv6" ? `[${address}]` : address;
+    // Stored the way `URL` writes a host name, which is how the Host and
+    // Origin headers are compared: `[::ffff:127.0.0.1]` becomes
+    // `[::ffff:7f00:1]`, and `LOCALHOST` becomes `localhost`.
+    this.#allowedHosts = new Set(
+      ["localhost", "127.0.0.1", "[::1]", boundHost, host].flatMap((name) => {
+        const hostname = urlHostname(name);
+        return hostname === undefined ? [] : [hostname];
+      }),
+    );
+    return `http://${boundHost}:${bound.port}${MCP_PATH}`;
+  }
+
+  /** Resolves once the server has stopped. */
+  async closed(): Promise<void> {
+    await this.#closed;
+  }
+
+  /**
+   * Stop accepting connections, let requests in flight finish for up to the
+   * grace period, then close what is left. Resolves to the number of
+   * requests that were cut off.
+   */
+  async close(): Promise<number> {
+    const server = this.#http;
+    if (server === undefined) return 0;
+    if (!this.#closing) {
+      this.#closing = true;
+      server.close();
+      server.closeIdleConnections();
     }
+    let cutOff = 0;
+    const timer = setTimeout(() => {
+      cutOff = this.#inFlight.size;
+      server.closeAllConnections();
+    }, this.#options.shutdownGraceMs ?? DEFAULT_SHUTDOWN_GRACE_MS);
+    await this.#closed;
+    clearTimeout(timer);
+    return cutOff;
+  }
+
+  #onRequest(req: http.IncomingMessage, res: http.ServerResponse): void {
+    this.#inFlight.add(res);
+    res.once("close", () => {
+      this.#inFlight.delete(res);
+      // A keep-alive connection that has just answered its last request is
+      // idle; close it so shutdown is not held up by it.
+      if (this.#closing) setImmediate(() => this.#http?.closeIdleConnections());
+    });
+    this.#handler.handle(req, res);
   }
 }
 
@@ -371,7 +431,7 @@ export class HttpTransportAdapter {
  * The host name of a `host` or `host:port` value, normalized as `URL` does.
  * A bare IPv6 address is accepted without its brackets.
  */
-function urlHostname(host: string): string | undefined {
+export function urlHostname(host: string): string | undefined {
   const bare = host.replace(/^\[(.*)\]$/, "$1");
   try {
     return new URL(`http://${isIP(bare) === 6 ? `[${bare}]` : host}`).hostname;

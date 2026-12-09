@@ -111,6 +111,8 @@ export interface ToolCatalog {
 /** The catalog cannot be built from this description and configuration. */
 export class CatalogError extends Error {
   override readonly name = "CatalogError";
+  /** The same for every catalog error; it does not change between releases. */
+  readonly code = "invalid-catalog";
   constructor(readonly issues: readonly string[]) {
     super(
       `Cannot build the tool catalog:\n${issues.map((i) => `  - ${i}`).join("\n")}`,

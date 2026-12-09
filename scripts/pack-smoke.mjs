@@ -1,14 +1,22 @@
 // Packs the package, installs the tarball into an empty directory, and runs
 // the installed CLI. This catches a package that builds but does not run once
 // installed (a missing file, a broken bin entry, a dependency left in
-// devDependencies). The checks on the installed CLI are in smoke-lib.mjs,
+// devDependencies), and a library entry that does not resolve or has no
+// types. The checks on the installed CLI are in smoke-lib.mjs,
 // which published-smoke.mjs runs against the version on npm after a release.
 //
 //   npm run smoke:pack
 //
 // The script builds first, then packs with --ignore-scripts so that lifecycle
 // output cannot mix into the JSON that `npm pack --json` prints.
-import { mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import process from "node:process";
@@ -28,6 +36,86 @@ const SCHEMAS = [
   "schema/instant-mcp.v1.schema.json",
   "schema/cli-output.v1.schema.json",
 ];
+
+/**
+ * Type-checks a program that imports the installed package by its name, with
+ * the TypeScript of this checkout: the declarations resolve through
+ * "exports", every type test/library-exports.json lists is there, and the
+ * functions are typed (a wrong argument is an error, so nothing is `any`).
+ * Only here and not after a release: this needs the development tools.
+ */
+function checkTypes(installDir) {
+  const { types } = JSON.parse(
+    readFileSync(join(ROOT, "test", "library-exports.json"), "utf8"),
+  );
+  writeFileSync(
+    join(installDir, "library-types.ts"),
+    [
+      'import http from "node:http";',
+      "import {",
+      "  buildCatalog,",
+      "  createHttpHandler,",
+      "  createRuntime,",
+      "  loadApiDescription,",
+      "  loadConfig,",
+      '} from "instant-mcp";',
+      `import type {\n${types.map((name) => `  ${name},`).join("\n")}\n} from "instant-mcp";`,
+      `export type All = [\n${types.map((name) => `  ${name},`).join("\n")}\n];`,
+      "",
+      'const loaded = await loadConfig("instant-mcp.yaml");',
+      "if (loaded.ok) {",
+      "  const config: RuntimeConfig = loaded.config;",
+      "  const description: ApiDescription = await loadApiDescription(config.api.openapi);",
+      "  const names: string[] = buildCatalog(config, description).tools.map((tool) => tool.name);",
+      "  const runtime: Runtime = await createRuntime(config, { env: process.env });",
+      "  http.createServer(await createHttpHandler(runtime));",
+      "  // @ts-expect-error a number is not a tool name",
+      "  const wrong: number = names[0];",
+      "  // @ts-expect-error the catalog is not part of the public runtime",
+      "  runtime.catalog;",
+      "  void wrong;",
+      "} else {",
+      "  const issues: readonly ConfigIssue[] = loaded.issues;",
+      "  void issues;",
+      "}",
+      "// @ts-expect-error a description is not loaded from a number",
+      "void loadApiDescription(42);",
+      "",
+    ].join("\n"),
+  );
+  writeFileSync(
+    join(installDir, "tsconfig.json"),
+    JSON.stringify({
+      compilerOptions: {
+        target: "ES2022",
+        module: "NodeNext",
+        moduleResolution: "NodeNext",
+        strict: true,
+        noEmit: true,
+        skipLibCheck: true,
+        typeRoots: [join(ROOT, "node_modules", "@types")],
+        types: ["node"],
+      },
+      files: ["library-types.ts"],
+    }),
+  );
+  writeFileSync(
+    join(installDir, "package.json"),
+    '{ "private": true, "type": "module" }\n',
+  );
+  const tsc = join(ROOT, "node_modules", "typescript", "bin", "tsc");
+  if (!existsSync(tsc)) {
+    fail("TypeScript is not installed in the checkout; run npm ci first");
+    return;
+  }
+  try {
+    runCommand(process.execPath, [tsc, "-p", installDir], installDir);
+  } catch (error) {
+    fail(
+      `a program that imports "instant-mcp" does not type-check:\n${error.stdout ?? error.message}`,
+    );
+  }
+}
 
 function fail(message) {
   process.stderr.write(`pack-smoke: ${message}\n`);
@@ -63,6 +151,9 @@ try {
     "README.md",
     "LICENSE",
     "dist/cli/main.js",
+    // The library entry and its declarations ("exports" in package.json).
+    "dist/index.js",
+    "dist/index.d.ts",
     ...SCHEMAS,
   ]) {
     if (!paths.includes(required)) {
@@ -78,6 +169,9 @@ try {
   for (const failure of await smokeInstalled(installDir, pkg.version)) {
     fail(failure);
   }
+
+  // 4. Type-check a program that imports the package.
+  checkTypes(installDir);
 
   if (process.exitCode === undefined) {
     process.stdout.write(`installed instant-mcp ${pkg.version}: ${PASSED}\n`);

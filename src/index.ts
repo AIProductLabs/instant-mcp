@@ -1,2 +1,96 @@
-export { run } from "./cli/run.js";
-export type { CliDeps, CliIo } from "./cli/run.js";
+// The library entry of the package: `import { ... } from "instant-mcp"`.
+// Everything exported here is covered by semantic versioning, and nothing
+// else in the package can be imported (see docs/library.md and
+// specs/129-library-entry-point). test/library-exports.json lists the names;
+// a name added or removed here without that file fails the tests.
+//
+// Importing this module does nothing: it reads no file and no environment
+// variable, and writes nothing.
+
+// Configuration.
+export {
+  loadConfig,
+  validateConfig,
+  type ConfigOptions,
+  type ConfigResult,
+  type ConfigText,
+  type Env,
+  type LoadConfigOptions,
+  type ValidateConfigOptions,
+} from "./lib/config.js";
+export type {
+  ApiSourcePin,
+  BearerAuthRef,
+  ConfigIssue,
+  CredentialsRef,
+  HttpSettings,
+  OAuthAuthRef,
+  OperationPolicy,
+  ResponseOptions,
+  RuntimeConfig,
+  ServerAuthRef,
+  ServerCors,
+  ServerSettings,
+  ServerTransport,
+  ToolMode,
+  ToolSettings,
+} from "./config/index.js";
+
+// API descriptions.
+export {
+  loadApiDescription,
+  type DescriptionSource,
+  type DescriptionText,
+  type LoadApiDescriptionOptions,
+} from "./lib/description.js";
+export type {
+  ApiDescription,
+  DescriptionFormat,
+  HttpMethod,
+  JsonSchema,
+  LoadWarning,
+  LoadWarningCode,
+  NormalizedOperation,
+  NormalizedParameter,
+  NormalizedRequestBody,
+  OpenApiLoadErrorCode,
+  ParameterLocation,
+  ParameterStyle,
+} from "./openapi/index.js";
+
+// The tool catalog.
+export { buildCatalog, type Catalog, type ExposedTool } from "./lib/catalog.js";
+export type {
+  ExcludedOperation,
+  ListedTool,
+  ToolAnnotations,
+  ToolInputSchema,
+} from "./catalog/index.js";
+export type { PolicyDenialReason } from "./policy/index.js";
+
+// The runtime, the MCP server and the HTTP handler.
+export {
+  createRuntime,
+  type CreateRuntimeOptions,
+  type ToolCallLogger,
+} from "./lib/runtime.js";
+export {
+  createHttpHandler,
+  createMcpServer,
+  type HttpHandler,
+  type HttpHandlerOptions,
+  type McpServerOptions,
+} from "./lib/server.js";
+export type { Runtime } from "./runtime/index.js";
+export type { ExecuteOptions } from "./executor/index.js";
+export type { ToolCallLogEntry } from "./transport/log.js";
+
+// Errors. Each has a `code` that does not change between releases.
+export { CatalogError } from "./catalog/index.js";
+export {
+  DescriptionFetchError,
+  type DescriptionFetchErrorCode,
+} from "./fetch/index.js";
+export { OpenApiLoadError } from "./openapi/index.js";
+export { UnknownToolError } from "./runtime/index.js";
+export { InboundAuthError } from "./transport/auth.js";
