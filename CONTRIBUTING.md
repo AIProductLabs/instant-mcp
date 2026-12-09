@@ -78,8 +78,9 @@ its name from that directory, as a library: the exported names, the tools of `ex
 with `createHttpHandler`; and it type-checks a program that imports every exported type. Nothing
 calls the upstream API.
 It also fails if the tarball contains anything other than `dist/`, `README.md`, `LICENSE`,
-`package.json`, and the two schemas, `schema/instant-mcp.v1.schema.json` and
-`schema/cli-output.v1.schema.json`. CI runs the same checks. After a release,
+`package.json`, the two schemas, `schema/instant-mcp.v1.schema.json` and
+`schema/cli-output.v1.schema.json`, and each preset's `instant-mcp.yaml` and `README.md`. An
+OpenAPI description under `presets/` fails it: see [Presets](#presets). CI runs the same checks. After a release,
 `node scripts/published-smoke.mjs <version>` runs them against the version installed from npm.
 
 `npm run smoke:extension` builds the [Claude Desktop extension](#claude-desktop-extension) from the
@@ -224,6 +225,60 @@ PROPERTY_SEED=12345 PROPERTY_RUNS=5000 npm run test:property # other cases
 - **The memory budget is checked by size, not by measurement**: what the loader emits is counted
   and compared with `maxSchemaNodes` and `maxTotalSchemaNodes`. Heap use differs between runs too
   much to assert on.
+
+## Presets
+
+A preset is a maintained configuration for a common API: `instant-mcp init <name>` writes it. Users
+read about them in [Start from a preset](docs/how-to/start-from-a-preset.md). Each is a directory
+under [`presets/`](presets), named as `init` takes it (lower-case letters, digits and `-`), with
+exactly two files, which ship in the npm package:
+
+- **`instant-mcp.yaml`.** Its first line is `# Preset: <one line>`, which `instant-mcp presets`
+  prints. It has `api.source.url` and `api.source.sha256`, the description this preset was checked
+  against; `api.openapi`, a file name next to the configuration (`./openapi.json`); `api.baseUrl`;
+  the allowlist, with a comment on each operation saying what it requests; and, when the API needs
+  one, a `credentials` section that names the conventional variable (`GITHUB_TOKEN`). `init` copies
+  the file as it is, so write it for the person who will read it in their own directory.
+- **`README.md`.** What the preset exposes; how to get a token and the least access it needs; and a
+  line `Last verified: <date>, by <who>, against <API version>` that says what was run.
+
+**The OpenAPI description is never committed or shipped.** `init <name>` downloads it from
+`api.source.url`. `npm run smoke:pack` and a test fail if anything else is in a preset's directory.
+
+The rules for a new preset, and for a change to one:
+
+- **Read operations only.** A preset enables no write: a test fails on `allowWrite: true`. A
+  write operation in a preset needs a stated reason and a maintainer's agreement in an issue first.
+- **A small set.** Choose the operations an agent needs for the task the preset is for, and say in
+  the README what the tool list costs in tokens (`validate` prints it). Leave out operations that
+  return another account's data or secrets, even as reads.
+- **The least credential.** The README names the narrowest token that covers the allowlist, and
+  how to create it. The configuration never holds a value.
+- **A real run, recorded in the pull request.** Run `init <name>` and `validate` from your build,
+  connect a client or send the messages by hand, call each tool once against the real API, and
+  paste what you ran and what came back (never a token) into the pull request. Say which calls you
+  did not make, and why.
+- **Tests need no outside network.** `test/presets.test.ts` checks every preset's file as it is,
+  and runs `init <name>` against a local server. Add the new preset's name to the list there.
+
+### Keeping presets current
+
+`init <name>` works when the upstream description has changed since the preset was checked, as long
+as every allowlisted operation is still in it and none became a write: it warns, and pins what it
+downloaded. When one is gone, it stops. So a preset that is behind is a warning for users, and a
+preset whose operation was removed is broken for them.
+
+The [`Presets`](.github/workflows/presets.yml) workflow runs `npm run presets:check` every week:
+`init <name>` for every preset against its real upstream. When a description changed or a preset
+no longer works, it opens an issue (or updates the one already open) that says which, with the old
+and new hash and the allowlisted operations. It is not part of the required check `check`, and it
+is the only place the presets are run against the outside network.
+
+To bring a preset up to date: run `npm run presets:check`, then `init <name>` from your build, call
+each tool once, set `api.source.sha256` to the new hash and change the `Last verified` line, in one
+pull request with the run recorded. The check is by operationId, method and read or write; it does
+not compare parameters, because the description a preset was checked against is not kept. Read the
+tool list `init` prints for what an agent now sees.
 
 ## The configuration's JSON Schema
 

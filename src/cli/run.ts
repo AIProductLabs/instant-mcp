@@ -1,3 +1,4 @@
+import { stat } from "node:fs/promises";
 import { resolve } from "node:path";
 import { parseArgs } from "node:util";
 import { CatalogError } from "../catalog/index.js";
@@ -75,6 +76,13 @@ import { exists, fetchCommand, refreshCommand } from "./fetch.js";
 import { MANAGER_TOOL_NAMES } from "../manage/index.js";
 import { initCommand } from "./init.js";
 import {
+  initPresetCommand,
+  presetsCommand,
+  presetsDir,
+  unknownPresetMessage,
+} from "./preset.js";
+import { PRESET_NAME, readPreset } from "../presets/index.js";
+import {
   DEFAULT_LOG_MAX_BYTES,
   LogFileError,
   MAX_LOG_MAX_BYTES,
@@ -130,7 +138,7 @@ import {
   readServeEnv,
   TRANSPORT_ENV,
 } from "./serve-env.js";
-import { URL_SCHEME } from "./init.js";
+import { CONFIG_FILE_NAME, URL_SCHEME } from "./init.js";
 import { DEFAULT_SERVER_TOKEN_ENV } from "./connect.js";
 import { modeCosts, summaryJson, summaryLines } from "./summary.js";
 import { responsePathWarnings } from "./response-check.js";
@@ -151,6 +159,8 @@ export interface CliDeps {
   readonly signal?: AbortSignal;
   /** Time limit for one description download by `init`. Default 30 seconds. */
   readonly downloadTimeoutMs?: number;
+  /** Where presets are read from. Default: the presets/ of this package. */
+  readonly presetsDir?: string;
   /** Operating system `install` finds client files for. Default: this one. */
   readonly platform?: NodeJS.Platform;
   /** The user's home directory, for `install`. Default: os.homedir(). */
@@ -178,7 +188,9 @@ const HELP = `Usage: instant-mcp <command> [options]
 Turn an API you already have into a small, safe set of tools for an AI agent.
 
 Commands:
-  init             Create a configuration from an API URL or an OpenAPI document
+  init             Create a configuration from an API URL, an OpenAPI document,
+                   or a preset (a ready-made configuration for a common API)
+  presets          List the presets "init <name>" takes
   serve            Run the MCP server for a configuration, straight from
                    an API URL (--api), or from environment variables alone
   operations       List every operation of an API, to choose from; writes
@@ -201,7 +213,7 @@ Commands:
   secret           Store an API token in the operating system's keychain,
                    delete it, or list the names stored
 
-init, operations, validate, fetch and refresh take --json: stdout is then one
+init, presets, operations, validate, fetch and refresh take --json: stdout is then one
 JSON document, also on failure (see docs/json-output.md).
 
 Options:
@@ -361,6 +373,7 @@ const INIT_HELP = `Usage: instant-mcp init <url-or-file> [--out <dir>] [--base-u
                         [--tag <name>] [--max-operations <n>] [--force]
                         [--allow-private-network] [--max-document-bytes <n>]
                         [--dry-run] [--json]
+       instant-mcp init <preset> [--out <dir>] [--force] [--dry-run] [--json]
 
 Create instant-mcp.yaml from an API. The argument is a local OpenAPI file, the
 URL of an OpenAPI document, or an API base URL; for a base URL the document is
@@ -374,6 +387,17 @@ and neither --operations nor --tag is given, none is selected and the choices
 are printed. No credential value is read or written; --token-env only names
 the environment variable, and --keychain the entry in the operating system's
 keychain that "instant-mcp secret set" fills.
+
+With the name of a preset ("instant-mcp presets" lists them) in place of a URL
+or a file, init writes that preset's configuration as it is: operations a
+person chose for being useful to an agent, all reads, and the name of the
+variable the token is read from. The description is downloaded from the
+address the preset names and pinned by its SHA-256. When it is not the one the
+preset was checked against, init says so and goes on if every operation the
+preset allowlists is still in it. A preset takes --out, --force, --dry-run,
+--json, --allow-private-network and --max-document-bytes; what the other
+options decide is in the preset, and the file can be edited afterwards. A
+file with the same name as a preset is read as a file.
 
 Options:
   -o, --out <dir>                 Directory to write to (default: the current
@@ -403,6 +427,18 @@ Options:
       --json                      Print the result as one JSON document, with
                                   the configuration's text
   -h, --help                      Show help
+`;
+
+const PRESETS_HELP = `Usage: instant-mcp presets [--json]
+
+List the presets: ready-made configurations for common APIs, each with a
+small set of read operations a person chose and checked. Create a
+configuration from one with "instant-mcp init <name> --out <dir>". Nothing is
+downloaded or written.
+
+Options:
+      --json       Print the list as one JSON document
+  -h, --help       Show help
 `;
 
 const OPERATIONS_HELP = `Usage: instant-mcp operations <url-or-file> [--json] [--base-url <url>]
@@ -733,6 +769,25 @@ const API_ONLY_OPTIONS = [
   "max-operations",
 ] as const satisfies readonly OptionName[];
 
+/** What `init` takes for a URL or a file and refuses for a preset. */
+const PRESET_REFUSED_OPTIONS = [
+  "base-url",
+  "token-env",
+  "keychain",
+  "operations",
+  "tag",
+  "max-operations",
+] as const satisfies readonly OptionName[];
+
+/** True when a regular file is at the path. */
+async function isFile(path: string): Promise<boolean> {
+  try {
+    return (await stat(path)).isFile();
+  } catch {
+    return false;
+  }
+}
+
 interface CommandSpec {
   readonly help: string;
   /** Options the command accepts, besides --help. */
@@ -764,6 +819,7 @@ const COMMANDS: Readonly<Record<string, CommandSpec>> = {
     ],
     positional: "url-or-file",
   },
+  presets: { help: PRESETS_HELP, options: ["json"] },
   operations: {
     help: OPERATIONS_HELP,
     options: [
@@ -860,6 +916,7 @@ const COMMANDS: Readonly<Record<string, CommandSpec>> = {
  */
 const JSON_COMMANDS: readonly string[] = [
   "init",
+  "presets",
   "operations",
   "validate",
   "fetch",
@@ -1268,7 +1325,47 @@ async function runCommand(
     );
   }
 
+  if (command === "presets") return presetsCommand({ json }, io, deps);
+
   const allowPrivateNetwork = values["allow-private-network"] ?? false;
+  // A name in place of a URL or a file is a preset. A file with that name is
+  // still read as a file, as it was before there were presets.
+  if (
+    command === "init" &&
+    positional !== undefined &&
+    PRESET_NAME.test(positional) &&
+    !(await isFile(resolve(deps.cwd ?? process.cwd(), positional)))
+  ) {
+    if (readPreset(presetsDir(deps), positional) === undefined) {
+      const message = unknownPresetMessage(positional, deps);
+      io.stderr(`instant-mcp init: ${message}\n`);
+      if (json)
+        io.stdout(
+          failureDocument("init", [{ code: "unknown-preset", message }]),
+        );
+      return 1;
+    }
+    // What these decide is written in the preset.
+    for (const name of PRESET_REFUSED_OPTIONS) {
+      if (values[name] !== undefined)
+        return usage(
+          `--${name} is not used with a preset: the preset '${positional}' states its own. Edit ${CONFIG_FILE_NAME} after it is written`,
+        );
+    }
+    return initPresetCommand(
+      {
+        name: positional,
+        ...(values.out !== undefined && { out: values.out }),
+        force: values.force ?? false,
+        dryRun: values["dry-run"] ?? false,
+        json,
+        allowPrivateNetwork,
+        ...(maxDocumentBytes !== undefined && { maxDocumentBytes }),
+      },
+      io,
+      deps,
+    );
+  }
   // The options that decide what a generated configuration contains: the
   // same for init and for serve --api.
   let baseUrl: string | undefined;

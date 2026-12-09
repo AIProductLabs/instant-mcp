@@ -1,0 +1,26 @@
+# Preset: US National Weather Service API: forecasts and active alerts, no key needed
+#
+# Written by "instant-mcp init nws". See README.md next to this preset in the
+# instant-mcp package for what it exposes and who last checked it.
+version: 1
+
+api:
+  # Downloaded by "instant-mcp init nws" and saved next to this file.
+  openapi: ./openapi.json
+  # Where it comes from, and the hash of the document this preset was checked
+  # against. serve and validate never download it, and stop if the file does
+  # not match the hash. "instant-mcp refresh" shows what changed upstream.
+  source:
+    url: https://api.weather.gov/openapi.json
+    sha256: ae478b69cdac6449e3b834dca636300f830dde552ac6abc180b1d5e82e2f1d35
+  baseUrl: https://api.weather.gov
+
+# 3 of the 69 operations in the document, all reads. Everything else stays
+# invisible to the agent.
+operations:
+  point: # GET /points/{latitude},{longitude}: grid office and x/y for a location
+  gridpoint_forecast: # GET /gridpoints/{wfo}/{x},{y}/forecast: the forecast for that grid cell
+  alerts_active_area: # GET /alerts/active/area/{area}: active alerts for a state
+
+# No credentials section: NWS needs no key. It asks for an identifying
+# User-Agent, and instant-mcp sends "instant-mcp/<version>" on every request.

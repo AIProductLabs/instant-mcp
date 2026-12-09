@@ -6,6 +6,7 @@ with [Getting started](../getting-started.md). Every field is described in the
 
 | I want to                                           | Guide                                                    |
 | --------------------------------------------------- | -------------------------------------------------------- |
+| Use GitHub or another common API without choosing operations myself | [Start from a preset](start-from-a-preset.md) |
 | Create a configuration for my own API               | [Start from an API URL](start-from-an-api-url.md)        |
 | Add an API to a client with no configuration file   | [Run from an API URL](run-from-an-api-url.md)            |
 | Let the agent set up an API, with my approval       | [Add an API from inside the chat](add-an-api-from-chat.md) |

@@ -14,6 +14,11 @@ The other 1,284 operations are never listed to the agent and cannot be called by
 
 This example is not affiliated with or endorsed by GitHub.
 
+To get a configuration like this one in one command, without the steps below, use the preset:
+`npx instant-mcp init github --out github` (see
+[Start from a preset](../../docs/how-to/start-from-a-preset.md)). This page does the same by hand,
+which shows what each part is for.
+
 ## Before you start
 
 - Follow [Getting started, step 1](../../docs/getting-started.md#1-install) to install Node.js and

@@ -103,7 +103,10 @@ that runs entirely on your machine. Once it runs, the [how-to guides](docs/how-t
 single tasks: choosing operations, adding a key, allowing a write, fixing errors, and reading the
 logs.
 
-For your own API, `npx instant-mcp init <api-url>` writes the configuration for you: see
+For a common API, `npx instant-mcp init <name>` writes a ready-made configuration with operations a
+person already chose (`npx instant-mcp presets` lists them: `github` and `nws` so far): see
+[Start from a preset](docs/how-to/start-from-a-preset.md). For your own API,
+`npx instant-mcp init <api-url>` writes the configuration for you: see
 [Start from an API URL](docs/how-to/start-from-an-api-url.md). To skip the file, a client entry can
 be `serve --api <api-url>` alone, which exposes read operations only: see
 [Run from an API URL](docs/how-to/run-from-an-api-url.md). To have the agent set up an API from
@@ -163,6 +166,7 @@ Until 1.0 the configuration schema may still change.
 | Bearer and header credentials                                            | Available                                                               |
 | `fetch` and `refresh`: download a description and pin it by hash         | Available                                                               |
 | `init`: create a configuration from an API URL                           | Available                                                               |
+| Presets: `init github`, `init nws` and `presets`, ready-made configurations for common APIs | Available after 0.6.0; see [Start from a preset](docs/how-to/start-from-a-preset.md) |
 | `operations`, `init --dry-run`, and `--json` on `init`, `validate`, `fetch` and `refresh`: list an API's operations and drive Instant MCP from a script | Available after 0.5.0; see [JSON output for scripts and tools](docs/json-output.md) |
 | Library entry: `import { loadApiDescription, buildCatalog, createHttpHandler } from "instant-mcp"` to check a configuration, list tools, or run the server inside another Node.js program | Available after 0.5.0; see [Use Instant MCP from another program](docs/library.md) |
 | `install` and `uninstall`: add the server to Claude Desktop, Claude Code, Cursor, or VS Code | Available since 0.4.0 |

@@ -1,0 +1,37 @@
+# Preset: GitHub REST API: read repositories, issues and pull requests, with a token
+#
+# Written by "instant-mcp init github". See README.md next to this preset in
+# the instant-mcp package for what it exposes, how to create a token, and who
+# last checked it.
+version: 1
+
+api:
+  # GitHub's published OpenAPI document, about 14.5 MB. Downloaded by
+  # "instant-mcp init github" and saved next to this file.
+  openapi: ./api.github.com.json
+  # Where it comes from, and the hash of the document this preset was checked
+  # against. serve and validate never download it, and stop if the file does
+  # not match the hash. "instant-mcp refresh" shows what changed upstream.
+  source:
+    url: https://raw.githubusercontent.com/github/rest-api-description/main/descriptions/api.github.com/api.github.com.json
+    sha256: b256445d4feaf9e3357d7017d66207c23c09a5f7099f437901adc18351c9dab9
+  baseUrl: https://api.github.com
+  # The default limit is 5 MiB. This allows 20 MiB.
+  maxDocumentBytes: 20971520
+
+# 8 of the roughly 1,300 operations in the document, all reads. Everything
+# else, including every write, stays invisible to the agent. Tool names
+# replace "/" with "_".
+operations:
+  repos/get: # GET /repos/{owner}/{repo}: one repository
+  issues/list-for-repo: # GET /repos/{owner}/{repo}/issues: issues (and pull requests) of a repository
+  issues/get: # GET /repos/{owner}/{repo}/issues/{issue_number}: one issue
+  issues/list-comments: # GET /repos/{owner}/{repo}/issues/{issue_number}/comments: the comments on an issue or pull request
+  pulls/list: # GET /repos/{owner}/{repo}/pulls: pull requests of a repository
+  pulls/get: # GET /repos/{owner}/{repo}/pulls/{pull_number}: one pull request
+  pulls/list-files: # GET /repos/{owner}/{repo}/pulls/{pull_number}/files: the files a pull request changes
+  search/issues-and-pull-requests: # GET /search/issues: search issues and pull requests
+
+credentials:
+  type: bearer # sends "Authorization: Bearer <value of GITHUB_TOKEN>"
+  env: GITHUB_TOKEN # the variable's name; the token itself never goes in this file

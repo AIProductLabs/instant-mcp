@@ -109,6 +109,18 @@ them quotes a key or a record's value.
 | `warning: record "<kind>" "<name>" of owner "<owner>" in the store does not decrypt: ...` | Not an error: `serve` started. That record was changed in the file or is damaged, and reading it fails. Delete it with `store delete --owner`, or restore the file from a backup. |
 | `<file> has no store section` | `instant-mcp store list`, `rotate` and `delete` read `store` from the configuration. Add the section. |
 
+### Starting from a preset
+
+Printed after `instant-mcp init:`. See [Start from a preset](start-from-a-preset.md).
+
+| Message | What to change |
+| ------- | -------------- |
+| `'<name>' is not a preset, and no file has that name` | The argument is a plain name, so `init` looked for a preset. The message lists the presets. For a file, check the path; for an API, pass its URL. |
+| `--<option> is not used with a preset` | `--operations`, `--tag`, `--max-operations`, `--base-url`, `--token-env` and `--keychain` decide things the preset already states. Run `init <name>` without them, then edit `instant-mcp.yaml`. |
+| `the description at <url> has changed and no longer has what the preset '<name>' allowlists` | The API removed or renamed an operation the preset exposes, or made it a write. Nothing was written. The preset needs an update: report it. Until then, run `init` with the API's URL and `--operations`. |
+| `the preset '<name>' cannot be used` | The preset in this installation is faulty. Report it, with the output of `npx instant-mcp --version`. |
+| A download error: a time limit, an HTTP status, an address that is refused | The description could not be downloaded from the address the preset names. Check that this machine can reach it; a proxy that rewrites the download is refused like any other answer that is not the document. |
+
 ### Running from an API URL
 
 These come from `instant-mcp serve --api`. See [Run from an API URL](run-from-an-api-url.md).

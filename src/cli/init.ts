@@ -458,7 +458,7 @@ function serverName(title: string): string {
   return slug === "" ? "api" : slug;
 }
 
-function clientSetup(
+export function clientSetup(
   name: string,
   configPath: string,
   env: string | undefined,
@@ -772,6 +772,186 @@ async function writeBlocker(
   return undefined;
 }
 
+/** Why a command stops, with the code `--json` reports. */
+export interface Failure {
+  readonly code: string;
+  readonly message: string;
+}
+
+const failure = (code: string, message: string): Failure => ({ code, message });
+
+/**
+ * Why nothing can be written to `outDir`, found before anything is
+ * downloaded: undefined when the directory can be used and, without --force,
+ * no configuration is there yet.
+ */
+export async function targetBlocker(
+  outDir: string,
+  configPath: string,
+  force: boolean,
+): Promise<Failure | undefined> {
+  try {
+    if (!(await stat(outDir)).isDirectory())
+      return failure("not-a-directory", `${outDir} is not a directory`);
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException).code;
+    // A file somewhere above it: the directory can never be created. Windows
+    // reports that as a path that does not exist, so the path is looked at.
+    if (code === "ENOTDIR" || (code === "ENOENT" && (await belowAFile(outDir))))
+      return failure(
+        "not-a-directory",
+        `${outDir} cannot be created: part of its path is not a directory`,
+      );
+    // Anything else, such as a directory above it that cannot be entered:
+    // nothing can be written there, and nothing was.
+    if (code !== "ENOENT")
+      return failure(
+        "write-failed",
+        `cannot use ${outDir} (${code ?? "error"})`,
+      );
+  }
+  if (!force && (await exists(configPath)))
+    return failure(
+      "file-exists",
+      `${configPath} already exists; pass --force to replace it, or choose another directory with --out`,
+    );
+  return undefined;
+}
+
+/** What {@link writeFiles} writes, and how. */
+export interface WriteTarget {
+  readonly outDir: string;
+  readonly configPath: string;
+  readonly configBytes: Uint8Array;
+  /** The downloaded description, saved next to the configuration. */
+  readonly document?: { readonly path: string; readonly bytes: Uint8Array };
+  readonly force: boolean;
+  /** Check what would stop the writes, and write nothing. */
+  readonly dryRun: boolean;
+}
+
+/**
+ * Write the configuration and, when there is one, the downloaded description:
+ * both or neither. Undefined when it worked. What a failed write leaves
+ * behind is said in its message.
+ */
+export async function writeFiles(
+  target: WriteTarget,
+): Promise<Failure | undefined> {
+  const { outDir, configPath, configBytes, document, force, dryRun } = target;
+  const documentPath = document?.path ?? "";
+  const bytes = document?.bytes ?? new Uint8Array();
+  const codeOf = (error: unknown) =>
+    (error as NodeJS.ErrnoException).code ?? "error";
+  if (dryRun) {
+    // Everything above ran as it does for a real run; only the files differ.
+    // What would stop the writes is looked for without writing, so that a
+    // preview that succeeds is one the same command can apply.
+    const blocker = await writeBlocker(outDir, [
+      ...(document !== undefined ? [documentPath] : []),
+      configPath,
+    ]);
+    if (blocker !== undefined) return failure("write-failed", blocker);
+  } else if (!force) {
+    try {
+      await mkdir(outDir, { recursive: true });
+    } catch (error) {
+      return failure(
+        "write-failed",
+        `cannot create ${outDir} (${codeOf(error)})`,
+      );
+    }
+    // Nothing exists at either path, so there is nothing to put back.
+    if (document !== undefined) {
+      try {
+        await writeFile(documentPath, bytes, { flag: "wx" });
+      } catch (error) {
+        return codeOf(error) === "EEXIST"
+          ? failure("file-exists", alreadyExists(documentPath))
+          : failure(
+              "write-failed",
+              `cannot write ${documentPath} (${codeOf(error)})`,
+            );
+      }
+    }
+    try {
+      await writeFile(configPath, configBytes, { flag: "wx" });
+    } catch (error) {
+      // The document was created just now; do not leave it alone.
+      if (document !== undefined) await rm(documentPath, { force: true });
+      return codeOf(error) === "EEXIST"
+        ? failure(
+            "file-exists",
+            `${configPath} already exists; pass --force to replace it`,
+          )
+        : failure(
+            "write-failed",
+            `cannot write ${configPath} (${codeOf(error)})`,
+          );
+    }
+  } else {
+    try {
+      await mkdir(outDir, { recursive: true });
+    } catch (error) {
+      return failure(
+        "write-failed",
+        `cannot create ${outDir} (${codeOf(error)})`,
+      );
+    }
+    // As `refresh --write` does: stage both files before replacing either,
+    // so a destination that cannot be written is found while the existing
+    // document and the configuration that pins it still agree.
+    let previous: Uint8Array | undefined;
+    let stagedDocument: string | undefined;
+    let stagedConfig: string | undefined;
+    try {
+      if (document !== undefined) {
+        try {
+          previous = await readFile(documentPath);
+        } catch (error) {
+          if (codeOf(error) !== "ENOENT") throw error;
+        }
+        stagedDocument = await stageFile(documentPath, bytes);
+      }
+      stagedConfig = await stageFile(configPath, configBytes);
+      if (stagedDocument !== undefined)
+        await rename(stagedDocument, documentPath);
+    } catch (error) {
+      for (const staged of [stagedDocument, stagedConfig]) {
+        if (staged !== undefined) await rm(staged, { force: true });
+      }
+      return failure(
+        "write-failed",
+        `cannot write the files in ${outDir} (${codeOf(error)}); nothing was changed`,
+      );
+    }
+    try {
+      await rename(stagedConfig, configPath);
+    } catch (error) {
+      await rm(stagedConfig, { force: true });
+      // The document is already replaced: put the previous one back, so it
+      // still matches the hash in the configuration that stays.
+      let restored = document === undefined;
+      if (document !== undefined) {
+        try {
+          if (previous !== undefined) await replaceFile(documentPath, previous);
+          else await rm(documentPath, { force: true });
+          restored = true;
+        } catch {
+          // Reported below.
+        }
+      }
+      return failure(
+        "write-failed",
+        restored
+          ? `cannot replace ${configPath} (${codeOf(error)}); nothing was changed`
+          : `cannot replace ${configPath} (${codeOf(error)}), and the previous document could not be put back: ${documentPath} now holds the new one`,
+      );
+    }
+  }
+  return undefined;
+}
+
 /**
  * How the credential is set up, for `--json`: the variable's name and how it
  * is sent. Never a value; init does not read one.
@@ -833,28 +1013,8 @@ export async function initCommand(
     );
 
   // Fail before any download when the result could not be written.
-  try {
-    if (!(await stat(outDir)).isDirectory())
-      return fail("not-a-directory", `${outDir} is not a directory`);
-  } catch (error) {
-    const code = (error as NodeJS.ErrnoException).code;
-    // A file somewhere above it: the directory can never be created. Windows
-    // reports that as a path that does not exist, so the path is looked at.
-    if (code === "ENOTDIR" || (code === "ENOENT" && (await belowAFile(outDir))))
-      return fail(
-        "not-a-directory",
-        `${outDir} cannot be created: part of its path is not a directory`,
-      );
-    // Anything else, such as a directory above it that cannot be entered:
-    // nothing can be written there, and nothing was.
-    if (code !== "ENOENT")
-      return fail("write-failed", `cannot use ${outDir} (${code ?? "error"})`);
-  }
-  if (!args.force && (await exists(configPath)))
-    return fail(
-      "file-exists",
-      `${configPath} already exists; pass --force to replace it, or choose another directory with --out`,
-    );
+  const blocked = await targetBlocker(outDir, configPath, args.force);
+  if (blocked !== undefined) return fail(blocked.code, blocked.message);
 
   const located = isUrl
     ? await locateByUrl(
@@ -928,120 +1088,19 @@ export async function initCommand(
     configuration: text,
   });
 
-  const codeOf = (error: unknown) =>
-    (error as NodeJS.ErrnoException).code ?? "error";
-  // What a failed write leaves behind is said in its message; the document
-  // then reports no file as written.
-  const failWrite = (code: string, message: string) => {
+  const failure = await writeFiles({
+    outDir,
+    configPath,
+    configBytes: Buffer.from(text, "utf8"),
+    ...(download !== undefined && { document: { path: documentPath, bytes } }),
+    force: args.force,
+    dryRun,
+  });
+  if (failure !== undefined) {
+    // What a failed write leaves behind is said in its message; the document
+    // then reports no file as written.
     out.set({ files: [] });
-    return fail(code, message);
-  };
-  const configBytes = Buffer.from(text, "utf8");
-  if (dryRun) {
-    // Everything above ran as it does for a real run; only the files differ.
-    // What would stop the writes is looked for without writing, so that a
-    // preview that succeeds is one the same command can apply.
-    const blocker = await writeBlocker(outDir, [
-      ...(download !== undefined ? [documentPath] : []),
-      configPath,
-    ]);
-    if (blocker !== undefined) return failWrite("write-failed", blocker);
-  } else if (!args.force) {
-    try {
-      await mkdir(outDir, { recursive: true });
-    } catch (error) {
-      return failWrite(
-        "write-failed",
-        `cannot create ${outDir} (${codeOf(error)})`,
-      );
-    }
-    // Nothing exists at either path, so there is nothing to put back.
-    if (download !== undefined) {
-      try {
-        await writeFile(documentPath, bytes, { flag: "wx" });
-      } catch (error) {
-        return codeOf(error) === "EEXIST"
-          ? failWrite("file-exists", alreadyExists(documentPath))
-          : failWrite(
-              "write-failed",
-              `cannot write ${documentPath} (${codeOf(error)})`,
-            );
-      }
-    }
-    try {
-      await writeFile(configPath, configBytes, { flag: "wx" });
-    } catch (error) {
-      // The document was created just now; do not leave it alone.
-      if (download !== undefined) await rm(documentPath, { force: true });
-      return codeOf(error) === "EEXIST"
-        ? failWrite(
-            "file-exists",
-            `${configPath} already exists; pass --force to replace it`,
-          )
-        : failWrite(
-            "write-failed",
-            `cannot write ${configPath} (${codeOf(error)})`,
-          );
-    }
-  } else {
-    try {
-      await mkdir(outDir, { recursive: true });
-    } catch (error) {
-      return failWrite(
-        "write-failed",
-        `cannot create ${outDir} (${codeOf(error)})`,
-      );
-    }
-    // As `refresh --write` does: stage both files before replacing either,
-    // so a destination that cannot be written is found while the existing
-    // document and the configuration that pins it still agree.
-    let previous: Uint8Array | undefined;
-    let stagedDocument: string | undefined;
-    let stagedConfig: string | undefined;
-    try {
-      if (download !== undefined) {
-        try {
-          previous = await readFile(documentPath);
-        } catch (error) {
-          if (codeOf(error) !== "ENOENT") throw error;
-        }
-        stagedDocument = await stageFile(documentPath, bytes);
-      }
-      stagedConfig = await stageFile(configPath, configBytes);
-      if (stagedDocument !== undefined)
-        await rename(stagedDocument, documentPath);
-    } catch (error) {
-      for (const staged of [stagedDocument, stagedConfig]) {
-        if (staged !== undefined) await rm(staged, { force: true });
-      }
-      return failWrite(
-        "write-failed",
-        `cannot write the files in ${outDir} (${codeOf(error)}); nothing was changed`,
-      );
-    }
-    try {
-      await rename(stagedConfig, configPath);
-    } catch (error) {
-      await rm(stagedConfig, { force: true });
-      // The document is already replaced: put the previous one back, so it
-      // still matches the hash in the configuration that stays.
-      let restored = download === undefined;
-      if (download !== undefined) {
-        try {
-          if (previous !== undefined) await replaceFile(documentPath, previous);
-          else await rm(documentPath, { force: true });
-          restored = true;
-        } catch {
-          // Reported below.
-        }
-      }
-      return failWrite(
-        "write-failed",
-        restored
-          ? `cannot replace ${configPath} (${codeOf(error)}); nothing was changed`
-          : `cannot replace ${configPath} (${codeOf(error)}), and the previous document could not be put back: ${documentPath} now holds the new one`,
-      );
-    }
+    return fail(failure.code, failure.message);
   }
 
   const count = description.warnings.length;

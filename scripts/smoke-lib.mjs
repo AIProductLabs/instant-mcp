@@ -420,6 +420,12 @@ export async function smokeInstalled(installDir, expectedVersion) {
     failures.push("validate did not list the three NWS tools");
   }
 
+  // The presets are read from the installed package, not from a checkout.
+  const presets = runCommand(bin, ["presets"], installDir);
+  if (!/^ {2}github /m.test(presets) || !/^ {2}nws /m.test(presets)) {
+    failures.push("presets did not list github and nws");
+  }
+
   const expected = NWS_TOOLS.join(", ");
   const listed = {};
   for (const [transport, list] of [
