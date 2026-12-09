@@ -504,6 +504,64 @@ describe("oauth2-client-credentials: secrets stay out of results and logs", () =
     expect(shown).not.toContain(CLIENT_SECRET);
   });
 
+  it("redacts the client secret a token was asked for with, when the variable changes during the request", async () => {
+    const OLD_SECRET = "old-client-secret-156-YYYY";
+    const NEW_SECRET = "new-client-secret-156-XXXX";
+    let release = () => {};
+    const held = new Promise<void>((resolve) => (release = resolve));
+    let asked = 0;
+    const tokens = await server((_req, res) => {
+      asked += 1;
+      const issued = asked;
+      void (issued === 1 ? held : Promise.resolve()).then(() => {
+        res.writeHead(200, { "content-type": "application/json" });
+        res.end(JSON.stringify({ access_token: `access-token-${issued}` }));
+      });
+    });
+    // The upstream leaks the secret the token was asked for with: in a
+    // redirect path, which is logged, and in the body, which is returned.
+    const api = await server((req, res) => {
+      if (req.url === "/items") {
+        res.writeHead(302, { location: `/items/${OLD_SECRET}` });
+        res.end();
+        return;
+      }
+      res.writeHead(200, { "content-type": "text/plain" });
+      res.end(`old ${OLD_SECRET}, new ${NEW_SECRET}`);
+    });
+    const env: Record<string, string> = {
+      ...ENV,
+      TEST_CLIENT_SECRET: OLD_SECRET,
+    };
+    const provider = providerFor(ref(`${tokens.origin}/token`), { env });
+    const { executor, logs } = setup(api.origin, provider);
+
+    const call = executor.execute(read, {});
+    // The variable changes while the token request is on its way.
+    await expect.poll(() => asked).toBe(1);
+    env["TEST_CLIENT_SECRET"] = NEW_SECRET;
+    expect(provider.secrets()).toEqual([NEW_SECRET, OLD_SECRET]);
+    release();
+
+    const result = await call;
+    const shown = textOf(result) + JSON.stringify(logs);
+    expect(textOf(result)).toContain("old [REDACTED], new [REDACTED]");
+    expect(logs[0]?.path).toBe("/items/[REDACTED]");
+    expect(shown).not.toContain(OLD_SECRET);
+    expect(shown).not.toContain("access-token-1");
+    // The old secret is listed for as long as its token is the one served.
+    expect(provider.secrets()).toEqual([
+      NEW_SECRET,
+      "access-token-1",
+      OLD_SECRET,
+    ]);
+
+    expect(await provider.resolve()).toEqual({
+      headers: { authorization: "Bearer access-token-2" },
+    });
+    expect(provider.secrets()).toEqual([NEW_SECRET, "access-token-2"]);
+  });
+
   it("says nothing the token endpoint said when it refuses the client", async () => {
     const tokens = await tokenEndpoint(() => ({
       status: 401,
