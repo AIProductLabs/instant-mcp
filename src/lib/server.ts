@@ -152,6 +152,7 @@ export async function createHttpHandler(
       },
       info: { version, toolCount: runtime.tools.length },
       ...(auth !== undefined && { auth: auth.check }),
+      refuseWrite: (toolName) => runtime.refuseWrite(toolName),
       ...(server.cors !== undefined && {
         corsOrigins: server.cors.allowedOrigins,
       }),

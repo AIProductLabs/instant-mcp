@@ -6,7 +6,11 @@ import type { Server } from "@modelcontextprotocol/sdk/server/index.js";
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
 import type { Transport } from "@modelcontextprotocol/sdk/shared/transport.js";
 import type { InboundAuthenticator } from "./auth.js";
-import { setRequestCaller, withRequestId } from "./request-context.js";
+import {
+  currentWriteChallenge,
+  setRequestCaller,
+  withRequestId,
+} from "./request-context.js";
 
 export const DEFAULT_HTTP_HOST = "127.0.0.1";
 export const DEFAULT_HTTP_PORT = 3000;
@@ -62,6 +66,14 @@ export interface McpRequestHandlerOptions {
    * address.
    */
   readonly auth?: InboundAuthenticator;
+  /**
+   * Asked about each tool a request calls, when `auth` accepted the caller
+   * but found that it may not call write tools. True refuses the whole
+   * request with `403` and the challenge that names the scopes needed; it is
+   * also where the refused call is logged. Without it no request is refused
+   * here, and the MCP server answers such a call with a tool error.
+   */
+  readonly refuseWrite?: (toolName: string) => boolean;
   /**
    * Origins of web pages that may call `/mcp` from a browser, written as
    * browsers send them in `Origin` (`https://app.example.com`) and matched
@@ -276,6 +288,21 @@ export class McpRequestHandler {
       return fail(res, 400, "request body is not valid JSON", {}, -32700);
     }
 
+    // The second check on the caller, and the first moment the tool is
+    // known. It answers in HTTP, as the first does, so that a client can ask
+    // for the missing scope and send the request again (step-up).
+    const writeChallenge = currentWriteChallenge();
+    const refuseWrite = this.#options.refuseWrite;
+    if (
+      writeChallenge !== undefined &&
+      refuseWrite !== undefined &&
+      calledTools(message).some((name) => refuseWrite(name))
+    ) {
+      return fail(res, 403, "forbidden", {
+        "www-authenticate": writeChallenge,
+      });
+    }
+
     const server = this.#options.createServer();
     const transport = new StreamableHTTPServerTransport({
       enableJsonResponse: true,
@@ -286,6 +313,24 @@ export class McpRequestHandler {
     whenOver.push(closeServer);
     await transport.handleRequest(req, res, message);
   }
+}
+
+/**
+ * The tool names a request body calls: one for a `tools/call` request, one
+ * for each in a batch. Anything the MCP server would not run as a tool call
+ * names nothing.
+ */
+function calledTools(message: unknown): string[] {
+  const names: string[] = [];
+  for (const item of Array.isArray(message) ? message : [message]) {
+    if (typeof item !== "object" || item === null) continue;
+    const { method, params } = item as Record<string, unknown>;
+    if (method !== "tools/call") continue;
+    if (typeof params !== "object" || params === null) continue;
+    const name = (params as Record<string, unknown>)["name"];
+    if (typeof name === "string") names.push(name);
+  }
+  return names;
 }
 
 function hostAllowed(

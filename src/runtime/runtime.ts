@@ -145,6 +145,31 @@ export class Runtime {
   }
 
   /**
+   * Refuse a call to `name` when it is a tool whose operation is a write,
+   * for a caller the front end found may not write. Returns true, and logs
+   * the one entry of the refused call, when it is; returns false and logs
+   * nothing for any other name, which is then called as usual. Nothing runs.
+   *
+   * The name alone decides: in search mode a write is always a tool of its
+   * own and is never reached through `call_operation`.
+   * @internal Not in the package's declarations.
+   */
+  refuseWrite(name: string): boolean {
+    const operation = this.#exposure.direct.get(name)?.operation;
+    // Anything but an explicit `false` counts as a write, as in policy.
+    if (operation === undefined || operation.isWrite === false) return false;
+    this.#logger.log({
+      tool: name,
+      operationId: operation.operationId,
+      method: operation.method,
+      outcome: "rejected",
+      errorCode: "insufficient-scope",
+      durationMs: 0,
+    });
+    return true;
+  }
+
+  /**
    * Invoke a tool. Throws {@link UnknownToolError} for a name that is not
    * listed. Policy is evaluated again on every call, so a tool that
    * policy no longer allows is refused even though it was listed. Aborting

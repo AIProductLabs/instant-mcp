@@ -56,6 +56,9 @@ hints to ask you before a write runs. They are hints only: whether your client a
 setting, not something the configuration controls. Assume that an agent with the tool can call it
 at any time, with any arguments the schema accepts.
 
+When people sign in with OAuth, everyone who signs in can call the tool. To limit that to some of
+them, see [A separate scope for write tools](sign-in-with-oauth.md#a-separate-scope-for-write-tools).
+
 ### 3. Test it without side effects
 
 Instant MCP has no dry-run mode: a call to a write tool sends the request. To try one safely, send

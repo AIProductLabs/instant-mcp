@@ -88,6 +88,13 @@ export type AuthDecision =
        * advance, so that it can be redacted from this request's output.
        */
       readonly token?: string;
+      /**
+       * Set when the caller may not call a tool whose operation is a write:
+       * the value of the `WWW-Authenticate` header that refuses such a call,
+       * naming the scopes it needs. Absent when the caller may call every
+       * tool.
+       */
+      readonly writeChallenge?: string;
     }
   | {
       readonly ok: false;

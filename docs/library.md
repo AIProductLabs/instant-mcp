@@ -219,7 +219,7 @@ http
   .listen(3000, "127.0.0.1");
 ```
 
-The handler answers `POST /mcp` (Streamable HTTP, stateless, one JSON response per request), `GET /healthz`, with OAuth the protected resource metadata under `/.well-known/`, and `404` for any other path. Authentication is `server.auth` and CORS is `server.cors`, from the runtime's configuration; the 4 MiB request limit, the time limit (`http.timeoutMs` plus five seconds) and the redaction of inbound tokens from results and log entries are those of `serve`.
+The handler answers `POST /mcp` (Streamable HTTP, stateless, one JSON response per request), `GET /healthz`, with OAuth the protected resource metadata under `/.well-known/`, and `404` for any other path. With OAuth and `server.auth.writeScopes`, it also answers `403` to a call of a write tool from a token without those scopes; a server you connect to a transport of your own (`createMcpServer`) sees no token and applies no such rule. Authentication is `server.auth` and CORS is `server.cors`, from the runtime's configuration; the 4 MiB request limit, the time limit (`http.timeoutMs` plus five seconds) and the redaction of inbound tokens from results and log entries are those of `serve`.
 
 | Option | Meaning |
 | --- | --- |

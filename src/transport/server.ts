@@ -15,7 +15,7 @@ import {
   type Runtime,
 } from "../runtime/index.js";
 import { CALL_TOOL, DESCRIBE_TOOL } from "../search/index.js";
-import { currentSubject } from "./request-context.js";
+import { currentSubject, currentWriteChallenge } from "./request-context.js";
 
 /** The official SDK's server class, for code outside this directory. */
 export type { Server };
@@ -61,6 +61,10 @@ function searchArguments(
   const redacted = redact(operation, secrets);
   return redacted === operation ? args : { ...args, operation: redacted };
 }
+
+/** What a caller without the write scopes is told when a write tool is called. */
+export const WRITE_SCOPE_MESSAGE =
+  "Error (insufficient-scope): the access token does not carry a scope that server.auth.writeScopes requires for write operations";
 
 /** The MCP `tools/list` entry for a tool. */
 export function toMcpTool(tool: ListedTool): Tool {
@@ -125,6 +129,14 @@ export async function callRuntimeTool(
     // cut to length, or logged. A name that held a token then contains
     // "[" and "]", which no tool name does, so it is reported as unknown.
     const toolName = redact(name, secrets);
+    // The HTTP transport refuses such a request with 403 before a server is
+    // built. This is the same rule where the call runs, so that it holds
+    // whatever handed the request to this server.
+    if (currentWriteChallenge() !== undefined && runtime.refuseWrite(toolName))
+      return {
+        isError: true,
+        content: [{ type: "text", text: WRITE_SCOPE_MESSAGE }],
+      };
     const subject = currentSubject();
     const result = toMcpToolResult(
       await runtime.callTool(

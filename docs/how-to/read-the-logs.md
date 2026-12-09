@@ -62,7 +62,7 @@ Then follow it with `tail -f /path/to/instant-mcp.log`.
 | --------------- | ------------------------------------------------------------------------------------------------------------------- |
 | `event`         | Always `tool-call`.                                                                                                 |
 | `operationId`   | The operation that was called.                                                                                      |
-| `tool`          | Present instead of `operationId` when no operation ran: the name that was asked for, when it is not one of the server's tools, or `search_operations` or `describe_operation` in [search mode](serve-a-large-api.md). |
+| `tool`          | Present instead of `operationId` when no operation ran: the name that was asked for, when it is not one of the server's tools, or `search_operations` or `describe_operation` in [search mode](serve-a-large-api.md). Present next to `operationId` on a write tool refused for a missing [write scope](sign-in-with-oauth.md#a-separate-scope-for-write-tools). |
 | `method`        | The operation's HTTP method.                                                                                        |
 | `path`          | The request path, with path arguments filled in and without the query string. Absent if no request was sent.        |
 | `status`        | The HTTP status of the response. Absent if there was no response.                                                   |
@@ -79,7 +79,7 @@ Then follow it with `tail -f /path/to/instant-mcp.log`.
 | ------------ | --------------------------------------------------------------------------------------------------------------- |
 | `ok`         | The API answered with a 2xx status.                                                                             |
 | `http-error` | The API answered with another status. The agent received it as a tool error.                                    |
-| `rejected`   | The call was refused before any request: an unknown tool (`unknown-tool`) or bad arguments (`invalid-arguments`). |
+| `rejected`   | The call was refused before any request: an unknown tool (`unknown-tool`), bad arguments (`invalid-arguments`), or with OAuth a write tool called without a write scope (`insufficient-scope`). |
 | `failed`     | A request could not be made or completed: `timeout`, `network`, `blocked-destination`, and similar.             |
 
 Each `errorCode` is explained in [Fix common errors](fix-common-errors.md#tool-errors).
