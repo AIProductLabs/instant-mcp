@@ -48,10 +48,10 @@ is not in the version on npm yet. `npx instant-mcp --version` prints the version
 
 <!-- x-release-please-start-version -->
 
-The documentation as it was for version 0.5.0 is in
+The documentation as it was for version 0.6.0 is in
 [`docs/` at that version's tag][released-docs].
 
-[released-docs]: https://github.com/AIProductLabs/instant-mcp/tree/v0.5.0/docs
+[released-docs]: https://github.com/AIProductLabs/instant-mcp/tree/v0.6.0/docs
 
 <!-- x-release-please-end -->
 
