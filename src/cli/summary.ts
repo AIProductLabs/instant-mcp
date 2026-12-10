@@ -4,7 +4,7 @@ import {
   type ToolMode,
   type ToolSettings,
 } from "../config/index.js";
-import type { ApiDescription } from "../openapi/index.js";
+import type { ApiDescription, Operation } from "../openapi/index.js";
 import {
   CALL_TOOL,
   DESCRIBE_TOOL,
@@ -33,7 +33,7 @@ export interface ModeCost {
  * other mode is worked out from the same catalog and the same `tools.direct`.
  */
 export function modeCosts(
-  catalog: ToolCatalog,
+  catalog: ToolCatalog<Operation>,
   exposure: ToolExposure,
   settings: ToolSettings = DIRECT_TOOLS,
 ): ModeCost[] {
@@ -64,9 +64,9 @@ export function modeCosts(
 export interface SummaryInput {
   /** Absolute path of the configuration file. */
   readonly source: string;
-  readonly description: ApiDescription;
+  readonly description: ApiDescription<Operation>;
   readonly baseUrl: string;
-  readonly catalog: ToolCatalog;
+  readonly catalog: ToolCatalog<Operation>;
   /** Size of the listed tools, in their order. */
   readonly size: ToolListSize;
   /** How the catalog is presented. Default: one tool per catalog tool. */
@@ -81,6 +81,21 @@ const SEARCH_TOOL_ROLES: Readonly<Record<string, string>> = {
   [DESCRIBE_TOOL]: "describes one of them",
   [CALL_TOOL]: "calls one of them",
 };
+
+/**
+ * The method and path of an API operation, as the summary prints them. An
+ * operation of the `mcp` kind has neither, and nothing stands in for them.
+ */
+const where = (operation: Operation): string =>
+  operation.kind === "mcp"
+    ? ""
+    : `${operation.method} ${operation.pathTemplate}`;
+
+/** The same for `--json`: `kind` is written only when it is `mcp`. */
+const whereJson = (operation: Operation): Record<string, unknown> =>
+  operation.kind === "mcp"
+    ? { kind: "mcp" }
+    : { method: operation.method, path: operation.pathTemplate };
 
 const TOKENS_HEADING = "approx. tokens";
 const BYTES_HEADING = "bytes";
@@ -103,8 +118,8 @@ export function summaryLines(input: SummaryInput): string[] {
     const tool = exposure.direct.get(listedTool.name);
     if (tool === undefined)
       return `  ${listedTool.name.padEnd(width)}  read   ${SEARCH_TOOL_ROLES[listedTool.name] ?? ""}`;
-    const { method, pathTemplate, isWrite } = tool.operation;
-    return `  ${tool.name.padEnd(width)}  ${isWrite ? "write" : "read "}  ${method} ${pathTemplate}`;
+    const access = tool.operation.isWrite ? "write" : "read ";
+    return `  ${tool.name.padEnd(width)}  ${access}  ${where(tool.operation)}`.trimEnd();
   });
   if (rows.length === 0) {
     lines.push(heading);
@@ -142,7 +157,7 @@ export function summaryLines(input: SummaryInput): string[] {
     const idWidth = Math.max(0, ...searchable.map((t) => t.name.length));
     for (const tool of searchable)
       lines.push(
-        `  ${tool.name.padEnd(idWidth)}  ${tool.operation.method} ${tool.operation.pathTemplate}`,
+        `  ${tool.name.padEnd(idWidth)}  ${where(tool.operation)}`.trimEnd(),
       );
   }
   const excluded = catalog.excluded;
@@ -210,8 +225,7 @@ export function summaryJson(
           : {
               operationId: tool.operation.operationId,
               access: tool.operation.isWrite ? "write" : "read",
-              method: tool.operation.method,
-              path: tool.operation.pathTemplate,
+              ...whereJson(tool.operation),
             }),
         bytes: size.tools[index]?.bytes ?? 0,
         approxTokens: size.tools[index]?.approxTokens ?? 0,
@@ -222,8 +236,7 @@ export function summaryJson(
     searchable: exposure.searchable.map((tool) => ({
       id: tool.name,
       operationId: tool.operation.operationId,
-      method: tool.operation.method,
-      path: tool.operation.pathTemplate,
+      ...whereJson(tool.operation),
     })),
     ...(input.modes !== undefined && {
       modes: input.modes.map((m) => ({

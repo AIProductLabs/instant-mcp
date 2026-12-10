@@ -49,7 +49,19 @@ export interface NormalizedRequestBody {
   readonly schema: JsonSchema;
 }
 
+/**
+ * What an operation is run as: `http` is one request to an API, `mcp` is one
+ * `tools/call` to an MCP server.
+ */
+export type OperationKind = "http" | "mcp";
+
+/**
+ * An operation of an API: one HTTP request. It is the `http` kind of
+ * {@link Operation}.
+ */
 export interface NormalizedOperation {
+  /** Absent means `http`: what the OpenAPI loader gives says nothing. */
+  readonly kind?: "http";
   readonly operationId: string;
   readonly method: HttpMethod;
   /** Path template exactly as written in the description, e.g. `/pets/{petId}`. */
@@ -68,6 +80,59 @@ export interface NormalizedOperation {
    * it gives any. Only `validate` reads them, to check response paths.
    */
   readonly documentedResponse?: DocumentedResponse;
+}
+
+/**
+ * The input schema of a tool of an MCP server: an object schema, kept as the
+ * server wrote it. Unlike the schema made for an API operation, nothing says
+ * which keywords it has.
+ */
+export interface McpInputSchema {
+  readonly type: "object";
+  readonly [keyword: string]: unknown;
+}
+
+/**
+ * A tool of an MCP server: one `tools/call`. It is the `mcp` kind of
+ * {@link Operation}. It has no method, no path, no parameters and no request
+ * body, and none is invented for it: the arguments are one JSON object, as
+ * the input schema describes it.
+ */
+export interface McpOperation {
+  readonly kind: "mcp";
+  /** The tool's name, exactly as the MCP server writes it. */
+  readonly operationId: string;
+  /** One line. Not yet sanitized. */
+  readonly title?: string;
+  /** Not yet sanitized. */
+  readonly description?: string;
+  readonly inputSchema: McpInputSchema;
+  /** The schema of a result's structured content, when the server gives one. */
+  readonly outputSchema?: JsonSchema;
+  /** Whether policy treats a call as a write. Decided by whatever made the operation. */
+  readonly isWrite: boolean;
+  /**
+   * What the server's own definition says of a write. Hints, passed on as
+   * hints: an absent `destructive` is read as true and an absent
+   * `idempotent` as false.
+   */
+  readonly destructive?: boolean;
+  readonly idempotent?: boolean;
+}
+
+/** One thing the upstream can do: an API operation, or a tool of an MCP server. */
+export type Operation = NormalizedOperation | McpOperation;
+
+/** The kind of an operation; one without a `kind` is `http`. */
+export function operationKind(operation: Operation): OperationKind {
+  return operation.kind === "mcp" ? "mcp" : "http";
+}
+
+/** True for the `http` kind: the operation has a method and a path. */
+export function isHttpOperation(
+  operation: Operation,
+): operation is NormalizedOperation {
+  return operation.kind !== "mcp";
 }
 
 export type LoadWarningCode =
@@ -90,19 +155,26 @@ export interface LoadWarning {
 /** The description format a document declares, as shown to an operator. */
 export type DescriptionFormat = "OpenAPI 3.0" | "OpenAPI 3.1" | "Swagger 2.0";
 
-export interface ApiDescription {
+/**
+ * What a source gives. `O` is the kind of its operations: an OpenAPI
+ * document gives `http` operations only, which is the default.
+ */
+export interface ApiDescription<O extends Operation = NormalizedOperation> {
   /** Detected from the document's `openapi` or `swagger` field. */
   readonly format: DescriptionFormat;
   readonly title: string;
   readonly version: string;
   /** Sorted by path template, then method. */
-  readonly operations: readonly NormalizedOperation[];
+  readonly operations: readonly O[];
   readonly warnings: readonly LoadWarning[];
 }
 
-/** Small internal boundary: where normalized operations come from. */
+/**
+ * Small internal boundary: where operations come from. A source may give
+ * either kind; the catalog and the runtime handle both.
+ */
 export interface ApiDescriptionSource {
-  load(): Promise<ApiDescription>;
+  load(): Promise<ApiDescription<Operation>>;
 }
 
 export type OpenApiLoadErrorCode =

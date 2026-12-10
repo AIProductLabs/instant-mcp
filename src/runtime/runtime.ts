@@ -1,5 +1,6 @@
 import {
   buildToolCatalog,
+  isHttpTool,
   type ArgumentBinding,
   type ListedTool,
   type ToolCatalog,
@@ -25,7 +26,9 @@ import {
   OpenApiFileSource,
   type ApiDescription,
   type ApiDescriptionSource,
+  type McpOperation,
   type NormalizedOperation,
+  type Operation,
 } from "../openapi/index.js";
 import { quote, sanitizeLine } from "../openapi/sanitize.js";
 import {
@@ -46,13 +49,60 @@ import {
   type ToolExposure,
 } from "../search/index.js";
 
-/** Runs one operation upstream. {@link ApiExecutor} is the default. */
-export interface OperationExecutor {
+/**
+ * Runs one operation upstream. `O` is the kind of operation it runs:
+ * {@link ApiExecutor} runs API operations, and an executor of the runtime as
+ * a whole is given either kind (see {@link executorByKind}).
+ *
+ * The arguments are the grouped form for an API operation (see
+ * {@link groupArguments}) and, for an `mcp` operation, the object the client
+ * sent, unchanged.
+ */
+export interface OperationExecutor<O extends Operation = Operation> {
   execute(
-    operation: NormalizedOperation,
+    operation: O,
     args: unknown,
     options?: ExecuteOptions,
   ): Promise<OperationResult>;
+}
+
+/** One executor for each kind of operation. */
+export interface KindExecutors {
+  readonly http: OperationExecutor<NormalizedOperation>;
+  /** Absent: an `mcp` operation is refused and nothing is sent. */
+  readonly mcp?: OperationExecutor<McpOperation>;
+}
+
+/**
+ * An executor that hands each operation to the executor for its kind. The
+ * kind is the operation's, so one catalog may hold both. An operation whose
+ * kind has no executor is refused with `request-rejected` and logged once,
+ * as an executor logs a call it refuses.
+ */
+export function executorByKind(
+  executors: KindExecutors,
+  logger: ExecutionLogger = noopLogger,
+): OperationExecutor {
+  return {
+    execute(operation, args, options) {
+      if (operation.kind !== "mcp")
+        return executors.http.execute(operation, args, options);
+      if (executors.mcp !== undefined)
+        return executors.mcp.execute(operation, args, options);
+      logger.log({
+        operationId: operation.operationId,
+        outcome: "failed",
+        errorCode: "request-rejected",
+        durationMs: 0,
+      });
+      return Promise.resolve(
+        errorResult(
+          "request-rejected",
+          `operation ${quote(operation.operationId)} is a tool of an MCP server, which this server cannot call`,
+        ),
+      );
+    },
+  };
 }
 
 export interface RuntimeOptions {
@@ -61,7 +111,11 @@ export interface RuntimeOptions {
   readonly source?: ApiDescriptionSource;
   /** Default: {@link AllowlistPolicyProvider} on `config.operations`. */
   readonly policy?: PolicyProvider;
-  /** Default: an {@link ApiExecutor} built from `config` and the options below. */
+  /**
+   * Default: an {@link ApiExecutor} built from `config` and the options
+   * below, for API operations. One given here is handed every operation,
+   * of either kind.
+   */
   readonly executor?: OperationExecutor;
   /**
    * Receives one entry per call. The default executor logs the calls it runs;
@@ -100,7 +154,7 @@ export class UnknownToolError extends Error {
  * protocol's messages to those two and the result back.
  */
 export class Runtime {
-  readonly #catalog: ToolCatalog;
+  readonly #catalog: ToolCatalog<Operation>;
   readonly #policy: PolicyProvider;
   readonly #executor: OperationExecutor;
   readonly #logger: ExecutionLogger;
@@ -108,8 +162,8 @@ export class Runtime {
 
   /** Throws `CatalogError` when `tools` cannot be applied to the catalog. */
   constructor(
-    readonly description: ApiDescription,
-    catalog: ToolCatalog,
+    readonly description: ApiDescription<Operation>,
+    catalog: ToolCatalog<Operation>,
     policy: PolicyProvider,
     executor: OperationExecutor,
     logger: ExecutionLogger = noopLogger,
@@ -127,7 +181,7 @@ export class Runtime {
    * Every allowlisted operation policy allows, however it is presented.
    * @internal Not in the package's declarations: `buildCatalog` is the public form.
    */
-  get catalog(): ToolCatalog {
+  get catalog(): ToolCatalog<Operation> {
     return this.#catalog;
   }
 
@@ -161,7 +215,7 @@ export class Runtime {
     this.#logger.log({
       tool: name,
       operationId: operation.operationId,
-      method: operation.method,
+      ...methodOf(operation),
       outcome: "rejected",
       errorCode: "insufficient-scope",
       durationMs: 0,
@@ -264,11 +318,11 @@ export class Runtime {
     }
     if (tool === undefined) throw unknown(name);
 
-    const { operationId, method } = tool.operation;
+    const { operationId } = tool.operation;
     const reject = (code: ExecutorErrorCode, message: string) => {
       log({
         operationId,
-        method,
+        ...methodOf(tool.operation),
         // Same outcome mapping as the executor's own rejections.
         outcome: code === "invalid-arguments" ? "rejected" : "failed",
         errorCode: code,
@@ -284,10 +338,20 @@ export class Runtime {
       throw error;
     }
 
-    const grouped = groupArguments(tool.bindings, toolArgs);
+    // An API operation's arguments are grouped by where they go in the
+    // request. An `mcp` operation has no such places: its arguments are one
+    // object, checked against its schema by its executor.
+    const grouped = isHttpTool(tool)
+      ? groupArguments(tool.bindings, toolArgs)
+      : argumentsObject(toolArgs);
     if (!grouped.ok) return reject("invalid-arguments", grouped.message);
     return this.#executor.execute(tool.operation, grouped.args, options);
   }
+}
+
+/** The method of an API operation, for a log entry. An `mcp` operation has none. */
+function methodOf(operation: Operation): Pick<ExecutionLogEntry, "method"> {
+  return operation.kind === "mcp" ? {} : { method: operation.method };
 }
 
 /**
@@ -331,16 +395,21 @@ export async function createRuntime(options: RuntimeOptions): Promise<Runtime> {
         }));
   const executor =
     options.executor ??
-    new ApiExecutor({
-      baseUrl: config.api.baseUrl,
-      http: config.http,
-      ...(responses.size > 0 && { responses }),
-      ...(options.httpClient !== undefined && {
-        httpClient: options.httpClient,
-      }),
-      ...(credentialProvider !== undefined && { credentialProvider }),
-      ...(options.logger !== undefined && { logger: options.logger }),
-    });
+    executorByKind(
+      {
+        http: new ApiExecutor({
+          baseUrl: config.api.baseUrl,
+          http: config.http,
+          ...(responses.size > 0 && { responses }),
+          ...(options.httpClient !== undefined && {
+            httpClient: options.httpClient,
+          }),
+          ...(credentialProvider !== undefined && { credentialProvider }),
+          ...(options.logger !== undefined && { logger: options.logger }),
+        }),
+      },
+      options.logger,
+    );
   return new Runtime(
     description,
     catalog,
@@ -436,6 +505,20 @@ function operationRequest(
 type Grouped =
   | { readonly ok: true; readonly args: Record<string, unknown> }
   | { readonly ok: false; readonly message: string };
+
+/**
+ * The arguments of an `mcp` operation: the object the client sent, or an
+ * empty one when it sent none. Its members are not looked at here.
+ */
+function argumentsObject(args: unknown): Grouped {
+  if (args === undefined || args === null) return { ok: true, args: {} };
+  if (typeof args !== "object" || Array.isArray(args))
+    return {
+      ok: false,
+      message: "invalid arguments: arguments must be an object",
+    };
+  return { ok: true, args: args as Record<string, unknown> };
+}
 
 /**
  * Map the flat tool arguments the catalog advertises (`petId`,

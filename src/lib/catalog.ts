@@ -9,7 +9,14 @@ import {
   type ToolInputSchema,
 } from "../catalog/index.js";
 import type { RuntimeConfig, ToolMode } from "../config/index.js";
-import type { ApiDescription, HttpMethod } from "../openapi/index.js";
+import {
+  operationKind,
+  type ApiDescription,
+  type HttpMethod,
+  type McpInputSchema,
+  type Operation,
+  type OperationKind,
+} from "../openapi/index.js";
 import { exposeTools } from "../search/index.js";
 import { assertLoaded } from "./description.js";
 
@@ -18,19 +25,29 @@ export interface ExposedTool {
   readonly name: string;
   readonly title?: string;
   readonly description: string;
-  /** The JSON Schema of the tool's arguments. */
-  readonly inputSchema: ToolInputSchema;
+  /**
+   * The JSON Schema of the tool's arguments. For an operation of the `mcp`
+   * kind it is that operation's own object schema, with whatever keywords
+   * it has.
+   */
+  readonly inputSchema: ToolInputSchema | McpInputSchema;
   /** MCP annotations. Hints for a client; nothing is enforced with them. */
   readonly annotations: ToolAnnotations;
   /**
-   * The API operation the tool runs. Absent for the three tools of search
+   * The operation the tool runs. Absent for the three tools of search
    * mode, which run no operation of their own.
    */
   readonly operation?: {
     readonly operationId: string;
-    readonly method: HttpMethod;
-    /** The path template, as the description writes it. */
-    readonly path: string;
+    /** `http`: a request to an API. `mcp`: a call to a tool of an MCP server. */
+    readonly kind: OperationKind;
+    /** Absent for the `mcp` kind, which has no method. */
+    readonly method?: HttpMethod;
+    /**
+     * The path template, as the description writes it. Absent for the `mcp`
+     * kind, which has no path.
+     */
+    readonly path?: string;
     readonly isWrite: boolean;
   };
 }
@@ -53,7 +70,8 @@ export interface Catalog {
   readonly excluded: readonly ExcludedOperation[];
 }
 
-function exposed(tool: ListedTool): ExposedTool {
+/** @internal Not part of the public entry. */
+export function exposed(tool: ListedTool): ExposedTool {
   const operation = "operation" in tool ? tool.operation : undefined;
   return {
     name: tool.name,
@@ -64,20 +82,18 @@ function exposed(tool: ListedTool): ExposedTool {
     ...(isOperation(operation) && {
       operation: {
         operationId: operation.operationId,
-        method: operation.method,
-        path: operation.pathTemplate,
+        kind: operationKind(operation),
+        ...(operation.kind !== "mcp" && {
+          method: operation.method,
+          path: operation.pathTemplate,
+        }),
         isWrite: operation.isWrite,
       },
     }),
   };
 }
 
-function isOperation(value: unknown): value is {
-  operationId: string;
-  method: HttpMethod;
-  pathTemplate: string;
-  isWrite: boolean;
-} {
+function isOperation(value: unknown): value is Operation {
   return typeof value === "object" && value !== null;
 }
 

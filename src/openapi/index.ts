@@ -32,7 +32,9 @@ export {
 export { detectFormat, isSwagger2, openApi3View } from "./swagger2.js";
 export { DEFAULT_RESOLVE_LIMITS, type ResolveLimits } from "./refs.js";
 export {
+  isHttpOperation,
   OpenApiLoadError,
+  operationKind,
   READ_METHODS,
   type ApiDescription,
   type ApiDescriptionSource,
@@ -41,10 +43,14 @@ export {
   type JsonSchema,
   type LoadWarning,
   type LoadWarningCode,
+  type McpInputSchema,
+  type McpOperation,
   type NormalizedOperation,
   type NormalizedParameter,
   type NormalizedRequestBody,
   type OpenApiLoadErrorCode,
+  type Operation,
+  type OperationKind,
   type ParameterLocation,
   type ParameterStyle,
 } from "./types.js";

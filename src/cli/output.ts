@@ -72,7 +72,7 @@ export class CommandOutput {
   }
 
   /** The warnings of a description that loads. */
-  warnLoad(description: ApiDescription): void {
+  warnLoad(description: Pick<ApiDescription, "warnings">): void {
     for (const warning of description.warnings)
       this.warn({
         code: warning.code,
@@ -136,7 +136,9 @@ export function catalogIssues(error: CatalogError): OutputIssue[] {
 }
 
 /** The API a description is of, as every command reports it. */
-export function apiFields(description: ApiDescription) {
+export function apiFields(
+  description: Pick<ApiDescription, "title" | "version" | "format">,
+) {
   return {
     title: description.title,
     version: description.version,
