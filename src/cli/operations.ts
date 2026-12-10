@@ -10,7 +10,7 @@ import {
   readSecuritySchemes,
   type SecurityScheme,
 } from "../init/index.js";
-import { sha256Hex, type NormalizedOperation } from "../openapi/index.js";
+import { sha256Hex, type Operation } from "../openapi/index.js";
 import { MAX_SUMMARY_LENGTH, sanitizeLine } from "../openapi/sanitize.js";
 import { toolListSize } from "../transport/index.js";
 import {
@@ -39,8 +39,11 @@ export interface ListedOperation {
   readonly operationId: string;
   /** The MCP tool name the operation gets when it is exposed. */
   readonly toolName: string;
-  readonly method: string;
-  readonly path: string;
+  /** `mcp` for a tool of an MCP server. Absent for an API operation. */
+  readonly kind?: "mcp";
+  /** Absent with `kind: "mcp"`: such an operation has no method and no path. */
+  readonly method?: string;
+  readonly path?: string;
   readonly tags: readonly string[];
   readonly summary: string | null;
   readonly access: "read" | "write";
@@ -57,7 +60,7 @@ export interface ListedOperation {
 
 /** Every operation of a description, in its order (path, then method). */
 export function listOperations(
-  operations: readonly NormalizedOperation[],
+  operations: readonly Operation[],
 ): ListedOperation[] {
   const byName = new Map<string, string[]>();
   for (const op of operations) {
@@ -76,11 +79,16 @@ export function listOperations(
     return {
       operationId: op.operationId,
       toolName,
-      method: op.method,
-      path: op.pathTemplate,
-      tags: op.tags ?? [],
+      ...(op.kind === "mcp"
+        ? { kind: "mcp" as const }
+        : { method: op.method, path: op.pathTemplate }),
+      tags: op.kind === "mcp" ? [] : (op.tags ?? []),
       // The line the tool's title would be: sanitized the same way.
-      summary: sanitizeLine(op.summary, MAX_SUMMARY_LENGTH) ?? null,
+      summary:
+        sanitizeLine(
+          op.kind === "mcp" ? op.title : op.summary,
+          MAX_SUMMARY_LENGTH,
+        ) ?? null,
       access: op.isWrite ? "write" : "read",
       exposable: "tool" in built,
       ...("issues" in built && { reason: built.issues.join("; ") }),
@@ -218,9 +226,12 @@ export async function operationsCommand(
       ...(op.exposable ? [] : [`cannot be exposed: ${op.reason ?? ""}`]),
     ];
     lines.push(
-      `  ${op.operationId.padEnd(idWidth)}  ${op.access.padEnd(5)}  ` +
-        `${String(op.approxTokens ?? "").padStart(tokenWidth)}  ${op.method} ${op.path}` +
-        (notes.length > 0 ? `  (${notes.join("; ")})` : ""),
+      (
+        `  ${op.operationId.padEnd(idWidth)}  ${op.access.padEnd(5)}  ` +
+        `${String(op.approxTokens ?? "").padStart(tokenWidth)}  ` +
+        (op.kind === "mcp" ? "" : `${op.method ?? ""} ${op.path ?? ""}`) +
+        (notes.length > 0 ? `  (${notes.join("; ")})` : "")
+      ).trimEnd(),
     );
   }
   if (operations.length > 0)

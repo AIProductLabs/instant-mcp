@@ -131,7 +131,7 @@ console.log(catalog.tools.map((tool) => tool.name));
 | Field | Meaning |
 | --- | --- |
 | `mode` | `direct` or `search` ([Serve a large API through three tools](how-to/serve-a-large-api.md)). |
-| `tools` | The tools a client is given, in the order `tools/list` returns them. Each has `name`, `title`, `description`, `inputSchema`, `annotations`, and `operation` (`operationId`, `method`, `path`, `isWrite`). |
+| `tools` | The tools a client is given, in the order `tools/list` returns them. Each has `name`, `title`, `description`, `inputSchema`, `annotations`, and `operation` (`operationId`, `kind`, `method`, `path`, `isWrite`). `kind` is `http` for an operation of an API. The type also has `mcp`, for a tool of an MCP server, which has no `method` and no `path`: the two are optional in the type. No configuration gives such an operation yet. |
 | `searchable` | In search mode, the operations reached through `call_operation`. Empty in direct mode. |
 | `excluded` | Listed operations that are not exposed, each with a `reason`. A write without `allowWrite: true` is `write-not-allowed`. |
 

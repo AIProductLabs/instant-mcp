@@ -6,11 +6,12 @@
 // from the catalog, which holds only allowlisted operations policy allows.
 import {
   CatalogError,
-  type CatalogTool,
+  type CatalogTool as ToolOf,
   type ListedTool,
   type ToolCatalog,
 } from "../catalog/index.js";
 import type { ToolMode, ToolSettings } from "../config/index.js";
+import type { Operation } from "../openapi/index.js";
 import {
   MAX_SUMMARY_LENGTH,
   quote,
@@ -40,6 +41,9 @@ export const DIRECT_TOOLS: ToolSettings = Object.freeze({
   direct: Object.freeze([]),
 });
 
+/** A catalog tool of either kind: search mode treats both alike. */
+type CatalogTool = ToolOf<Operation>;
+
 /** How a catalog is presented to a client. */
 export interface ToolExposure {
   readonly mode: ToolMode;
@@ -64,7 +68,7 @@ export interface ToolExposure {
  * one of the three search tools.
  */
 export function exposeTools(
-  catalog: ToolCatalog,
+  catalog: ToolCatalog<Operation>,
   settings: ToolSettings = DIRECT_TOOLS,
 ): ToolExposure {
   if (settings.mode !== "search") {
@@ -208,12 +212,16 @@ function searchTools(count: number): ListedTool[] {
   ];
 }
 
-/** One search result. `id` is what `describe_operation` and `call_operation` take. */
+/**
+ * One search result. `id` is what `describe_operation` and `call_operation`
+ * take. `method`, `path` and `tags` are an API operation's: a result for an
+ * operation of the `mcp` kind has none of them.
+ */
 export interface OperationMatch {
   readonly id: string;
   readonly summary?: string;
-  readonly method: string;
-  readonly path: string;
+  readonly method?: string;
+  readonly path?: string;
   readonly tags?: readonly string[];
 }
 
@@ -226,13 +234,16 @@ export interface SearchResult {
 
 /** What `search_operations` returns for a catalog tool. */
 export function operationMatch(tool: CatalogTool): OperationMatch {
-  const { method, pathTemplate, tags, description } = tool.operation;
+  const { operation } = tool;
   // An API that writes no summaries says what an operation does in its
   // description; its start stands in.
-  const summary = tool.title ?? sanitizeLine(description, MAX_SUMMARY_LENGTH);
+  const summary =
+    tool.title ?? sanitizeLine(operation.description, MAX_SUMMARY_LENGTH);
+  const base = { id: tool.name, ...(summary !== undefined && { summary }) };
+  if (operation.kind === "mcp") return base;
+  const { method, pathTemplate, tags } = operation;
   return {
-    id: tool.name,
-    ...(summary !== undefined && { summary }),
+    ...base,
     method,
     path: pathTemplate,
     ...(tags !== undefined && tags.length > 0 && { tags }),
@@ -270,22 +281,26 @@ const DESCRIPTION_WEIGHT = 1;
 const EXACT_ID_SCORE = 1000;
 
 function indexTool(tool: CatalogTool): IndexedTool {
-  const { operationId, pathTemplate, tags, summary, description } =
-    tool.operation;
+  const { operation } = tool;
+  // An `mcp` operation has a title where an API operation has a summary,
+  // and no tags and no path: those two fields are then empty.
+  const http = operation.kind === "mcp" ? undefined : operation;
+  const summary =
+    operation.kind === "mcp" ? operation.title : operation.summary;
   return {
     tool,
     id: tool.name.toLowerCase(),
     fields: [
       {
         weight: NAME_WEIGHT,
-        words: new Set([...words(operationId), ...words(tool.name)]),
+        words: new Set([...words(operation.operationId), ...words(tool.name)]),
       },
       { weight: SUMMARY_WEIGHT, words: new Set(words(summary ?? "")) },
-      { weight: TAG_WEIGHT, words: new Set((tags ?? []).flatMap(words)) },
-      { weight: PATH_WEIGHT, words: new Set(words(pathTemplate)) },
+      { weight: TAG_WEIGHT, words: new Set((http?.tags ?? []).flatMap(words)) },
+      { weight: PATH_WEIGHT, words: new Set(words(http?.pathTemplate ?? "")) },
       {
         weight: DESCRIPTION_WEIGHT,
-        words: new Set(words(description ?? "")),
+        words: new Set(words(operation.description ?? "")),
       },
     ],
   };

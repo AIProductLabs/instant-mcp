@@ -2,9 +2,11 @@
 // API description -> tool catalog -> policy check -> executor.
 export {
   createRuntime,
+  executorByKind,
   groupArguments,
   Runtime,
   UnknownToolError,
+  type KindExecutors,
   type OperationExecutor,
   type RuntimeOptions,
 } from "./runtime.js";

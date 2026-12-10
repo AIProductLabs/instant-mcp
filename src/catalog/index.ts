@@ -7,8 +7,11 @@ import type {
   ApiDescription,
   HttpMethod,
   JsonSchema,
+  McpInputSchema,
+  McpOperation,
   NormalizedOperation,
   NormalizedParameter,
+  Operation,
   ParameterLocation,
 } from "../openapi/index.js";
 import { requestSchema } from "../openapi/request-schema.js";
@@ -75,22 +78,51 @@ export type ArgumentBinding =
     }
   | { readonly argument: string; readonly in: "body" };
 
-export interface CatalogTool {
+interface CatalogToolBase {
   /** MCP tool name, derived from the operationId by {@link toolNameFor}. */
   readonly name: string;
   readonly title?: string;
   readonly description: string;
-  readonly inputSchema: ToolInputSchema;
   readonly annotations: ToolAnnotations;
+}
+
+/** The tool of an API operation. */
+export interface HttpCatalogTool extends CatalogToolBase {
+  readonly inputSchema: ToolInputSchema;
   /** The operation this tool invokes. */
   readonly operation: NormalizedOperation;
   /** How each argument maps onto the request, in a stable order. */
   readonly bindings: readonly ArgumentBinding[];
 }
 
+/**
+ * The tool of an operation of the `mcp` kind. Its arguments are sent as they
+ * are, so it has no bindings, and its input schema is the operation's own.
+ */
+export interface McpCatalogTool extends CatalogToolBase {
+  readonly inputSchema: McpInputSchema;
+  /** The operation this tool invokes. */
+  readonly operation: McpOperation;
+}
+
+/**
+ * A tool of the catalog, for operations of kind `O`. The default is the tool
+ * of an API operation, which is what a catalog built from an OpenAPI
+ * description holds; `CatalogTool<Operation>` is a tool of either kind.
+ */
+export type CatalogTool<O extends Operation = NormalizedOperation> =
+  O extends McpOperation ? McpCatalogTool : HttpCatalogTool;
+
+/** True for the tool of an API operation: it has bindings, a method and a path. */
+export function isHttpTool(
+  tool: CatalogTool<Operation>,
+): tool is HttpCatalogTool {
+  return tool.operation.kind !== "mcp";
+}
+
 /** What `tools/list` reports for a tool: a catalog tool, or one of the search tools. */
 export type ListedTool = Pick<
-  CatalogTool,
+  CatalogTool<Operation>,
   "name" | "title" | "description" | "inputSchema" | "annotations"
 >;
 
@@ -100,12 +132,12 @@ export interface ExcludedOperation {
   readonly reason: PolicyDenialReason;
 }
 
-export interface ToolCatalog {
+export interface ToolCatalog<O extends Operation = NormalizedOperation> {
   /** Sorted by name. */
-  readonly tools: readonly CatalogTool[];
+  readonly tools: readonly CatalogTool<O>[];
   /** Allowlisted operations policy denied (for example writes without `allowWrite`). */
   readonly excluded: readonly ExcludedOperation[];
-  get(name: string): CatalogTool | undefined;
+  get(name: string): CatalogTool<O> | undefined;
 }
 
 /** The catalog cannot be built from this description and configuration. */
@@ -120,8 +152,10 @@ export class CatalogError extends Error {
   }
 }
 
-export interface BuildToolCatalogOptions {
-  readonly description: ApiDescription;
+export interface BuildToolCatalogOptions<
+  O extends Operation = NormalizedOperation,
+> {
+  readonly description: ApiDescription<O>;
   /** The validated allowlist (`RuntimeConfig.operations`). */
   readonly operations: ReadonlyMap<string, OperationPolicy>;
   /** Defaults to an `AllowlistPolicyProvider` over `operations`. */
@@ -134,14 +168,14 @@ export interface BuildToolCatalogOptions {
  * the same tool name, or an allowlisted operation cannot be turned into a
  * tool.
  */
-export function buildToolCatalog(
-  options: BuildToolCatalogOptions,
-): ToolCatalog {
+export function buildToolCatalog<O extends Operation = NormalizedOperation>(
+  options: BuildToolCatalogOptions<O>,
+): ToolCatalog<O> {
   const { description, operations } = options;
   const policy = options.policy ?? new AllowlistPolicyProvider(operations);
   const issues: string[] = [];
 
-  const byId = new Map<string, NormalizedOperation>();
+  const byId = new Map<string, O>();
   for (const operation of description.operations) {
     if (byId.has(operation.operationId)) {
       if (operations.has(operation.operationId))
@@ -179,7 +213,7 @@ export function buildToolCatalog(
       );
   }
 
-  const tools: CatalogTool[] = [];
+  const tools: CatalogTool<O>[] = [];
   const excluded: ExcludedOperation[] = [];
   for (const id of [...operations.keys()].sort()) {
     const operation = byId.get(id);
@@ -189,7 +223,8 @@ export function buildToolCatalog(
       excluded.push({ operationId: id, reason: decision.reason });
       continue;
     }
-    const tool = buildTool(operation, issues);
+    // A tool is of the kind of its operation, which `O` names.
+    const tool = buildTool(operation, issues) as CatalogTool<O> | undefined;
     if (tool !== undefined) tools.push(tool);
   }
 
@@ -209,18 +244,18 @@ export function buildToolCatalog(
  * a tool. Policy is not consulted: this says what an operation would cost and
  * whether it can be offered, not whether it is exposed.
  */
-export function toolForOperation(
-  operation: NormalizedOperation,
-): { readonly tool: CatalogTool } | { readonly issues: readonly string[] } {
+export function toolForOperation<O extends Operation>(
+  operation: O,
+): { readonly tool: CatalogTool<O> } | { readonly issues: readonly string[] } {
   const issues: string[] = [];
-  const tool = buildTool(operation, issues);
+  const tool = buildTool(operation, issues) as CatalogTool<O> | undefined;
   return tool === undefined ? { issues } : { tool };
 }
 
 function buildTool(
-  operation: NormalizedOperation,
+  operation: Operation,
   issues: string[],
-): CatalogTool | undefined {
+): CatalogTool<Operation> | undefined {
   const name = toolNameFor(operation.operationId);
   if (!TOOL_NAME_PATTERN.test(name)) {
     issues.push(
@@ -228,6 +263,7 @@ function buildTool(
     );
     return undefined;
   }
+  if (operation.kind === "mcp") return buildMcpTool(operation, name, issues);
   const bindings = bindArguments(operation, issues);
   if (bindings === undefined) return undefined;
 
@@ -240,6 +276,50 @@ function buildTool(
     annotations: annotations(operation.method, operation.isWrite, title),
     operation,
     bindings: Object.freeze(bindings),
+  });
+}
+
+/**
+ * The tool of an `mcp` operation. Nothing is bound and nothing is derived
+ * from a method: the input schema is the operation's, and the hints come
+ * from its class.
+ */
+function buildMcpTool(
+  operation: McpOperation,
+  name: string,
+  issues: string[],
+): McpCatalogTool | undefined {
+  const schema: unknown = operation.inputSchema;
+  if (
+    typeof schema !== "object" ||
+    schema === null ||
+    Array.isArray(schema) ||
+    (schema as { type?: unknown }).type !== "object"
+  ) {
+    issues.push(
+      `operation ${quote(operation.operationId)} does not have an object as its input schema`,
+    );
+    return undefined;
+  }
+  const title = sanitizeLine(operation.title, MAX_SUMMARY_LENGTH);
+  const { isWrite } = operation;
+  return Object.freeze({
+    name,
+    ...(title === undefined ? {} : { title }),
+    description:
+      sanitizeText(operation.description, MAX_TOOL_DESCRIPTION_LENGTH) ??
+      title ??
+      name,
+    // A copy, so that the tool list does not alias the operation's schema.
+    inputSchema: deepFreeze(structuredClone(operation.inputSchema)),
+    annotations: Object.freeze({
+      ...(title === undefined ? {} : { title }),
+      readOnlyHint: !isWrite,
+      destructiveHint: isWrite && operation.destructive !== false,
+      idempotentHint: !isWrite || operation.idempotent === true,
+      openWorldHint: true,
+    }),
+    operation,
   });
 }
 

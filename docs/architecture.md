@@ -47,6 +47,8 @@ Any builder workflow should produce a proposed configuration for the CLI/runtime
 | Result cache | No-op by default | In-memory, Redis/Valkey-compatible adapters | Allow opt-in performance without a mandatory service dependency |
 | Telemetry | Redacted local logs | Metrics and traces | Preserve operational visibility without logging secrets or payloads by default |
 
+An operation has a kind. `http` is one request to an API, with a method, a path, parameters and a body; it is what the OpenAPI source gives. `mcp` is one call to a tool of an MCP server, with an input schema and none of the rest. The catalog, the policy check, search mode and the reports take either kind, and the runtime hands an operation to the executor for its kind. Only the `http` kind has a source and an executor today ([`specs/176-operation-kind`](../specs/176-operation-kind/spec.md)).
+
 Start these as internal interfaces with dependency injection. Document public extension points after multiple implementations prove the contract is useful and stable.
 
 The library entry (`src/index.ts`) does not make these boundaries public. It exports functions that take a configuration and plain values (an `env` object for secrets, the operating system's keychain when the host asks for it, a logger), and the package's `exports` field keeps every other module out of reach. A host passes values in; it does not supply a credential provider, a policy or an HTTP client.

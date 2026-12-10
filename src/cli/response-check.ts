@@ -1,5 +1,9 @@
 import type { RuntimeConfig } from "../config/index.js";
-import { matchResponsePath, type ApiDescription } from "../openapi/index.js";
+import {
+  matchResponsePath,
+  type ApiDescription,
+  type Operation,
+} from "../openapi/index.js";
 import { quote } from "../openapi/sanitize.js";
 import { parsePath } from "../response/index.js";
 
@@ -7,18 +11,23 @@ import { parsePath } from "../response/index.js";
  * One warning for each `select` or `omit` path that cannot match the
  * successful JSON response the description documents for its operation. An
  * operation whose response is not described, or not described far enough to
- * tell, gives no warning.
+ * tell, gives no warning; so does an operation of the `mcp` kind, for which
+ * no description documents a response.
  */
 export function responsePathWarnings(
   config: RuntimeConfig,
-  description: ApiDescription,
+  description: ApiDescription<Operation>,
 ): string[] {
   const byId = new Map(
     description.operations.map((op) => [op.operationId, op]),
   );
   const warnings: string[] = [];
   for (const [id, policy] of config.operations) {
-    const documented = byId.get(id)?.documentedResponse;
+    const operation = byId.get(id);
+    const documented =
+      operation === undefined || operation.kind === "mcp"
+        ? undefined
+        : operation.documentedResponse;
     if (policy.response === undefined || documented === undefined) continue;
     for (const list of ["select", "omit"] as const) {
       (policy.response[list] ?? []).forEach((path, index) => {

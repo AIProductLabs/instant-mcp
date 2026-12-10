@@ -45,8 +45,9 @@ each group there becomes a follow-up issue with a spec directory of its own.
 
 Each group is one follow-up issue; plan.md, "Follow-up issues", gives the order.
 
-- [ ] T013 An operation has a kind: the types, the catalog, the runtime, search, the usage report,
-  `--json`, the library types; no new behavior
+- [x] T013 An operation has a kind: the types, the catalog, the runtime, search, the usage report,
+  `--json`, the library types; no new behavior (#176,
+  [`specs/176-operation-kind`](../176-operation-kind/spec.md))
 - [ ] T014 `HttpClient` hands over a body as it arrives; the `POST`-only transport; the handshake
   and the session; `tools/list` in pages; the local test MCP server in `test/helpers`
 - [ ] T015 The network-rule tests and the secret tests for the upstream MCP connection, each with
