@@ -26,6 +26,7 @@ import {
   lockPath,
   readStoreKeys,
   StoreError,
+  TOUCH_INTERVAL_MS,
   type FileSecretStoreOptions,
   type RecordKey,
   type StoreKeys,
@@ -287,6 +288,64 @@ describe("a shared store", () => {
       expect(await after.get(BOB)).toBe("b-2");
       expect(await server.get(ALICE)).toBeUndefined();
     });
+  });
+
+  // PR #194, review: a shared store reads the file before every change,
+  // so the record a read holds is never the object the change finds.
+  it("writes the last-used time of a record that is read, so that it is not deleted as unused", async () => {
+    const { path, keys } = fresh();
+    const DAY = 24 * 60 * 60 * 1000;
+    let now = Date.UTC(2026, 11, 10);
+    const options = { path, keys, now: () => now, unusedMs: 2 * DAY };
+    const server = await open(options);
+    await server.put(ALICE, "a-1");
+    await server.put(BOB, "b-1");
+    const start = now;
+    const lastUsed = async (owner: string) =>
+      (await server.list()).find((r) => r.owner === owner)?.lastUsedAt;
+
+    // Under a minute: not written.
+    now += TOUCH_INTERVAL_MS - 1;
+    const at = counter(path);
+    expect(await server.get(ALICE)).toBe("a-1");
+    expect(counter(path)).toBe(at);
+    now += 1;
+    expect(await server.get(ALICE)).toBe("a-1");
+    expect(await lastUsed("alice")).toBe(now);
+    expect(counter(path)).toBe(at + 1);
+
+    // Read every hour for three days; the other record is not read.
+    for (let hour = 0; hour < 72; hour += 1) {
+      now += 60 * 60 * 1000;
+      expect(await server.get(ALICE)).toBe("a-1");
+    }
+    expect(await lastUsed("alice")).toBe(now);
+    expect(await lastUsed("bob")).toBeUndefined();
+    expect(await server.get(BOB)).toBeUndefined();
+    // Another process sees the time, as `auth list` does.
+    const reader = await open({ ...options, readOnly: true });
+    expect((await reader.list())[0]?.lastUsedAt).toBe(now);
+    expect(start).toBeLessThan(now);
+  });
+
+  it("does not write a last-used time over a record that was replaced or removed meanwhile", async () => {
+    const { path, keys } = fresh();
+    let now = Date.UTC(2026, 11, 10);
+    const server = await open({ path, keys, now: () => now });
+    const command = await open({ path, keys, now: () => now });
+    await server.put(ALICE, "a-1");
+    await server.put(BOB, "b-1");
+    now += TOUCH_INTERVAL_MS;
+    // The reads and the command's changes are under way together.
+    const [a, b] = await Promise.all([
+      server.get(ALICE),
+      server.get(BOB),
+      command.put(ALICE, "a-2"),
+      command.delete(BOB),
+    ]);
+    expect([a, b]).toEqual(["a-1", "b-1"]);
+    expect(await server.get(ALICE)).toBe("a-2");
+    expect(await server.get(BOB)).toBeUndefined();
   });
 
   it("waits for a lock another holds, and gives up with the same error", async () => {

@@ -503,9 +503,19 @@ export class FileSecretStore implements SecretStore {
     if (!this.#readOnly && now - record.lastUsedAt >= TOUCH_INTERVAL_MS) {
       try {
         await this.#change((draft) => {
-          // Unless it was replaced or touched while this read waited.
-          if (draft.get(id) !== record) return { changed: false, result: 0 };
-          draft.set(id, { ...record, lastUsedAt: now });
+          // Unless it was replaced or touched while this read waited. What
+          // was written is compared, not the object: a shared store reads
+          // the file before every change, which makes new objects of the
+          // same records. A nonce is new with every write of a value.
+          const kept = draft.get(id);
+          if (
+            kept === undefined ||
+            kept.nonce !== record.nonce ||
+            kept.data !== record.data ||
+            kept.lastUsedAt !== record.lastUsedAt
+          )
+            return { changed: false, result: 0 };
+          draft.set(id, { ...kept, lastUsedAt: now });
           return { changed: true, result: 0 };
         });
       } catch {

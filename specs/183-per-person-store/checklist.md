@@ -17,3 +17,4 @@ running `npx vitest run test/store/shared.test.ts test/auth-server test/auth-cli
 | The keyed hash of the subject as owner | D-19, User Story 6 of spec 136 | "leave no token, subject, claim or key in the file"; "do not decrypt under another person's id, or once changed (D-19)" |
 | The comparison of the subject inside a value | D-19 | "is refused, for a person and for a sign-in" |
 | Reading the file under the lock whatever the counter says (the counter alone trusted) | "The server never puts back what a command removed", when a writer stopped half way (review of PR #194) | "does not have a removal undone by the next write, whatever the counter says" |
+| The comparison of what was written (nonce, value, last-used time) in place of the object, when a read writes its last-used time | Spec 135, "Old records go away": a record in use is not deleted as unused (review of PR #194) | "writes the last-used time of a record that is read, so that it is not deleted as unused" |
