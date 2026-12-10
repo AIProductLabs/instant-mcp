@@ -1950,12 +1950,25 @@ async function serveManaged(
     }
     initial = loaded;
   }
+  // With a file, loading it has checked the name. With none yet, it is
+  // checked here: the manager applies the variable to every configuration it
+  // proposes, so a name that is not valid would refuse every proposal.
+  const startName = envValue(deps.env ?? process.env, NAME_ENV);
+  if (
+    initial === undefined &&
+    startName !== undefined &&
+    !isServerName(startName)
+  ) {
+    io.stderr(
+      `instant-mcp serve: ${NAME_ENV}: must be 1 to 64 letters, digits, '-' or '_', and start with a letter or digit\n`,
+    );
+    return 1;
+  }
   if (!args.openLogFile()) return 1;
   const kept = initial?.config.store;
   const opened =
     kept === undefined ? undefined : await openServeStore(kept, io, deps);
   if (kept !== undefined && opened === undefined) return 1;
-  const startName = envValue(deps.env ?? process.env, NAME_ENV);
   try {
     const server = createManagedServer({
       // The name is given once, when the client connects: a configuration
@@ -1963,8 +1976,7 @@ async function serveManaged(
       // the variable that would override its name is all there is.
       ...(initial !== undefined
         ? serverName(initial.config)
-        : startName !== undefined &&
-          isServerName(startName) && { name: startName }),
+        : startName !== undefined && { name: startName }),
       version: readVersion(),
       configPath,
       env: deps.env ?? process.env,
