@@ -99,6 +99,12 @@ read operations than the 20 that are offered without a choice, so the example na
 options, and how to give a token, are in
 [Install the Claude Code plugin](docs/how-to/install-in-claude-code.md).
 
+**From an MCP directory.** Instant MCP is listed in the official
+[MCP Registry](https://registry.modelcontextprotocol.io) as `io.github.AIProductLabs/instant-mcp`
+([current listing](https://registry.modelcontextprotocol.io/v0.1/servers/io.github.AIProductLabs%2Finstant-mcp/versions/latest)).
+Clients and directories that read the registry offer it from there, and each release updates the
+listing.
+
 **Everything else.** Instant MCP runs with `npx`, as the quick start below shows, or from the
 [container image](docs/how-to/run-with-docker.md). `instant-mcp install` adds it to
 [Claude Desktop, Claude Code, Cursor, or VS Code](docs/how-to/connect-a-client.md).
