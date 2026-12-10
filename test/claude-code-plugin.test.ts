@@ -373,6 +373,17 @@ describe("the Claude Code plugin", () => {
   });
 });
 
+/** The commands in a page's `sh` blocks, with continued lines joined. */
+function shellCommands(path: string): string[] {
+  const text = readFileSync(join(ROOT, path), "utf8");
+  return [...text.matchAll(/```sh\n([\s\S]*?)```/g)].flatMap((block) =>
+    (block[1] ?? "")
+      .replace(/\\\n\s*/g, "")
+      .split("\n")
+      .filter((line) => line.trim() !== ""),
+  );
+}
+
 describe("the README", () => {
   it("gives the two commands that install the plugin", () => {
     const readme = readFileSync(join(ROOT, "README.md"), "utf8");
@@ -382,5 +393,50 @@ describe("the README", () => {
     expect(readme).toContain(
       `claude plugin install ${plugin.name}@${marketplace.name}`,
     );
+  });
+});
+
+describe("the documented weather example", () => {
+  // The weather API has more read operations than `serve` offers without a
+  // choice, so a command that names the API alone leaves a server that
+  // stops at startup. Every command that names it must also name operations
+  // that the description in examples/nws has.
+  const WEATHER = "https://api.weather.gov";
+  const nws = readJson("examples/nws/openapi.json") as {
+    paths: Record<string, Record<string, { operationId?: string }>>;
+  };
+  const readOperations = Object.values(nws.paths).flatMap((item) =>
+    Object.entries(item).flatMap(([method, operation]) =>
+      ["get", "head", "options"].includes(method) &&
+      typeof operation.operationId === "string"
+        ? [operation.operationId]
+        : [],
+    ),
+  );
+
+  it("is an API that cannot be served without choosing operations", () => {
+    expect(readOperations.length).toBeGreaterThan(20);
+  });
+
+  it.each([
+    "README.md",
+    "plugin/README.md",
+    "docs/how-to/install-in-claude-code.md",
+  ])("names operations wherever %s starts the weather API", (path) => {
+    const commands = shellCommands(path).filter(
+      (command) =>
+        command.includes(`api_url=${WEATHER}`) ||
+        command.includes(`${API_ENV}=${WEATHER}`),
+    );
+    expect(commands.length).toBeGreaterThan(0);
+    for (const command of commands) {
+      const chosen = /(?:operations|INSTANT_MCP_OPERATIONS)=(\S+)/.exec(
+        command,
+      );
+      expect(chosen, command).not.toBeNull();
+      const ids = (chosen?.[1] ?? "").split(",");
+      expect(ids.length).toBeLessThanOrEqual(20);
+      for (const id of ids) expect(readOperations, command).toContain(id);
+    }
   });
 });

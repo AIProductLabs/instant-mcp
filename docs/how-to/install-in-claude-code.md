@@ -101,7 +101,9 @@ The server says why on its error output, in messages that start with `instant-mc
 command `claude mcp list` prints, with the variables set, to read them:
 
 ```sh
-INSTANT_MCP_API=https://api.weather.gov npx -y instant-mcp@0.6.0 serve
+INSTANT_MCP_API=https://api.weather.gov \
+INSTANT_MCP_OPERATIONS=point,gridpoint_forecast,alerts_active_area \
+npx -y instant-mcp@0.6.0 serve
 ```
 
 - **`the API has 69 read operations, more than the limit of 20`**: the message lists the

@@ -32,12 +32,15 @@ install the plugin, which registers the server for the API you name:
 
 ```sh
 claude plugin marketplace add AIProductLabs/instant-mcp
-claude plugin install instant-mcp@instant-mcp --config api_url=https://api.weather.gov
+claude plugin install instant-mcp@instant-mcp \
+  --config api_url=https://api.weather.gov \
+  --config operations=point,gridpoint_forecast,alerts_active_area
 ```
 
 Inside a session the same two are `/plugin marketplace add AIProductLabs/instant-mcp` and
-`/plugin install instant-mcp@instant-mcp`, which asks for the API's URL. The options, and how to
-choose operations or give a token, are in
+`/plugin install instant-mcp@instant-mcp`, which asks for the API's URL. The weather API has more
+read operations than the 20 that are offered without a choice, so the example names three. The
+options, and how to give a token, are in
 [Install the Claude Code plugin](docs/how-to/install-in-claude-code.md).
 
 **Everything else.** Instant MCP runs with `npx`, as the quick start below shows, or from the

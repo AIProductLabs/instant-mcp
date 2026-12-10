@@ -6,7 +6,9 @@ operations of the API you name as tools.
 
 ```sh
 claude plugin marketplace add AIProductLabs/instant-mcp
-claude plugin install instant-mcp@instant-mcp --config api_url=https://api.weather.gov
+claude plugin install instant-mcp@instant-mcp \
+  --config api_url=https://api.weather.gov \
+  --config operations=point,gridpoint_forecast,alerts_active_area
 ```
 
 The options (`api_url`, `operations`, `api_token`), where the token is kept, and what to do when
