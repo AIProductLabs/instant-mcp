@@ -55,7 +55,8 @@ instant-mcp serve: serving 3 tool(s) over stdio
 ```
 
 The file is made now, readable and writable by you alone (`-rw-------`). While the server runs,
-`instant-mcp-store.db.lock` is beside it: one server uses a store at a time.
+`instant-mcp-store.db.lock` is beside it: one server uses a store at a time. `instant-mcp-store.db.change`
+stays beside it as well. It holds a number that every change to the store raises, and no secret.
 
 The server does not start when
 

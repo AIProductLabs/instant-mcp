@@ -204,3 +204,36 @@ export function acquireStoreLock(path: string): () => void {
     }: stop that process first. If no such process is running, delete ${lock}`,
   );
 }
+
+/** How long a change waits for another process's change to finish. */
+export const LOCK_WAIT_MS = 10_000;
+
+/**
+ * Takes the lock as {@link acquireStoreLock} does, and waits while another
+ * holder has it, up to `waitMs`. For a store several processes write (a
+ * server and a command beside it): each holds the lock for one change, which
+ * is a few milliseconds, so the wait is short. A lock that is still held
+ * when the time is up is the same `in-use` error.
+ */
+export async function acquireStoreLockWaiting(
+  path: string,
+  waitMs: number = LOCK_WAIT_MS,
+): Promise<() => void> {
+  const deadline = Date.now() + waitMs;
+  for (let pause = 2; ; pause = Math.min(pause * 2, 50)) {
+    try {
+      return acquireStoreLock(path);
+    } catch (error) {
+      if (
+        !(error instanceof StoreError) ||
+        error.code !== "in-use" ||
+        Date.now() >= deadline
+      )
+        throw error;
+    }
+    // Not the same pause for two that wait: they would meet again.
+    await new Promise((resolve) =>
+      setTimeout(resolve, pause + Math.random() * pause),
+    );
+  }
+}

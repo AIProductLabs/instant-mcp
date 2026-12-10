@@ -187,6 +187,8 @@ Locally the report is `coverage/index.html`. Coverage is measured by V8 over eve
 | `src/openapi` | 97 | 94 | 98 | 97 |
 | `src/mcp-upstream` | 96 | 94 | 99 | 98 |
 | `src/transport/upstream` | 95 | 91 | 92 | 97 |
+| `src/auth-server` | 95 | 91 | 99 | 98 |
+| `src/store` | 95 | 88 | 96 | 97 |
 
 - **The floors come from a measurement, not from a target.** Each is the figure measured when the
   floor was set, less half a point, rounded down to a whole percent. The margin is there because
@@ -195,7 +197,9 @@ Locally the report is `coverage/index.html`. Coverage is measured by V8 over eve
 - **The safety-critical modules are held higher than the total**: `src/policy` (which operations
   may run), `src/executor` (request building, address checks, redaction), `src/openapi`
   (sanitizing, reference resolution), and `src/mcp-upstream` with `src/transport/upstream` (the
-  connection to an MCP server as the upstream: one destination, redirects, limits, redaction). The floor of a directory applies to its files taken
+  connection to an MCP server as the upstream: one destination, redirects, limits, redaction), and
+  `src/store` with `src/auth-server` (the encryption of stored credentials, and what per-person
+  sign-in keeps in it). The floor of a directory applies to its files taken
   together, not to each file.
 - **When a floor fails**, add tests for what the change left uncovered. Lower a floor only when
   the uncovered code cannot reasonably be tested, and say why in the pull request.
