@@ -141,7 +141,10 @@ async function cli(args: string[], env: Record<string, string> = {}) {
     stdout: (t) => void (io.out += t),
     stderr: (t) => void (io.err += t),
   };
-  const code = await run(args, sink, { env, cwd: tmpdir() });
+  // A directory of its own, as a command's working directory.
+  const cwd = mkdtempSync(join(tmpdir(), "instant-mcp-auth-cwd-"));
+  dirs.push(cwd);
+  const code = await run(args, sink, { env, cwd });
   return { code, ...io };
 }
 
