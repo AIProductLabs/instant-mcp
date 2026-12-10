@@ -717,6 +717,18 @@ describe("serve --manage: what no manager tool accepts", () => {
     });
   });
 
+  it("names itself instant-mcp, or what INSTANT_MCP_NAME says, before a file exists", async () => {
+    const names: (string | undefined)[] = [];
+    for (const env of [{}, { INSTANT_MCP_NAME: "weather" }]) {
+      const config = join(tempDir(), "instant-mcp.yaml");
+      await start(["--manage", "--config", config], env, (s) => {
+        names.push(s.client.getServerVersion()?.name);
+        return Promise.resolve();
+      });
+    }
+    expect(names).toEqual(["instant-mcp", "weather"]);
+  });
+
   it("does not reach a private address unless the server was started to allow it", async () => {
     const upstream = await petstore();
     const config = join(tempDir(), "instant-mcp.yaml");

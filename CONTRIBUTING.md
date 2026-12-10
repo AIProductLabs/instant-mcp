@@ -830,10 +830,11 @@ about it in [Install the Claude Code plugin](docs/how-to/install-in-claude-code.
   (`instant-mcp`) and lists the plugin with its directory, `./plugin`. The plugin is in a
   directory of its own because Claude Code copies the plugin's directory to its cache, and the
   repository root would copy everything.
-- **[`plugin/.claude-plugin/plugin.json`](plugin/.claude-plugin/plugin.json)** declares three
-  options (`userConfig`: the API URL, an optional operations list, and an optional token marked
-  `sensitive`) and one server, `npx -y instant-mcp@X.Y.Z serve`, with the options in
-  `INSTANT_MCP_API`, `INSTANT_MCP_OPERATIONS` and `INSTANT_MCP_TOKEN`. That is `serve`
+- **[`plugin/.claude-plugin/plugin.json`](plugin/.claude-plugin/plugin.json)** declares four
+  options (`userConfig`: the API URL, an optional operations list, an optional token marked
+  `sensitive`, and an optional server name) and one server, `npx -y instant-mcp@X.Y.Z serve`,
+  with the options in `INSTANT_MCP_API`, `INSTANT_MCP_OPERATIONS`, `INSTANT_MCP_TOKEN` and
+  `INSTANT_MCP_NAME`. That is `serve`
   configured from the environment, so no file under `src/` belongs to the plugin.
 - **Every variable `serve` reads is set.** The ones that are not an option are set to empty
   (`INSTANT_MCP_TRANSPORT` to `stdio`), because the server inherits the environment Claude Code

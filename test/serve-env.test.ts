@@ -92,6 +92,8 @@ function base(apiUrl: string): Record<string, string> {
 interface Started {
   code: number;
   io: ReturnType<typeof capture>;
+  /** The name the server gave in initialize. */
+  name: string | undefined;
   /** Tool names the server listed; undefined when it did not start. */
   tools: string[] | undefined;
 }
@@ -104,12 +106,14 @@ async function start(
 ): Promise<Started> {
   const io = capture();
   let tools: string[] | undefined;
+  let name: string | undefined;
   const transport: TransportAdapter = {
     serve: async (mcp) => {
       const client = new Client({ name: "test", version: "0" });
       const [clientSide, serverSide] = InMemoryTransport.createLinkedPair();
       await mcp.connect(serverSide);
       await client.connect(clientSide);
+      name = client.getServerVersion()?.name;
       tools = (await client.listTools()).tools.map((t) => t.name).sort();
       await use?.(client);
       await client.close();
@@ -122,7 +126,7 @@ async function start(
     transport: () => transport,
     downloadTimeoutMs: 2_000,
   });
-  return { code, io, tools };
+  return { code, io, tools, name };
 }
 
 /** Starts `serve` over HTTP and waits until it listens. */
@@ -711,6 +715,66 @@ describe("serve from the environment: transport and inbound authentication", () 
     expect(read.ok && read.value.server.auth).toBeUndefined();
   });
 
+  it("names the server instant-mcp, or what INSTANT_MCP_NAME says", async () => {
+    const pets = await petstore();
+    const env = {
+      ...base(`${pets.origin}/v1/openapi.yaml`),
+      INSTANT_MCP_TOKEN: TOKEN,
+    };
+    expect((await start(env)).name).toBe("instant-mcp");
+    expect((await start({ ...env, INSTANT_MCP_NAME: "" })).name).toBe(
+      "instant-mcp",
+    );
+    const named = await start({ ...env, INSTANT_MCP_NAME: "weather" });
+    expect(named.code).toBe(0);
+    expect(named.name).toBe("weather");
+    expect(named.tools).toEqual(PETSTORE_READS);
+  });
+
+  it("stops on a name that is not plain, and names the variable", async () => {
+    const read = readServeEnv({ ...API, INSTANT_MCP_NAME: "weather api" });
+    expect(read).toEqual({
+      ok: false,
+      message:
+        "INSTANT_MCP_NAME: must be 1 to 64 letters, digits, '-' or '_', and start with a letter or digit",
+    });
+    const pets = await petstore();
+    const { code, io, tools } = await start({
+      ...base(`${pets.origin}/v1/openapi.yaml`),
+      INSTANT_MCP_TOKEN: TOKEN,
+      INSTANT_MCP_NAME: "weather api",
+    });
+    expect(code).toBe(1);
+    expect(tools).toBeUndefined();
+    expect(io.err).toContain("INSTANT_MCP_NAME: must be");
+  });
+
+  it("reads INSTANT_MCP_NAME with --config and with --api too", async () => {
+    const pets = await petstore();
+    const config = writeConfig(
+      petstoreConfig(pets.origin, ["server:", "  name: pets"]),
+    );
+    const env = { PETSTORE_TOKEN: TOKEN };
+    expect((await start(env, ["--config", config])).name).toBe("pets");
+    expect(
+      (
+        await start({ ...env, INSTANT_MCP_NAME: "weather" }, [
+          "--config",
+          config,
+        ])
+      ).name,
+    ).toBe("weather");
+    const { INSTANT_MCP_API: source, ...rest } = base(
+      `${pets.origin}/v1/openapi.yaml`,
+    );
+    const fromApi = await start(
+      { ...rest, INSTANT_MCP_TOKEN: TOKEN, INSTANT_MCP_NAME: "weather" },
+      ["--api", source ?? "", "--allow-private-network"],
+    );
+    expect(fromApi.io.err).not.toContain("error");
+    expect(fromApi.name).toBe("weather");
+  });
+
   it("applies INSTANT_MCP_MAX_DOCUMENT_BYTES to the download", async () => {
     const pets = await petstore();
     const { code, io } = await start({
@@ -823,6 +887,7 @@ describe("env --config", () => {
       ...petstoreConfig("https://api.example.com/v1"),
       "  timeoutMs: 5000",
       "server:",
+      "  name: weather",
       "  transport: http",
       "  host: 0.0.0.0",
       "  auth:",
@@ -833,6 +898,7 @@ describe("env --config", () => {
     const { code, vars } = await env(config);
     expect(code).toBe(0);
     expect(vars).toMatchObject({
+      INSTANT_MCP_NAME: "weather",
       INSTANT_MCP_HTTP_TIMEOUT_MS: "5000",
       INSTANT_MCP_TRANSPORT: "http",
       INSTANT_MCP_HOST: "0.0.0.0",

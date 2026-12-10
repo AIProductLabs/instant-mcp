@@ -17,6 +17,7 @@ export const ENV_OVERRIDES = {
     path: ["http", "maxResponseBytes"],
     kind: "integer",
   },
+  INSTANT_MCP_NAME: { path: ["server", "name"], kind: "string" },
 } as const satisfies Record<
   string,
   { path: readonly string[]; kind: "string" | "integer" }

@@ -23,6 +23,7 @@ import { run } from "../src/cli/run.js";
 import {
   API_ENV,
   DEFAULT_TOKEN_ENV,
+  NAME_ENV,
   OPERATIONS_ENV,
 } from "../src/cli/serve-api.js";
 import { ENV_ONLY_VARIABLES, TRANSPORT_ENV } from "../src/cli/serve-env.js";
@@ -106,6 +107,7 @@ const OPTION_VARIABLES: Record<string, string> = {
   [API_ENV]: "api_url",
   [OPERATIONS_ENV]: "operations",
   [DEFAULT_TOKEN_ENV]: "api_token",
+  [NAME_ENV]: "server_name",
 };
 
 const PLACEHOLDER = /\$\{user_config\.([^}]*)\}/g;
@@ -170,15 +172,23 @@ function openApi(dir: string): string {
 async function listTools(
   env: Record<string, string>,
   cwd: string,
-): Promise<{ code: number; err: string; tools: string[] | undefined }> {
+): Promise<{
+  code: number;
+  err: string;
+  tools: string[] | undefined;
+  /** The name the server gave in initialize. */
+  name: string | undefined;
+}> {
   let err = "";
   let tools: string[] | undefined;
+  let name: string | undefined;
   const transport: TransportAdapter = {
     serve: async (mcp) => {
       const client = new Client({ name: "test", version: "0" });
       const [clientSide, serverSide] = InMemoryTransport.createLinkedPair();
       await mcp.connect(serverSide);
       await client.connect(clientSide);
+      name = client.getServerVersion()?.name;
       tools = (await client.listTools()).tools.map((tool) => tool.name);
       await client.close();
     },
@@ -195,7 +205,7 @@ async function listTools(
       transport: () => transport,
     },
   );
-  return { code, err, tools };
+  return { code, err, tools, name };
 }
 
 describe("the Claude Code marketplace file", () => {
@@ -250,11 +260,12 @@ describe("the Claude Code plugin", () => {
     ]);
   });
 
-  it("asks for the API URL, and optionally for operations and a token", () => {
+  it("asks for the API URL, and optionally for operations, a token and a name", () => {
     expect(Object.keys(plugin.userConfig)).toEqual([
       "api_url",
       "operations",
       "api_token",
+      "server_name",
     ]);
     for (const option of Object.values(plugin.userConfig)) {
       expect(option.type).toBe("string");
@@ -266,6 +277,7 @@ describe("the Claude Code plugin", () => {
     expect(plugin.userConfig.api_url?.required).toBe(true);
     expect(plugin.userConfig.operations?.required ?? false).toBe(false);
     expect(plugin.userConfig.api_token?.required ?? false).toBe(false);
+    expect(plugin.userConfig.server_name?.required ?? false).toBe(false);
   });
 
   it("marks the token sensitive, and only the token", () => {
@@ -313,6 +325,28 @@ describe("the Claude Code plugin", () => {
     expect(started.err).not.toContain("error");
     expect(started.code).toBe(0);
     expect(started.tools?.sort()).toEqual(["listA", "listB"]);
+    expect(started.name).toBe("instant-mcp");
+  });
+
+  it("gives the server the name from its option", async () => {
+    const dir = tempDir();
+    const started = await listTools(
+      serverEnv({ api_url: openApi(dir), server_name: "weather" }),
+      dir,
+    );
+    expect(started.code).toBe(0);
+    expect(started.name).toBe("weather");
+    expect(started.tools?.sort()).toEqual(["listA", "listB"]);
+  });
+
+  it("does not start with a name that is not plain, and says which variable", async () => {
+    const dir = tempDir();
+    const started = await listTools(
+      serverEnv({ api_url: openApi(dir), server_name: "my weather" }),
+      dir,
+    );
+    expect(started.code).toBe(1);
+    expect(started.err).toContain(`${NAME_ENV}: must be`);
   });
 
   it("offers only the operations chosen, with the token from its option", async () => {

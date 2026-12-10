@@ -2,9 +2,12 @@ export declare const FORM_VARIABLES: {
   readonly api: string;
   readonly operations: string;
   readonly token: string;
+  readonly name: string;
 };
 
 export declare const TOKEN_VARIABLE: string;
+
+export declare const NAME_VARIABLE: string;
 
 export type LaunchPlan =
   | {

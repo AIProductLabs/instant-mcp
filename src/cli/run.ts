@@ -124,6 +124,7 @@ import {
   API_SHA256_ENV,
   DEFAULT_TOKEN_ENV,
   MAX_DOCUMENT_BYTES_ENV,
+  NAME_ENV,
   OPERATIONS_ENV,
   prepareApi,
   TAGS_ENV,
@@ -289,6 +290,9 @@ an error.
                                   Allow plain http, and private, loopback and
                                   link-local addresses
   ${MAX_DOCUMENT_BYTES_ENV}  Largest OpenAPI document to load, in bytes
+
+${NAME_ENV} is read with --config and --api as well: it sets the name
+the server gives itself to a client (server.name; default instant-mcp).
 
 Options:
   -c, --config <path>             Configuration file (YAML or JSON)
@@ -1875,12 +1879,20 @@ function searchNote(runtime: Runtime): string {
     : "";
 }
 
+/** `server.name`, when the configuration sets it. */
+function serverName(config: RuntimeConfig): { readonly name?: string } {
+  return config.server.name === undefined ? {} : { name: config.server.name };
+}
+
 async function serve(
-  { runtime }: Loaded,
+  { config, runtime }: Loaded,
   io: CliIo,
   deps: CliDeps,
 ): Promise<number> {
-  const server = createMcpServer(runtime, { version: readVersion() });
+  const server = createMcpServer(runtime, {
+    ...serverName(config),
+    version: readVersion(),
+  });
   const adapter = (deps.transport ?? (() => new StdioTransportAdapter()))();
   io.stderr(
     `instant-mcp serve: serving ${runtime.tools.length} tool(s) over stdio${searchNote(runtime)}\n`,
@@ -1943,8 +1955,16 @@ async function serveManaged(
   const opened =
     kept === undefined ? undefined : await openServeStore(kept, io, deps);
   if (kept !== undefined && opened === undefined) return 1;
+  const startName = envValue(deps.env ?? process.env, NAME_ENV);
   try {
     const server = createManagedServer({
+      // The name is given once, when the client connects: a configuration
+      // approved later does not rename a running server. With no file yet,
+      // the variable that would override its name is all there is.
+      ...(initial !== undefined
+        ? serverName(initial.config)
+        : startName !== undefined &&
+          isServerName(startName) && { name: startName }),
       version: readVersion(),
       configPath,
       env: deps.env ?? process.env,
@@ -2002,6 +2022,7 @@ async function serveHttp(
         ...(token === undefined ? [] : [token]),
       ];
       return createMcpServer(runtime, {
+        ...serverName(config),
         version,
         ...(redact.length > 0 && { redact }),
       });

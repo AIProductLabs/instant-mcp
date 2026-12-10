@@ -38,6 +38,7 @@ are not read.
 | `INSTANT_MCP_HOST`, `PORT`                                | Where HTTP listens. Default `127.0.0.1` and `3000`. Most hosts set `PORT` themselves.                |
 | `INSTANT_MCP_SERVER_TOKEN`                                | The token callers of `/mcp` must send. A secret, at least 32 characters.                             |
 | `INSTANT_MCP_OAUTH_ISSUER` and `INSTANT_MCP_OAUTH_AUDIENCE` | Instead of a shared token: your identity provider, and the audience its access tokens carry.       |
+| `INSTANT_MCP_NAME` | The name the server gives itself to a client. Default `instant-mcp`. |
 
 Only `INSTANT_MCP_API` is required. The [reference](../configuration.md#instant-mcp-serve-from-the-environment)
 lists the rest and the rules.

@@ -156,6 +156,7 @@ option.
 | `set INSTANT_MCP_SERVER_TOKEN for a shared token, or INSTANT_MCP_OAUTH_ISSUER and INSTANT_MCP_OAUTH_AUDIENCE for OAuth, not both` | Unset the ones you do not use.                              |
 | `INSTANT_MCP_OAUTH_AUDIENCE is not set: OAuth needs both ...` (also `..._ISSUER`) | Set the other variable, or unset the one that is set.                                                                        |
 | `refusing to listen on <host>: ... From the environment, that is INSTANT_MCP_SERVER_TOKEN, or ...` | `INSTANT_MCP_HOST` is not a loopback address and no inbound authentication is set. Set the token or the two OAuth variables. |
+| `INSTANT_MCP_NAME: must be 1 to 64 letters, digits, '-' or '_', and start with a letter or digit` (with a file: `server.name: must be ...`) | The server's name has a space or another character. Change it, or leave it unset for `instant-mcp`. In the Claude Code plugin it is the `server_name` option. |
 | `the document has no absolute servers entry, so the base URL is unknown; set INSTANT_MCP_BASE_URL to it` | `INSTANT_MCP_API` is a local file that does not say where the API is served.                                    |
 | `<file> cannot be expressed in environment variables: ...` | From `env --config`. The file says something no variable can say; each line names it. Keep the configuration file for that server.                     |
 

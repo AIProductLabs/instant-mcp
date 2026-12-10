@@ -42,6 +42,7 @@ import {
   BASE_URL_ENV,
   DEFAULT_TOKEN_ENV,
   MAX_DOCUMENT_BYTES_ENV,
+  NAME_ENV,
   OPERATIONS_ENV,
   TAGS_ENV,
 } from "./serve-api.js";
@@ -108,6 +109,7 @@ function list(text: string | undefined): string[] {
 
 /** Which variable a problem in the `server` section is about. */
 const SERVER_VARIABLES: Readonly<Record<string, string>> = {
+  name: NAME_ENV,
   transport: TRANSPORT_ENV,
   host: HOST_ENV,
   "auth.issuer": OAUTH_ISSUER_ENV,
@@ -188,7 +190,11 @@ export function readServeEnv(env: Env): Outcome<ServeEnv> {
   // The rules of the `server` section of a file, applied to the same values.
   const transport = envValue(env, TRANSPORT_ENV);
   const host = envValue(env, HOST_ENV);
+  // The loader applies this one to a file too. It is read here as well,
+  // because the server settings below replace the generated file's.
+  const name = envValue(env, NAME_ENV);
   const parsed = configDocumentSchema.shape.server.safeParse({
+    ...(name !== undefined && { name }),
     ...(transport !== undefined && { transport }),
     ...(host !== undefined && { host }),
     ...(auth !== undefined && { auth }),
@@ -423,6 +429,7 @@ export async function envCommand(
     lines.push([HTTP_TIMEOUT_ENV, String(config.http.timeoutMs)]);
   if (config.http.maxResponseBytes !== DEFAULT_MAX_RESPONSE_BYTES)
     lines.push([HTTP_MAX_RESPONSE_ENV, String(config.http.maxResponseBytes)]);
+  if (server.name !== undefined) lines.push([NAME_ENV, server.name]);
   if (server.transport === "http") {
     lines.push([TRANSPORT_ENV, "http"]);
     if (server.host !== DEFAULT_SERVER_HOST)

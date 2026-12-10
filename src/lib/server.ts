@@ -20,7 +20,10 @@ import type { Env } from "./config.js";
 import { runtimeState } from "./runtime.js";
 
 export interface McpServerOptions {
-  /** The server's name in `initialize`. Default `instant-mcp`. */
+  /**
+   * The server's name in `initialize`. Default: `server.name` of the
+   * configuration, and `instant-mcp` when it has none.
+   */
   readonly name?: string;
   /** The server's version in `initialize`. Default: this package's version. */
   readonly version?: string;
@@ -46,8 +49,9 @@ export function createMcpServer(
   options: McpServerOptions = {},
 ): Server {
   registerSecrets(runtime, options.redact ?? []);
+  const name = options.name ?? runtimeState(runtime).config.server.name;
   return buildMcpServer(runtime, {
-    ...(options.name !== undefined && { name: options.name }),
+    ...(name !== undefined && { name }),
     version: options.version ?? readVersion(),
     ...(options.redact !== undefined && { redact: options.redact }),
   });
@@ -115,6 +119,7 @@ async function requestHandler(
   const tokens = auth?.tokens ?? [];
   registerSecrets(runtime, tokens);
   const version = options.version ?? readVersion();
+  const name = options.name ?? server.name;
   const isOpen = open(auth !== undefined);
 
   const handler = new McpRequestHandler(
@@ -125,7 +130,7 @@ async function requestHandler(
         const token = currentRequestToken();
         const redact = token === undefined ? tokens : [...tokens, token];
         return buildMcpServer(runtime, {
-          ...(options.name !== undefined && { name: options.name }),
+          ...(name !== undefined && { name }),
           version,
           ...(redact.length > 0 && { redact }),
         });

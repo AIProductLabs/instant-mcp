@@ -750,9 +750,25 @@ const serverCors = z
   )
   .optional();
 
+/**
+ * A server name: what `install --name` accepts too. It is a field name in a
+ * client's configuration and part of a tool's prefix there, so it is plain.
+ */
+export const SERVER_NAME_PATTERN = /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/;
+
+const SERVER_NAME_ERROR =
+  "must be 1 to 64 letters, digits, '-' or '_', and start with a letter or digit";
+
 /** How `serve` is reached. Command-line flags and PORT override these. */
 const server = z
   .strictObject({
+    name: z
+      .string({ error: SERVER_NAME_ERROR })
+      .regex(SERVER_NAME_PATTERN, { error: SERVER_NAME_ERROR })
+      .optional()
+      .describe(
+        "The name the server gives itself when a client connects (serverInfo.name). Default: instant-mcp. The INSTANT_MCP_NAME environment variable overrides it. A client that lists servers by the name of its own entry, as most do, does not show it.",
+      ),
     transport: z
       .enum(SERVER_TRANSPORTS, { error: "must be 'stdio' or 'http'" })
       .optional()
@@ -793,6 +809,7 @@ const server = z
   })
   .optional()
   .transform((v): ServerSettings => ({
+    ...(v?.name !== undefined && { name: v.name }),
     transport: v?.transport ?? "stdio",
     host: v?.host ?? DEFAULT_SERVER_HOST,
     port: v?.port ?? DEFAULT_SERVER_PORT,
@@ -1080,6 +1097,8 @@ export interface ServerCors {
 
 /** The `server` section: which transport `serve` uses and where HTTP listens. */
 export interface ServerSettings {
+  /** What the server calls itself to a client. Absent: `instant-mcp`. */
+  readonly name?: string;
   readonly transport: ServerTransport;
   /** Used by the HTTP transport only. */
   readonly host: string;
