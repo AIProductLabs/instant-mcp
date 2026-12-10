@@ -186,6 +186,38 @@ To record a check, follow [Re-verify before a minor release](#re-verify-before-a
 with the guide's steps in place of `connect`, and note the Claude Desktop version and the
 operating system.
 
+### The Claude Code plugin
+
+Claude Code can also install Instant MCP as a plugin from this repository: see
+[Install the Claude Code plugin](how-to/install-in-claude-code.md). The plugin runs `serve` over
+stdio with its options in the environment, so it belongs to the stdio cell of the Claude Code
+row, and it is a second way in that has to be checked on its own.
+
+| Way in                                                      | Status                  |
+| ----------------------------------------------------------- | ----------------------- |
+| Marketplace added and plugin installed with `claude plugin` | Verified 2026-12-09 [5] |
+| A tool called from a Claude Code session                    | Unverified              |
+| The options dialog of `/plugin install` inside a session    | Unverified              |
+
+5. Claude Code 2.1.341 on Linux with Node.js 22.23.5, in an empty configuration directory
+   (`CLAUDE_CONFIG_DIR`), so with no other plugin, server or setting. The marketplace was added
+   from GitHub at the branch of the pull request that added the plugin
+   (`claude plugin marketplace add 'AIProductLabs/instant-mcp#fv/167-work'`; the command without
+   the branch reads `main`, which did not have the files yet), and the plugin was installed with
+   `--config api_url=https://api.weather.gov --config operations=point,gridpoint_forecast,alerts_active_area`.
+   `claude plugin list` showed version 0.6.0, and `claude mcp list` reported
+   `plugin:instant-mcp:instant-mcp: npx -y instant-mcp@0.6.0 serve` as connected, which means
+   Claude Code started instant-mcp 0.6.0 from npm and completed `initialize` with it, with the
+   token option left empty. A token set with `claude plugin configure --values-stdin` was found
+   in `.credentials.json` (mode 600) and in no other file, and `claude plugin uninstall` removed
+   it. No tool was called from a Claude Code session: the empty configuration directory has no
+   sign-in. Outside Claude Code, the same command with the same variables was started with the
+   client of the official MCP SDK, which listed the three tools and called `alerts_active_area`
+   for `KS` (HTTP 200 from the weather API).
+
+Two things only a check in a signed-in session can show: that the model can call a tool, and what
+the dialog of `/plugin install` asks for. Record the Claude Code version and the date here.
+
 OAuth support in Instant MCP is a preview: one client, Claude Desktop, has been connected through
 a real identity provider, and the rest of that column is unverified
 ([#88](https://github.com/AIProductLabs/instant-mcp/issues/88)). An attempt with ChatGPT on
