@@ -811,7 +811,7 @@ about it in [Install the Claude Code plugin](docs/how-to/install-in-claude-code.
 - **Every variable `serve` reads is set.** The ones that are not an option are set to empty
   (`INSTANT_MCP_TRANSPORT` to `stdio`), because the server inherits the environment Claude Code
   was started in, and a variable there must not change what is exposed or where the token goes.
-  The test compares the list with `ENV_ONLY_VARIABLES`: when `serve` learns a new variable, add
+  The test compares the list with `ENV_ONLY_VARIABLES` and `ENV_OVERRIDES` (the base URL and the HTTP timeout and response limit, which the loader applies to any configuration): when `serve` learns a new variable, add
   it to `plugin.json`.
 - **An option left empty** reaches the server as an empty string, which `serve` reads as not
   set. This was observed with Claude Code 2.1.341; its documentation does not say it. If a later

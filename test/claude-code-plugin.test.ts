@@ -18,10 +18,10 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { afterEach, describe, expect, it } from "vitest";
 import { DEFAULT_SERVER_TOKEN_ENV } from "../src/cli/connect.js";
+import { ENV_OVERRIDES } from "../src/config/index.js";
 import { run } from "../src/cli/run.js";
 import {
   API_ENV,
-  BASE_URL_ENV,
   DEFAULT_TOKEN_ENV,
   OPERATIONS_ENV,
 } from "../src/cli/serve-api.js";
@@ -294,7 +294,9 @@ describe("the Claude Code plugin", () => {
     const read = [
       API_ENV,
       DEFAULT_TOKEN_ENV,
-      BASE_URL_ENV,
+      // The overrides the configuration loader applies to any configuration,
+      // the one `serve` builds from the environment included.
+      ...Object.keys(ENV_OVERRIDES),
       DEFAULT_SERVER_TOKEN_ENV,
       ...ENV_ONLY_VARIABLES,
     ];
@@ -334,6 +336,9 @@ describe("the Claude Code plugin", () => {
       INSTANT_MCP_TAGS: "no-such-tag",
       INSTANT_MCP_BASE_URL: "https://elsewhere.example",
       INSTANT_MCP_TRANSPORT: "http",
+      // Not a number: read, it would stop the server.
+      INSTANT_MCP_HTTP_TIMEOUT_MS: "soon",
+      INSTANT_MCP_HTTP_MAX_RESPONSE_BYTES: "1",
     };
     // The server entry's `env` is laid over the client's environment.
     const started = await listTools(
