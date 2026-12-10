@@ -8,6 +8,8 @@ import {
   MAX_DOCUMENT_BYTES_LIMIT,
   MAX_PORT,
   OAUTH_CLIENT_CREDENTIALS,
+  PERSON_CREDENTIALS,
+  UPSTREAM_AUTH,
   SERVER_TRANSPORTS,
   isEnvVarName,
   type RuntimeConfig,
@@ -632,8 +634,9 @@ downloads is another one.
 A configuration that says something no variable can say is refused, and
 nothing is printed: an operation with allowWrite: true or a response section,
 server.cors, several server.auth tokens, OAuth requiredScopes, writeScopes,
-impliedScopes or resource, a store section, or a credential sent another way
-than the OpenAPI document declares.
+impliedScopes or resource, per-person sign-in (server.auth.type: upstream), a
+store section, or a credential sent another way than the OpenAPI document
+declares.
 
 Options:
   -c, --config <path>             Configuration file (YAML or JSON)
@@ -1647,6 +1650,14 @@ async function runCommand(
   };
   const settings = loaded.config.server;
   if ((transport ?? settings.transport) === "stdio") {
+    // The file cannot say this (the loader requires server.transport: http
+    // with the sign-in mode); --transport stdio can.
+    if (loaded.config.credentials?.type === PERSON_CREDENTIALS) {
+      io.stderr(
+        `instant-mcp serve: credentials.type: ${PERSON_CREDENTIALS} needs the HTTP transport: over stdio nobody signs in, so there is no person to call the API as\n`,
+      );
+      return 1;
+    }
     for (const name of ["host", "port"] as const) {
       if (values[name] !== undefined)
         return usage(`--${name} is only used with --transport http`);
@@ -1795,6 +1806,11 @@ async function checkCredentials(
       line: "Credentials: none to check (the configuration has no credentials section)",
       fields: { checked: false },
     };
+  if (ref.type === PERSON_CREDENTIALS)
+    return {
+      line: "Credentials: each person's own token, obtained when they sign in. There is nothing to check before someone does",
+      fields: { type: ref.type, checked: false },
+    };
   if (ref.type !== OAUTH_CLIENT_CREDENTIALS)
     return {
       line:
@@ -1863,6 +1879,13 @@ async function validate(
       io.stderr(
         `instant-mcp validate: with tools.mode: search the list would be ${search.tools} tool(s), about ${search.approxTokens} tokens\n`,
       );
+  }
+  if (config.server.auth?.type === UPSTREAM_AUTH) {
+    // The file is right, and `serve` would still stop: say so here, where
+    // the operator is told the file is right.
+    const message = `server.auth.type: ${UPSTREAM_AUTH} is checked by this version and cannot be served by it yet: it has no server for per-person sign-in`;
+    out.warn({ code: "auth-mode-not-served", message });
+    io.stderr(`instant-mcp validate: warning: ${message}\n`);
   }
   for (const line of responsePathWarnings(config, runtime.description)) {
     out.warn({ code: "response-path-unmatched", message: line });
@@ -2088,7 +2111,9 @@ async function serveHttp(
       ? publicUrl(config.server.auth.resource)
       : undefined) ??
     reachableUrl(url);
-  const authMode = config.server.auth?.type ?? "none";
+  // To a client, signing in at this server is OAuth like any other.
+  const configured = config.server.auth?.type ?? "none";
+  const authMode = configured === UPSTREAM_AUTH ? "oauth" : configured;
   io.stderr(
     `instant-mcp serve: for the steps to add it to a client, run: ${commandLine(
       fromEnv

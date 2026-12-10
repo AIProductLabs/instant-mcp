@@ -47,8 +47,10 @@ Each group is one follow-up issue; plan.md, "Follow-up issues", gives the order.
 
 - [ ] T015 `CredentialProvider.invalidate` is given the refused credential; a provider may renew
   before expiry (`src/executor`)
-- [ ] T016 `server.auth.type: upstream` and `credentials.type: person` in the schema, the JSON
+- [x] T016 `server.auth.type: upstream` and `credentials.type: person` in the schema, the JSON
   schema and the startup checks; `instant-mcp env` refuses the mode
+  ([specs/182-per-person-config](../182-per-person-config/spec.md), which also settles the field
+  names)
 - [ ] T017 The encrypted file store, its lock and its change counter; sign-in records with
   current and spent refresh token digests; `instant-mcp auth list`, `remove`, `rotate-key`, each
   tested as a child process beside a running server; the constitution amendment for stored

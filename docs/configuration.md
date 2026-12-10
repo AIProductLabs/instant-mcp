@@ -81,7 +81,7 @@ store:
 | `operations.<id>.response.select` | no | List of paths to keep in a successful JSON result; everything else is left out. See [Response shaping](#response-shaping). |
 | `operations.<id>.response.omit` | no  | List of paths to leave out of a successful JSON result. With `select` as well, `select` applies first. |
 | `operations.<id>.response.maxBytes` | no | Cut the operation's successful JSON result to its first `maxBytes` bytes, after `select` and `omit`. Integer from 1 to 104857600. |
-| `credentials.type`         | no       | `bearer` (sends `Authorization: Bearer <value>`), `header` (sends the value in `credentials.header`), or `oauth2-client-credentials` (obtains a short-lived access token from `credentials.tokenUrl` and sends it as a bearer token; see [OAuth client credentials](#oauth-client-credentials)). |
+| `credentials.type`         | no       | `bearer` (sends `Authorization: Bearer <value>`), `header` (sends the value in `credentials.header`), `oauth2-client-credentials` (obtains a short-lived access token from `credentials.tokenUrl` and sends it as a bearer token; see [OAuth client credentials](#oauth-client-credentials)), or `person` (the token of the person who signed in, with `server.auth.type: upstream` only, and with no other field; see [Per-person sign-in](#per-person-sign-in)). |
 | `credentials.env`          | with `type: bearer` or `header`, unless `keychain` is given | Name of the environment variable holding the secret. The variable must be set and non-empty when the configuration loads. Its value is read again when a request is made and never stored in the loaded configuration. |
 | `credentials.keychain`     | in place of `env` | Name of an entry in the operating system's keychain, as `<service>/<account>`, for example `instant-mcp/github`. `instant-mcp secret set` stores it. For a server on your own machine; see [The operating system's keychain](#the-operating-systems-keychain). Exactly one of `env` and `keychain` is given. Not with `type: oauth2-client-credentials`. |
 | `credentials.tokenUrl`     | with `type: oauth2-client-credentials` | The authorization server's token endpoint: an absolute `https` URL without user info or a fragment. Plain `http` is accepted only with `http.allowPrivateNetwork: true`, and a private, loopback or link-local address is refused without it. The client secret is sent there and nowhere else. |
@@ -97,7 +97,7 @@ store:
 | `server.transport`         | no       | `stdio` (default) or `http`. The `--transport` option of `serve` overrides it. See [Serving over HTTP](#serving-over-http).                                                                                                  |
 | `server.host`              | no       | Address the HTTP transport listens on. Default `127.0.0.1`. Without `server.auth` it must be a loopback address (`127.0.0.1`, `::1`, or `localhost`); anything else stops `serve`. The `--host` option overrides it.        |
 | `server.port`              | no       | Port the HTTP transport listens on. Integer from 0 to 65535; `0` picks a free port. Default `3000`. The `PORT` environment variable overrides it, and the `--port` option overrides both.                                    |
-| `server.auth.type`         | with `server.auth` | `bearer`: callers of `/mcp` must send a shared token; see [Inbound authentication](#inbound-authentication). `oauth`: callers must send an access token from your identity provider; see [OAuth](#oauth).   |
+| `server.auth.type`         | with `server.auth` | `bearer`: callers of `/mcp` must send a shared token; see [Inbound authentication](#inbound-authentication). `oauth`: callers must send an access token from your identity provider; see [OAuth](#oauth). `upstream`: Instant MCP signs each person in at the API's own provider; this version checks the section and does not serve it, see [Per-person sign-in](#per-person-sign-in). |
 | `server.auth.env`          | with `type: bearer` | Name of the environment variable holding the token, or a list of names. A caller is accepted with the value of any of them. Each value must be at least 32 characters. Read when `serve` starts the HTTP transport. |
 | `server.auth.issuer`       | with `type: oauth` | The authorization server's issuer identifier, an https URL, exactly as its tokens carry it in `iss` (a trailing slash matters).                                                                                 |
 | `server.auth.audience`     | with `type: oauth` | The value a token must carry in `aud`. Normally this server's public URL. Must be an https URL unless `resource` is set.                                                                                        |
@@ -106,7 +106,29 @@ store:
 | `server.auth.writeScopes` | no        | With `type: oauth`: a list of scopes a token must carry, in addition to `requiredScopes`, to call a tool whose operation is a write (`allowWrite: true`). A token without them lists every tool and calls the read tools; see [OAuth](#oauth). Default: none, and every accepted token can call every tool. |
 | `server.auth.impliedScopes` | no      | With `type: oauth`: the scope hierarchy of your identity provider, when it has one. A map from a broader scope to the scopes it implies; see [OAuth](#oauth). Default: none, and scopes are compared by name. |
 | `server.auth.impliedScopes.<id>` | no | `<id>` is here the name of the broader scope. The value is the list of scopes it implies, at least one. A token that carries the broader scope is treated as carrying those too. |
-| `server.auth.allowPrivateNetwork` | no | With `type: oauth`: default `false`. Set `true` only for an identity provider on your own network or a local one. It allows the issuer to use plain http and a private, loopback, or link-local address.               |
+| `server.auth.allowPrivateNetwork` | no | With `type: oauth`: default `false`. Set `true` only for an identity provider on your own network or a local one. It allows the issuer to use plain http and a private, loopback, or link-local address. With `type: upstream`: the same for `publicUrl` and for the provider's URLs. |
+| `server.auth.publicUrl` | with `type: upstream` | This server's URL as clients reach it: an absolute `https` URL without user info, a query or a fragment, normally ending in `/mcp`. Tokens are issued for it, and its origin is the issuer. See [Per-person sign-in](#per-person-sign-in). |
+| `server.auth.provider.name` | with `type: upstream` | What the consent page calls the provider, for example `GitHub`. 1 to 100 characters, with no line break or control character, and no space at either end. |
+| `server.auth.provider.issuer` | in place of the two endpoints | For an OpenID provider: its issuer identifier, an `https` URL, exactly as its ID tokens carry it in `iss`. Its endpoints and keys are read from its discovery document. Give `issuer`, or `authorizationEndpoint` and `tokenEndpoint`, not both. |
+| `server.auth.provider.authorizationEndpoint` | with `tokenEndpoint`, in place of `issuer` | For a provider without a discovery document: the `https` URL people are sent to in order to sign in. No user info or fragment. |
+| `server.auth.provider.tokenEndpoint` | with `authorizationEndpoint`, in place of `issuer` | For a provider without a discovery document: the `https` URL where a code and a refresh token are exchanged. The client secret is sent there. No user info or fragment. |
+| `server.auth.provider.revocationEndpoint` | no | The provider's RFC 7009 revocation endpoint, an `https` URL, when it has one. |
+| `server.auth.provider.clientId` | with `type: upstream` | The id of the client you registered at the provider for this server: visible characters without spaces. It is not a secret. |
+| `server.auth.provider.clientSecretEnv` | with `type: upstream` | Name of the environment variable holding that client's secret. Read when `serve` starts; `validate` does not read it. The secret itself never goes in the file. |
+| `server.auth.provider.scopes` | no | List of scopes asked of the provider, the same for everyone, at most 64 and none twice. Default: none. |
+| `server.auth.provider.authorizationParams` | no | Map of further parameters added to the authorization request, at most 16, for a provider that needs them (Google: `access_type: offline`). Default: none. |
+| `server.auth.provider.authorizationParams.<id>` | no | `<id>` is here the parameter's name: letters, digits, `_`, `.` or `-`. The value is a string. The parameters Instant MCP sets itself are rejected: `client_id`, `client_secret`, `redirect_uri`, `response_type`, `response_mode`, `scope`, `state`, `nonce`, `code_challenge`, `code_challenge_method`, `request` and `request_uri`. |
+| `server.auth.provider.identity.idToken` | in place of `identity.endpoint` | `true`: the person's identity is the ID token the provider returns. Needs `provider.issuer`, whose keys verify it. Exactly one of `idToken` and `endpoint` is given. |
+| `server.auth.provider.identity.endpoint` | in place of `identity.idToken` | An `https` URL that returns the person's identity as a JSON object when called with their new upstream token, for a provider without OpenID Connect (GitHub: `https://api.github.com/user`). |
+| `server.auth.provider.identity.subject` | with `type: upstream` | The claim of that identity that is the account's stable id, taken as a string: `sub` for an ID token, `id` at GitHub. Never a login name or an email address. |
+| `server.auth.allow.subjects` | one of the three under `allow` | The provider's stable ids of the accounts that may sign in: a list of strings (a number is written in quotes), at least one, at most 10000, none twice. |
+| `server.auth.allow.claims` | one of the three under `allow` | Map of claims the person's identity must carry, every one of them. At least one, at most 32. |
+| `server.auth.allow.claims.<id>` | no | `<id>` is here the claim's name. The value is a string, a number, or `true` or `false`, and is compared exactly, type included. |
+| `server.auth.allow.anyone` | one of the three under `allow` | `true`: everyone the provider signs in may use this server. No other value is accepted, and it cannot be combined with `subjects` or `claims`. |
+| `server.auth.clients.registered` | no | List of clients registered by hand, at most 64, for a client that cannot identify itself with a Client ID Metadata Document. Each is a mapping with `clientId` (none twice), `name`, and `redirectUris`: 1 to 16 URLs, each `https`, or `http` on `127.0.0.1`, `[::1]` or `localhost`, without user info or a fragment. They have no secret. Default: none. |
+| `server.auth.clients.metadataDocumentHosts` | no | List of host names, in lower case and without a scheme, port or path, at least one and at most 64. When set, a client's metadata document is accepted only from these hosts. Default: any public `https` host. |
+| `server.auth.tokens.accessTokenMinutes` | no | How long an access token Instant MCP issues is valid, in minutes. A whole number from 5 to 60. Default `15`. |
+| `server.auth.tokens.refreshTokenDays` | no | Days without use after which a refresh token Instant MCP issued ends. A whole number from 1 to 365. Default `30`. |
 | `server.cors.allowedOrigins` | no     | Origins of the web pages that may call `/mcp` from a browser, for example `https://inspector.example.com`. Each is matched exactly; `*` is rejected. Default: none. See [Clients in a browser page](#clients-in-a-browser-page-cors). |
 | `tools.mode`               | no       | `direct` (default): one tool per allowlisted operation. `search`: read operations are reached through three fixed tools, so the tool list stays small for a large allowlist. See [Search mode](#search-mode). |
 | `tools.direct`             | no       | With `mode: search`: a list of operationIds that stay tools of their own beside the three search tools. Each must be listed under `operations`, and none twice. Default: none. With `mode: direct` it has no effect. |
@@ -420,6 +442,74 @@ server:
 - **Use HTTPS.** As with a shared token, put the server behind a reverse proxy or a host that provides HTTPS. `audience` and `resource` must be the public https URL.
 
 [Let people sign in with OAuth](how-to/sign-in-with-oauth.md) has a worked example with an identity provider, what Claude and ChatGPT need for client registration, and what each refusal means.
+
+### Per-person sign-in
+
+**This version checks this configuration and does not serve it.** `validate` accepts the file and prints a warning that says so. `serve` stops before it listens, with `server.auth.type: upstream cannot be served by this version`. The server for the mode is being built ([#136](https://github.com/AIProductLabs/instant-mcp/issues/136)); the fields are here so that a configuration can be written and checked ahead of it, and they may still change until it ships.
+
+With `bearer` and `oauth`, the API sees one credential, whoever signed in. With `server.auth.type: upstream` and `credentials.type: person`, each person signs in once at the API's own provider (GitHub, Google), and their calls reach the API with their own token. Instant MCP is then the authorization server for its own `/mcp`, and one client of the provider that you registered there by hand. What it will do with these settings is specified in [`specs/136-per-person-upstream`](../specs/136-per-person-upstream/spec.md).
+
+```yaml
+version: 1
+api:
+  openapi: ./api.github.com.json
+  baseUrl: https://api.github.com
+operations:
+  repos/list-for-authenticated-user:
+credentials:
+  type: person # the signed-in person's own token; names no variable
+server:
+  transport: http
+  host: 0.0.0.0
+  auth:
+    type: upstream
+    publicUrl: https://mcp.example.com/mcp
+    provider:
+      name: GitHub
+      authorizationEndpoint: https://github.com/login/oauth/authorize
+      tokenEndpoint: https://github.com/login/oauth/access_token
+      clientId: Iv23liEXAMPLE
+      clientSecretEnv: GITHUB_CLIENT_SECRET
+      identity:
+        endpoint: https://api.github.com/user
+        subject: id
+    allow:
+      subjects: ["583231", "1024025"]
+store:
+  path: /var/lib/instant-mcp/store.db
+  keyEnv: INSTANT_MCP_STORE_KEY
+```
+
+For an OpenID provider, `provider.issuer` takes the place of the two endpoints and `identity.idToken: true` the place of `identity.endpoint`:
+
+```yaml
+    provider:
+      name: Google
+      issuer: https://accounts.google.com
+      clientId: 1234567890-example.apps.googleusercontent.com
+      clientSecretEnv: GOOGLE_CLIENT_SECRET
+      scopes: [openid, email]
+      authorizationParams:
+        access_type: offline # without it Google gives no refresh token
+      identity:
+        idToken: true
+        subject: sub
+    allow:
+      claims:
+        hd: example.com
+        email_verified: true
+```
+
+The rules the loader applies, besides those of each field:
+
+- **The two halves name each other.** `server.auth.type: upstream` is refused without `credentials.type: person`, and `credentials.type: person` without `server.auth.type: upstream`. Sign-in with a shared credential would call the API as one account for everybody, and a person's credential without sign-in has no person.
+- **`allow` is required.** Being able to sign in at GitHub or Google says nothing about being welcome here, so nobody is admitted by default. It has `subjects`, `claims`, or both, and a person must satisfy each one given. To admit everyone the provider signs in, write `anyone: true`. It cannot stand beside `subjects` or `claims`: read as "either" that would admit everyone, and read as "both" it would say nothing.
+- **Ids, not names.** `allow.subjects` lists the provider's stable ids for accounts, as strings. A login name or an email address can change hands.
+- **HTTP only.** `server.transport` must be `http`, and `serve --transport stdio` is refused: over stdio nobody signs in.
+- **A `store` section is required.** Each person's tokens are kept in the [encrypted store](#the-encrypted-store), under its key.
+- **https.** `publicUrl` and every URL of the provider must use `https`. `server.auth.allowPrivateNetwork: true` accepts plain `http`, for a provider on your own network or a trial on one machine.
+- **No secret in the file.** `provider.clientSecretEnv` names a variable. `serve` stops with `server.auth.provider.clientSecretEnv: environment variable <NAME> is not set` when it has no value.
+- **Not from environment variables.** `instant-mcp env` refuses a configuration in this mode.
 
 ### Clients in a browser page (CORS)
 

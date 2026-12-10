@@ -6,6 +6,8 @@ import { ConfigError, type ConfigIssue } from "./errors.js";
 import {
   configDocumentSchema,
   OAUTH_CLIENT_CREDENTIALS,
+  PERSON_CREDENTIALS,
+  UPSTREAM_AUTH,
   type RuntimeConfig,
 } from "./schema.js";
 
@@ -136,6 +138,18 @@ export function parseConfig(
     });
   }
 
+  // The same for the two mappings of the sign-in mode. A claim that
+  // disappeared from `allow.claims` would admit people it was meant to keep
+  // out.
+  for (const path of PROTO_GUARDED) {
+    const mapping = getIn(doc, path);
+    if (isPlainObject(mapping) && Object.hasOwn(mapping, "__proto__"))
+      issues.push({
+        path: `${path.join(".")}["__proto__"]`,
+        message: "is not a valid name",
+      });
+  }
+
   // reportInput only lets toIssue tell a missing field from a wrong one;
   // inputs are never copied into ConfigIssue.
   const result = configDocumentSchema.safeParse(doc, { reportInput: true });
@@ -161,6 +175,9 @@ export function parseConfig(
       },
     ]);
   }
+  const pairing = personSignInIssues(parsed);
+  if (pairing.length > 0) throw new ConfigError(source, pairing);
+
   // A keychain entry is looked for by whatever starts the server: the
   // loader reads no keychain.
   if (credentials !== undefined && requireCredentialEnv) {
@@ -228,6 +245,50 @@ export function parseConfig(
     }),
   };
   return config;
+}
+
+/** Mappings whose keys Zod's record parser would drop without a message. */
+const PROTO_GUARDED: readonly (readonly string[])[] = [
+  ["server", "auth", "allow", "claims"],
+  ["server", "auth", "provider", "authorizationParams"],
+];
+
+/**
+ * The rules that tie `server.auth.type: upstream` and `credentials.type:
+ * person` together. Each half names the other, so half a configuration does
+ * not load: sign-in without a person's credential would call the API with a
+ * shared one, and a person's credential without sign-in has no person.
+ */
+function personSignInIssues(
+  parsed: z.output<typeof configDocumentSchema>,
+): ConfigIssue[] {
+  const upstream = parsed.server.auth?.type === UPSTREAM_AUTH;
+  const person = parsed.credentials?.type === PERSON_CREDENTIALS;
+  if (!upstream && !person) return [];
+  const issues: ConfigIssue[] = [];
+  if (!upstream)
+    issues.push({
+      path: "credentials.type",
+      message: `${PERSON_CREDENTIALS} needs server.auth.type: ${UPSTREAM_AUTH}, which signs each person in and keeps their token; without it there is no person to call the API as`,
+    });
+  if (!person)
+    issues.push({
+      path:
+        parsed.credentials === undefined ? "credentials" : "credentials.type",
+      message: `must be ${PERSON_CREDENTIALS} with server.auth.type: ${UPSTREAM_AUTH}: each person calls the API with their own token, never with a shared credential`,
+    });
+  if (!upstream) return issues;
+  if (parsed.server.transport !== "http")
+    issues.push({
+      path: "server.transport",
+      message: `must be http with server.auth.type: ${UPSTREAM_AUTH}: over stdio nobody signs in`,
+    });
+  if (parsed.store === undefined)
+    issues.push({
+      path: "store",
+      message: `is required with server.auth.type: ${UPSTREAM_AUTH}: each person's tokens are kept there, encrypted`,
+    });
+  return issues;
 }
 
 function formatFor(source: string): "json" | "yaml" {
@@ -317,6 +378,16 @@ function setIn(
     ...obj,
     [head]: setIn(isPlainObject(child) ? child : {}, rest, value),
   };
+}
+
+function getIn(value: unknown, path: readonly string[]): unknown {
+  let current = value;
+  for (const key of path) {
+    if (!isPlainObject(current) || !Object.hasOwn(current, key))
+      return undefined;
+    current = current[key];
+  }
+  return current;
 }
 
 function isPlainObject(v: unknown): v is Record<string, unknown> {
