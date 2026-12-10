@@ -1,0 +1,10 @@
+# The page "New issue" offers the three forms in this directory, then these links.
+# A question has no form of its own: SUPPORT.md says to open a blank issue.
+blank_issues_enabled: true
+contact_links:
+  - name: Report a security vulnerability
+    url: https://github.com/AIProductLabs/instant-mcp/security/advisories/new
+    about: Privately, never in a public issue. Read the security policy (SECURITY.md) first.
+  - name: Documentation
+    url: https://github.com/AIProductLabs/instant-mcp/blob/main/docs/how-to/fix-common-errors.md
+    about: Fix common errors, the how-to guides and the configuration reference.

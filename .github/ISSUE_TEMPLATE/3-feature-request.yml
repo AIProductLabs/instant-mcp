@@ -1,0 +1,29 @@
+name: Feature request
+description: Something Instant MCP cannot do yet.
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        The [roadmap](https://github.com/AIProductLabs/instant-mcp/blob/main/docs/roadmap.md) and the table "What works today and what is planned" in the README say what is already planned. If your request is there, add to its issue instead.
+  - type: textarea
+    id: problem
+    attributes:
+      label: What you are trying to do
+      description: The task, and where Instant MCP stops you today. A concrete API and client help.
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: What you would like
+      description: The command, configuration field or behavior you have in mind, if you have one.
+    validations:
+      required: false
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: What you do instead today
+      description: A workaround, another tool, or nothing.
+    validations:
+      required: false

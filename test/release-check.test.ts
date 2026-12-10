@@ -249,6 +249,30 @@ describe("release-check", () => {
     expect(written).not.toContain("older, hand-written");
   });
 
+  it.each(["## [Unreleased]", "## Unreleased", "## [unreleased] - TBD"])(
+    "rejects a changelog with the section %s",
+    (heading) => {
+      const changelog = changelogFor("1.2.3", "2026-12-06").replace(
+        "## [1.2.3]",
+        `${heading}\n\n- An entry no release would list.\n\n## [1.2.3]`,
+      );
+      const result = runCheck(fixture({ changelog }));
+      expect(result.status).toBe(1);
+      expect(result.stderr).toContain('CHANGELOG.md line 3 is an "Unreleased"');
+      expect(result.stderr).toContain("CONTRIBUTING.md");
+    },
+  );
+
+  it("does not take the word Unreleased in an entry for a heading", () => {
+    const changelog = changelogFor("1.2.3", "2026-12-06").replace(
+      "- A new thing.",
+      "- A new thing.\n- Unreleased sections are no longer accepted.\n\n### Unreleased\n",
+    );
+    const result = runCheck(fixture({ changelog }));
+    expect(result.stderr).toBe("");
+    expect(result.status).toBe(0);
+  });
+
   it("accepts a generated heading without a compare link", () => {
     const changelog = [
       "# Changelog",
