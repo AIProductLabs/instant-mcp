@@ -173,14 +173,14 @@ second way in that has to be checked on its own.
 
 | Way in                                  | Status     |
 | --------------------------------------- | ---------- |
-| `instant-mcp.mcpb` opened in Claude Desktop | Unverified |
+| `instant-mcp.mcpb` opened in Claude Desktop | Verified 2026-12-09 [7] |
 
-Nobody has recorded installing the file in Claude Desktop, filling in the form and calling a tool.
-What is known comes from the packaging tool and from tests: the manifest is valid, and the packed
-server starts with the form's values and lists the tools. Two things only a check by hand can
-show: that the Node.js Claude Desktop ships is 22.12 or later, which Instant MCP needs, and what
-Claude Desktop passes for a setting left empty (the server entry accepts an empty value and an
-unfilled placeholder alike).
+7. Claude Desktop (version and operating system not recorded), with `instant-mcp.mcpb` downloaded
+   from the 0.7.0 release. The file was opened in Claude Desktop, the form filled in with
+   `https://api.weather.gov` and no token, and a question about active weather alerts for Kansas
+   was answered through the `alerts_active_area` tool with the weather service's data. This also
+   shows that the Node.js Claude Desktop used was recent enough, and that a token left empty in the
+   form is accepted.
 
 To record a check, follow [Re-verify before a minor release](#re-verify-before-a-minor-release)
 with the guide's steps in place of `connect`, and note the Claude Desktop version and the
@@ -196,7 +196,7 @@ row, and it is a second way in that has to be checked on its own.
 | Way in                                                      | Status                  |
 | ----------------------------------------------------------- | ----------------------- |
 | Marketplace added and plugin installed with `claude plugin` | Verified 2026-12-09 [5] |
-| A tool called from a Claude Code session                    | Unverified              |
+| A tool called from a Claude Code session                    | Verified 2026-12-09 [8] |
 | The options dialog of `/plugin install` inside a session    | Unverified              |
 | The name the server is listed under, with `server_name` set | Verified 2026-12-09 [6] |
 
@@ -227,6 +227,10 @@ row, and it is a second way in that has to be checked on its own.
    `claude plugin install --scope project` with other options succeeded, replaced the options of
    the first in `pluginConfigs`, and left one server. `instant-mcp install claude-code --name
    weather` was listed as `weather`. `/mcp` inside a session was not looked at.
+
+8. Claude Code (version and operating system not recorded), with the plugin installed from this
+   repository's marketplace for the weather API. In a signed-in Claude Code session, a question
+   was answered through one of the plugin's tools with the weather service's data.
 
 Two things only a check in a signed-in session can show: that the model can call a tool, and what
 the dialog of `/plugin install` asks for. Record the Claude Code version and the date here.
