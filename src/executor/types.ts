@@ -36,6 +36,45 @@ export interface HttpClient {
   send(request: HttpRequest): Promise<HttpResponse>;
 }
 
+/**
+ * A response whose body is handed over as it arrives. The limits of the
+ * request still hold: the time limit covers reading the body, and no more
+ * than `maxResponseBytes` of it are handed over.
+ */
+export interface HttpStreamResponse {
+  readonly status: number;
+  readonly statusText: string;
+  /** Lower-case header names; repeated headers joined with ", ". */
+  readonly headers: Readonly<Record<string, string>>;
+  /**
+   * The body, in the pieces it arrived in. It ends at the end of the body,
+   * or once `maxResponseBytes` were handed over, and then `truncated` is
+   * set. It fails with an {@link HttpClientError} when the time limit
+   * passes, the request is cancelled, or the connection fails. To be read
+   * once.
+   */
+  readonly body: AsyncIterable<Uint8Array>;
+  /** Whether the body was cut at `maxResponseBytes`. Known once `body` ended. */
+  readonly truncated: boolean;
+  /**
+   * Drops the connection. A reader that has what it needs calls it without
+   * waiting for the upstream to end the body. Safe to call more than once.
+   */
+  close(): void;
+}
+
+/**
+ * An {@link HttpClient} that can also hand over a body as it arrives, under
+ * the same rules as `send`: the same destination checks, no redirect
+ * followed, no retry. It is for an answer whose end the upstream decides (an
+ * event stream), where waiting for the whole body would mean waiting for the
+ * time limit.
+ */
+export interface StreamingHttpClient extends HttpClient {
+  /** Resolves once the status and the headers are in. */
+  open(request: HttpRequest): Promise<HttpStreamResponse>;
+}
+
 export type HttpClientErrorCode =
   | "timeout"
   | "blocked-destination"

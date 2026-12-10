@@ -185,14 +185,17 @@ Locally the report is `coverage/index.html`. Coverage is measured by V8 over eve
 | `src/policy` | 100 | 100 | 100 | 100 |
 | `src/executor` | 96 | 91 | 99 | 97 |
 | `src/openapi` | 97 | 94 | 98 | 97 |
+| `src/mcp-upstream` | 96 | 94 | 99 | 98 |
+| `src/transport/upstream` | 95 | 91 | 92 | 97 |
 
 - **The floors come from a measurement, not from a target.** Each is the figure measured when the
   floor was set, less half a point, rounded down to a whole percent. The margin is there because
   the figures can differ a little between Node.js versions. `src/policy` is small and fully
   covered, so it has no margin.
 - **The safety-critical modules are held higher than the total**: `src/policy` (which operations
-  may run), `src/executor` (request building, address checks, redaction) and `src/openapi`
-  (sanitizing, reference resolution). The floor of a directory applies to its files taken
+  may run), `src/executor` (request building, address checks, redaction), `src/openapi`
+  (sanitizing, reference resolution), and `src/mcp-upstream` with `src/transport/upstream` (the
+  connection to an MCP server as the upstream: one destination, redirects, limits, redaction). The floor of a directory applies to its files taken
   together, not to each file.
 - **When a floor fails**, add tests for what the change left uncovered. Lower a floor only when
   the uncovered code cannot reasonably be tested, and say why in the pull request.

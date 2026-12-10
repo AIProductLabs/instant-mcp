@@ -56,7 +56,7 @@ The first release includes the execution MCP server. An agent-facing builder MCP
 
 - **Shipped:** Swagger 2.0 (OpenAPI 2.0), next to OpenAPI 3.0 and 3.1. A 2.0 document is read into the same normalized operations, so the catalog, the policy and the executor are the same for all three. See [Swagger 2.0 descriptions](configuration.md#swagger-20-descriptions).
 
-- **Planned:** An existing MCP server as the upstream, in place of an API description: the same allowlist, writes off unless allowed, and tool definitions pinned by hash so that one that changes after approval is not served ([#137](https://github.com/AIProductLabs/instant-mcp/issues/137)). Specified in [`specs/137-mcp-upstream`](../specs/137-mcp-upstream/spec.md). The build has started with the first of five steps: the catalog and the runtime handle an operation that has no method and no path ([`specs/176-operation-kind`](../specs/176-operation-kind/spec.md)). No MCP server can be configured yet.
+- **Planned:** An existing MCP server as the upstream, in place of an API description: the same allowlist, writes off unless allowed, and tool definitions pinned by hash so that one that changes after approval is not served ([#137](https://github.com/AIProductLabs/instant-mcp/issues/137)). Specified in [`specs/137-mcp-upstream`](../specs/137-mcp-upstream/spec.md). Two of five steps are built: the catalog and the runtime handle an operation that has no method and no path ([`specs/176-operation-kind`](../specs/176-operation-kind/spec.md)), and there is a client for an upstream MCP server, tested against a local one, that nothing uses yet ([`specs/177-mcp-upstream-client`](../specs/177-mcp-upstream-client/spec.md)). No MCP server can be configured yet.
 
 Not built: the formats below.
 

@@ -42,12 +42,15 @@ Any builder workflow should produce a proposed configuration for the CLI/runtime
 | Credentials | `bearer` or `header` value from the environment or a mounted secret, or on a desktop from the operating system's keychain; `oauth2-client-credentials`, a token fetched from a token endpoint and renewed in memory | Credentials that differ by caller | Keep secret retrieval separate from tool definitions and from the executor |
 | Secret store | One local file, each record encrypted with a key from the environment (`store`) | A database | Keep what a credential provider obtains at run time across restarts without putting it on disk in plain text |
 | MCP transport | stdio and Streamable HTTP (`serve --transport http`); the same HTTP handling for a web-standard request, which the AWS Lambda adapter (`src/lambda`) uses | Further transports, other function platforms | Let the same runtime serve local, container and function clients |
-| Outbound API client | Standard HTTP client with bounded timeouts | Operator-selected egress proxy | Centralize destination checks, retries, and network policy |
+| Outbound API client | Standard HTTP client with bounded timeouts. It returns a whole body (`send`) or hands the body over as it arrives (`open`), under the same checks and limits | Operator-selected egress proxy | Centralize destination checks, retries, and network policy |
+| Upstream MCP client | `UpstreamClient` (`src/mcp-upstream`): the tool list and a tool call of one MCP server, over Streamable HTTP. Built, and not yet used by the runtime | Another transport, a later protocol revision | Keep the handshake, the session and the protocol revision away from the executor |
 | Authorization policy | Per-operation allowlist | More detailed local policy providers | Enforce permissions in the runtime, not just in tool descriptions |
 | Result cache | No-op by default | In-memory, Redis/Valkey-compatible adapters | Allow opt-in performance without a mandatory service dependency |
 | Telemetry | Redacted local logs | Metrics and traces | Preserve operational visibility without logging secrets or payloads by default |
 
 An operation has a kind. `http` is one request to an API, with a method, a path, parameters and a body; it is what the OpenAPI source gives. `mcp` is one call to a tool of an MCP server, with an input schema and none of the rest. The catalog, the policy check, search mode and the reports take either kind, and the runtime hands an operation to the executor for its kind. Only the `http` kind has a source and an executor today ([`specs/176-operation-kind`](../specs/176-operation-kind/spec.md)).
+
+The client for the `mcp` kind exists and nothing calls it yet ([`specs/177-mcp-upstream-client`](../specs/177-mcp-upstream-client/spec.md)). `src/mcp-upstream` holds the interface, the errors, and the one piece of code that makes a request to an MCP upstream: each JSON-RPC message is one bounded `POST` to the configured URL through the outbound HTTP client, so the address checks are the ones API calls have. It asks the credential provider before every request, follows a redirect only to the same origin and only when it keeps the request (307, 308), reads a JSON answer or an event stream up to the size limit, and never sends a `GET`. The protocol itself is the SDK's client, in `src/transport/upstream`, over a transport of ours in place of the SDK's HTTP transport, which opens a stream that stays open and uses `fetch`. That client does the handshake once for the process, keeps the session id the upstream may assign as a secret, starts a new session once when the upstream has forgotten the old one, and never sends a write twice.
 
 Start these as internal interfaces with dependency injection. Document public extension points after multiple implementations prove the contract is useful and stable.
 
@@ -55,7 +58,7 @@ The library entry (`src/index.ts`) does not make these boundaries public. It exp
 
 ## Agent protocols
 
-The agent protocol is a boundary too. MCP is the only one today, and all of it is in `src/transport`. The core (the configuration, the API description, the catalog, the policy, the executor and the runtime that joins them) knows no agent protocol.
+The agent protocol is a boundary too. MCP is the only one today, and all of it is in `src/transport`: the front end that agents connect to, and under `src/transport/upstream` the client of an MCP server that is the upstream. The core (the configuration, the API description, the catalog, the policy, the executor and the runtime that joins them) knows no agent protocol.
 
 ```mermaid
 flowchart LR

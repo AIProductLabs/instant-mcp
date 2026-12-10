@@ -8,6 +8,8 @@ import {
   type HttpClient,
   type HttpRequest,
   type HttpResponse,
+  type HttpStreamResponse,
+  type StreamingHttpClient,
 } from "./types.js";
 import { emptyRecord, setOwn } from "./own.js";
 
@@ -22,9 +24,11 @@ class BlockedDestinationError extends Error {}
  * Default {@link HttpClient} on `node:http`/`node:https`. Destination checks
  * run inside the socket's DNS lookup, so the address that is checked is the
  * address that is connected to (no gap for DNS rebinding). It ignores proxy
- * environment variables, never follows redirects, and never retries.
+ * environment variables, never follows redirects, and never retries. `open`
+ * is `send` with the body handed over as it arrives; the checks are the same
+ * lookup and the same limits.
  */
-export class NodeHttpClient implements HttpClient {
+export class NodeHttpClient implements HttpClient, StreamingHttpClient {
   private readonly allowPrivateNetwork: boolean;
 
   constructor(options: NodeHttpClientOptions = {}) {
@@ -165,6 +169,140 @@ export class NodeHttpClient implements HttpClient {
         });
       });
       sent.end(request.body);
+    });
+  }
+
+  open(request: HttpRequest): Promise<HttpStreamResponse> {
+    const { url, signal } = request;
+    const host = url.hostname.replace(/^\[(.*)\]$/, "$1");
+    if (
+      isIP(host) !== 0 &&
+      !this.allowPrivateNetwork &&
+      isBlockedAddress(host)
+    ) {
+      return Promise.reject(blocked());
+    }
+    if (signal?.aborted) return Promise.reject(cancelled());
+    const transport = url.protocol === "https:" ? https : http;
+
+    return new Promise<HttpStreamResponse>((resolve, reject) => {
+      // Before the headers are in, a failure rejects `open`. After, it ends
+      // the body: the reader is given what had arrived, then the failure.
+      let opened = false;
+      let over = false;
+      let failure: HttpClientError | undefined;
+      let truncated = false;
+      let size = 0;
+      const chunks: Uint8Array[] = [];
+      let wake: (() => void) | undefined;
+      let req: http.ClientRequest | undefined;
+      let res: http.IncomingMessage | undefined;
+      // One limit for the whole exchange, the reading of the body included.
+      const timer = setTimeout(
+        () =>
+          stop(
+            new HttpClientError(
+              "timeout",
+              `no complete response within ${request.timeoutMs} ms`,
+            ),
+          ),
+        request.timeoutMs,
+      );
+
+      const onAbort = () => stop(cancelled());
+      /** Ends the exchange once: with a failure, or at the end of the body. */
+      const stop = (error?: unknown) => {
+        if (over) return;
+        over = true;
+        clearTimeout(timer);
+        signal?.removeEventListener("abort", onAbort);
+        if (error !== undefined) failure = toClientError(error);
+        res?.destroy();
+        req?.destroy();
+        if (!opened && failure !== undefined) reject(failure);
+        wake?.();
+      };
+
+      const headers: Record<string, string> = { ...request.headers };
+      if (request.body !== undefined) {
+        headers["content-length"] = String(request.body.byteLength);
+      }
+      try {
+        req = transport.request(url, {
+          method: request.method,
+          headers,
+          agent: false,
+          lookup: this.lookup,
+        });
+      } catch (error) {
+        stop(error);
+        return;
+      }
+      signal?.addEventListener("abort", onAbort, { once: true });
+      const body: AsyncIterable<Uint8Array> = {
+        [Symbol.asyncIterator]: () => ({
+          next: async () => {
+            for (;;) {
+              const chunk = chunks.shift();
+              if (chunk !== undefined) return { done: false, value: chunk };
+              if (failure !== undefined) throw failure;
+              if (over) return { done: true, value: undefined };
+              await new Promise<void>((resolve) => (wake = resolve));
+            }
+          },
+          // A reader that leaves its loop early drops the connection.
+          return: () => {
+            chunks.length = 0;
+            stop();
+            return Promise.resolve({ done: true, value: undefined });
+          },
+        }),
+      };
+
+      req.on("error", stop);
+      req.on("response", (response) => {
+        res = response;
+        opened = true;
+        response.on("data", (chunk: Buffer) => {
+          if (over) return;
+          const room = request.maxResponseBytes - size;
+          if (chunk.byteLength > room) {
+            if (room > 0) chunks.push(chunk.subarray(0, room));
+            size += Math.max(room, 0);
+            truncated = true;
+            stop();
+            return;
+          }
+          chunks.push(chunk);
+          size += chunk.byteLength;
+          wake?.();
+        });
+        response.on("end", () => stop());
+        response.on("error", stop);
+        response.on("close", () => {
+          if (!response.complete)
+            stop(
+              new HttpClientError(
+                "network",
+                "the connection closed before the response ended",
+              ),
+            );
+        });
+        resolve({
+          status: response.statusCode ?? 0,
+          statusText: response.statusMessage ?? "",
+          headers: flattenHeaders(response.headers),
+          body,
+          get truncated() {
+            return truncated;
+          },
+          close: () => {
+            chunks.length = 0;
+            stop();
+          },
+        });
+      });
+      req.end(request.body);
     });
   }
 }
