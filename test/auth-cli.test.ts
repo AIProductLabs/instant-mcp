@@ -318,13 +318,16 @@ describe("instant-mcp auth list", () => {
     expect(readFileSync(d.path, "utf8")).toBe(before);
   }, 30_000);
 
-  it("says so when nobody has signed in, and counts what it cannot read", async () => {
+  it("says so when nobody has signed in, and makes no file", async () => {
     const d = deployment();
     const empty = await cli(["auth", "list", "--config", d.config], d.env);
     expect(empty).toMatchObject({ code: 0, err: "" });
     expect(empty.out).toContain("does not exist yet; nobody has signed in");
     expect(existsSync(d.path)).toBe(false);
+  });
 
+  it("counts the records it cannot read, and lists the others", async () => {
+    const d = deployment();
     const people = await server(d);
     expect((await cli(["auth", "list", "--config", d.config], d.env)).out).toBe(
       `Store ${d.path}: 0 person(s)\n`,
