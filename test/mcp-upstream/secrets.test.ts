@@ -301,6 +301,77 @@ describe("an upstream that says the secrets back", () => {
   });
 });
 
+describe("a value a caller names", () => {
+  /** An upstream that answers `initialize` with `answer`: an error or a result. */
+  async function failingHandshake(answer: () => object) {
+    const started = await start();
+    started.upstream.switches.intercept = (request, res) => {
+      res.writeHead(200, { "content-type": "application/json" }).end(
+        JSON.stringify({
+          jsonrpc: "2.0",
+          id: (JSON.parse(request.body) as { id: number }).id,
+          ...answer(),
+        }),
+      );
+      return true;
+    };
+    return started;
+  }
+
+  it("is redacted from the error of the handshake the call waited for, for each caller its own", async () => {
+    const other = "another-callers-token-4c5d6e";
+    const { upstream, client } = await failingHandshake(() => ({
+      error: { code: -32003, message: `denied: ${INBOUND} and ${other}` },
+    }));
+    // Two calls share one handshake, and name different values.
+    const [first, second, third] = await Promise.all([
+      failure(client.listTools({ secrets: [INBOUND] })),
+      failure(client.callTool(read("get_item"), { secrets: [other] })),
+      failure(client.listTools()),
+    ]);
+    expect(upstream.rpc("initialize")).toHaveLength(1);
+    for (const error of [first, second, third]) {
+      expect(error.code).toBe("upstream-error");
+      expect(error.rpcCode).toBe(-32003);
+    }
+    expect(first.message).toContain(`denied: [REDACTED] and ${other}`);
+    expect(printed(first)).not.toContain(INBOUND);
+    expect(second.message).toContain(`denied: ${INBOUND} and [REDACTED]`);
+    expect(printed(second)).not.toContain(other);
+    // A caller that named nothing is given the error as it was made.
+    expect(third.message).toContain(`denied: ${INBOUND} and ${other}`);
+  });
+
+  it("is redacted from the revision a failed handshake names", async () => {
+    // A value that could pass for a revision.
+    const named = "caller-token-2026.07";
+    const { client } = await failingHandshake(() => ({
+      result: {
+        protocolVersion: named,
+        capabilities: {},
+        serverInfo: { name: "x", version: "1" },
+      },
+    }));
+    const error = await failure(client.listTools({ secrets: [named] }));
+    expect(error.code).toBe("upstream-protocol");
+    expect(printed(error)).not.toContain(named);
+    expect(error.message).toContain("[REDACTED]");
+  });
+
+  it("is redacted from the error of the call itself, with its status and code kept", async () => {
+    const { upstream, client } = await start();
+    upstream.handlers.set("rpc_error", () => {
+      throw new McpError(-32004, `no access for ${INBOUND}`);
+    });
+    const error = await failure(
+      client.callTool(read("rpc_error"), { secrets: [INBOUND] }),
+    );
+    expect(error.code).toBe("upstream-error");
+    expect(error.rpcCode).toBe(-32004);
+    expect(printed(error)).not.toContain(INBOUND);
+  });
+});
+
 describe("the token a client presented", () => {
   it("is in no request to the upstream", async () => {
     const { upstream, client } = await start();

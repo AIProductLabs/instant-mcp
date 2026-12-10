@@ -427,6 +427,24 @@ export class McpUpstreamClient implements UpstreamClient {
 
   /** One kind of error for whatever a request met, with nothing secret in it. */
   private failure(error: unknown, context: PostContext): UpstreamError {
+    const failure = this.classify(error, context);
+    // Whatever made the error, it is redacted for the call that receives
+    // it. The handshake is shared, and its error was made without knowing
+    // the values this caller named; the session id of this call may be
+    // newer than the error too. A changed message means a new error, so
+    // that the stack does not keep the old one.
+    const message = redactText(failure.message, context.secrets);
+    return message === failure.message
+      ? failure
+      : new UpstreamError(
+          failure.code,
+          message,
+          failure.status,
+          failure.rpcCode,
+        );
+  }
+
+  private classify(error: unknown, context: PostContext): UpstreamError {
     if (error instanceof UpstreamError) return error;
     // What the transport met, which the SDK reports as an error of its own.
     if (context.failure !== undefined) return context.failure;
