@@ -33,6 +33,16 @@
           "type": "json",
           "path": "deploy/lambda/function/package.json",
           "jsonpath": "$.dependencies['instant-mcp']"
+        },
+        {
+          "type": "json",
+          "path": "plugin/.claude-plugin/plugin.json",
+          "jsonpath": "$.version"
+        },
+        {
+          "type": "json",
+          "path": "plugin/.claude-plugin/plugin.json",
+          "jsonpath": "$.mcpServers['instant-mcp'].args[1]"
         }
       ]
     }

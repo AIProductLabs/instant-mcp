@@ -1,0 +1,16 @@
+{
+  "name": "instant-mcp",
+  "description": "Turn an API you already have into a small, safe set of tools for an AI agent.",
+  "owner": {
+    "name": "AIProductLabs",
+    "url": "https://github.com/AIProductLabs"
+  },
+  "plugins": [
+    {
+      "name": "instant-mcp",
+      "source": "./plugin",
+      "description": "Turn an API you already have into a small, safe set of tools for an AI agent.",
+      "category": "development"
+    }
+  ]
+}
