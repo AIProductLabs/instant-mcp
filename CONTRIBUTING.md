@@ -518,24 +518,51 @@ gh run list --repo AIProductLabs/instant-mcp --workflow release.yml --status wai
 
 ### Protections
 
-Three repository settings keep a release from happening by accident or without a person. They are
+Five repository settings keep a release from happening by accident or without a person. They are
 settings, not files, so only a repository admin can change them (Settings, under Rules and
 Environments).
 
 | Protection | What it enforces |
 | --- | --- |
 | `main` ruleset | Changes reach `main` only through a pull request, merged as a squash, and the pull request cannot be merged until the CI job `check` has passed. Direct pushes, force pushes and deleting the branch are rejected. Nobody is on the bypass list. |
+| `code owner review` ruleset | A pull request that changes a path listed in [`.github/CODEOWNERS`](.github/CODEOWNERS) cannot be merged until a code owner has approved it, and a commit pushed after the approval dismisses it. Repository admins are on the bypass list, for pull requests only. |
 | `release tags` ruleset | Only repository and organization admins, and the Release App, can create, move or delete a `v*` tag. A `v*` tag pushed by anyone else is rejected, so it cannot start the Release workflow. |
+| `release-please` environment | Holds the Release App's private key, and can be used only by a run on `main`. A workflow run on any other branch cannot read the key. |
 | `npm` environment | The `publish` job waits until a required reviewer approves it, and the environment can be used only by a run started from a `v*` tag. A workflow run on a branch cannot publish. |
 
-In addition, [`.github/CODEOWNERS`](.github/CODEOWNERS) requests a review from a maintainer on any
-pull request that changes `.github/workflows/`, `scripts/release-check.mjs`,
-`scripts/pr-title-check.mjs`, `server.json` or `CODEOWNERS` itself.
-The `main` ruleset does not require that review before merging.
+To check the settings: `gh api repos/AIProductLabs/instant-mcp/rulesets` lists the three rulesets
+with `"enforcement": "active"`, `gh api repos/AIProductLabs/instant-mcp/environments/npm` lists a
+`required_reviewers` rule and a `branch_policy` rule, and
+`gh api repos/AIProductLabs/instant-mcp/environments/release-please/deployment-branch-policies`
+lists `main` and nothing else.
 
-To check the settings: `gh api repos/AIProductLabs/instant-mcp/rulesets` lists both rulesets with
-`"enforcement": "active"`, and `gh api repos/AIProductLabs/instant-mcp/environments/npm` lists a
-`required_reviewers` rule and a `branch_policy` rule.
+#### Review of workflows and release scripts
+
+[`.github/CODEOWNERS`](.github/CODEOWNERS) lists the files that decide what runs in CI and what
+gets published: the workflows, the release scripts, the `Dockerfile`, `server.json` and
+`CODEOWNERS` itself. A change to any of them needs a maintainer, and that is enforced, not only
+requested ([#83](https://github.com/AIProductLabs/instant-mcp/issues/83)):
+
+- **A code owner must approve the pull request.** The `code owner review` ruleset blocks the merge
+  until then. Other pull requests are not affected and still need no approval.
+- **Admins can merge their own.** GitHub does not let the author of a pull request approve it, and
+  the project has one code owner, so repository admins are on that ruleset's bypass list, for pull
+  requests only. An admin's change to these files still goes through a pull request and still has
+  to pass `check`, because the `main` ruleset has no bypass list.
+- **The Release App's key is readable on `main` only.** It is a secret of the `release-please`
+  environment, not of the repository. Without this, an account with write access could push a
+  branch with a workflow that reads the key, with no pull request at all. The App can create `v*`
+  tags, so its key is worth as much as the tag ruleset.
+
+What this does not cover: GitHub treats a session that uses an admin's token as that admin. An
+automated worker must therefore run under an account that has the write role, not the admin role,
+with a token that cannot change workflows (a fine-grained token without the Workflows permission,
+or a classic token without the `workflow` scope). A worker that runs with an admin's token is not
+held back by any of the settings in this section.
+
+A ruleset that restricts file paths, so that only admins can push changes to these files, was the
+alternative. GitHub offers that rule for private and internal repositories only, and this
+repository is public.
 
 ### Pull request titles
 
@@ -842,9 +869,13 @@ request, and the tag would not start the Release workflow.
 1. Create a GitHub App owned by the organization, with repository permissions Contents (read and
    write), Pull requests (read and write) and Issues (read and write), no webhook, and installable
    only on this account. Install it on this repository only.
-2. Store the App's client ID in the repository variable `RELEASE_APP_CLIENT_ID` and a generated
-   private key in the repository secret `RELEASE_APP_PRIVATE_KEY`.
-3. Add the App to the bypass list of the `release tags` ruleset, so it can create `v*` tags.
+2. Store the App's client ID in the repository variable `RELEASE_APP_CLIENT_ID`.
+3. Generate a private key for the App and store it as the secret `RELEASE_APP_PRIVATE_KEY` of the
+   `release-please` environment (see below), not as a repository secret:
+   `gh secret set RELEASE_APP_PRIVATE_KEY --env release-please < key.pem`. A repository secret with
+   that name must not exist, because a workflow on any branch could read it:
+   `gh secret list` must not print it.
+4. Add the App to the bypass list of the `release tags` ruleset, so it can create `v*` tags.
 
 Until the variable is set, `release-please.yml` does nothing.
 
@@ -932,7 +963,7 @@ gh api "repos/$repo/rulesets/$id" \
 Do this after the workflow is on `main`. A pull request opened before then has no `pr-title`
 result until its title is edited or a commit is pushed to it.
 
-**Rulesets and the `npm` environment.** These are the settings described under
+**Rulesets and environments.** These are the settings described under
 [Protections](#protections). To set them up again in the repository's Settings:
 
 - _`main` ruleset_ (Rules, Rulesets; target: the default branch; enforcement: active). Rules:
@@ -944,3 +975,44 @@ result until its title is edited or a commit is pushed to it.
   organization admins and the Release App.
 - _`npm` environment_ (Environments). Add at least one required reviewer. Under deployment
   branches and tags, choose selected branches and tags and add the tag rule `v*` only.
+- _`release-please` environment_ (Environments). No required reviewers, because Release Please
+  runs on every push to `main`. Under deployment branches and tags, choose selected branches and
+  tags and add the branch rule `main` only. Add the secret `RELEASE_APP_PRIVATE_KEY`.
+- _`code owner review` ruleset_ (target: the default branch; enforcement: active). One rule:
+  require a pull request before merging, with "Require review from Code Owners" and "Dismiss stale
+  pull request approvals when new commits are pushed" on, zero required approvals, and squash as
+  the only allowed merge method. Bypass list: the repository admin role, "for pull requests only".
+  It is a ruleset of its own so that the `main` ruleset keeps an empty bypass list. An admin
+  creates it with:
+
+  ```sh
+  # Role 5 is the repository admin role.
+  gh api --method POST repos/AIProductLabs/instant-mcp/rulesets --input - <<'JSON'
+  {
+    "name": "code owner review",
+    "target": "branch",
+    "enforcement": "active",
+    "conditions": { "ref_name": { "include": ["~DEFAULT_BRANCH"], "exclude": [] } },
+    "bypass_actors": [
+      { "actor_id": 5, "actor_type": "RepositoryRole", "bypass_mode": "pull_request" }
+    ],
+    "rules": [
+      {
+        "type": "pull_request",
+        "parameters": {
+          "allowed_merge_methods": ["squash"],
+          "dismiss_stale_reviews_on_push": true,
+          "require_code_owner_review": true,
+          "require_last_push_approval": false,
+          "required_approving_review_count": 0,
+          "required_review_thread_resolution": false
+        }
+      }
+    ]
+  }
+  JSON
+  ```
+
+  To check it, open a pull request that edits `.github/workflows/release.yml` from an account
+  with the write role. Once `check` has passed, `gh pr view <number> --json mergeStateStatus`
+  must print `BLOCKED` until a code owner approves.
