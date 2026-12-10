@@ -164,10 +164,7 @@ export function acquireStoreLock(path: string): () => void {
       writeFileSync(lock, `${process.pid}\n`, { flag: "wx", mode: 0o600 });
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== "EEXIST")
-        throw new StoreError(
-          "io",
-          `cannot lock the store ${path}: ${ioReason(error)}`,
-        );
+        throw lockFailure(path, error);
       const found = lockOwner(lock);
       // Released since the attempt above: try once more.
       if (found === "released") continue;
@@ -190,7 +187,9 @@ export function acquireStoreLock(path: string): () => void {
     return () => {
       if (!held.delete(lock)) return;
       try {
-        rmSync(lock, { force: true });
+        // Tried again where a file that another process is reading at that
+        // moment cannot be removed (Windows).
+        rmSync(lock, { force: true, maxRetries: 10, retryDelay: 5 });
       } catch {
         // It stays, and is taken over: it names a process that no longer
         // holds it.
@@ -205,6 +204,33 @@ export function acquireStoreLock(path: string): () => void {
   );
 }
 
+// Failures to make the lock file that may pass by themselves.
+const busy = new WeakSet<StoreError>();
+
+/**
+ * The error for a lock file that could not be made. On Windows a file that
+ * another process is removing at that moment cannot be made again until it
+ * is gone, and the refusal reads as "permission denied", not as "exists":
+ * that one is marked, so that a writer that waits for the lock tries again.
+ */
+export function lockFailure(
+  path: string,
+  error: unknown,
+  platform: NodeJS.Platform = process.platform,
+): StoreError {
+  const failure = new StoreError(
+    "io",
+    `cannot lock the store ${path}: ${ioReason(error)}`,
+  );
+  const code = (error as NodeJS.ErrnoException).code;
+  if (platform === "win32" && (code === "EPERM" || code === "EACCES"))
+    busy.add(failure);
+  return failure;
+}
+
+/** How long a writer that waits takes "permission denied" for a lock being removed. */
+export const LOCK_BUSY_MS = 2_000;
+
 /** How long a change waits for another process's change to finish. */
 export const LOCK_WAIT_MS = 10_000;
 
@@ -218,18 +244,21 @@ export const LOCK_WAIT_MS = 10_000;
 export async function acquireStoreLockWaiting(
   path: string,
   waitMs: number = LOCK_WAIT_MS,
+  acquire: (path: string) => () => void = acquireStoreLock,
 ): Promise<() => void> {
-  const deadline = Date.now() + waitMs;
+  const started = Date.now();
+  const deadline = started + waitMs;
+  // A directory that really cannot be written says so after a moment, not
+  // after the whole wait.
+  const busyUntil = started + Math.min(waitMs, LOCK_BUSY_MS);
   for (let pause = 2; ; pause = Math.min(pause * 2, 50)) {
     try {
-      return acquireStoreLock(path);
+      return acquire(path);
     } catch (error) {
-      if (
-        !(error instanceof StoreError) ||
-        error.code !== "in-use" ||
-        Date.now() >= deadline
-      )
-        throw error;
+      if (!(error instanceof StoreError)) throw error;
+      const until =
+        error.code === "in-use" ? deadline : busy.has(error) ? busyUntil : 0;
+      if (Date.now() >= until) throw error;
     }
     // Not the same pause for two that wait: they would meet again.
     await new Promise((resolve) =>

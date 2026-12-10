@@ -31,6 +31,7 @@ import {
   type StoreKeys,
 } from "../../src/store/index.js";
 import { whenNotBusy } from "../../src/store/change.js";
+import { acquireStoreLockWaiting, lockFailure } from "../../src/store/lock.js";
 
 const ROOT = resolve(__dirname, "../..");
 const LIBRARY = pathToFileURL(join(ROOT, "dist/store/index.js")).href;
@@ -284,6 +285,46 @@ describe("a file that is busy", () => {
     calls = 0;
     await expect(whenNotBusy(twice, "linux")).rejects.toThrow("busy");
     expect(calls).toBe(1);
+  });
+
+  it("is waited for when it is the lock, on Windows, and only for a moment", async () => {
+    const denied = Object.assign(new Error("denied"), { code: "EPERM" });
+    let calls = 0;
+    const release = () => undefined;
+    // Another process is removing the lock: making it is refused twice.
+    const acquire = (platform: NodeJS.Platform) => (path: string) => {
+      calls += 1;
+      if (calls < 3) throw lockFailure(path, denied, platform);
+      return release;
+    };
+    expect(await acquireStoreLockWaiting("x", 1000, acquire("win32"))).toBe(
+      release,
+    );
+    expect(calls).toBe(3);
+    // Elsewhere "permission denied" means that, and is said at once.
+    calls = 0;
+    await expect(
+      acquireStoreLockWaiting("x", 1000, acquire("linux")),
+    ).rejects.toMatchObject({
+      code: "io",
+      message: "cannot lock the store x: permission denied",
+    });
+    expect(calls).toBe(1);
+    // A directory that cannot be written is not waited for long.
+    const started = Date.now();
+    await expect(
+      acquireStoreLockWaiting("x", 120, (path) => {
+        throw lockFailure(path, denied, "win32");
+      }),
+    ).rejects.toMatchObject({ code: "io" });
+    expect(Date.now() - started).toBeGreaterThanOrEqual(110);
+    expect(Date.now() - started).toBeLessThan(1000);
+    // Another kind of failure is not waited for at all.
+    await expect(
+      acquireStoreLockWaiting("x", 1000, () => {
+        throw new Error("other");
+      }),
+    ).rejects.toThrow("other");
   });
 
   it("is given up on after a few tries, and at once for another error", async () => {
