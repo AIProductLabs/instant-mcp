@@ -35,10 +35,10 @@ jobs:
       # (@types/node is held there): an API added later is a type error.
       - run: npm run typecheck
 
-  # Tests, build and the packed tarball on every platform the docs name, on
-  # the declared minimum Node.js (package.json "engines", pinned exactly), on
-  # the current LTS line and on the current release line. See "Platforms and
-  # Node.js versions" in CONTRIBUTING.md.
+  # Tests, build and the packed tarball on Ubuntu and Windows (macOS is in
+  # macos.yml), on the declared minimum Node.js (package.json "engines",
+  # pinned exactly), on the current LTS line and on the current release line.
+  # See "Platforms and Node.js versions" in CONTRIBUTING.md.
   test:
     name: test (${{ matrix.os }}, node ${{ matrix.node }})
     runs-on: ${{ matrix.os }}
@@ -46,7 +46,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest, windows-latest]
+        # macOS runs on demand, in macos.yml: GitHub's hosted macOS runners
+        # often dropped jobs before their first step, which failed `check`.
+        os: [ubuntu-latest, windows-latest]
         node: ["22.12.0", "lts/*", "current"]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
