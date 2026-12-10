@@ -717,6 +717,35 @@ describe("serve --manage: what no manager tool accepts", () => {
     });
   });
 
+  it("names itself instant-mcp, or what INSTANT_MCP_NAME says, before a file exists", async () => {
+    const names: (string | undefined)[] = [];
+    for (const env of [{}, { INSTANT_MCP_NAME: "weather" }]) {
+      const config = join(tempDir(), "instant-mcp.yaml");
+      await start(["--manage", "--config", config], env, (s) => {
+        names.push(s.client.getServerVersion()?.name);
+        return Promise.resolve();
+      });
+    }
+    expect(names).toEqual(["instant-mcp", "weather"]);
+  });
+
+  it("does not start with a name no proposal could be written with", async () => {
+    // The manager applies the variable to every configuration it proposes.
+    const config = join(tempDir(), "instant-mcp.yaml");
+    let connected = false;
+    const { code, io } = await start(
+      ["--manage", "--config", config],
+      { INSTANT_MCP_NAME: "my weather" },
+      () => {
+        connected = true;
+        return Promise.resolve();
+      },
+    );
+    expect(code).toBe(1);
+    expect(connected).toBe(false);
+    expect(io.err).toContain("INSTANT_MCP_NAME: must be 1 to 64 letters");
+  });
+
   it("does not reach a private address unless the server was started to allow it", async () => {
     const upstream = await petstore();
     const config = join(tempDir(), "instant-mcp.yaml");

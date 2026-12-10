@@ -93,6 +93,7 @@ store:
 | `http.timeoutMs`           | no       | Integer from 1 to 300000. Default 30000.                                                                                                                                                                                    |
 | `http.maxResponseBytes`    | no       | Integer from 1 to 104857600 (100 MiB). Default 5242880 (5 MiB).                                                                                                                                                             |
 | `http.allowPrivateNetwork` | no       | Default `false`. Set `true` only for a legitimate private API. It allows upstream addresses that are private, loopback, or link-local.                                                                                      |
+| `server.name` | no | The name the server gives itself when a client connects (`serverInfo.name` in MCP). 1 to 64 letters, digits, `-` or `_`, starting with a letter or digit. Default `instant-mcp`. The `INSTANT_MCP_NAME` environment variable overrides it. See [The server's name](#the-servers-name). |
 | `server.transport`         | no       | `stdio` (default) or `http`. The `--transport` option of `serve` overrides it. See [Serving over HTTP](#serving-over-http).                                                                                                  |
 | `server.host`              | no       | Address the HTTP transport listens on. Default `127.0.0.1`. Without `server.auth` it must be a loopback address (`127.0.0.1`, `::1`, or `localhost`); anything else stops `serve`. The `--host` option overrides it.        |
 | `server.port`              | no       | Port the HTTP transport listens on. Integer from 0 to 65535; `0` picks a free port. Default `3000`. The `PORT` environment variable overrides it, and the `--port` option overrides both.                                    |
@@ -271,12 +272,30 @@ These variables replace the matching value in the file. The result is then valid
 | `INSTANT_MCP_BASE_URL`                | `api.baseUrl`           |
 | `INSTANT_MCP_HTTP_TIMEOUT_MS`         | `http.timeoutMs`        |
 | `INSTANT_MCP_HTTP_MAX_RESPONSE_BYTES` | `http.maxResponseBytes` |
+| `INSTANT_MCP_NAME` | `server.name` |
 
 `INSTANT_MCP_PUBLIC_URL` is not an override: it changes nothing the server does. It is the server's MCP URL as clients reach it, for a server behind a proxy or on a host that gives it another address. `serve` prints it at startup over HTTP, and [`connect`](clients.md#print-the-steps-for-a-client) uses it in the steps it prints.
 
 The operation allowlist, `allowWrite`, credentials, `allowPrivateNetwork`, `api.openapi`, `api.source`, `server.auth`, and `server.cors` cannot be overridden from the environment. They change what an agent can reach, so they have to be set in the reviewed configuration file.
 
 There are two exceptions, and both run without a configuration file. With [`serve --api`](#instant-mcp-serve---api-url-or-file), the arguments of the command decide what is exposed, and they are refused when `--config` is given. With [`serve` from the environment](#instant-mcp-serve-from-the-environment), the variables listed there decide, and they are not read when `--config` is given.
+
+## The server's name
+
+When a client connects, an MCP server says what it is called (`serverInfo.name` in the answer to `initialize`). Instant MCP says `instant-mcp` unless `server.name` or `INSTANT_MCP_NAME` gives another name, for example `weather`. Nothing else changes with it: the tools, their names, and what is exposed are the same. The setting is in releases after 0.6.0.
+
+Most clients do not show this name. They list a server, and prefix its tools, by the name of their own entry for it:
+
+| Where the server is added | The name the client lists it under | What `server.name` changes there |
+| --- | --- | --- |
+| Claude Code, an entry from [`install claude-code --name weather`](how-to/connect-a-client.md) or `claude mcp add weather` | `weather`, the entry's name. Tools are `mcp__weather__<tool>`. | Nothing that Claude Code shows. |
+| Claude Code, the [plugin](how-to/install-in-claude-code.md) | `plugin:instant-mcp:instant-mcp`, the plugin's name and the key in its manifest. Tools are `mcp__plugin_instant-mcp_instant-mcp__<tool>`. | Nothing that Claude Code shows. A plugin's option cannot rename its server. |
+| Claude Desktop, the [extension](how-to/install-in-claude-desktop.md) | Instant MCP, the extension's display name. | Nothing in the list of extensions. |
+| Claude Desktop, Cursor and VS Code, an entry from `install --name weather` | `weather`, the entry's name. | Nothing in the list of servers. |
+
+The Claude Code rows were observed with Claude Code 2.1.341 (`claude mcp list`): a server that answered `initialize` as `weather` from an entry named otherwise was listed under the entry's name. The other rows are how those clients are documented to name a server and have not been checked by hand. The name is for what does read `serverInfo`: a client's log, an MCP inspector, a gateway in front of several servers, or a client that shows it.
+
+So to see `weather` in a client's list, name the entry: `instant-mcp install <client> --config <file> --name weather`. For two APIs, install two entries with two names.
 
 ## How upstream requests are made
 
@@ -611,6 +630,7 @@ With neither `--config` nor `--api`, and `INSTANT_MCP_API` set, `serve` is confi
 | `INSTANT_MCP_API_SHA256`                                    | The SHA-256 the description must have, as 64 hexadecimal characters. A description with another hash stops startup.                                     |
 | `INSTANT_MCP_TOKEN`                                         | The upstream credential, sent the way the description declares. The rules are those of `serve --api` without `--token-env`.                             |
 | `INSTANT_MCP_BASE_URL`                                      | Where the API is served, as `--base-url`. Required for a local file whose description has no absolute `servers` entry.                                  |
+| `INSTANT_MCP_NAME` | The name the server gives itself to a client: `server.name`. Default `instant-mcp`. See [The server's name](#the-servers-name). |
 | `INSTANT_MCP_TRANSPORT`                                     | `stdio` (default) or `http`. `--transport` overrides it.                                                                                                |
 | `INSTANT_MCP_HOST`, `PORT`                                  | Where HTTP listens. `--host` and `--port` override them.                                                                                                |
 | `INSTANT_MCP_SERVER_TOKEN`                                  | Inbound authentication with a shared token: `server.auth` of type `bearer`. At least 32 characters.                                                     |
@@ -618,14 +638,14 @@ With neither `--config` nor `--api`, and `INSTANT_MCP_API` set, `serve` is confi
 | `INSTANT_MCP_ALLOW_PRIVATE_NETWORK`                         | `true` allows plain `http` and private, loopback and link-local addresses, for the download and for calls. Default `false`.                             |
 | `INSTANT_MCP_MAX_DOCUMENT_BYTES`                            | Largest description to load. `--max-document-bytes` overrides it.                                                                                       |
 
-An empty variable is the same as an unset one. `INSTANT_MCP_HTTP_TIMEOUT_MS` and `INSTANT_MCP_HTTP_MAX_RESPONSE_BYTES` apply as [overrides](#environment-variable-overrides).
+An empty variable is the same as an unset one. `INSTANT_MCP_HTTP_TIMEOUT_MS` and `INSTANT_MCP_HTTP_MAX_RESPONSE_BYTES` apply as [overrides](#environment-variable-overrides), and so does `INSTANT_MCP_NAME`.
 
 Rules:
 
 - **The rules of `serve --api` hold.** Read operations only, and no variable enables a write. More read operations than the limit (20) with neither `INSTANT_MCP_OPERATIONS` nor `INSTANT_MCP_TAGS` stops startup and prints the choices. The credential and base-URL rules are the same; where `serve --api` says to pass `--base-url`, set `INSTANT_MCP_BASE_URL`.
 - **The description is downloaded at every start.** A host's disk may not persist, so nothing is taken from an earlier start. The startup log always prints the description's SHA-256, so it can be copied into `INSTANT_MCP_API_SHA256`. With that set, a description that does not match stops startup, the log shows the expected and the actual hash, and the description is not saved. A local file is checked the same way. The download is saved in the [cache directory](#instant-mcp-serve---api-url-or-file) before it is loaded, so that directory must be writable; `INSTANT_MCP_CACHE_DIR` moves it.
 - **HTTP needs inbound authentication to leave loopback**, as with a file. Without `INSTANT_MCP_SERVER_TOKEN` or the two OAuth variables, the server listens on a loopback address only. OAuth `requiredScopes`, `writeScopes`, `impliedScopes`, `resource`, several tokens, and `server.cors` need a configuration file.
-- **One place decides.** `INSTANT_MCP_API` together with `--config` or `--api` is an error that names both; it is never merged. With `--config` or `--api`, the variables in this table other than `INSTANT_MCP_BASE_URL`, `INSTANT_MCP_TOKEN` and `INSTANT_MCP_SERVER_TOKEN` are not read, and a warning lists the ones that are set. `INSTANT_MCP_TOKEN` and `INSTANT_MCP_SERVER_TOKEN` are read with a file only when the file names them in `credentials.env` or `server.auth.env`. So with a file, no variable changes the allowlist, `allowWrite`, credentials, or `allowPrivateNetwork`.
+- **One place decides.** `INSTANT_MCP_API` together with `--config` or `--api` is an error that names both; it is never merged. With `--config` or `--api`, the variables in this table other than `INSTANT_MCP_BASE_URL`, `INSTANT_MCP_NAME`, `INSTANT_MCP_TOKEN` and `INSTANT_MCP_SERVER_TOKEN` are not read, and a warning lists the ones that are set. `INSTANT_MCP_TOKEN` and `INSTANT_MCP_SERVER_TOKEN` are read with a file only when the file names them in `credentials.env` or `server.auth.env`. So with a file, no variable changes the allowlist, `allowWrite`, credentials, or `allowPrivateNetwork`.
 - **The environment is the configuration.** With no file, whoever controls the service's environment controls what is exposed, where requests go, and who may connect.
 
 An AWS Lambda function (the package's `instant-mcp/lambda` entry, see [Deploy to AWS Lambda](../deploy/lambda/README.md)) reads these variables too, under stricter rules. `INSTANT_MCP_API` must be a local file: a URL is refused, and nothing is downloaded or written. `INSTANT_MCP_API_SHA256` is required. One of `INSTANT_MCP_SERVER_TOKEN` and the two OAuth variables is required, because a function has no loopback address. `INSTANT_MCP_TRANSPORT`, `INSTANT_MCP_HOST` and `PORT` are not read. A function that breaks one of these rules answers every request `503` and logs the reason.

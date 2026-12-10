@@ -124,6 +124,7 @@ import {
   API_SHA256_ENV,
   DEFAULT_TOKEN_ENV,
   MAX_DOCUMENT_BYTES_ENV,
+  NAME_ENV,
   OPERATIONS_ENV,
   prepareApi,
   TAGS_ENV,
@@ -289,6 +290,9 @@ an error.
                                   Allow plain http, and private, loopback and
                                   link-local addresses
   ${MAX_DOCUMENT_BYTES_ENV}  Largest OpenAPI document to load, in bytes
+
+${NAME_ENV} is read with --config and --api as well: it sets the name
+the server gives itself to a client (server.name; default instant-mcp).
 
 Options:
   -c, --config <path>             Configuration file (YAML or JSON)
@@ -1875,12 +1879,20 @@ function searchNote(runtime: Runtime): string {
     : "";
 }
 
+/** `server.name`, when the configuration sets it. */
+function serverName(config: RuntimeConfig): { readonly name?: string } {
+  return config.server.name === undefined ? {} : { name: config.server.name };
+}
+
 async function serve(
-  { runtime }: Loaded,
+  { config, runtime }: Loaded,
   io: CliIo,
   deps: CliDeps,
 ): Promise<number> {
-  const server = createMcpServer(runtime, { version: readVersion() });
+  const server = createMcpServer(runtime, {
+    ...serverName(config),
+    version: readVersion(),
+  });
   const adapter = (deps.transport ?? (() => new StdioTransportAdapter()))();
   io.stderr(
     `instant-mcp serve: serving ${runtime.tools.length} tool(s) over stdio${searchNote(runtime)}\n`,
@@ -1938,6 +1950,20 @@ async function serveManaged(
     }
     initial = loaded;
   }
+  // With a file, loading it has checked the name. With none yet, it is
+  // checked here: the manager applies the variable to every configuration it
+  // proposes, so a name that is not valid would refuse every proposal.
+  const startName = envValue(deps.env ?? process.env, NAME_ENV);
+  if (
+    initial === undefined &&
+    startName !== undefined &&
+    !isServerName(startName)
+  ) {
+    io.stderr(
+      `instant-mcp serve: ${NAME_ENV}: must be 1 to 64 letters, digits, '-' or '_', and start with a letter or digit\n`,
+    );
+    return 1;
+  }
   if (!args.openLogFile()) return 1;
   const kept = initial?.config.store;
   const opened =
@@ -1945,6 +1971,12 @@ async function serveManaged(
   if (kept !== undefined && opened === undefined) return 1;
   try {
     const server = createManagedServer({
+      // The name is given once, when the client connects: a configuration
+      // approved later does not rename a running server. With no file yet,
+      // the variable that would override its name is all there is.
+      ...(initial !== undefined
+        ? serverName(initial.config)
+        : startName !== undefined && { name: startName }),
       version: readVersion(),
       configPath,
       env: deps.env ?? process.env,
@@ -2002,6 +2034,7 @@ async function serveHttp(
         ...(token === undefined ? [] : [token]),
       ];
       return createMcpServer(runtime, {
+        ...serverName(config),
         version,
         ...(redact.length > 0 && { redact }),
       });

@@ -33,6 +33,7 @@ dialog with the extension's name and the settings below.
 | API URL               | The address of the API, or of its OpenAPI description. For example `https://api.weather.gov`. Required.                                                                               |
 | Operations (optional) | The operations to offer as tools: operationIds separated by commas, for example `point,gridpoint_forecast`. Leave it empty to offer every read operation the API has, up to 20.      |
 | API token (optional)  | The API's key or bearer token, if it needs one. Claude Desktop keeps it in your operating system's secure storage. Leave it empty for an API that needs none.                        |
+| Server name (optional) | The name the server gives itself to Claude Desktop, for example `weather`: letters, digits, `-` and `_`. Leave it empty for `instant-mcp`. In releases after 0.6.0. Claude Desktop still lists the extension as Instant MCP: see [The server's name](../configuration.md#the-servers-name). |
 
 To try it without an account, enter `https://api.weather.gov` as the API URL and
 `point,gridpoint_forecast,alerts_active_area` as the operations.
@@ -58,6 +59,8 @@ messages start with `instant-mcp` and say what to change;
   operations. Enter the ones you want in the Operations setting.
 - **A message that names `INSTANT_MCP_TOKEN`**: the API needs a credential. Enter it in the API
   token setting.
+- **`the Server name setting can have letters, digits, - and _ only`**: change the name, or leave
+  the setting empty.
 - **The API's description cannot be found**: enter the URL of the description itself (often
   `/openapi.json`) as the API URL.
 - **The server does not start at all**: Instant MCP needs Node.js 22.12 or later. Claude Desktop
@@ -70,7 +73,8 @@ token is passed to the server in its environment and is never written to that ca
 ## When you need more
 
 The form covers what `serve --api` needs most often. For a write operation, a tag filter, a base
-URL of your own, or several APIs with different settings, create a configuration file
+URL of your own, a name of its own in Claude Desktop's list of servers, or several APIs with different settings,
+create a configuration file
 ([Start from an API URL](start-from-an-api-url.md)) and add it with
 [`instant-mcp install claude-desktop`](connect-a-client.md).
 

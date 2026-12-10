@@ -198,6 +198,7 @@ row, and it is a second way in that has to be checked on its own.
 | Marketplace added and plugin installed with `claude plugin` | Verified 2026-12-09 [5] |
 | A tool called from a Claude Code session                    | Unverified              |
 | The options dialog of `/plugin install` inside a session    | Unverified              |
+| The name the server is listed under, with `server_name` set | Verified 2026-12-09 [6] |
 
 5. Claude Code 2.1.341 on Linux with Node.js 22.23.5, in an empty configuration directory
    (`CLAUDE_CONFIG_DIR`), so with no other plugin, server or setting. The marketplace was added
@@ -214,6 +215,18 @@ row, and it is a second way in that has to be checked on its own.
    sign-in. Outside Claude Code, the same command with the same variables was started with the
    client of the official MCP SDK, which listed the three tools and called `alerts_active_area`
    for `KS` (HTTP 200 from the weather API).
+
+6. Claude Code 2.1.341 on Linux, in an empty configuration directory, for
+   [#173](https://github.com/AIProductLabs/instant-mcp/issues/173). The marketplace was added
+   from a checkout of the pull request's branch and the plugin installed with
+   `--config server_name=weather`: `claude plugin validate` passed for both files, and
+   `claude mcp list` still reported `plugin:instant-mcp:instant-mcp`. A server built from that
+   branch, started with `INSTANT_MCP_NAME=weather` from an entry added as
+   `claude mcp add some-entry`, answered `initialize` as `weather` and was listed as
+   `some-entry`: Claude Code lists the entry's name, not the server's own. A second
+   `claude plugin install --scope project` with other options succeeded, replaced the options of
+   the first in `pluginConfigs`, and left one server. `instant-mcp install claude-code --name
+   weather` was listed as `weather`. `/mcp` inside a session was not looked at.
 
 Two things only a check in a signed-in session can show: that the model can call a tool, and what
 the dialog of `/plugin install` asks for. Record the Claude Code version and the date here.

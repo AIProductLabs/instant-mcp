@@ -650,6 +650,26 @@ describe("createMcpServer", () => {
   });
 });
 
+describe("createMcpServer: server.name", () => {
+  it("takes its name from the configuration, and the option wins", async () => {
+    const config = valid(document({ server: { name: "weather" } }));
+    const named = async (options?: { name: string }) => {
+      const runtime = await createRuntime(config);
+      const server = createMcpServer(runtime, options);
+      const [clientSide, serverSide] = InMemoryTransport.createLinkedPair();
+      const client = new Client({ name: "library-test", version: "0.0.0" });
+      await Promise.all([
+        server.connect(serverSide),
+        client.connect(clientSide),
+      ]);
+      closers.push(() => client.close());
+      return client.getServerVersion()?.name;
+    };
+    expect(await named()).toBe("weather");
+    expect(await named({ name: "embedded" })).toBe("embedded");
+  });
+});
+
 describe("createHttpHandler", () => {
   async function serve(
     more: Record<string, unknown> = {},

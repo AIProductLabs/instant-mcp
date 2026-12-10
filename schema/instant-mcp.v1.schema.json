@@ -315,6 +315,11 @@
       "description": "How serve is reached. Command-line options override these settings.",
       "type": "object",
       "properties": {
+        "name": {
+          "description": "The name the server gives itself when a client connects (serverInfo.name). Default: instant-mcp. The INSTANT_MCP_NAME environment variable overrides it. A client that lists servers by the name of its own entry, as most do, does not show it.",
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$"
+        },
         "transport": {
           "default": "stdio",
           "description": "stdio: the client starts the process. http: listen for Streamable HTTP. The --transport option of serve overrides it.",

@@ -41,10 +41,11 @@ of the plugin's options:
 | `api_url`    | The address of the API, or of its OpenAPI description. Required.                                                                                                        |
 | `operations` | The operations to offer as tools: operationIds separated by commas. Leave it out to offer every read operation the API has, up to 20.                                    |
 | `api_token`  | The API's key or bearer token, if it needs one. Leave it out for an API that needs none.                                                                               |
+| `server_name` | The name the server gives itself to Claude Code, for example `weather`: letters, digits, `-` and `_`. Leave it out for `instant-mcp`. It does not change the name Claude Code lists the server under: see [The server's name](#the-servers-name). Read by the version after 0.6.0. |
 
 Inside a session, the same two steps are `/plugin marketplace add AIProductLabs/instant-mcp` and
 `/plugin install instant-mcp@instant-mcp`. Claude Code then asks for the API URL in a dialog, and
-`/plugin configure instant-mcp@instant-mcp` shows all three options.
+`/plugin configure instant-mcp@instant-mcp` shows all four options.
 
 ### 3. Start a session
 
@@ -63,6 +64,35 @@ plugin:instant-mcp:instant-mcp: npx -y instant-mcp@0.6.0 serve - ✔ Connected
 
 In a session, `/mcp` lists the server with its tools, which are named after the API's operations
 (`point`, `gridpoint_forecast`, `alerts_active_area`).
+
+## The server's name
+
+Claude Code lists a plugin's server as `plugin:<plugin>:<key in the plugin's manifest>`, so this
+one is `plugin:instant-mcp:instant-mcp` whatever API it serves, and its tools are
+`mcp__plugin_instant-mcp_instant-mcp__<tool>`. A plugin's options are filled into the server's
+command, arguments and environment only: no option can change the key. Claude Code also keeps one
+set of options for a plugin, so installing it a second time (in another scope, for example)
+replaces the API of the first and does not add a second server. This was observed with Claude
+Code 2.1.341.
+
+The `server_name` option sets what the server calls itself when Claude Code connects
+(`serverInfo.name`, see [The server's name](../configuration.md#the-servers-name)). Claude Code
+2.1.341 does not show that name in `claude mcp list`.
+
+For a server that Claude Code lists as `weather`, or for a second API, add an entry with a name
+instead of the plugin:
+
+```sh
+npx instant-mcp init https://api.weather.gov --operations point,gridpoint_forecast,alerts_active_area
+npx instant-mcp install claude-code --config instant-mcp.yaml --name weather
+```
+
+```text
+weather: npx -y instant-mcp@0.6.0 serve --config /path/to/instant-mcp.yaml - ✔ Connected
+```
+
+Its tools are `mcp__weather__<tool>`. Run both commands again in another directory, with another
+`--name`, for each further API. [Connect a client](connect-a-client.md) has the details.
 
 ## Where the token is kept
 
@@ -109,13 +139,15 @@ npx -y instant-mcp@0.6.0 serve
 - **`the API has 69 read operations, more than the limit of 20`**: the message lists the
   operations. Set the `operations` option to the ones you want.
 - **`INSTANT_MCP_TOKEN is not set`**: the API needs a credential. Set the `api_token` option.
+- **`INSTANT_MCP_NAME: must be 1 to 64 letters, digits, '-' or '_'`**: change the `server_name`
+  option, or leave it empty.
 - **The API's description cannot be found**: give the URL of the description itself (often
   `/openapi.json`) as `api_url`.
 - **Nothing starts:** `npx` needs Node.js 22.12 or later on your `PATH`.
 
 ## When you need more
 
-The plugin is one server for one API, with three options. It sets every other variable `serve`
+The plugin is one server for one API, with four options. It sets every other variable `serve`
 reads to empty, so nothing in your shell's environment changes what it exposes. For a write
 operation, a tag filter, a base URL of your own, an API on your own network, or several APIs at
 once, create a configuration file ([Start from an API URL](start-from-an-api-url.md)) and add it
@@ -127,4 +159,4 @@ A test (`test/claude-code-plugin.test.ts`) checks on every pull request that the
 and the plugin's manifest parse, that the plugin's version and the package version it starts are
 the version in `package.json`, and that the server entry, filled in the way Claude Code fills it
 in, starts the server: with the URL alone, with operations and a token, with the token left
-empty, and with unrelated variables in the environment. No test drives Claude Code itself.
+empty, with a server name, and with unrelated variables in the environment. No test drives Claude Code itself.

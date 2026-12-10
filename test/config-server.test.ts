@@ -29,6 +29,49 @@ describe("parseConfig: server", () => {
     });
   });
 
+  it("has no name unless one is set", () => {
+    expect(parse().server).not.toHaveProperty("name");
+    expect(parse({ name: "weather" }).server.name).toBe("weather");
+    expect(parse({ name: "Pet_Store-2" }).server.name).toBe("Pet_Store-2");
+  });
+
+  it.each(["", "weather api", "-weather", "wéather", "a".repeat(65), 7])(
+    "rejects the name %j",
+    (name) => {
+      expect(() => parse({ name })).toThrow(
+        /server\.name: must be 1 to 64 letters, digits, '-' or '_'/,
+      );
+    },
+  );
+
+  it("takes the name from INSTANT_MCP_NAME, over the file's", () => {
+    const doc = {
+      version: 1,
+      api: { openapi: "./petstore.yaml", baseUrl: "https://api.example.com" },
+      operations: { listPets: null },
+    };
+    const options = (env: Record<string, string>) => ({ source: SOURCE, env });
+    expect(
+      parseConfig(doc, options({ INSTANT_MCP_NAME: "weather" })).server.name,
+    ).toBe("weather");
+    expect(
+      parseConfig(
+        { ...doc, server: { name: "pets", transport: "http" } },
+        options({ INSTANT_MCP_NAME: "weather" }),
+      ).server,
+    ).toMatchObject({ name: "weather", transport: "http" });
+    // Empty is unset, as a client's form writes an option left empty.
+    expect(
+      parseConfig(
+        { ...doc, server: { name: "pets" } },
+        options({ INSTANT_MCP_NAME: "" }),
+      ).server.name,
+    ).toBe("pets");
+    expect(() =>
+      parseConfig(doc, options({ INSTANT_MCP_NAME: "weather api" })),
+    ).toThrow(/server\.name: must be/);
+  });
+
   it("accepts transport, host and port", () => {
     expect(
       parse({ transport: "http", host: "localhost", port: 8080 }).server,

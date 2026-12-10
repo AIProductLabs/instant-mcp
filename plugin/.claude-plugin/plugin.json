@@ -28,6 +28,11 @@
       "title": "API token (optional)",
       "description": "The API's key or bearer token, if it needs one. Leave empty for an API that needs none.",
       "sensitive": true
+    },
+    "server_name": {
+      "type": "string",
+      "title": "Server name (optional)",
+      "description": "The name the server gives itself when Claude Code connects, for example weather. Letters, digits, - and _ only. Leave empty for instant-mcp. Claude Code still lists the plugin's server as instant-mcp: see the plugin's README for a server listed under a name of its own."
     }
   },
   "mcpServers": {
@@ -38,6 +43,7 @@
         "INSTANT_MCP_API": "${user_config.api_url}",
         "INSTANT_MCP_OPERATIONS": "${user_config.operations}",
         "INSTANT_MCP_TOKEN": "${user_config.api_token}",
+        "INSTANT_MCP_NAME": "${user_config.server_name}",
         "INSTANT_MCP_TRANSPORT": "stdio",
         "INSTANT_MCP_TAGS": "",
         "INSTANT_MCP_BASE_URL": "",

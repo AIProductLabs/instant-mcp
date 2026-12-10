@@ -78,6 +78,9 @@ export const DEFAULT_TOKEN_ENV = "INSTANT_MCP_TOKEN";
 export const BASE_URL_ENV =
   "INSTANT_MCP_BASE_URL" satisfies keyof typeof ENV_OVERRIDES;
 
+/** The documented override of `server.name` (see ENV_OVERRIDES). */
+export const NAME_ENV = "INSTANT_MCP_NAME" satisfies keyof typeof ENV_OVERRIDES;
+
 /** Overrides where descriptions are cached. */
 export const CACHE_DIR_ENV = "INSTANT_MCP_CACHE_DIR";
 

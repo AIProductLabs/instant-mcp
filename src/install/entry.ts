@@ -1,10 +1,11 @@
 // What a client is told to start, and the name it is listed under.
+import { SERVER_NAME_PATTERN } from "../config/schema.js";
 import type { ServerCommand } from "./clients.js";
 
 export { quoteArg } from "../clients/index.js";
 
 /** A server name is a JSON field name and a command argument: keep it plain. */
-const SERVER_NAME = /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/;
+const SERVER_NAME = SERVER_NAME_PATTERN;
 
 export const DEFAULT_SERVER_NAME = "instant-mcp";
 

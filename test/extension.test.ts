@@ -13,6 +13,7 @@ import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { afterEach, describe, expect, it } from "vitest";
 import {
   FORM_VARIABLES,
+  NAME_VARIABLE,
   TOKEN_VARIABLE,
   launchPlan,
 } from "../extension/server/launch.js";
@@ -63,12 +64,14 @@ function form(values: {
   api?: string;
   operations?: string;
   token?: string;
+  name?: string;
 }): Record<string, string> {
   const env: Record<string, string> = { PATH: "/usr/bin" };
   if (values.api !== undefined) env[FORM_VARIABLES.api] = values.api;
   if (values.operations !== undefined)
     env[FORM_VARIABLES.operations] = values.operations;
   if (values.token !== undefined) env[FORM_VARIABLES.token] = values.token;
+  if (values.name !== undefined) env[FORM_VARIABLES.name] = values.name;
   return env;
 }
 
@@ -134,6 +137,31 @@ describe("the extension's argument mapping", () => {
     expect(plan.args).toEqual(["serve", `--api=${API}`]);
   });
 
+  it("gives the server name to serve in INSTANT_MCP_NAME", () => {
+    const plan = launchPlan(form({ api: API, name: " weather " }));
+    expect(plan.env?.[NAME_VARIABLE]).toBe("weather");
+    expect(plan.args).toEqual(["serve", `--api=${API}`]);
+  });
+
+  it.each([
+    ["an empty value", ""],
+    ["the placeholder the client did not fill", "${user_config.server_name}"],
+  ])("leaves the name out for %s", (_case, name) => {
+    // One that Claude Desktop's own environment has is not used either.
+    const plan = launchPlan({
+      ...form({ api: API, name }),
+      [NAME_VARIABLE]: "from-somewhere-else",
+    });
+    expect(plan.problem).toBeUndefined();
+    expect(plan.env).not.toHaveProperty(NAME_VARIABLE);
+  });
+
+  it("asks for another name when it is not one serve accepts", () => {
+    const plan = launchPlan(form({ api: API, name: "my weather" }));
+    expect(plan.args).toBeUndefined();
+    expect(plan.problem).toContain("Server name setting");
+  });
+
   it("removes the form's variables from the server's environment", () => {
     const plan = launchPlan(
       form({ api: API, operations: "listPets", token: "s3cret" }),
@@ -169,7 +197,9 @@ describe("extension/manifest.json", () => {
       "api_url",
       "operations",
       "api_token",
+      "server_name",
     ]);
+    expect(manifest.user_config["server_name"]?.required).toBe(false);
     expect(manifest.user_config["api_url"]?.required).toBe(true);
     expect(manifest.user_config["operations"]?.required).toBe(false);
     expect(manifest.user_config["api_token"]?.required).toBe(false);
@@ -192,6 +222,7 @@ describe("extension/manifest.json", () => {
       [FORM_VARIABLES.api]: "${user_config.api_url}",
       [FORM_VARIABLES.operations]: "${user_config.operations}",
       [FORM_VARIABLES.token]: "${user_config.api_token}",
+      [FORM_VARIABLES.name]: "${user_config.server_name}",
     });
   });
 
