@@ -8,6 +8,62 @@ it the API's OpenAPI description and a configuration file that lists the operati
 use; it serves those operations as [MCP](https://modelcontextprotocol.io) tools. There is no server
 to write.
 
+![A terminal recording, about 40 seconds long: the three-operation configuration for the National Weather Service API, "validate" listing three tools, "install" adding the server to Claude Code, and Claude Code answering a forecast question with those tools.](docs/demo/nws.gif)
+
+<details>
+<summary>The recording as text</summary>
+
+```text
+$ curl -sO https://api.weather.gov/openapi.json
+
+$ cat instant-mcp.yaml
+version: 1
+
+api:
+  openapi: ./openapi.json
+  baseUrl: https://api.weather.gov
+
+operations:
+  point: # GET /points/{latitude},{longitude}
+  gridpoint_forecast: # GET /gridpoints/{wfo}/{x},{y}/forecast
+  alerts_active_area: # GET /alerts/active/area/{area}
+
+$ npx instant-mcp validate --config instant-mcp.yaml
+Configuration: /tmp/instant-mcp-demo/weather/instant-mcp.yaml
+API: weather.gov API 3.12.2
+Description format: OpenAPI 3.1
+Upstream: https://api.weather.gov
+
+Tools (3):                                                           bytes  approx. tokens
+  alerts_active_area  read   GET /alerts/active/area/{area}           1829             458
+  gridpoint_forecast  read   GET /gridpoints/{wfo}/{x},{y}/forecast   1835             459
+  point               read   GET /points/{latitude},{longitude}        509             128
+                                                              total   4173            1045
+
+Tool list by mode (tools.mode):
+  direct  3 tool(s)  4173 bytes  approx. 1045 tokens  (in use)
+  search  3 tool(s)  1992 bytes  approx.  499 tokens
+
+$ npx instant-mcp install claude-code --config instant-mcp.yaml --name weather
+Added "weather" to Claude Code with:
+
+  claude mcp add weather -- npx -y instant-mcp@0.6.0 serve --config /tmp/instant-mcp-demo/weather/instant-mcp.yaml
+
+Start a new Claude Code session to load the server.
+
+$ claude -p "What is the forecast for tonight at 39.7456,-97.0892, and are any weather alerts active in Kansas? Answer in a few lines and say which weather tools you used." --allowedTools mcp__weather
+**Tonight near Linn, KS (39.7456, -97.0892):** A 50% chance of light rain before 11pm, then partly cloudy with a low around 33°F. Northwest wind 15 to 20 mph, gusting as high as 30 mph.
+
+**Kansas alerts:** None active — the NWS feed returned no current watches, warnings, or advisories for the state (updated 9:04pm CST).
+
+**Tools used:** `mcp__weather__point` to resolve the coordinates to the NWS Topeka grid (TOP 32,81), `mcp__weather__gridpoint_forecast` for the forecast, and `mcp__weather__alerts_active_area` for the Kansas alerts.
+```
+
+</details>
+
+The recording shows the [quick start](#quick-start) below, run with the package from npm against
+the live API. It is made by a script: see [`docs/demo/`](docs/demo/README.md).
+
 ## Why it's needed
 
 Agents need to call real APIs, and the two common ways to let them both cost something.
