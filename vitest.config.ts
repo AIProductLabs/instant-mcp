@@ -39,6 +39,20 @@ export default defineConfig({
           functions: 98,
           lines: 97,
         },
+        // The connection to an MCP upstream: the one place a request to it
+        // is made, and the client that keeps its session.
+        "src/mcp-upstream/**": {
+          statements: 96,
+          branches: 94,
+          functions: 99,
+          lines: 98,
+        },
+        "src/transport/upstream/**": {
+          statements: 95,
+          branches: 91,
+          functions: 92,
+          lines: 97,
+        },
       },
     },
   },

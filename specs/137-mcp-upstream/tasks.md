@@ -48,10 +48,11 @@ Each group is one follow-up issue; plan.md, "Follow-up issues", gives the order.
 - [x] T013 An operation has a kind: the types, the catalog, the runtime, search, the usage report,
   `--json`, the library types; no new behavior (#176,
   [`specs/176-operation-kind`](../176-operation-kind/spec.md))
-- [ ] T014 `HttpClient` hands over a body as it arrives; the `POST`-only transport; the handshake
-  and the session; `tools/list` in pages; the local test MCP server in `test/helpers`
-- [ ] T015 The network-rule tests and the secret tests for the upstream MCP connection, each with
-  its allowed and its refused case
+- [x] T014 `HttpClient` hands over a body as it arrives; the `POST`-only transport; the handshake
+  and the session; `tools/list` in pages; the local test MCP server in `test/helpers` (#177,
+  [`specs/177-mcp-upstream-client`](../177-mcp-upstream-client/spec.md))
+- [x] T015 The network-rule tests and the secret tests for the upstream MCP connection, each with
+  its allowed and its refused case (#177)
 - [ ] T016 `api.mcp`, `access` and `description` in the schema and the JSON schema; the snapshot,
   its canonical form and the fingerprint, with property tests; the checks on untrusted definitions
 - [ ] T017 `init --mcp`, `operations --mcp`, `refresh` for an MCP upstream, with `--json`;

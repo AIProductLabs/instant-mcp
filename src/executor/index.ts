@@ -65,5 +65,7 @@ export {
   type HttpClientErrorCode,
   type HttpRequest,
   type HttpResponse,
+  type HttpStreamResponse,
+  type StreamingHttpClient,
   type TokenEndpointProblem,
 } from "./types.js";
