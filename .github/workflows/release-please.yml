@@ -27,6 +27,9 @@ jobs:
     # Does nothing until the release App is configured (see CONTRIBUTING.md).
     if: github.repository == 'AIProductLabs/instant-mcp' && vars.RELEASE_APP_CLIENT_ID != ''
     runs-on: ubuntu-latest
+    # The App's private key is a secret of this environment, which only a run
+    # on main can use. See "Protections" in CONTRIBUTING.md.
+    environment: release-please
     steps:
       - uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
         id: app-token

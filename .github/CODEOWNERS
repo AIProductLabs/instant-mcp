@@ -1,6 +1,7 @@
-# Changes to these paths request a review from a maintainer. They decide what
-# runs in CI and what gets published, to npm, as the container image and in the MCP Registry. See
-# "Protections" under "Releasing" in CONTRIBUTING.md.
+# A pull request that changes these paths cannot be merged until a maintainer has approved it (the
+# "code owner review" ruleset). They decide what runs in CI and what gets published, to npm, as
+# the container image and in the MCP Registry. See "Protections" under "Releasing" in
+# CONTRIBUTING.md.
 
 /.github/workflows/         @jasonsears
 /scripts/release-check.mjs  @jasonsears
