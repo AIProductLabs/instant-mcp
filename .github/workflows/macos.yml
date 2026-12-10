@@ -1,0 +1,44 @@
+name: macOS
+
+# The tests, the build and the packed tarball on macOS, on demand: for a pull
+# request with the `macos` label, or started by hand. CI does not run macOS on
+# every change, because GitHub's hosted macOS runners often dropped jobs
+# before their first step. Add the label when a change could behave
+# differently there: paths and file modes, processes and signals, the
+# network, the keychain. See "Platforms and Node.js versions" in
+# CONTRIBUTING.md.
+#
+# Not part of the required check.
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, labeled]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# Only the newest push of a pull request matters.
+concurrency:
+  group: macos-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    name: test (macos-latest, node lts/*)
+    if: ${{ github.event_name == 'workflow_dispatch' || contains(github.event.pull_request.labels.*.name, 'macos') }}
+    runs-on: macos-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: lts/*
+          cache: npm
+      - run: npm ci --ignore-scripts
+      - run: npm test
+      - run: npm run build
+      - name: Smoke test built CLI
+        run: node dist/cli/main.js --help
+      - name: Smoke test the packed tarball
+        run: npm run smoke:pack
