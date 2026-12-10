@@ -27,6 +27,19 @@ and, if the API needs one, its token, then offers the API's read operations as t
 are in [Install the Claude Desktop extension](docs/how-to/install-in-claude-desktop.md). The file
 is attached to each release since 0.5.0.
 
+**Claude Code, as a plugin.** Two commands add this repository as a plugin marketplace and
+install the plugin, which registers the server for the API you name:
+
+```sh
+claude plugin marketplace add AIProductLabs/instant-mcp
+claude plugin install instant-mcp@instant-mcp --config api_url=https://api.weather.gov
+```
+
+Inside a session the same two are `/plugin marketplace add AIProductLabs/instant-mcp` and
+`/plugin install instant-mcp@instant-mcp`, which asks for the API's URL. The options, and how to
+choose operations or give a token, are in
+[Install the Claude Code plugin](docs/how-to/install-in-claude-code.md).
+
 **Everything else.** Instant MCP runs with `npx`, as the quick start below shows, or from the
 [container image](docs/how-to/run-with-docker.md). `instant-mcp install` adds it to
 [Claude Desktop, Claude Code, Cursor, or VS Code](docs/how-to/connect-a-client.md).
@@ -171,6 +184,7 @@ Until 1.0 the configuration schema may still change, in a minor version and with
 | `operations`, `init --dry-run`, and `--json` on `init`, `validate`, `fetch` and `refresh`: list an API's operations and drive Instant MCP from a script | Available after 0.5.0; see [JSON output for scripts and tools](docs/json-output.md) |
 | Library entry: `import { loadApiDescription, buildCatalog, createHttpHandler } from "instant-mcp"` to check a configuration, list tools, or run the server inside another Node.js program | Available after 0.5.0; see [Use Instant MCP from another program](docs/library.md) |
 | `install` and `uninstall`: add the server to Claude Desktop, Claude Code, Cursor, or VS Code | Available since 0.4.0 |
+| Claude Code plugin: add this repository as a plugin marketplace and install `instant-mcp`, which asks for the API URL | Available; the plugin starts the version on npm. See [Install the Claude Code plugin](docs/how-to/install-in-claude-code.md) |
 | `connect`: print the steps to add a server to each client; [client compatibility table](docs/clients.md) | Available since 0.5.0 |
 | `serve --api`: run from an API URL with no configuration file            | Available                                                               |
 | `serve` from environment variables alone, and `env` to print them for a configuration | Available since 0.5.0; see [Configure a hosted server from environment variables](docs/how-to/configure-from-environment.md) |

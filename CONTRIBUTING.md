@@ -630,7 +630,7 @@ commit message box of the "Squash and merge" dialog, below the title, after an e
 The tag-based path still works and is how pre-releases are made. In a pull request, set the version
 with `npm version X.Y.Z --no-git-tag-version`, add a `## [X.Y.Z] - YYYY-MM-DD` section and a
 `[X.Y.Z]: <url>` link line to `CHANGELOG.md`, update `.release-please-manifest.json` to the
-same version, set both `version` fields in `server.json` to it, set the `instant-mcp` dependency in `deploy/lambda/function/package.json` to it, and change the version in the README paragraph under "Which version this page
+same version, set both `version` fields in `server.json` to it, set the `instant-mcp` dependency in `deploy/lambda/function/package.json` to it, set `version` and the package version in the server's arguments in `plugin/.claude-plugin/plugin.json` to it, and change the version in the README paragraph under "Which version this page
 describes" (once in the sentence, once in the link below it). Merge it, then an admin tags the merge commit and pushes the tag:
 
 ```sh
@@ -791,6 +791,48 @@ format of Claude Desktop extensions): a zip file with a manifest, a server entry
 - **Not signed.** `mcpb sign` needs a code-signing certificate, which the project does not have.
 - **Not checked by a test:** Claude Desktop itself. Installing the file by hand is recorded in
   [`docs/clients.md`](docs/clients.md#the-claude-desktop-extension).
+
+### Claude Code plugin
+
+This repository is a [Claude Code plugin marketplace](https://code.claude.com/docs/en/plugins)
+with one plugin. Nothing is published anywhere: Claude Code clones the repository's default
+branch when a user runs `claude plugin marketplace add AIProductLabs/instant-mcp`. Users read
+about it in [Install the Claude Code plugin](docs/how-to/install-in-claude-code.md).
+
+- **[`.claude-plugin/marketplace.json`](.claude-plugin/marketplace.json)** names the marketplace
+  (`instant-mcp`) and lists the plugin with its directory, `./plugin`. The plugin is in a
+  directory of its own because Claude Code copies the plugin's directory to its cache, and the
+  repository root would copy everything.
+- **[`plugin/.claude-plugin/plugin.json`](plugin/.claude-plugin/plugin.json)** declares three
+  options (`userConfig`: the API URL, an optional operations list, and an optional token marked
+  `sensitive`) and one server, `npx -y instant-mcp@X.Y.Z serve`, with the options in
+  `INSTANT_MCP_API`, `INSTANT_MCP_OPERATIONS` and `INSTANT_MCP_TOKEN`. That is `serve`
+  configured from the environment, so no file under `src/` belongs to the plugin.
+- **Every variable `serve` reads is set.** The ones that are not an option are set to empty
+  (`INSTANT_MCP_TRANSPORT` to `stdio`), because the server inherits the environment Claude Code
+  was started in, and a variable there must not change what is exposed or where the token goes.
+  The test compares the list with `ENV_ONLY_VARIABLES`: when `serve` learns a new variable, add
+  it to `plugin.json`.
+- **An option left empty** reaches the server as an empty string, which `serve` reads as not
+  set. This was observed with Claude Code 2.1.341; its documentation does not say it. If a later
+  version left the placeholder text in place instead, an API that declares a credential would be
+  sent `${user_config.api_token}` as its token, which is not a secret but is wrong: check this
+  when re-verifying ([`docs/clients.md`](docs/clients.md#the-claude-code-plugin)).
+- **Versions.** The plugin's `version` and the package version in the server's arguments are the
+  version in `package.json`. Release Please sets both in the release pull request (`extra-files`
+  in [`release-please-config.json`](release-please-config.json)), and
+  `test/claude-code-plugin.test.ts` fails when either differs. The release pull request is merged
+  before the version is on npm, so for the few minutes the Release workflow takes, a new install
+  from `main` names a version `npx` cannot find yet. The marketplace entry states no version:
+  Claude Code uses the one in `plugin.json`.
+- **One description.** The marketplace's and the plugin's `description` are the `description` in
+  `package.json`; the test fails when they differ.
+- **Check with the client.** `claude plugin validate . --strict` and
+  `claude plugin validate plugin --strict` are Claude Code's own checks of the two files. Run
+  them after changing either; CI does not, because Claude Code is not a dependency of this
+  package. Read the current plugin documentation first: the format changes.
+- **Not checked by a test:** Claude Code itself. What was checked by hand is recorded in
+  [`docs/clients.md`](docs/clients.md#the-claude-code-plugin).
 
 ### Container image
 
