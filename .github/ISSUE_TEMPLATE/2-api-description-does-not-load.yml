@@ -1,0 +1,49 @@
+name: An API description that does not load
+description: validate, init, fetch or serve rejects an OpenAPI or Swagger description, or loads it wrongly.
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Use this form when Instant MCP rejects an API description, skips operations it should not, or builds a wrong tool from one.
+
+        We can only fix what we can load ourselves, so the link to the description matters most. If the description is private, attach the smallest part of it that still fails, with host names and example data replaced.
+  - type: input
+    id: description-link
+    attributes:
+      label: Link to the API description
+      description: The URL of the OpenAPI or Swagger document (JSON or YAML). If it is not public, write "attached" and attach a reduced copy below.
+      placeholder: "https://api.example.com/openapi.json"
+    validations:
+      required: true
+  - type: textarea
+    id: validate-output
+    attributes:
+      label: The validate output
+      description: Everything `instant-mcp validate --config <file>` prints, including warnings. If the failure is in another command (`init`, `fetch`, `operations`), paste that command and its output instead.
+      render: text
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: What you expected
+      description: For example, which operation should have become a tool, or why the description is valid.
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Instant MCP version
+      description: The output of `instant-mcp --version`.
+      placeholder: "0.6.0"
+    validations:
+      required: true
+  - type: textarea
+    id: configuration
+    attributes:
+      label: Configuration, with secrets removed
+      description: Your `instant-mcp.yaml`, if you have one. Leave empty if the command took the URL directly.
+      render: yaml
+    validations:
+      required: false

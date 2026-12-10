@@ -2,7 +2,8 @@
 
 All notable changes to Instant MCP are recorded here. Versions follow
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html). Until 1.0, a minor version may change
-the configuration schema.
+the configuration schema; [docs/compatibility.md](docs/compatibility.md) says what counts as a
+breaking change and how one is announced.
 
 After 0.5.0 the package has a library entry, `import ... from "instant-mcp"`, and that entry is the
 only import: a path inside the package, such as `instant-mcp/dist/cli/run.js`, no longer resolves.

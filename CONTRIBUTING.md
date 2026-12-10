@@ -1,5 +1,13 @@
 # Contributing
 
+Everyone who takes part in this project follows its [code of conduct](CODE_OF_CONDUCT.md).
+
+Where to ask a question, and what to expect from the maintainers, is in [SUPPORT.md](SUPPORT.md).
+For anything larger than a fix, open an issue before you write the code, so that the approach is
+agreed first. A new issue offers three forms (bug report, an API description that does not load,
+feature request); a new pull request starts from a template with a checklist for the spec, tests,
+documentation, changelog and compatibility.
+
 ## Security
 
 Do not report a suspected vulnerability in a public issue or pull request. Report it privately as
@@ -570,6 +578,42 @@ PR_TITLE="feat: add a thing" node scripts/pr-title-check.mjs
 
 The release pull request (`chore(main): release X.Y.Z`) and Dependabot's pull requests
 (`chore(deps): ...`, `ci(deps): ...`) pass.
+
+### The changelog has no Unreleased section
+
+`CHANGELOG.md` is written by Release Please. **A pull request does not edit it**, and the file has
+no `## [Unreleased]` section to add an entry to:
+
+- **The entry of a change is its pull request title**, as above. To word an entry better, edit the
+  title before merging.
+- **What is merged and not yet released** is the changelog section in the open release pull
+  request (`chore(main): release X.Y.Z`). Release Please rewrites it after every merge to `main`.
+  That pull request is the one place where a section is edited by hand, just before it is merged.
+- **A hand-written `## [Unreleased]` section would be lost**: Release Please inserts each new
+  version above the first section it finds, so the entries under the heading would stay below the
+  release they belong to and appear in no release notes. The release metadata check
+  (`scripts/release-check.mjs`, in the CI job `check`) fails when `CHANGELOG.md` has such a
+  heading, and says where the entry goes instead.
+
+### Compatibility
+
+[`docs/compatibility.md`](docs/compatibility.md) is the promise to users: which changes to
+configuration fields, CLI commands and flags, tool naming, the log format, the library entry and
+the HTTP transport count as breaking before 1.0, and how one is announced. When a pull request
+makes such a change:
+
+1. **Mark the title with `!`** (`feat!: ...`, `fix(config)!: ...`). The entry is then listed under
+   "⚠ BREAKING CHANGES" and the release is a minor version, never a patch.
+2. **Say in the description what a user must change**, in one or two sentences the person who
+   merges can type as the `BREAKING CHANGE:` footer (see the next section).
+3. **Keep the old form working for one minor version when it can**: accept the old field or flag,
+   and have `validate` and `serve` warn on stderr with the name of the replacement. When it
+   cannot be kept, say why in the pull request.
+4. **Update the documentation in the same pull request**, including the row in
+   `docs/compatibility.md` if what is covered changes.
+
+A fix that closes a safety gap may break a setup that relied on the gap, in a patch version; say
+so in the title's subject and in the description.
 
 ### Footers are typed when merging
 

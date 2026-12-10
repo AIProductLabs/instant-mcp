@@ -1,0 +1,74 @@
+name: Bug report
+description: Instant MCP did something other than what its documentation says.
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thank you for the report. Two things before you write it:
+
+        - **A suspected vulnerability does not go here.** Report it privately, as the [security policy](https://github.com/AIProductLabs/instant-mcp/blob/main/SECURITY.md) describes.
+        - **An OpenAPI description that does not load** has its own form, which asks for what we need to reproduce it.
+
+        Remove tokens, internal host names and customer data from everything you paste. This issue is public.
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened
+      description: What you ran, what you expected, and what happened instead.
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Instant MCP version
+      description: The output of `instant-mcp --version` (or `npx instant-mcp --version`).
+      placeholder: "0.6.0"
+    validations:
+      required: true
+  - type: input
+    id: node-version
+    attributes:
+      label: Node.js version
+      description: The output of `node --version`. For the container image, write "container image" and its tag.
+      placeholder: "v22.12.0"
+    validations:
+      required: true
+  - type: input
+    id: operating-system
+    attributes:
+      label: Operating system
+      placeholder: "macOS 15.2, Windows 11, Ubuntu 24.04"
+    validations:
+      required: true
+  - type: input
+    id: client
+    attributes:
+      label: MCP client
+      description: The client that starts or connects to the server, and its version. Write "none" if the problem shows without one (for example in `validate`).
+      placeholder: "Claude Desktop 1.2, Claude Code, Cursor, VS Code"
+    validations:
+      required: true
+  - type: textarea
+    id: configuration
+    attributes:
+      label: Configuration, with secrets removed
+      description: Your `instant-mcp.yaml`, or the smallest one that shows the problem. Replace real host names with placeholders. A configuration never holds a token, but check before you paste.
+      render: yaml
+    validations:
+      required: true
+  - type: textarea
+    id: log
+    attributes:
+      label: The log line
+      description: The JSON line `serve` wrote to stderr for the failing tool call, or the error message a command printed. "Read the logs" in the how-to guides says where your client puts it.
+      render: text
+    validations:
+      required: true
+  - type: textarea
+    id: anything-else
+    attributes:
+      label: Anything else
+      description: How often it happens, what you have tried, whether an earlier version worked.
+    validations:
+      required: false

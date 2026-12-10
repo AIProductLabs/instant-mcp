@@ -17,6 +17,12 @@
 //       "## [<version>] - <date or Unreleased>"   written by hand, which also
 //                                          needs a "[<version>]: <url>" line
 //
+//   - CHANGELOG.md has no "## [Unreleased]" section. Release Please writes the
+//     file from pull request titles and inserts each version above the first
+//     section, so entries under such a heading would be left out of every
+//     release. See "The changelog has no Unreleased section" in
+//     CONTRIBUTING.md.
+//
 // With --tag, additionally:
 //   - the tag is "v" followed by the package.json version
 //   - the CHANGELOG section has a release date, not "Unreleased"
@@ -101,6 +107,18 @@ function findChangelogSection(changelog, version) {
 }
 
 /**
+ * The line numbers of headings such as "## [Unreleased]" or "## Unreleased".
+ * A version's own heading that ends in "- Unreleased" is not one of them.
+ */
+function findUnreleasedHeadings(changelog) {
+  return changelog
+    .split(/\r?\n/)
+    .flatMap((line, index) =>
+      /^##\s+\[?unreleased\]?(?:\s|\(|$)/i.test(line) ? [index + 1] : [],
+    );
+}
+
+/**
  * What must be true of server.json for the MCP Registry to accept it as this
  * package's listing. The registry reads mcpName from the package on npm and
  * refuses a server.json whose name differs.
@@ -167,6 +185,12 @@ function check(options) {
   }
 
   problems.push(...checkServerJson(server, pkg));
+
+  for (const line of findUnreleasedHeadings(changelog)) {
+    problems.push(
+      `CHANGELOG.md line ${line} is an "Unreleased" heading; remove the section. The changelog is written by Release Please from pull request titles: see "The changelog has no Unreleased section" in CONTRIBUTING.md`,
+    );
+  }
 
   const section = findChangelogSection(changelog, version);
   if (section === undefined) {

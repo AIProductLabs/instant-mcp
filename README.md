@@ -155,7 +155,8 @@ The details are in the [safety notes](docs/getting-started.md#safety-notes).
 
 ## What works today and what is planned
 
-Until 1.0 the configuration schema may still change.
+Until 1.0 the configuration schema may still change, in a minor version and with notice: see
+[what may change between versions](docs/compatibility.md).
 
 | Feature                                                                  | Status                                                                  |
 | ------------------------------------------------------------------------ | ----------------------------------------------------------------------- |
@@ -193,7 +194,8 @@ Until 1.0 the configuration schema may still change.
   [how-to guides](docs/how-to/README.md), [configuration reference](docs/configuration.md),
   [library](docs/library.md), [architecture](docs/architecture.md),
   [roadmap](docs/roadmap.md)
-- [Changelog](CHANGELOG.md)
-- [Contributing](CONTRIBUTING.md)
+- [Changelog](CHANGELOG.md), and [what may change between versions](docs/compatibility.md)
+- [Support](SUPPORT.md): where to ask a question or report a bug
+- [Contributing](CONTRIBUTING.md) and the [code of conduct](CODE_OF_CONDUCT.md)
 - [Security policy](SECURITY.md)
 - License: [Apache License 2.0](LICENSE)
