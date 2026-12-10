@@ -241,7 +241,9 @@ describe("configuration: credentials of type oauth2-client-credentials", () => {
           env: ENV,
         }),
       )[0]?.message,
-    ).toBe("type must be 'bearer', 'header' or 'oauth2-client-credentials'");
+    ).toBe(
+      "type must be 'bearer', 'header', 'oauth2-client-credentials' or 'person'",
+    );
   });
 });
 

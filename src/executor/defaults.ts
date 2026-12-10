@@ -1,6 +1,7 @@
 import {
   DEFAULT_TIMEOUT_MS,
   OAUTH_CLIENT_CREDENTIALS,
+  PERSON_CREDENTIALS,
   type CredentialsRef,
   type HttpSettings,
   type ValueCredentialsRef,
@@ -186,6 +187,11 @@ export interface CredentialProviderOptions {
   readonly httpClient?: HttpClient;
 }
 
+const NO_PERSON_CREDENTIAL: CredentialProvider = {
+  resolve: () => Promise.resolve({ unavailable: "not-obtained" }),
+  secrets: () => [],
+};
+
 /**
  * The provider for a `credentials` section. Every credential type the
  * configuration can name is mapped to its implementation here. Without a
@@ -198,6 +204,10 @@ export function credentialProviderFor(
   keychain?: Keychain,
   options: CredentialProviderOptions = {},
 ): CredentialProvider {
+  // A person's token comes from their sign-in, which this version does not
+  // have (specs/182-per-person-config). Until it does, there is none to send,
+  // and a call says so instead of reaching the API without a credential.
+  if (ref.type === PERSON_CREDENTIALS) return NO_PERSON_CREDENTIAL;
   if (ref.type === OAUTH_CLIENT_CREDENTIALS)
     return new OAuthClientCredentialsProvider(ref, env, {
       http: options.http ?? {

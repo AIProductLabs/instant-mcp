@@ -280,6 +280,20 @@
             "clientSecretEnv"
           ],
           "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "person",
+              "description": "Sends the upstream token of the person who signed in, as \"Authorization: Bearer <token>\". Only with server.auth.type: upstream, which obtains that token and keeps it in the store. It names no variable: there is no shared secret."
+            }
+          },
+          "required": [
+            "type"
+          ],
+          "additionalProperties": false
         }
       ]
     },
@@ -451,6 +465,295 @@
                 "type",
                 "issuer",
                 "audience"
+              ],
+              "additionalProperties": false
+            },
+            {
+              "type": "object",
+              "properties": {
+                "type": {
+                  "type": "string",
+                  "const": "upstream",
+                  "description": "Instant MCP signs each person in at the API's own provider and calls the API with that person's token. Callers of /mcp send a token Instant MCP issued."
+                },
+                "publicUrl": {
+                  "type": "string",
+                  "maxLength": 2048,
+                  "description": "This server's URL as clients reach it, an https URL that normally ends in /mcp. Tokens are issued for it, and its origin is the issuer."
+                },
+                "provider": {
+                  "type": "object",
+                  "properties": {
+                    "name": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 100,
+                      "description": "What the consent page calls the provider, for example GitHub."
+                    },
+                    "issuer": {
+                      "description": "For an OpenID provider: its issuer identifier, an https URL, exactly as its ID tokens carry it in iss. The endpoints and keys are read from its discovery document. Give issuer, or authorizationEndpoint and tokenEndpoint, not both.",
+                      "type": "string",
+                      "maxLength": 2048
+                    },
+                    "authorizationEndpoint": {
+                      "description": "For a provider without a discovery document: the https URL people are sent to in order to sign in. With tokenEndpoint, in place of issuer.",
+                      "type": "string",
+                      "maxLength": 2048
+                    },
+                    "tokenEndpoint": {
+                      "description": "For a provider without a discovery document: the https URL where a code and a refresh token are exchanged. The client secret is sent there. With authorizationEndpoint, in place of issuer.",
+                      "type": "string",
+                      "maxLength": 2048
+                    },
+                    "revocationEndpoint": {
+                      "description": "The provider's RFC 7009 revocation endpoint, an https URL, when it has one. A removed person's upstream tokens are revoked there.",
+                      "type": "string",
+                      "maxLength": 2048
+                    },
+                    "clientId": {
+                      "type": "string",
+                      "maxLength": 2048,
+                      "pattern": "^[\\x21-\\x7e]+$",
+                      "description": "The id of the client you registered at the provider for this server. It is not a secret."
+                    },
+                    "clientSecretEnv": {
+                      "type": "string",
+                      "pattern": "^[A-Za-z_][A-Za-z0-9_]*$",
+                      "description": "Name of the environment variable that holds that client's secret. The secret itself never goes in this file."
+                    },
+                    "scopes": {
+                      "default": [],
+                      "description": "Scopes asked of the provider, the same for everyone, and shown on the consent page. Ask for read scopes when no write operation is allowed. Default: none.",
+                      "maxItems": 64,
+                      "type": "array",
+                      "items": {
+                        "type": "string",
+                        "pattern": "^[\\x21\\x23-\\x5b\\x5d-\\x7e]+$"
+                      },
+                      "uniqueItems": true
+                    },
+                    "authorizationParams": {
+                      "default": {},
+                      "description": "Further parameters added to the authorization request, for a provider that needs them (Google: access_type: offline, without which it gives no refresh token). Not the ones Instant MCP sets: client_id, redirect_uri, response_type, scope, state, nonce and the PKCE parameters. Default: none.",
+                      "type": "object",
+                      "propertyNames": {
+                        "type": "string",
+                        "maxLength": 256,
+                        "pattern": "^[A-Za-z0-9_.-]+$"
+                      },
+                      "additionalProperties": {
+                        "type": "string",
+                        "maxLength": 2048,
+                        "description": "The value sent for the parameter named by the key, as text."
+                      },
+                      "maxProperties": 16
+                    },
+                    "identity": {
+                      "type": "object",
+                      "properties": {
+                        "idToken": {
+                          "description": "true: the person's identity is the ID token the provider returns, verified against the provider's keys. Needs provider.issuer. Give idToken or endpoint, not both.",
+                          "type": "boolean",
+                          "const": true
+                        },
+                        "endpoint": {
+                          "description": "An https URL that returns the person's identity as a JSON object when called with their new upstream token, for a provider without OpenID Connect (GitHub: https://api.github.com/user). Give idToken or endpoint, not both.",
+                          "type": "string",
+                          "maxLength": 2048
+                        },
+                        "subject": {
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 256,
+                          "description": "The claim of that identity that is the account's stable id, taken as a string: sub for an ID token, id at GitHub. Never a login name or an email address, which can change hands."
+                        }
+                      },
+                      "required": [
+                        "subject"
+                      ],
+                      "additionalProperties": false,
+                      "title": "server.auth.provider.identity",
+                      "description": "Where the identity of the person who signed in is read from, and which claim of it is their stable id.",
+                      "allOf": [
+                        {
+                          "oneOf": [
+                            {
+                              "type": "object",
+                              "properties": {
+                                "idToken": {}
+                              },
+                              "required": [
+                                "idToken"
+                              ]
+                            },
+                            {
+                              "type": "object",
+                              "properties": {
+                                "endpoint": {}
+                              },
+                              "required": [
+                                "endpoint"
+                              ]
+                            }
+                          ]
+                        }
+                      ]
+                    }
+                  },
+                  "required": [
+                    "name",
+                    "clientId",
+                    "clientSecretEnv",
+                    "identity"
+                  ],
+                  "additionalProperties": false,
+                  "title": "server.auth.provider",
+                  "description": "The API's authorization server, where Instant MCP is one client that you registered by hand."
+                },
+                "allow": {
+                  "type": "object",
+                  "properties": {
+                    "subjects": {
+                      "description": "The provider's stable ids of the accounts that may sign in, each as a string. Never a login name or an email address: those can change hands.",
+                      "minItems": 1,
+                      "maxItems": 10000,
+                      "type": "array",
+                      "items": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 255
+                      },
+                      "uniqueItems": true
+                    },
+                    "claims": {
+                      "description": "Claims the person's identity must carry, every one of them, for example hd: example.com and email_verified: true from a Google ID token.",
+                      "type": "object",
+                      "propertyNames": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 256
+                      },
+                      "additionalProperties": {
+                        "anyOf": [
+                          {
+                            "type": "string",
+                            "maxLength": 2048
+                          },
+                          {
+                            "type": "number"
+                          },
+                          {
+                            "type": "boolean"
+                          }
+                        ],
+                        "description": "The value the claim named by the key must have. Compared exactly, type included: true is not the text 'true'."
+                      },
+                      "minProperties": 1,
+                      "maxProperties": 32
+                    },
+                    "anyone": {
+                      "description": "true: everyone the provider signs in may use this server, each with what the API gives their own account. It has to be written out, and cannot be combined with subjects or claims.",
+                      "type": "boolean",
+                      "const": true
+                    }
+                  },
+                  "additionalProperties": false,
+                  "title": "server.auth.allow",
+                  "description": "Who may sign in. Required: nobody is admitted by default. A person must satisfy every form given.",
+                  "minProperties": 1
+                },
+                "clients": {
+                  "title": "server.auth.clients",
+                  "description": "Which MCP clients may ask people to sign in. Without it, any client that identifies itself with a Client ID Metadata Document on a public https host.",
+                  "type": "object",
+                  "properties": {
+                    "registered": {
+                      "default": [],
+                      "description": "Clients registered by hand, for a client that cannot identify itself with a Client ID Metadata Document: each a mapping with clientId, name and redirectUris. They have no secret. Default: none.",
+                      "maxItems": 64,
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "clientId": {
+                            "type": "string",
+                            "maxLength": 2048,
+                            "pattern": "^[\\x21-\\x7e]+$",
+                            "description": "The client id the person or an administrator enters in the client."
+                          },
+                          "name": {
+                            "type": "string",
+                            "minLength": 1,
+                            "maxLength": 100,
+                            "description": "What the consent page calls the client."
+                          },
+                          "redirectUris": {
+                            "minItems": 1,
+                            "maxItems": 16,
+                            "type": "array",
+                            "items": {
+                              "type": "string",
+                              "maxLength": 2048
+                            },
+                            "uniqueItems": true,
+                            "description": "The client's redirect URIs: https, or http on 127.0.0.1, [::1] or localhost. Each is compared as text; only the port of a loopback address is not compared."
+                          }
+                        },
+                        "required": [
+                          "clientId",
+                          "name",
+                          "redirectUris"
+                        ],
+                        "additionalProperties": false
+                      }
+                    },
+                    "metadataDocumentHosts": {
+                      "description": "When set, a client's metadata document is accepted only from these hosts, each matched exactly, for example claude.ai. Default: any public https host.",
+                      "minItems": 1,
+                      "maxItems": 64,
+                      "type": "array",
+                      "items": {
+                        "type": "string",
+                        "pattern": "^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)+$"
+                      },
+                      "uniqueItems": true
+                    }
+                  },
+                  "additionalProperties": false
+                },
+                "tokens": {
+                  "title": "server.auth.tokens",
+                  "description": "Lifetimes of the tokens Instant MCP issues to clients.",
+                  "type": "object",
+                  "properties": {
+                    "accessTokenMinutes": {
+                      "default": 15,
+                      "description": "How long an access token Instant MCP issues is valid, in minutes, from 5 to 60. Default 15.",
+                      "type": "integer",
+                      "minimum": 5,
+                      "maximum": 60
+                    },
+                    "refreshTokenDays": {
+                      "default": 30,
+                      "description": "After this many days without use, a refresh token Instant MCP issued ends and the person signs in again. Default 30.",
+                      "type": "integer",
+                      "exclusiveMinimum": 0,
+                      "maximum": 365
+                    }
+                  },
+                  "additionalProperties": false
+                },
+                "allowPrivateNetwork": {
+                  "default": false,
+                  "description": "Set true only for an identity provider on your own network or a local one. It allows the issuer to use plain http and a private, loopback, or link-local address. With type: upstream it allows the same of publicUrl and of the provider's endpoints.",
+                  "type": "boolean"
+                }
+              },
+              "required": [
+                "type",
+                "publicUrl",
+                "provider",
+                "allow"
               ],
               "additionalProperties": false
             }

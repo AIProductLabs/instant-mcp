@@ -56,6 +56,51 @@ const oauth = (extra: Record<string, unknown> = {}) => ({
   },
 });
 
+// Per-person sign-in: a whole document, with one part of server.auth, of
+// credentials or of the document replaced (specs/182-per-person-config).
+const provider = (extra: Record<string, unknown> = {}) => ({
+  name: "GitHub",
+  authorizationEndpoint: "https://github.com/login/oauth/authorize",
+  tokenEndpoint: "https://github.com/login/oauth/access_token",
+  clientId: "Iv23liEXAMPLE",
+  clientSecretEnv: "GITHUB_CLIENT_SECRET",
+  identity: { endpoint: "https://api.github.com/user", subject: "id" },
+  ...extra,
+});
+
+const upstream = (
+  extra: Record<string, unknown> = {},
+  rest: Record<string, unknown> = {},
+) =>
+  base({
+    credentials: { type: "person" },
+    server: {
+      transport: "http",
+      auth: {
+        type: "upstream",
+        publicUrl: "https://mcp.example.com/mcp",
+        provider: provider(),
+        allow: { subjects: ["583231"] },
+        ...extra,
+      },
+    },
+    store: { path: "./store.db", keyEnv: "INSTANT_MCP_STORE_KEY" },
+    ...rest,
+  });
+
+const registered = (extra: Record<string, unknown> = {}) => ({
+  clients: {
+    registered: [
+      {
+        clientId: "desktop-app",
+        name: "Desktop app",
+        redirectUris: ["http://127.0.0.1/callback"],
+        ...extra,
+      },
+    ],
+  },
+});
+
 describe("the committed schema", () => {
   it("is what the loader's definitions generate (run `npm run schema`)", () => {
     expect(readFileSync(SCHEMA_PATH, "utf8")).toBe(renderConfigJsonSchema());
@@ -190,6 +235,40 @@ describe("the schema and the loader agree", () => {
     "an empty list of cors origins": base({
       server: { cors: { allowedOrigins: [] } },
     }),
+    "per-person sign-in with written endpoints": upstream(),
+    "per-person sign-in at an OpenID provider, with every setting": upstream({
+      provider: {
+        name: "Google",
+        issuer: "https://accounts.google.com",
+        clientId: "1234567890-example.apps.googleusercontent.com",
+        clientSecretEnv: "GOOGLE_CLIENT_SECRET",
+        scopes: ["openid", "email"],
+        authorizationParams: { access_type: "offline", prompt: "consent" },
+        identity: { idToken: true, subject: "sub" },
+        revocationEndpoint: "https://oauth2.googleapis.com/revoke",
+      },
+      allow: { claims: { hd: "example.com", email_verified: true, level: 2 } },
+      clients: {
+        registered: [
+          {
+            clientId: "desktop-app",
+            name: "Desktop app",
+            redirectUris: [
+              "http://127.0.0.1/callback",
+              "https://app.example.com/callback",
+            ],
+          },
+        ],
+        metadataDocumentHosts: ["claude.ai"],
+      },
+      tokens: { accessTokenMinutes: 60, refreshTokenDays: 1 },
+      allowPrivateNetwork: true,
+    }),
+    "per-person sign-in for anyone": upstream({ allow: { anyone: true } }),
+    "per-person sign-in with subjects and claims": upstream({
+      allow: { subjects: ["1"], claims: { hd: "example.com" } },
+    }),
+    "empty clients and tokens sections": upstream({ clients: {}, tokens: {} }),
   };
 
   it.each(Object.entries(accepted))("both accept %s", (_name, doc) => {
@@ -344,6 +423,111 @@ describe("the schema and the loader agree", () => {
     "a broader scope with a space": base({
       server: oauth({ impliedScopes: { "a b": ["mcp:tools"] } }),
     }),
+    "per-person sign-in without allow": upstream({ allow: undefined }),
+    "an allow section that admits nobody": upstream({ allow: {} }),
+    "allow.anyone that is not true": upstream({ allow: { anyone: false } }),
+    "allow.anyone as text": upstream({ allow: { anyone: "true" } }),
+    "an empty list of subjects": upstream({ allow: { subjects: [] } }),
+    "a subject written as a number": upstream({
+      allow: { subjects: [583231] },
+    }),
+    "the same subject twice": upstream({ allow: { subjects: ["1", "1"] } }),
+    "no claim under allow.claims": upstream({ allow: { claims: {} } }),
+    "a claim compared with a list": upstream({
+      allow: { claims: { groups: ["staff"] } },
+    }),
+    "an unknown field under allow": upstream({
+      allow: { anyone: true, emails: ["a@example.com"] },
+    }),
+    "per-person sign-in without a publicUrl": upstream({
+      publicUrl: undefined,
+    }),
+    "per-person sign-in without a provider": upstream({ provider: undefined }),
+    "a provider without a client id": upstream({
+      provider: provider({ clientId: undefined }),
+    }),
+    "a provider without clientSecretEnv": upstream({
+      provider: provider({ clientSecretEnv: undefined }),
+    }),
+    "an inline client secret": upstream({
+      provider: provider({ clientSecret: "x" }),
+    }),
+    "a clientSecretEnv that is not a variable name": upstream({
+      provider: provider({ clientSecretEnv: "not a name" }),
+    }),
+    "a client id with a space": upstream({
+      provider: provider({ clientId: "my client" }),
+    }),
+    "a provider without identity": upstream({
+      provider: provider({ identity: undefined }),
+    }),
+    "an identity from two places": upstream({
+      provider: provider({
+        issuer: undefined,
+        identity: {
+          idToken: true,
+          endpoint: "https://api.github.com/user",
+          subject: "id",
+        },
+      }),
+    }),
+    "an identity from nowhere": upstream({
+      provider: provider({ identity: { subject: "id" } }),
+    }),
+    "an identity without a subject claim": upstream({
+      provider: provider({
+        identity: { endpoint: "https://api.github.com/user" },
+      }),
+    }),
+    "identity.idToken that is not true": upstream({
+      provider: provider({ identity: { idToken: false, subject: "sub" } }),
+    }),
+    "a provider scope with a space": upstream({
+      provider: provider({ scopes: ["read user"] }),
+    }),
+    "the same provider scope twice": upstream({
+      provider: provider({ scopes: ["repo", "repo"] }),
+    }),
+    "an authorization parameter that is not text": upstream({
+      provider: provider({ authorizationParams: { prompt: true } }),
+    }),
+    "an authorization parameter name with a space": upstream({
+      provider: provider({ authorizationParams: { "access type": "x" } }),
+    }),
+    "a registered client with a secret": upstream(
+      registered({ clientSecret: "x" }),
+    ),
+    "a registered client without a name": upstream(
+      registered({ name: undefined }),
+    ),
+    "a registered client without redirect URIs": upstream(
+      registered({ redirectUris: [] }),
+    ),
+    "a metadata document host in upper case": upstream({
+      clients: { metadataDocumentHosts: ["Claude.ai"] },
+    }),
+    "a metadata document host with a wildcard": upstream({
+      clients: { metadataDocumentHosts: ["*.claude.ai"] },
+    }),
+    "an empty list of metadata document hosts": upstream({
+      clients: { metadataDocumentHosts: [] },
+    }),
+    "an access token lifetime under five minutes": upstream({
+      tokens: { accessTokenMinutes: 4 },
+    }),
+    "an access token lifetime over an hour": upstream({
+      tokens: { accessTokenMinutes: 61 },
+    }),
+    "a refresh token lifetime of zero": upstream({
+      tokens: { refreshTokenDays: 0 },
+    }),
+    "an unknown field under server.auth with type upstream": upstream({
+      issuer: "https://github.com",
+    }),
+    "person credentials that name a variable": upstream(
+      {},
+      { credentials: { type: "person", env: "API_TOKEN" } },
+    ),
     "an oauth field on bearer auth": base({
       server: {
         auth: {
@@ -388,6 +572,63 @@ describe("the schema and the loader agree", () => {
     }),
     "an oauth audience that is not a URL, without resource": base({
       server: oauth({ audience: "my-api" }),
+    }),
+    "per-person sign-in with a shared credential": upstream(
+      {},
+      { credentials: { type: "bearer", env: "API_TOKEN" } },
+    ),
+    "per-person sign-in with no credentials section": upstream(
+      {},
+      { credentials: undefined },
+    ),
+    "a person's credential without per-person sign-in": base({
+      credentials: { type: "person" },
+    }),
+    "per-person sign-in without a store": upstream({}, { store: undefined }),
+    "per-person sign-in over stdio": upstream(
+      {},
+      {
+        server: {
+          auth: {
+            type: "upstream",
+            publicUrl: "https://mcp.example.com/mcp",
+            provider: provider(),
+            allow: { anyone: true },
+          },
+        },
+      },
+    ),
+    "allow.anyone beside a list of subjects": upstream({
+      allow: { anyone: true, subjects: ["1"] },
+    }),
+    "a publicUrl on plain http": upstream({
+      publicUrl: "http://mcp.example.com/mcp",
+    }),
+    "a provider with an issuer and endpoints": upstream({
+      provider: provider({ issuer: "https://github.com" }),
+    }),
+    "a provider with one of its two endpoints": upstream({
+      provider: provider({ tokenEndpoint: undefined }),
+    }),
+    "an ID token without an issuer to verify it against": upstream({
+      provider: provider({ identity: { idToken: true, subject: "sub" } }),
+    }),
+    "an authorization parameter Instant MCP sets itself": upstream({
+      provider: provider({ authorizationParams: { state: "x" } }),
+    }),
+    "a provider name with a line break": upstream({
+      provider: provider({ name: "Git\nHub" }),
+    }),
+    "a registered client's redirect URI on plain http": upstream(
+      registered({ redirectUris: ["http://app.example.com/callback"] }),
+    ),
+    "the same registered client twice": upstream({
+      clients: {
+        registered: [
+          ...registered().clients.registered,
+          ...registered().clients.registered,
+        ],
+      },
     }),
   };
 
@@ -454,6 +695,8 @@ describe("field documentation", () => {
     expect(fields).toContain("operations");
     expect(fields).toContain("operations.<id>.allowWrite");
     expect(fields).toContain("server.auth.requiredScopes");
+    expect(fields).toContain("server.auth.allow.anyone");
+    expect(fields).toContain("server.auth.provider.identity.subject");
     expect(fields).not.toContain("api");
   });
 

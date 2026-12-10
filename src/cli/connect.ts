@@ -7,6 +7,7 @@ import {
   ConfigError,
   LocalFileConfigProvider,
   MAX_PORT,
+  UPSTREAM_AUTH,
   type RuntimeConfig,
   type ServerTransport,
   credentialEnvNames,
@@ -266,6 +267,10 @@ export async function connectCommand(
       url = publicUrl(config.server.auth.resource);
       source = "server.auth.resource";
     }
+    if (url === undefined && config?.server.auth?.type === UPSTREAM_AUTH) {
+      url = publicUrl(config.server.auth.publicUrl);
+      source = "server.auth.publicUrl";
+    }
     if (url === undefined) {
       // Reached only with a configuration: without one, a URL was given.
       if (config === undefined) return fail("--config or --url is required");
@@ -284,7 +289,12 @@ export async function connectCommand(
         "--auth is not used with --config: the configuration states it in server.auth",
       );
     const settings = config?.server.auth;
-    const auth: AuthMode = settings?.type ?? args.auth ?? "none";
+    // A client cannot tell who issues the tokens: to it, signing in at this
+    // server is OAuth like any other.
+    const auth: AuthMode =
+      settings?.type === UPSTREAM_AUTH
+        ? "oauth"
+        : (settings?.type ?? args.auth ?? "none");
     target = {
       transport,
       name,
@@ -303,11 +313,13 @@ export async function connectCommand(
     header.push(
       settings?.type === "oauth"
         ? `${AUTH_LINES.oauth} The identity provider is ${settings.issuer}.`
-        : settings?.type === "bearer"
-          ? `${AUTH_LINES.bearer} The server reads the tokens it accepts from ${settings.env.join(", ")}.`
-          : config === undefined && args.auth === undefined
-            ? `${AUTH_LINES.none} If the server requires a token or OAuth, say so with --auth bearer or --auth oauth.`
-            : AUTH_LINES[auth],
+        : settings?.type === UPSTREAM_AUTH
+          ? `Authentication: OAuth. A client sends the person to this server, which sends them on to ${settings.provider.name} to sign in.`
+          : settings?.type === "bearer"
+            ? `${AUTH_LINES.bearer} The server reads the tokens it accepts from ${settings.env.join(", ")}.`
+            : config === undefined && args.auth === undefined
+              ? `${AUTH_LINES.none} If the server requires a token or OAuth, say so with --auth bearer or --auth oauth.`
+              : AUTH_LINES[auth],
     );
   }
 

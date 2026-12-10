@@ -16,6 +16,7 @@ import {
   DEFAULT_MAX_DOCUMENT_BYTES,
   DEFAULT_TIMEOUT_MS,
   OAUTH_CLIENT_CREDENTIALS,
+  PERSON_CREDENTIALS,
   parseConfig,
   setSourceSha256,
   type CredentialsRef,
@@ -124,7 +125,8 @@ function credentialFields(
   ref: CredentialsRef | undefined,
 ): Record<string, unknown> {
   if (ref === undefined) return { state: "none" };
-  if (ref.type === OAUTH_CLIENT_CREDENTIALS) return { state: "written" };
+  if (ref.type === OAUTH_CLIENT_CREDENTIALS || ref.type === PERSON_CREDENTIALS)
+    return { state: "written" };
   return {
     state: "written",
     ...(ref.keychain !== undefined
@@ -139,6 +141,8 @@ function describeCredentials(ref: CredentialsRef | undefined): string {
   if (ref === undefined) return "Credentials: none (the preset needs none)";
   if (ref.type === OAUTH_CLIENT_CREDENTIALS)
     return `Credentials: a token from ${ref.tokenUrl}, with the client id and secret in the environment variables ${ref.clientIdEnv} and ${ref.clientSecretEnv}`;
+  if (ref.type === PERSON_CREDENTIALS)
+    return "Credentials: the token of each person who signs in (server.auth.type: upstream)";
   const how = ref.type === "bearer" ? "bearer token" : `${ref.header} header`;
   return `Credentials: ${how} from ${
     ref.keychain !== undefined

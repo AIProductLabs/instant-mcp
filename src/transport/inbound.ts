@@ -1,6 +1,11 @@
-import type { ServerAuthRef } from "../config/index.js";
+import {
+  UPSTREAM_AUTH,
+  type ServerAuthRef,
+  type UpstreamAuthRef,
+} from "../config/index.js";
 import {
   BearerTokenAuth,
+  InboundAuthError,
   resolveBearerTokens,
   type InboundAuthenticator,
 } from "./auth.js";
@@ -17,6 +22,24 @@ export interface InboundAuth {
   readonly warning?: string;
 }
 
+type Env = Readonly<Record<string, string | undefined>>;
+
+/**
+ * What `upstream` mode reads from the environment at startup, besides the
+ * store's key, which the store checks when it is opened: the secret of the
+ * client registered at the provider. Throws `InboundAuthError` when the
+ * variable has no value. The message names the variable, never a value.
+ */
+export function requireUpstreamSecrets(ref: UpstreamAuthRef, env: Env): void {
+  const name = ref.provider.clientSecretEnv;
+  // Own keys only, as for every other secret.
+  const value: unknown = Object.hasOwn(env, name) ? env[name] : undefined;
+  if (typeof value !== "string" || value === "")
+    throw new InboundAuthError(
+      `server.auth.provider.clientSecretEnv: environment variable ${name} is not set`,
+    );
+}
+
 /**
  * Build the check a `server.auth` section describes. A shared token is read
  * from `env`; for OAuth the issuer's metadata and keys are read now, so a
@@ -25,8 +48,17 @@ export interface InboundAuth {
  */
 export async function resolveInboundAuth(
   ref: ServerAuthRef,
-  env: Readonly<Record<string, string | undefined>>,
+  env: Env,
 ): Promise<InboundAuth> {
+  if (ref.type === UPSTREAM_AUTH) {
+    requireUpstreamSecrets(ref, env);
+    // The configuration of the mode is checked; its authorization server is
+    // not built (specs/182-per-person-config). Refusing here keeps every
+    // way of serving closed: `serve`, the library's handlers, and Lambda.
+    throw new InboundAuthError(
+      `server.auth.type: ${UPSTREAM_AUTH} cannot be served by this version: it checks the configuration of per-person sign-in and has no server for it yet`,
+    );
+  }
   if (ref.type === "oauth") {
     const check = new OAuthTokenAuth(ref);
     await check.start();

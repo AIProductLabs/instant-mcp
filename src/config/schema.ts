@@ -273,6 +273,19 @@ const headerName = z
 /** The `credentials.type` that obtains its token from a token endpoint. */
 export const OAUTH_CLIENT_CREDENTIALS = "oauth2-client-credentials";
 
+/**
+ * The `credentials.type` that sends the upstream token of the person who
+ * signed in. It goes with `server.auth.type: upstream` and names no secret.
+ */
+export const PERSON_CREDENTIALS = "person";
+
+/**
+ * The `server.auth.type` in which Instant MCP is the authorization server
+ * for its own `/mcp` and signs each person in at the API's provider. See
+ * specs/136-per-person-upstream and specs/182-per-person-config.
+ */
+export const UPSTREAM_AUTH = "upstream";
+
 // RFC 6749 scope-token: visible ASCII without space, quote or backslash.
 const SCOPE_TOKEN = /^[\x21\x23-\x5b\x5d-\x7e]+$/;
 const MAX_AUTH_VALUE_LENGTH = 2048;
@@ -415,14 +428,26 @@ const credentials = z
             "Sent as the audience parameter of the token request, for an authorization server that needs one (Auth0, for example).",
           ),
       }),
+      z.strictObject({
+        type: z
+          .literal(PERSON_CREDENTIALS)
+          .describe(
+            `Sends the upstream token of the person who signed in, as "Authorization: Bearer <token>". Only with server.auth.type: ${UPSTREAM_AUTH}, which obtains that token and keeps it in the store. It names no variable: there is no shared secret.`,
+          ),
+      }),
     ],
     {
-      error: `type must be 'bearer', 'header' or '${OAUTH_CLIENT_CREDENTIALS}'`,
+      error: `type must be 'bearer', 'header', '${OAUTH_CLIENT_CREDENTIALS}' or '${PERSON_CREDENTIALS}'`,
     },
   )
   .superRefine((value, ctx) => {
-    // The token endpoint's credential names its two variables itself.
-    if (value.type === OAUTH_CLIENT_CREDENTIALS) return;
+    // The token endpoint's credential names its two variables itself, and a
+    // person's token comes from their sign-in.
+    if (
+      value.type === OAUTH_CLIENT_CREDENTIALS ||
+      value.type === PERSON_CREDENTIALS
+    )
+      return;
     if (value.env !== undefined && value.keychain !== undefined)
       ctx.addIssue({
         code: "custom",
@@ -436,6 +461,7 @@ const credentials = z
       });
   })
   .transform((value): CredentialsRef => {
+    if (value.type === PERSON_CREDENTIALS) return { type: value.type };
     if (value.type === OAUTH_CLIENT_CREDENTIALS) {
       // No key that is present but undefined.
       const { audience, ...rest } = value;
@@ -634,17 +660,604 @@ const oauthAuth = z.strictObject({
     ),
 });
 
+/** The most scopes `server.auth.provider.scopes` lists. */
+export const MAX_PROVIDER_SCOPES = MAX_CREDENTIAL_SCOPES;
+/** The most accounts `server.auth.allow.subjects` lists. */
+export const MAX_ALLOWED_SUBJECTS = 10_000;
+/** The most claims `server.auth.allow.claims` names. */
+export const MAX_ALLOWED_CLAIMS = 32;
+/** The most entries of `server.auth.provider.authorizationParams`. */
+export const MAX_AUTHORIZATION_PARAMS = 16;
+/** The most clients `server.auth.clients.registered` lists. */
+export const MAX_REGISTERED_CLIENTS = 64;
+/** The most redirect URIs of one registered client. */
+export const MAX_REDIRECT_URIS = 16;
+/** The most hosts `server.auth.clients.metadataDocumentHosts` lists. */
+export const MAX_METADATA_DOCUMENT_HOSTS = 64;
+
+export const DEFAULT_ACCESS_TOKEN_MINUTES = 15;
+export const MIN_ACCESS_TOKEN_MINUTES = 5;
+export const MAX_ACCESS_TOKEN_MINUTES = 60;
+export const DEFAULT_REFRESH_TOKEN_DAYS = 30;
+export const MAX_REFRESH_TOKEN_DAYS = 365;
+
+const MAX_DISPLAY_NAME_LENGTH = 100;
+const MAX_SUBJECT_LENGTH = 255;
+const MAX_CLAIM_NAME_LENGTH = 256;
+
+/**
+ * Parameters of the authorization request that Instant MCP sets itself. A
+ * configuration that could replace one would undo the check it belongs to
+ * (the state, PKCE, the nonce, where the answer goes).
+ */
+const RESERVED_AUTHORIZATION_PARAMS = new Set([
+  "client_id",
+  "client_secret",
+  "redirect_uri",
+  "response_type",
+  "response_mode",
+  "scope",
+  "state",
+  "nonce",
+  "code_challenge",
+  "code_challenge_method",
+  "request",
+  "request_uri",
+]);
+
+const PARAM_NAME = /^[A-Za-z0-9_.-]+$/;
+// RFC 6749, appendix A.1: visible ASCII. Without the space, which a form
+// would not carry unchanged.
+const CLIENT_ID = /^[\x21-\x7e]+$/;
+// A DNS name as a URL's host has it: lower case, at least two labels.
+const HOST_NAME =
+  /^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)+$/;
+
+function hasControlCharacter(value: string): boolean {
+  for (let i = 0; i < value.length; i++) {
+    const code = value.charCodeAt(i);
+    if (code < 0x20 || code === 0x7f) return true;
+  }
+  return false;
+}
+
+/** A name shown to the person on the consent page. */
+const displayName = z
+  .string({ error: "must be a name" })
+  .min(1, { error: "must not be empty" })
+  .max(MAX_DISPLAY_NAME_LENGTH, {
+    error: `must be at most ${MAX_DISPLAY_NAME_LENGTH} characters`,
+  })
+  .refine((v) => !hasControlCharacter(v) && v.trim() === v, {
+    error:
+      "must not contain a line break or a control character, or begin or end with a space",
+  });
+
+/** An endpoint of the upstream provider, kept as written. A query is allowed. */
+const endpointUrl = tokenUrl;
+
+const LOOPBACK_HOSTS = new Set(["127.0.0.1", "[::1]", "localhost"]);
+
+/**
+ * Why a value is not a redirect URI a registered client may have, or
+ * undefined when it is one: https, or http on a loopback address, which is
+ * where a program on the person's own computer listens.
+ */
+export function redirectUriProblem(value: string): string | undefined {
+  let url: URL;
+  try {
+    url = new URL(value);
+  } catch {
+    return "must be an absolute URL";
+  }
+  if (url.hash !== "" || value.includes("#"))
+    return "must not contain a fragment";
+  if (url.username !== "" || url.password !== "")
+    return "must not contain credentials";
+  if (url.protocol === "https:") return undefined;
+  if (url.protocol === "http:" && LOOPBACK_HOSTS.has(url.hostname))
+    return undefined;
+  return "must be an https URL, or an http URL on 127.0.0.1, [::1] or localhost";
+}
+
+const redirectUri = z
+  .string({ error: "must be a redirect URI string" })
+  .max(MAX_AUTH_VALUE_LENGTH, { error: "is too long" })
+  .superRefine((value, ctx) => {
+    const problem = redirectUriProblem(value);
+    if (problem !== undefined)
+      ctx.addIssue({ code: "custom", message: problem });
+  });
+
+const providerIdentity = z
+  .strictObject(
+    {
+      idToken: z
+        .literal(true, {
+          error: "must be true, or left out when endpoint is given",
+        })
+        .optional()
+        .describe(
+          "true: the person's identity is the ID token the provider returns, verified against the provider's keys. Needs provider.issuer. Give idToken or endpoint, not both.",
+        ),
+      endpoint: endpointUrl
+        .optional()
+        .describe(
+          "An https URL that returns the person's identity as a JSON object when called with their new upstream token, for a provider without OpenID Connect (GitHub: https://api.github.com/user). Give idToken or endpoint, not both.",
+        ),
+      subject: z
+        .string({ error: "must be a claim name" })
+        .min(1, { error: "must not be empty" })
+        .max(MAX_CLAIM_NAME_LENGTH, { error: "is too long" })
+        .describe(
+          "The claim of that identity that is the account's stable id, taken as a string: sub for an ID token, id at GitHub. Never a login name or an email address, which can change hands.",
+        ),
+    },
+    { error: "must be a mapping with subject and either idToken or endpoint" },
+  )
+  .superRefine((value, ctx) => {
+    if (value.idToken !== undefined && value.endpoint !== undefined)
+      ctx.addIssue({
+        code: "custom",
+        message: "must have idToken or endpoint, not both",
+      });
+    else if (value.idToken === undefined && value.endpoint === undefined)
+      ctx.addIssue({
+        code: "custom",
+        path: ["idToken"],
+        message: "is required, unless endpoint is given",
+      });
+  });
+
+const upstreamProvider = z
+  .strictObject(
+    {
+      name: displayName.describe(
+        "What the consent page calls the provider, for example GitHub.",
+      ),
+      issuer: authUrl
+        .optional()
+        .describe(
+          "For an OpenID provider: its issuer identifier, an https URL, exactly as its ID tokens carry it in iss. The endpoints and keys are read from its discovery document. Give issuer, or authorizationEndpoint and tokenEndpoint, not both.",
+        ),
+      authorizationEndpoint: endpointUrl
+        .optional()
+        .describe(
+          "For a provider without a discovery document: the https URL people are sent to in order to sign in. With tokenEndpoint, in place of issuer.",
+        ),
+      tokenEndpoint: endpointUrl
+        .optional()
+        .describe(
+          "For a provider without a discovery document: the https URL where a code and a refresh token are exchanged. The client secret is sent there. With authorizationEndpoint, in place of issuer.",
+        ),
+      revocationEndpoint: endpointUrl
+        .optional()
+        .describe(
+          "The provider's RFC 7009 revocation endpoint, an https URL, when it has one. A removed person's upstream tokens are revoked there.",
+        ),
+      clientId: z
+        .string({ error: "must be a client id string" })
+        .regex(CLIENT_ID, {
+          error: "must be a client id: visible characters without spaces",
+        })
+        .max(MAX_AUTH_VALUE_LENGTH, { error: "is too long" })
+        .describe(
+          "The id of the client you registered at the provider for this server. It is not a secret.",
+        ),
+      clientSecretEnv: envVarName.describe(
+        "Name of the environment variable that holds that client's secret. The secret itself never goes in this file.",
+      ),
+      scopes: z
+        .array(scopeName, { error: "must be a list of scope names" })
+        .max(MAX_PROVIDER_SCOPES, {
+          error: `must not list more than ${MAX_PROVIDER_SCOPES} scopes`,
+        })
+        .refine((v) => new Set(v).size === v.length, {
+          error: "must not name the same scope twice",
+        })
+        .meta({ uniqueItems: true })
+        .optional()
+        .default([])
+        .describe(
+          "Scopes asked of the provider, the same for everyone, and shown on the consent page. Ask for read scopes when no write operation is allowed. Default: none.",
+        ),
+      authorizationParams: z
+        .record(
+          z
+            .string()
+            .regex(PARAM_NAME, {
+              error: "must be a parameter name of letters, digits, _ . or -",
+            })
+            .max(MAX_CLAIM_NAME_LENGTH, { error: "is too long" }),
+          z
+            .string({ error: "must be a string" })
+            .max(MAX_AUTH_VALUE_LENGTH, { error: "is too long" })
+            .describe(
+              "The value sent for the parameter named by the key, as text.",
+            ),
+          {
+            error: "must be a mapping of parameter names to strings",
+          },
+        )
+        .refine((v) => Object.keys(v).length <= MAX_AUTHORIZATION_PARAMS, {
+          error: `must not have more than ${MAX_AUTHORIZATION_PARAMS} entries`,
+        })
+        .superRefine((value, ctx) => {
+          for (const name of Object.keys(value))
+            if (RESERVED_AUTHORIZATION_PARAMS.has(name.toLowerCase()))
+              ctx.addIssue({
+                code: "custom",
+                path: [name],
+                message:
+                  "is a parameter Instant MCP sets itself and cannot be given here",
+              });
+        })
+        .meta({ maxProperties: MAX_AUTHORIZATION_PARAMS })
+        .optional()
+        .default({})
+        .describe(
+          "Further parameters added to the authorization request, for a provider that needs them (Google: access_type: offline, without which it gives no refresh token). Not the ones Instant MCP sets: client_id, redirect_uri, response_type, scope, state, nonce and the PKCE parameters. Default: none.",
+        ),
+      identity: providerIdentity.meta({
+        title: "server.auth.provider.identity",
+        description:
+          "Where the identity of the person who signed in is read from, and which claim of it is their stable id.",
+        allOf: [{ oneOf: [oneSource("idToken"), oneSource("endpoint")] }],
+      }),
+    },
+    {
+      error:
+        "must be a mapping with name, clientId, clientSecretEnv, identity and the provider's issuer or endpoints",
+    },
+  )
+  .superRefine((value, ctx) => {
+    const written =
+      value.authorizationEndpoint !== undefined ||
+      value.tokenEndpoint !== undefined;
+    if (value.issuer !== undefined && written) {
+      ctx.addIssue({
+        code: "custom",
+        message:
+          "must have issuer, or authorizationEndpoint and tokenEndpoint, not both",
+      });
+      return;
+    }
+    if (value.issuer === undefined) {
+      for (const key of ["authorizationEndpoint", "tokenEndpoint"] as const)
+        if (value[key] === undefined)
+          ctx.addIssue({
+            code: "custom",
+            path: [key],
+            message: "is required, unless issuer is given",
+          });
+      // An ID token is checked against the issuer's keys.
+      if (value.identity.idToken === true)
+        ctx.addIssue({
+          code: "custom",
+          path: ["identity", "idToken"],
+          message:
+            "needs provider.issuer: an ID token is verified against the issuer's keys",
+        });
+    }
+  });
+
+const upstreamAllow = z
+  .strictObject(
+    {
+      subjects: z
+        .array(
+          z
+            .string({
+              error:
+                "must be the provider's id for an account, written as a string (in quotes when it is a number)",
+            })
+            .min(1, { error: "must not be empty" })
+            .max(MAX_SUBJECT_LENGTH, { error: "is too long" }),
+          { error: "must be a list of account ids" },
+        )
+        .min(1, { error: "must list at least one account id" })
+        .max(MAX_ALLOWED_SUBJECTS, {
+          error: `must not list more than ${MAX_ALLOWED_SUBJECTS} account ids`,
+        })
+        .refine((v) => new Set(v).size === v.length, {
+          error: "must not name the same account id twice",
+        })
+        .meta({ uniqueItems: true })
+        .optional()
+        .describe(
+          "The provider's stable ids of the accounts that may sign in, each as a string. Never a login name or an email address: those can change hands.",
+        ),
+      claims: z
+        .record(
+          z
+            .string()
+            .min(1, { error: "a claim name must not be empty" })
+            .max(MAX_CLAIM_NAME_LENGTH, { error: "is too long" }),
+          z
+            .union(
+              [
+                z.string().max(MAX_AUTH_VALUE_LENGTH, { error: "is too long" }),
+                z.number(),
+                z.boolean(),
+              ],
+              { error: "must be a string, a number, or true or false" },
+            )
+            .describe(
+              "The value the claim named by the key must have. Compared exactly, type included: true is not the text 'true'.",
+            ),
+          { error: "must be a mapping of claim names to values" },
+        )
+        .refine((v) => Object.keys(v).length > 0, {
+          error: "must name at least one claim",
+        })
+        .refine((v) => Object.keys(v).length <= MAX_ALLOWED_CLAIMS, {
+          error: `must not name more than ${MAX_ALLOWED_CLAIMS} claims`,
+        })
+        .meta({ minProperties: 1, maxProperties: MAX_ALLOWED_CLAIMS })
+        .optional()
+        .describe(
+          "Claims the person's identity must carry, every one of them, for example hd: example.com and email_verified: true from a Google ID token.",
+        ),
+      anyone: z
+        .literal(true, {
+          error: "must be true; leave the field out to limit who may sign in",
+        })
+        .optional()
+        .describe(
+          "true: everyone the provider signs in may use this server, each with what the API gives their own account. It has to be written out, and cannot be combined with subjects or claims.",
+        ),
+    },
+    { error: "must be a mapping with subjects, claims, or anyone: true" },
+  )
+  .superRefine((value, ctx) => {
+    const limited = value.subjects !== undefined || value.claims !== undefined;
+    if (value.anyone === undefined && !limited)
+      ctx.addIssue({
+        code: "custom",
+        message:
+          "must say who may sign in: subjects, claims, or anyone: true. Nobody is admitted by default",
+      });
+    // Read as "either", it would admit everyone; read as "both", it would
+    // say nothing. Neither reading is left to chance.
+    if (value.anyone === true && limited)
+      ctx.addIssue({
+        code: "custom",
+        path: ["anyone"],
+        message:
+          "cannot be combined with subjects or claims: remove it to limit who may sign in, or remove them to admit everyone",
+      });
+  });
+
+const registeredClient = z.strictObject(
+  {
+    clientId: z
+      .string({ error: "must be a client id string" })
+      .regex(CLIENT_ID, {
+        error: "must be a client id: visible characters without spaces",
+      })
+      .max(MAX_AUTH_VALUE_LENGTH, { error: "is too long" })
+      .describe(
+        "The client id the person or an administrator enters in the client.",
+      ),
+    name: displayName.describe("What the consent page calls the client."),
+    redirectUris: z
+      .array(redirectUri, { error: "must be a list of redirect URIs" })
+      .min(1, { error: "must list at least one redirect URI" })
+      .max(MAX_REDIRECT_URIS, {
+        error: `must not list more than ${MAX_REDIRECT_URIS} redirect URIs`,
+      })
+      .refine((v) => new Set(v).size === v.length, {
+        error: "must not name the same redirect URI twice",
+      })
+      .meta({ uniqueItems: true })
+      .describe(
+        "The client's redirect URIs: https, or http on 127.0.0.1, [::1] or localhost. Each is compared as text; only the port of a loopback address is not compared.",
+      ),
+  },
+  { error: "must be a mapping with clientId, name and redirectUris" },
+);
+
+const upstreamClients = z
+  .strictObject(
+    {
+      registered: z
+        .array(registeredClient, { error: "must be a list of clients" })
+        .max(MAX_REGISTERED_CLIENTS, {
+          error: `must not list more than ${MAX_REGISTERED_CLIENTS} clients`,
+        })
+        .refine((v) => new Set(v.map((c) => c.clientId)).size === v.length, {
+          error: "must not name the same clientId twice",
+        })
+        .optional()
+        .default([])
+        .describe(
+          "Clients registered by hand, for a client that cannot identify itself with a Client ID Metadata Document: each a mapping with clientId, name and redirectUris. They have no secret. Default: none.",
+        ),
+      metadataDocumentHosts: z
+        .array(
+          z.string({ error: "must be a host name" }).regex(HOST_NAME, {
+            error:
+              "must be a host name in lower case, without a scheme, a port or a path",
+          }),
+          { error: "must be a list of host names" },
+        )
+        .min(1, {
+          error:
+            "must list at least one host; leave the field out to accept a document from any public host",
+        })
+        .max(MAX_METADATA_DOCUMENT_HOSTS, {
+          error: `must not list more than ${MAX_METADATA_DOCUMENT_HOSTS} hosts`,
+        })
+        .refine((v) => new Set(v).size === v.length, {
+          error: "must not name the same host twice",
+        })
+        .meta({ uniqueItems: true })
+        .optional()
+        .describe(
+          "When set, a client's metadata document is accepted only from these hosts, each matched exactly, for example claude.ai. Default: any public https host.",
+        ),
+    },
+    { error: "must be a mapping with registered or metadataDocumentHosts" },
+  )
+  .optional();
+
+const upstreamTokens = z
+  .strictObject(
+    {
+      accessTokenMinutes: z
+        .number({ error: "must be a number" })
+        .int({ error: "must be an integer" })
+        .min(MIN_ACCESS_TOKEN_MINUTES, {
+          error: `must be at least ${MIN_ACCESS_TOKEN_MINUTES}`,
+        })
+        .max(MAX_ACCESS_TOKEN_MINUTES, {
+          error: `must be at most ${MAX_ACCESS_TOKEN_MINUTES}`,
+        })
+        .optional()
+        .default(DEFAULT_ACCESS_TOKEN_MINUTES)
+        .describe(
+          `How long an access token Instant MCP issues is valid, in minutes, from ${MIN_ACCESS_TOKEN_MINUTES} to ${MAX_ACCESS_TOKEN_MINUTES}. Default ${DEFAULT_ACCESS_TOKEN_MINUTES}.`,
+        ),
+      refreshTokenDays: positiveInt(MAX_REFRESH_TOKEN_DAYS, "days")
+        .optional()
+        .default(DEFAULT_REFRESH_TOKEN_DAYS)
+        .describe(
+          `After this many days without use, a refresh token Instant MCP issued ends and the person signs in again. Default ${DEFAULT_REFRESH_TOKEN_DAYS}.`,
+        ),
+    },
+    { error: "must be a mapping with accessTokenMinutes or refreshTokenDays" },
+  )
+  .optional();
+
+const upstreamAuth = z.strictObject({
+  type: z
+    .literal(UPSTREAM_AUTH)
+    .describe(
+      "Instant MCP signs each person in at the API's own provider and calls the API with that person's token. Callers of /mcp send a token Instant MCP issued.",
+    ),
+  publicUrl: authUrl.describe(
+    "This server's URL as clients reach it, an https URL that normally ends in /mcp. Tokens are issued for it, and its origin is the issuer.",
+  ),
+  provider: upstreamProvider.meta({
+    title: "server.auth.provider",
+    description:
+      "The API's authorization server, where Instant MCP is one client that you registered by hand.",
+  }),
+  // Not optional, and without a default: the safe answer to "who may sign
+  // in" is nobody, so it has to be stated.
+  allow: upstreamAllow.meta({
+    title: "server.auth.allow",
+    description:
+      "Who may sign in. Required: nobody is admitted by default. A person must satisfy every form given.",
+    minProperties: 1,
+  }),
+  clients: upstreamClients.meta({
+    title: "server.auth.clients",
+    description:
+      "Which MCP clients may ask people to sign in. Without it, any client that identifies itself with a Client ID Metadata Document on a public https host.",
+  }),
+  tokens: upstreamTokens.meta({
+    title: "server.auth.tokens",
+    description: "Lifetimes of the tokens Instant MCP issues to clients.",
+  }),
+  allowPrivateNetwork: z
+    .boolean({ error: "must be true or false" })
+    .optional()
+    .default(false)
+    .describe(
+      "Set true only for an identity provider on your own network or a local one. It allows the issuer to use plain http and a private, loopback, or link-local address. With type: upstream it allows the same of publicUrl and of the provider's endpoints.",
+    ),
+});
+
+/** The section as the rest of the program reads it: no key that is undefined. */
+function upstreamAuthRef(v: z.output<typeof upstreamAuth>): UpstreamAuthRef {
+  const { provider, allow } = v;
+  const { identity } = provider;
+  return {
+    type: v.type,
+    publicUrl: v.publicUrl,
+    provider: {
+      name: provider.name,
+      ...(provider.issuer !== undefined && { issuer: provider.issuer }),
+      ...(provider.authorizationEndpoint !== undefined && {
+        authorizationEndpoint: provider.authorizationEndpoint,
+      }),
+      ...(provider.tokenEndpoint !== undefined && {
+        tokenEndpoint: provider.tokenEndpoint,
+      }),
+      ...(provider.revocationEndpoint !== undefined && {
+        revocationEndpoint: provider.revocationEndpoint,
+      }),
+      clientId: provider.clientId,
+      clientSecretEnv: provider.clientSecretEnv,
+      scopes: provider.scopes,
+      authorizationParams: provider.authorizationParams,
+      // The checks above leave exactly one of the two.
+      identity:
+        identity.endpoint !== undefined
+          ? { subject: identity.subject, endpoint: identity.endpoint }
+          : { subject: identity.subject, idToken: true },
+    },
+    allow: {
+      ...(allow.subjects !== undefined && { subjects: allow.subjects }),
+      ...(allow.claims !== undefined && { claims: allow.claims }),
+      ...(allow.anyone !== undefined && { anyone: allow.anyone }),
+    },
+    clients: {
+      registered: v.clients?.registered ?? [],
+      ...(v.clients?.metadataDocumentHosts !== undefined && {
+        metadataDocumentHosts: v.clients.metadataDocumentHosts,
+      }),
+    },
+    tokens: {
+      accessTokenMinutes:
+        v.tokens?.accessTokenMinutes ?? DEFAULT_ACCESS_TOKEN_MINUTES,
+      refreshTokenDays:
+        v.tokens?.refreshTokenDays ?? DEFAULT_REFRESH_TOKEN_DAYS,
+    },
+    allowPrivateNetwork: v.allowPrivateNetwork,
+  };
+}
+
 /**
  * Who may call the HTTP transport. `bearer` names environment variables that
  * hold a shared secret (several names allow rotation) and never holds the
  * secret. `oauth` names the authorization server whose access tokens are
- * accepted; it holds no secret at all.
+ * accepted; it holds no secret at all. `upstream` makes Instant MCP that
+ * authorization server, with the API's provider behind it; it names the
+ * variable that holds the client secret.
  */
 const serverAuth = z
-  .discriminatedUnion("type", [bearerAuth, oauthAuth], {
-    error: "type must be 'bearer' or 'oauth'",
+  .discriminatedUnion("type", [bearerAuth, oauthAuth, upstreamAuth], {
+    error: `type must be 'bearer', 'oauth' or '${UPSTREAM_AUTH}'`,
   })
   .superRefine((v, ctx) => {
+    if (v.type === UPSTREAM_AUTH) {
+      if (v.allowPrivateNetwork) return;
+      const urls: readonly (readonly [
+        readonly string[],
+        string | undefined,
+      ])[] = [
+        [["publicUrl"], v.publicUrl],
+        [["provider", "issuer"], v.provider.issuer],
+        [
+          ["provider", "authorizationEndpoint"],
+          v.provider.authorizationEndpoint,
+        ],
+        [["provider", "tokenEndpoint"], v.provider.tokenEndpoint],
+        [["provider", "revocationEndpoint"], v.provider.revocationEndpoint],
+        [["provider", "identity", "endpoint"], v.provider.identity.endpoint],
+      ];
+      for (const [path, value] of urls)
+        if (value !== undefined && isPlainHttp(value))
+          ctx.addIssue({
+            code: "custom",
+            path: [...path],
+            message:
+              "must use https; plain http is accepted only with allowPrivateNetwork: true",
+          });
+      return;
+    }
     if (v.type !== "oauth") return;
     // Without `resource`, the audience is this server's URL.
     if (v.resource === undefined) {
@@ -687,16 +1300,18 @@ const serverAuth = z
   .transform((v): ServerAuthRef =>
     v.type === "bearer"
       ? v
-      : {
-          type: "oauth",
-          issuer: v.issuer,
-          audience: v.audience,
-          resource: v.resource ?? v.audience,
-          requiredScopes: v.requiredScopes,
-          writeScopes: v.writeScopes,
-          impliedScopes: v.impliedScopes,
-          allowPrivateNetwork: v.allowPrivateNetwork,
-        },
+      : v.type === UPSTREAM_AUTH
+        ? upstreamAuthRef(v)
+        : {
+            type: "oauth",
+            issuer: v.issuer,
+            audience: v.audience,
+            resource: v.resource ?? v.audience,
+            requiredScopes: v.requiredScopes,
+            writeScopes: v.writeScopes,
+            impliedScopes: v.impliedScopes,
+            allowPrivateNetwork: v.allowPrivateNetwork,
+          },
   )
   .optional();
 
@@ -1027,11 +1642,24 @@ export interface OAuthClientCredentialsRef {
   readonly keychain?: undefined;
 }
 
-export type CredentialsRef = ValueCredentialsRef | OAuthClientCredentialsRef;
+/**
+ * The upstream token of the person who signed in, with
+ * `server.auth.type: upstream`. The section names nothing else.
+ */
+export interface PersonCredentialsRef {
+  readonly type: typeof PERSON_CREDENTIALS;
+  /** Never set: there is no shared secret. */
+  readonly env?: undefined;
+  readonly keychain?: undefined;
+}
+
+export type CredentialsRef =
+  ValueCredentialsRef | OAuthClientCredentialsRef | PersonCredentialsRef;
 
 /**
  * The environment variables a `credentials` section reads, in the order it
- * names them. None for a value kept in the keychain.
+ * names them. None for a value kept in the keychain, and none for a person's
+ * own token.
  */
 export function credentialEnvNames(ref: CredentialsRef): readonly string[] {
   if (ref.type === OAUTH_CLIENT_CREDENTIALS)
@@ -1087,7 +1715,87 @@ export interface OAuthAuthRef {
   readonly allowPrivateNetwork: boolean;
 }
 
-export type ServerAuthRef = BearerAuthRef | OAuthAuthRef;
+/** A value `allow.claims` compares a claim with. */
+export type ClaimValue = string | number | boolean;
+
+/**
+ * Who may sign in, in `upstream` mode. At least one form is present, and
+ * `anyone` is never beside another: a person must satisfy every form given.
+ */
+export interface UpstreamAllow {
+  /** The provider's stable ids of the accounts admitted. */
+  readonly subjects?: readonly string[];
+  /** Claims a person's identity must carry, each compared exactly. */
+  readonly claims?: Readonly<Record<string, ClaimValue>>;
+  /** Everyone the provider signs in. Only ever written out as `true`. */
+  readonly anyone?: true;
+}
+
+/**
+ * The API's authorization server, of which Instant MCP is one pre-registered
+ * client. Its endpoints are either read from `issuer`'s discovery document
+ * or written out, never both. Holds the name of the variable with the client
+ * secret, never the secret.
+ */
+export interface UpstreamProvider {
+  /** What the consent page calls the provider. */
+  readonly name: string;
+  /** An OpenID provider's issuer, when its endpoints come from discovery. */
+  readonly issuer?: string;
+  readonly authorizationEndpoint?: string;
+  readonly tokenEndpoint?: string;
+  /** An RFC 7009 revocation endpoint, when the provider has one. */
+  readonly revocationEndpoint?: string;
+  readonly clientId: string;
+  readonly clientSecretEnv: string;
+  /** Scopes asked of the provider, the same for everyone. May be empty. */
+  readonly scopes: readonly string[];
+  /** Further parameters of the authorization request. May be empty. */
+  readonly authorizationParams: Readonly<Record<string, string>>;
+  /** Where a person's identity is read from, and which claim is the subject. */
+  readonly identity: {
+    /** The claim that is the person's stable id. */
+    readonly subject: string;
+  } & (
+    | { readonly idToken: true; readonly endpoint?: undefined }
+    | { readonly endpoint: string; readonly idToken?: undefined }
+  );
+}
+
+/** A client the operator registered by hand. It has no secret. */
+export interface RegisteredClient {
+  readonly clientId: string;
+  /** What the consent page calls the client. */
+  readonly name: string;
+  /** Compared as text, except the port of a loopback address. */
+  readonly redirectUris: readonly string[];
+}
+
+/**
+ * Instant MCP as the authorization server for its own `/mcp`, with one
+ * upstream provider. The section is validated here; this version has no
+ * server for it yet (specs/182-per-person-config).
+ */
+export interface UpstreamAuthRef {
+  readonly type: typeof UPSTREAM_AUTH;
+  /** This server's URL as clients reach it: the audience of its tokens. */
+  readonly publicUrl: string;
+  readonly provider: UpstreamProvider;
+  readonly allow: UpstreamAllow;
+  readonly clients: {
+    readonly registered: readonly RegisteredClient[];
+    /** When present, the only hosts a client's metadata document may come from. */
+    readonly metadataDocumentHosts?: readonly string[];
+  };
+  readonly tokens: {
+    readonly accessTokenMinutes: number;
+    readonly refreshTokenDays: number;
+  };
+  /** Allow plain http, and a provider on a private or loopback address. */
+  readonly allowPrivateNetwork: boolean;
+}
+
+export type ServerAuthRef = BearerAuthRef | OAuthAuthRef | UpstreamAuthRef;
 
 /** The web pages that may call the HTTP transport from a browser. */
 export interface ServerCors {

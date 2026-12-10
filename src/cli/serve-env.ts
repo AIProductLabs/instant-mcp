@@ -21,6 +21,8 @@ import {
   type RuntimeConfig,
   type ServerSettings,
   OAUTH_CLIENT_CREDENTIALS,
+  PERSON_CREDENTIALS,
+  UPSTREAM_AUTH,
 } from "../config/index.js";
 import {
   configDocumentSchema,
@@ -357,6 +359,11 @@ export async function envCommand(
       );
   }
 
+  if (server.auth?.type === UPSTREAM_AUTH)
+    problems.push(
+      `server.auth.type: ${UPSTREAM_AUTH}: no variable states the provider people sign in at, who may sign in, or which clients may ask; per-person sign-in needs a configuration file`,
+    );
+
   // The credential: from the environment it is sent the way the description
   // declares, so the same code decides, and the result is compared with what
   // the file says.
@@ -364,6 +371,11 @@ export async function envCommand(
   if (fileCredentials?.type === OAUTH_CLIENT_CREDENTIALS) {
     problems.push(
       "credentials: no variable states a token endpoint; from the environment the credential is a value that is sent as it is",
+    );
+  } else if (fileCredentials?.type === PERSON_CREDENTIALS) {
+    // It exists only with server.auth.type: upstream, which is refused above.
+    problems.push(
+      `credentials.type: ${PERSON_CREDENTIALS}: from the environment the credential is one value for every caller, not each person's own`,
     );
   } else if (operations.length > 0) {
     const built = buildConfiguration(
@@ -458,7 +470,8 @@ export async function envCommand(
     );
   if (
     fileCredentials !== undefined &&
-    fileCredentials.type !== OAUTH_CLIENT_CREDENTIALS
+    fileCredentials.type !== OAUTH_CLIENT_CREDENTIALS &&
+    fileCredentials.type !== PERSON_CREDENTIALS
   )
     notes.push(
       `not printed: the API's credential. Set ${DEFAULT_TOKEN_ENV} to it, as a secret` +
