@@ -1,8 +1,9 @@
 # Deploy to a host
 
-How to put Instant MCP on a container host, so that MCP clients on other machines reach it at a
-public HTTPS URL. The first part is what every deployment needs, whatever the host. The second is
-one section per recipe: files and commands for one host.
+How to put Instant MCP on a host, so that MCP clients on other machines reach it at a public HTTPS
+URL. The first part is what every deployment needs on a container host. The second is one section
+per recipe: files and commands for one host. One recipe is not a container: an
+[AWS Lambda function](#aws-lambda), which runs only while a request is being answered.
 
 A recipe is added only after its author has deployed it and tested it. Each one states the date
 it was last verified, the Instant MCP version, and a rough monthly cost at idle. Where a recipe
@@ -11,6 +12,7 @@ has not yet been run on its host, it says so.
 | Host | Recipe | Last verified on the host |
 | --- | --- | --- |
 | Fly.io | [`deploy/fly/`](../deploy/fly/README.md) | Not yet; see [Fly.io](#flyio) |
+| AWS Lambda | [`deploy/lambda/`](../deploy/lambda/README.md) | Not yet; see [AWS Lambda](#aws-lambda) |
 
 ## What every deployment needs
 
@@ -135,6 +137,35 @@ What the recipe sets, and why:
   the API needs a credential.
 - **OAuth audience:** `https://<name>.fly.dev/mcp`.
 
+## AWS Lambda
+
+[`deploy/lambda/`](../deploy/lambda/README.md) has an AWS SAM
+[`template.yaml`](../deploy/lambda/template.yaml), a one-line function, and the full sequence:
+package the description, make the token, build, deploy, check, and connect a client. The function
+is the npm package's `instant-mcp/lambda` entry, not the container image.
+
+| | |
+| --- | --- |
+| Instant MCP version | The releases after 0.6.0 |
+| Last verified on AWS | **Not yet.** The recipe has not been run against an AWS account ([#38](https://github.com/AIProductLabs/instant-mcp/issues/38)). Its limits and settings were checked against the AWS documentation on 2026-12-09. On the same day the template was built with `sam build` and the built function was run in Lambda's Node.js 22 image, where it answered `/healthz` and a tool call against the weather API. |
+| Rough monthly cost at idle | No compute charge for a function that is not called; not measured on an invoice. |
+
+A function is `serve` configured from the environment, and what this page says about
+authentication, the two secrets, the logs and the three checking requests applies to it. What
+differs:
+
+- **TLS:** the function URL is HTTPS, at `https://<url-id>.lambda-url.<region>.on.aws`.
+- **Inbound authentication is required, not only off loopback.** Without it the function does not
+  start: every request is answered `503` and the log says why.
+- **The description is packaged with the function and pinned.** `INSTANT_MCP_API` is a file,
+  `INSTANT_MCP_API_SHA256` is required, and nothing is downloaded at a start.
+- **No listener:** `INSTANT_MCP_TRANSPORT`, `INSTANT_MCP_HOST` and `PORT` are not read.
+- **Platform limits:** a response of at most 6 MB, and 30 seconds for a request through API
+  Gateway. [The recipe](../deploy/lambda/README.md#limits) says how they meet
+  `http.maxResponseBytes` and `http.timeoutMs`.
+- **Cold starts:** the first request to a new execution environment waits while the runtime is
+  built. [The recipe](../deploy/lambda/README.md#cold-starts) has measurements by memory size.
+
 ## Another host
 
 Any host that runs a container image, sets environment variables and secrets, and terminates TLS
@@ -154,9 +185,9 @@ A second recipe will be added for the host people ask for; Google Cloud Run, Ren
 are the candidates. To ask for one, or to contribute one you have deployed,
 [open an issue](https://github.com/AIProductLabs/instant-mcp/issues/new).
 
-Not covered: one-click deploy buttons, serverless functions
-([#38](https://github.com/AIProductLabs/instant-mcp/issues/38)), and managing the host account,
-its billing, or a domain of your own.
+Not covered: one-click deploy buttons, function platforms other than AWS Lambda (Cloudflare
+Workers, Vercel, Azure Functions), and managing the host account, its billing, or a domain of your
+own.
 
 ## Related
 

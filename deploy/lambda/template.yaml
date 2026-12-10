@@ -1,0 +1,81 @@
+# Instant MCP as an AWS Lambda function behind a function URL (AWS SAM).
+# See README.md in this directory for the commands, and docs/deploy.md for
+# what every deployment needs.
+#
+# Nothing here is a secret. The token callers send, and the API's credential
+# when it has one, are parameters given at deploy time (NoEcho).
+#
+# The intrinsic functions are written in their long form (`Ref:`, `Fn::Sub:`)
+# so that any YAML parser reads the file; test/deploy.test.ts does.
+AWSTemplateFormatVersion: "2010-09-09"
+Transform: AWS::Serverless-2016-10-31
+Description: Instant MCP - selected operations of one API as MCP tools, on a Lambda function URL.
+
+Parameters:
+  ApiSha256:
+    Type: String
+    AllowedPattern: "[0-9a-f]{64}"
+    Description: >-
+      SHA-256 of function/openapi.json, the description packaged with the
+      function. `npx instant-mcp fetch` prints it. The function serves the
+      packaged description only when it has this hash.
+  ServerToken:
+    Type: String
+    NoEcho: true
+    MinLength: 32
+    Description: >-
+      The token MCP clients send as "Authorization: Bearer <token>". At least
+      32 visible ASCII characters without spaces.
+  ApiToken:
+    Type: String
+    NoEcho: true
+    Default: ""
+    Description: >-
+      The API's own key or token, when it needs one. It is what Instant MCP
+      sends to the API, never what clients send. Leave empty for an API
+      without one.
+
+Resources:
+  InstantMcpFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      Description: Instant MCP
+      # index.mjs, package.json and the API description. `sam build` installs
+      # the dependency.
+      CodeUri: function/
+      Handler: index.handler
+      Runtime: nodejs22.x
+      # Memory also sets the share of a CPU, and so how long a cold start
+      # takes: see README.md, "Cold starts".
+      MemorySize: 512
+      # A request is answered within http.timeoutMs (30 seconds) plus 5. The
+      # function must be allowed a little longer than that.
+      Timeout: 40
+      FunctionUrlConfig:
+        # Lambda does not check callers. Instant MCP does, with the token
+        # below, and it does not start without one.
+        AuthType: NONE
+        # Every response is a complete JSON document. Nothing is streamed.
+        InvokeMode: BUFFERED
+      Environment:
+        Variables:
+          # The API, and the operations an agent may call. Read operations only.
+          INSTANT_MCP_API: openapi.json
+          INSTANT_MCP_API_SHA256:
+            Ref: ApiSha256
+          INSTANT_MCP_BASE_URL: https://api.weather.gov
+          INSTANT_MCP_OPERATIONS: point,gridpoint_forecast,alerts_active_area
+          INSTANT_MCP_SERVER_TOKEN:
+            Ref: ServerToken
+          INSTANT_MCP_TOKEN:
+            Ref: ApiToken
+
+Outputs:
+  McpUrl:
+    Description: The URL to give to MCP clients.
+    Value:
+      Fn::Sub: "${InstantMcpFunctionUrl.FunctionUrl}mcp"
+  HealthUrl:
+    Description: Answers without a token, and without calling the API.
+    Value:
+      Fn::Sub: "${InstantMcpFunctionUrl.FunctionUrl}healthz"

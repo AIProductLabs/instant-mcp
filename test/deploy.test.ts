@@ -140,3 +140,142 @@ describe("deploy/fly", () => {
     });
   });
 });
+
+describe("deploy/lambda", () => {
+  const template = parse(read("deploy/lambda/template.yaml")) as {
+    Parameters: Record<string, { NoEcho?: boolean; Default?: string }>;
+    Resources: {
+      InstantMcpFunction: {
+        Type: string;
+        Properties: {
+          CodeUri: string;
+          Handler: string;
+          Runtime: string;
+          Timeout: number;
+          FunctionUrlConfig: Record<string, string>;
+          Environment: { Variables: Record<string, unknown> };
+        };
+      };
+    };
+  };
+  const fn = template.Resources.InstantMcpFunction.Properties;
+  const variables = fn.Environment.Variables;
+  const pkg = JSON.parse(read("deploy/lambda/function/package.json")) as {
+    type: string;
+    version?: string;
+    dependencies: Record<string, string>;
+  };
+
+  it("the function is one line that exports the package's handler", () => {
+    const code = read("deploy/lambda/function/index.mjs")
+      .split("\n")
+      .filter((line) => line !== "" && !line.startsWith("//"));
+    expect(code).toEqual(['export { handler } from "instant-mcp/lambda";']);
+    expect(fn.CodeUri).toBe("function/");
+    expect(fn.Handler).toBe("index.handler");
+    // The entry is one of the package's exports.
+    const exported = (
+      JSON.parse(read("package.json")) as { exports: Record<string, unknown> }
+    ).exports;
+    expect(exported["./lambda"]).toEqual({
+      types: "./dist/lambda/index.d.ts",
+      default: "./dist/lambda/index.js",
+    });
+  });
+
+  it("depends on instant-mcp alone, at the version of this source", () => {
+    // Release Please writes the version of each release here
+    // (release-please-config.json), so the recipe installs the release it
+    // was published with. `sam build` needs the package to have a version.
+    expect(pkg.dependencies).toEqual({
+      "instant-mcp": (JSON.parse(read("package.json")) as { version: string })
+        .version,
+    });
+    expect(pkg.version).toBeDefined();
+    const extra = (
+      JSON.parse(read("release-please-config.json")) as {
+        packages: { ".": { "extra-files": unknown[] } };
+      }
+    ).packages["."]["extra-files"];
+    expect(extra).toContainEqual({
+      type: "json",
+      path: "deploy/lambda/function/package.json",
+      jsonpath: "$.dependencies['instant-mcp']",
+    });
+  });
+
+  it("runs on a Node.js the package supports", () => {
+    const major = /^nodejs(\d+)\.x$/.exec(fn.Runtime)?.[1];
+    const minimum = /^>=(\d+)\./.exec(
+      (JSON.parse(read("package.json")) as { engines: { node: string } })
+        .engines.node,
+    )?.[1];
+    expect(Number(major)).toBeGreaterThanOrEqual(Number(minimum));
+    expect(read("scripts/lambda-smoke.mjs")).toContain(
+      `public.ecr.aws/lambda/nodejs:${major}"`,
+    );
+  });
+
+  it("serves a packaged description, pinned by its hash", () => {
+    expect(variables["INSTANT_MCP_API"]).toBe("openapi.json");
+    expect(variables["INSTANT_MCP_API_SHA256"]).toEqual({ Ref: "ApiSha256" });
+  });
+
+  it("takes the secrets as parameters that are not echoed, and holds none", () => {
+    expect(variables["INSTANT_MCP_SERVER_TOKEN"]).toEqual({
+      Ref: "ServerToken",
+    });
+    expect(variables["INSTANT_MCP_TOKEN"]).toEqual({ Ref: "ApiToken" });
+    expect(template.Parameters["ServerToken"]).toMatchObject({ NoEcho: true });
+    expect(template.Parameters["ServerToken"]?.Default).toBeUndefined();
+    expect(template.Parameters["ApiToken"]).toMatchObject({
+      NoEcho: true,
+      Default: "",
+    });
+  });
+
+  it("sets variables that a function accepts once the token is set", () => {
+    const env = Object.fromEntries(
+      Object.entries(variables).filter(
+        (entry): entry is [string, string] => typeof entry[1] === "string",
+      ),
+    );
+    const read = readServeEnv({
+      ...env,
+      INSTANT_MCP_API_SHA256: "0".repeat(64),
+      INSTANT_MCP_SERVER_TOKEN: "t".repeat(43),
+      // The default of the ApiToken parameter: no credential.
+      INSTANT_MCP_TOKEN: "",
+    });
+    if (!read.ok) throw new Error(read.message);
+    expect(read.value.source).toBe("openapi.json");
+    expect(read.value.server.auth).toEqual({
+      type: "bearer",
+      env: ["INSTANT_MCP_SERVER_TOKEN"],
+    });
+    expect(read.value.allowPrivateNetwork).toBe(false);
+    // Nothing a function does not read.
+    for (const name of ["INSTANT_MCP_TRANSPORT", "INSTANT_MCP_HOST", "PORT"])
+      expect(variables[name]).toBeUndefined();
+  });
+
+  it("exposes the three read operations of the weather example", () => {
+    const example = parse(read("examples/nws/instant-mcp.yaml")) as {
+      api: { baseUrl: string };
+      operations: Record<string, unknown>;
+    };
+    expect(variables["INSTANT_MCP_BASE_URL"]).toBe(example.api.baseUrl);
+    expect(
+      String(variables["INSTANT_MCP_OPERATIONS"]).split(",").sort(),
+    ).toEqual(Object.keys(example.operations).sort());
+  });
+
+  it("answers whole responses on a function URL, within the function's time", () => {
+    expect(fn.FunctionUrlConfig).toEqual({
+      AuthType: "NONE",
+      InvokeMode: "BUFFERED",
+    });
+    // http.timeoutMs (30 s by default) plus the 5 s the transport adds.
+    expect(fn.Timeout).toBeGreaterThan(35);
+  });
+});

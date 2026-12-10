@@ -185,6 +185,7 @@ Until 1.0 the configuration schema may still change.
 | [Claude Desktop extension](docs/how-to/install-in-claude-desktop.md) (`instant-mcp.mcpb`): install from a file, with a form | Attached to each release since 0.5.0; not yet installed by hand in Claude Desktop |
 | Container image `ghcr.io/aiproductlabs/instant-mcp` (amd64 and arm64)    | Published with each release since 0.4.0; see [Run with Docker](docs/how-to/run-with-docker.md) |
 | Deploy recipe for Fly.io: a `fly.toml` for the published image, and what every deployment needs | In the repository, in [`deploy/fly/`](deploy/fly/README.md) and [Deploy to a host](docs/deploy.md); not yet run against a Fly.io account |
+| AWS Lambda function behind a function URL or an API Gateway HTTP API: the `instant-mcp/lambda` entry and an AWS SAM template | In the repository, in [`deploy/lambda/`](deploy/lambda/README.md); run in Lambda's runtime image, not yet deployed to an AWS account |
 
 ## Links
 

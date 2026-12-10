@@ -93,6 +93,9 @@ A change to the `Dockerfile`, to `examples/docker/` or to the image's smoke test
 A change to `src/keychain/`, to the `secret` command or to the credential providers also runs the
 `Keychain` workflow: see [Keychain](#keychain).
 
+A change to `src/lambda/`, to the HTTP transport, to `deploy/lambda/` or to the function's smoke
+test also runs the `Lambda` workflow: see [The Lambda entry](#the-lambda-entry).
+
 ### Keychain
 
 `credentials.keychain` reads the operating system's keychain through the platform's own command:
@@ -318,7 +321,8 @@ the only module `exports` in `package.json` lets one reach. Users read about it 
   module's internals to save writing one. The provider interfaces (credentials, policy, HTTP
   client, cache) stay internal (constitution, principle IV).
 - **No side effects on import, and no `process.env`.** A function that needs a secret or an
-  override takes an `env` argument; nothing in `src/lib/` writes to stdout or stderr.
+  override takes an `env` argument; nothing in `src/lib/` writes to stdout or stderr. The one
+  exception is the package's other entry: see [The Lambda entry](#the-lambda-entry).
 - **A token that authenticates a caller is redacted in two places:** the tool result and the
   log entry, because an argument is encoded into the logged path. A function in `src/lib/` that
   is given such a token, or reads one, passes it to `registerSecrets` in
@@ -329,6 +333,32 @@ the only module `exports` in `package.json` lets one reach. Users read about it 
 - **The CLI uses the entry.** `validate` and `serve` load the configuration with `loadConfig` and
   build the runtime with `createRuntime`, imported from `src/index.ts`. Do not give the CLI a
   second way to do either.
+
+### The Lambda entry
+
+[`src/lambda/index.ts`](src/lambda/index.ts) is `instant-mcp/lambda`, the second entry in
+`exports`: the handler of an AWS Lambda function. Users read about it in
+[Deploy to AWS Lambda](deploy/lambda/README.md).
+
+- **It exports `handler` and its types, and nothing else.** `test/lambda/entry.test.ts` and
+  `npm run smoke:pack` check the list. It is the one module that reads `process.env` and writes
+  to standard error when it is imported, because Lambda imports it to start the function.
+- **The adapter is outside the core** (constitution, principle V). `src/lambda` converts events
+  and reads the environment. Every check on a request is made by `McpRequestHandler` in
+  `src/transport/http.ts`, once for both of its forms: do not add a check to `src/lambda` that
+  the HTTP transport should also make.
+- **A rule a function adds is a refusal to start**, tested in `test/lambda/handler.test.ts`: no
+  inbound authentication, a description that would be downloaded, a missing hash.
+- **`node scripts/lambda-smoke.mjs`** builds the function of `deploy/lambda/` from the checkout
+  and runs it in Lambda's own Node.js image, against the pet store mock in the same container,
+  with the events of a function URL and of an API Gateway HTTP API. It needs Docker and calls
+  nothing outside the machine. The [`Lambda` workflow](.github/workflows/lambda.yml) runs it on
+  pull requests that change those files, so it is not a required check. With `--measure <n>` it
+  prints how long the function takes to initialize; the figures in `deploy/lambda/README.md` and
+  the spec come from it.
+- **The events in `test/fixtures/lambda/`** are the examples of the AWS documentation. Replace
+  them with events recorded from a deployed function when someone has deployed one.
+- **Not checked by a test:** AWS itself. The recipe's page states what was verified and when.
 
 ## Dependencies
 
@@ -556,7 +586,7 @@ commit message box of the "Squash and merge" dialog, below the title, after an e
 The tag-based path still works and is how pre-releases are made. In a pull request, set the version
 with `npm version X.Y.Z --no-git-tag-version`, add a `## [X.Y.Z] - YYYY-MM-DD` section and a
 `[X.Y.Z]: <url>` link line to `CHANGELOG.md`, update `.release-please-manifest.json` to the
-same version, set both `version` fields in `server.json` to it, and change the version in the README paragraph under "Which version this page
+same version, set both `version` fields in `server.json` to it, set the `instant-mcp` dependency in `deploy/lambda/function/package.json` to it, and change the version in the README paragraph under "Which version this page
 describes" (once in the sentence, once in the link below it). Merge it, then an admin tags the merge commit and pushes the tag:
 
 ```sh

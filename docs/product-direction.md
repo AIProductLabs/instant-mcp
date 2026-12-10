@@ -13,7 +13,7 @@ The project should remain approachable to developers and technically curious use
 | Local process | Config file and environment variables | Runs beside an agent over stdio |
 | Local container | Mounted config and environment variables | Provides repeatable local isolation |
 | Self-hosted container | Operator-managed config and secrets | Portable deployment on an OCI-compatible platform |
-| Serverless function | Platform environment and secret store | Possible adapter after transport and platform fit are established |
+| Serverless function | Platform environment and secret store | An adapter for AWS Lambda (`instant-mcp/lambda`), behind a function URL or an API Gateway HTTP API. Other platforms are not built |
 
 The OCI container is the portability baseline. Deployment recipes can be added when useful; provider-specific integrations are not required for the core utility.
 
