@@ -104,11 +104,14 @@ assertion changed: the counter file is beside the store.
 - **FR-001**: `FileSecretStore` MUST take `shared`. A shared store MUST hold its lock for one
   change, wait for another holder's change, and be open in several processes at once.
 - **FR-002**: Every write to a store, shared or not, MUST raise a change counter kept in
-  `<path>.change`, replaced by rename, after the store file is replaced. The file MUST carry the
+  `<path>.change`, replaced by rename, before the store file is replaced. The file MUST carry the
   same number.
-- **FR-003**: A shared store MUST compare the counter before every read and, under the lock,
-  before every change, and MUST read the file again when it is not the number its copy was read
-  at. A counter that is missing or unreadable MUST count as moved.
+- **FR-003**: A shared store MUST compare the counter before every read, and MUST read the file
+  again unless the counter is the number its copy was read at and the number in the file the
+  copy came from. A counter that is missing or unreadable MUST count as moved. Under the lock,
+  before every change, it MUST read the file whatever the counter says. A writer that stops at
+  any point MUST NOT leave a state in which another process's later write undoes a change that
+  reached the file.
 - **FR-004**: `transact` MUST run reads and writes as one change: under the lock, from the file
   as it is, written together or not at all, and nothing written when it throws.
 - **FR-005**: A person's upstream tokens, each sign-in and each signing key MUST be a record of

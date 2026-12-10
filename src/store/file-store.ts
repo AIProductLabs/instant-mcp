@@ -403,11 +403,12 @@ export class FileSecretStore implements SecretStore {
   readonly #shared: boolean;
   readonly #lockWaitMs: number;
   readonly #platform: NodeJS.Platform;
-  // The change counter the records in memory were read at or written with.
-  // Undefined when the counter file could not be read or written: nothing
-  // then equals it, and a shared store reads the file again.
+  // The change counter as this process last read or wrote it. Undefined
+  // when the counter file could not be read.
   #seen: number | undefined;
-  // The counter inside the file, which outlives the loss of the counter file.
+  // The number inside the file the records in memory came from. A writer
+  // raises the counter first and then replaces the file with that number in
+  // it, so the records in memory are the store's only while the two agree.
   #docChange: number;
   // Raised whenever the records in memory are replaced.
   #epoch = 0;
@@ -478,9 +479,9 @@ export class FileSecretStore implements SecretStore {
         // Made now, so that a path that cannot be written stops the start
         // and not the first sign-in.
         if (!existed) await store.#commit(records);
-        // A counter that was lost, or that a write did not reach.
-        else if (seen === undefined || seen < change)
-          await store.#raise(change);
+        // A counter that was lost, or a write that raised it and did not
+        // reach the file: written again, so that the two agree.
+        else if (seen !== change) await store.#commit(records);
       }
       if (shared) release?.();
       return store;
@@ -797,15 +798,27 @@ export class FileSecretStore implements SecretStore {
 
   /**
    * A shared store's copy in memory is not trusted past a change of the
-   * counter: when the counter is not the one the copy was read at, the file
-   * is read again. The counter is read first, so what is then remembered is
-   * never newer than the records beside it.
+   * counter. A writer raises the counter before it replaces the file, and
+   * puts the same number in the file. So the copy is the store's while the
+   * counter is the one it was read at and is the number in the file it was
+   * read from; otherwise the file is read again. A writer that stopped
+   * between the two leaves them apart, and every read then goes to the file
+   * until the next change.
+   *
+   * `underLock`: before a change. The file is then read whatever the
+   * counter says: what is written next replaces it, and must start from it.
    */
-  async #refresh(): Promise<void> {
+  async #refresh(underLock = false): Promise<void> {
     if (!this.#shared) return;
     for (;;) {
       const counter = await readChangeCounter(this.path);
-      if (counter !== undefined && counter === this.#seen) return;
+      if (
+        !underLock &&
+        counter !== undefined &&
+        counter === this.#seen &&
+        counter === this.#docChange
+      )
+        return;
       const epoch = this.#epoch;
       const { records, change } = await readStoreFile(
         this.path,
@@ -823,29 +836,26 @@ export class FileSecretStore implements SecretStore {
     }
   }
 
-  /** Replaces the file with `records`, then raises the change counter. */
+  /**
+   * Raises the change counter, then replaces the file with `records` and
+   * that number. In this order a process that holds a copy sees the counter
+   * move before the file changes, also when this one stops in between.
+   */
   async #commit(records: Records): Promise<void> {
     const change = Math.max(this.#seen ?? 0, this.#docChange) + 1;
+    try {
+      await writeChangeCounter(this.path, change);
+    } catch (error) {
+      throw new StoreError(
+        "io",
+        `cannot write the store file ${this.path}: its change counter could not be written (${ioReason(error)}), so nothing was changed`,
+      );
+    }
+    this.#seen = change;
     await this.#write(records, change);
     this.#records = records;
     this.#docChange = change;
     this.#epoch += 1;
-    await this.#raise(change);
-  }
-
-  async #raise(change: number): Promise<void> {
-    try {
-      await writeChangeCounter(this.path, change);
-      this.#seen = change;
-    } catch (error) {
-      this.#seen = undefined;
-      // The file was replaced and the counter was not raised. The next
-      // process to open the store, or to change it, raises it.
-      throw new StoreError(
-        "io",
-        `the store ${this.path} was changed, and its change counter could not be written: ${ioReason(error)}. A running server sees the change after the next one that succeeds`,
-      );
-    }
   }
 
   #dead(record: StoredRecord, now: number): boolean {
@@ -915,14 +925,15 @@ export class FileSecretStore implements SecretStore {
         ? await acquireStoreLockWaiting(this.path, this.#lockWaitMs)
         : undefined;
       try {
-        // Under the lock, so nothing another process wrote is undone.
-        await this.#refresh();
+        // Under the lock, and from the file whatever the counter says, so
+        // nothing another process wrote is undone.
+        await this.#refresh(true);
         const draft = new Map(this.#records);
         const { changed, result } = edit(draft);
-        if (changed) await this.#commit(draft);
-        // A counter an earlier change did not reach.
-        else if (this.#shared && this.#seen === undefined)
-          await this.#raise(this.#docChange);
+        // Also when the counter and the file do not agree: a counter that
+        // was lost, or a write that did not reach the file.
+        if (changed || (this.#shared && this.#seen !== this.#docChange))
+          await this.#commit(draft);
         return result;
       } finally {
         release?.();

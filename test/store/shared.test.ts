@@ -67,6 +67,10 @@ async function open(options: FileSecretStoreOptions): Promise<FileSecretStore> {
   return store;
 }
 
+function docChange(path: string): number {
+  return (JSON.parse(readFileSync(path, "utf8")) as { change: number }).change;
+}
+
 function counter(path: string): number {
   return Number(readFileSync(changePath(path), "utf8"));
 }
@@ -151,10 +155,11 @@ describe("a shared store", () => {
     const before = counter(path);
     rmSync(changePath(path));
     const command = await open({ path, keys });
-    // Opening found the file's own number and wrote it back.
-    expect(counter(path)).toBe(before);
-    await command.delete(ALICE);
+    // Opening wrote the counter and the file again, with one number.
     expect(counter(path)).toBe(before + 1);
+    expect(docChange(path)).toBe(before + 1);
+    await command.delete(ALICE);
+    expect(counter(path)).toBe(before + 2);
     expect(await server.get(ALICE)).toBeUndefined();
 
     // Lost while only the server has it open, or holding something else.
@@ -166,17 +171,20 @@ describe("a shared store", () => {
       const at = counter(path);
       damage();
       expect(await server.get(BOB)).toBe("b-1");
+      // The next change, also one that changes nothing, makes it again.
       expect(await server.delete({ ...ALICE, name: "none" })).toBe(false);
-      expect(counter(path)).toBe(at);
+      expect(counter(path)).toBe(at + 1);
+      expect(docChange(path)).toBe(at + 1);
     }
   });
 
-  it("says so when the counter cannot be written, and writes it with the next change", async () => {
+  it("changes nothing when the counter cannot be written", async () => {
     const { path, keys } = fresh();
     const server = await open({ path, keys });
     await server.put(ALICE, "a-1");
     const command = await open({ path, keys });
     const at = counter(path);
+    const file = readFileSync(path, "utf8");
     // Something that cannot be renamed over.
     rmSync(changePath(path));
     mkdirSync(join(changePath(path), "in-the-way"), { recursive: true });
@@ -187,21 +195,23 @@ describe("a shared store", () => {
     expect(error).toBeInstanceOf(StoreError);
     expect(error?.code).toBe("io");
     expect(error?.message).toContain("its change counter could not be written");
-    // The change is in the file, and no temporary file is left.
+    expect(error?.message).toContain("so nothing was changed");
+    // The counter goes first, so the file is as it was. Nothing is left over.
+    expect(readFileSync(path, "utf8")).toBe(file);
     expect(readdirSync(join(path, "..")).sort()).toEqual([
       "store.db",
       "store.db.change",
     ]);
-    // Without a counter every read goes to the file: the server sees it.
-    expect(await server.get(ALICE)).toBeUndefined();
+    expect(await server.get(ALICE)).toBe("a-1");
+    expect(await command.get(ALICE)).toBe("a-1");
     await expect(
       FileSecretStore.open({ path, keys, shared: true }),
     ).rejects.toMatchObject({ code: "io" });
 
     rmSync(changePath(path), { recursive: true });
-    // A change that changes nothing still leaves the counter behind it.
-    expect(await command.delete(ALICE)).toBe(false);
+    expect(await command.delete(ALICE)).toBe(true);
     expect(counter(path)).toBe(at + 1);
+    expect(await server.get(ALICE)).toBeUndefined();
   });
 
   it("does not let an older counter file take the number back", async () => {
@@ -212,9 +222,71 @@ describe("a shared store", () => {
     const at = counter(path);
     writeFileSync(changePath(path), "0\n");
     const next = await open({ path, keys });
-    expect(counter(path)).toBe(at);
-    await next.put(BOB, "b-1");
     expect(counter(path)).toBe(at + 1);
+    await next.put(BOB, "b-1");
+    expect(counter(path)).toBe(at + 2);
+  });
+
+  // PR #194, review: a writer that stops between its two renames must not
+  // leave another process with a copy it takes for the store's.
+  describe("a writer that stopped half way", () => {
+    /** The store as a writer leaves it that is killed after its first rename. */
+    async function stopped(path: string, keys: StoreKeys): Promise<void> {
+      const file = readFileSync(path, "utf8");
+      const writer = await open({ path, keys });
+      await writer.delete(ALICE);
+      // The counter was raised; the file never arrived.
+      writeFileSync(path, file);
+    }
+
+    it("has raised the counter before the file changes", async () => {
+      const { path, keys } = fresh();
+      const server = await open({ path, keys });
+      await server.put(ALICE, "a-1");
+      await server.put(BOB, "b-1");
+      const at = counter(path);
+      await stopped(path, keys);
+      expect(counter(path)).toBe(at + 1);
+      expect(docChange(path)).toBe(at);
+      // The removal did not happen, and the server says what the file says.
+      expect(await server.get(ALICE)).toBe("a-1");
+      // It does not keep a copy while the two disagree: a change made to the
+      // file alone is seen at the next read.
+      const doc = JSON.parse(readFileSync(path, "utf8")) as {
+        records: { owner: string }[];
+      };
+      doc.records = doc.records.filter((r) => r.owner !== "alice");
+      writeFileSync(path, JSON.stringify(doc));
+      expect(await server.get(ALICE)).toBeUndefined();
+      // The next change puts them together again, past both.
+      await server.put(BOB, "b-2");
+      expect(counter(path)).toBe(at + 2);
+      expect(docChange(path)).toBe(at + 2);
+      expect(await server.refresh()).toBe(false);
+    });
+
+    it("does not have a removal undone by the next write, whatever the counter says", async () => {
+      const { path, keys } = fresh();
+      const server = await open({ path, keys });
+      await server.put(ALICE, "a-1");
+      await server.put(BOB, "b-1");
+      expect(await server.get(ALICE)).toBe("a-1");
+      // The state the review describes: the file was replaced, without
+      // Alice, and the counter is the one the server's copy was read at.
+      const doc = JSON.parse(readFileSync(path, "utf8")) as {
+        change: number;
+        records: { owner: string }[];
+      };
+      doc.records = doc.records.filter((r) => r.owner !== "alice");
+      doc.change += 1;
+      writeFileSync(path, JSON.stringify(doc));
+      // An unrelated write by the server starts from the file.
+      await server.put(BOB, "b-2");
+      const after = await open({ path, keys });
+      expect(await after.get(ALICE)).toBeUndefined();
+      expect(await after.get(BOB)).toBe("b-2");
+      expect(await server.get(ALICE)).toBeUndefined();
+    });
   });
 
   it("waits for a lock another holds, and gives up with the same error", async () => {

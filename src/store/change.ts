@@ -76,8 +76,11 @@ export async function readChangeCounter(
 
 /**
  * Replaces the counter, by rename: a reader sees the old number or the new
- * one. Called while holding the store's lock, after the store file itself
- * was replaced, so a reader that sees the new number finds the new file.
+ * one. Called while holding the store's lock, before the store file itself
+ * is replaced with the same number in it. A process that holds a copy of
+ * the store therefore sees the counter move before the file does, and one
+ * that reads in between finds a file that does not carry the counter's
+ * number, and does not keep what it read.
  */
 export async function writeChangeCounter(
   path: string,

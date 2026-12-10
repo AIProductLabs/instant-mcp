@@ -24,20 +24,25 @@ signing keys. `instant-mcp auth` is a thin command over that. No dependency is a
 
 ## How a shared store stays right
 
-- **Order of a write**: under the lock, read the counter; read the file again if it moved; make
-  the change on a copy; replace the file, with the next number in it; replace the counter. The
-  lock is released after both.
-- **Order of a read**: read the counter; if it is the number the copy in memory was read at,
-  answer from the copy; otherwise read the file, and remember the counter that was read *before*
-  the file. So the remembered number is never newer than the records beside it: a reader that
-  catches a writer between its two renames has new records and an old number, and reads once
-  more next time. The opposite, old records under a new number, cannot be made.
-- **A counter write that fails** after the file was replaced: the change is in the file and the
-  caller gets an error that says so. The number in the file is ahead of the counter file. Opening
-  the store to write, and the next change under the lock, write it. Until then a running server
-  has not seen the change, which the message says.
+- **Order of a write**: under the lock, read the file, whatever the counter says; make the
+  change on a copy; replace the counter with the next number; replace the file, with that number
+  in it. The lock is released after both.
+- **Order of a read**: read the counter; answer from the copy in memory if the counter is the
+  one the copy was read at *and* is the number in the file the copy came from; otherwise read
+  the file. Because the counter moves before the file does, a copy that passes this check is
+  older than no finished write. A reader that catches a writer between its two renames reads the
+  old file under the new counter: the two numbers differ, so it answers from that file once (the
+  write has not happened yet) and reads again next time.
+- **A writer that stops between the two** (killed, or the file could not be written) leaves the
+  counter ahead of the file, and the file unchanged: the change did not happen, and no process
+  takes its copy for current until the next change writes both again. The first version of this
+  change wrote the file first; a writer killed in between then left a changed file under an
+  unchanged counter, and the next write by a process with a copy put back what was removed
+  (review of PR #194). With the counter first there is no such state, and a change does not
+  rely on the counter at all.
+- **A counter write that fails**: nothing was changed, and the error says so.
 - **A counter file that is lost or damaged** reads as "moved", so every read goes to the file
-  until a writer makes it again from the number in the file.
+  until a change, or opening the store to write, writes the counter and the file again.
 - **A read racing a change of the same process**: a read that started reading the file before
   the change finished would put older records back in memory. Each replacement of the records in
   memory is counted, and a read that finds the count moved while it was reading starts over.
