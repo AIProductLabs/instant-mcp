@@ -42,8 +42,15 @@ forgery vector.
   token MUST NOT be forwarded upstream as an API credential.
 - Cached authenticated responses MUST NOT be shared across credential identities unless the
   upstream response explicitly permits shared caching (RFC 9111).
+- Credentials that Instant MCP obtains or creates while it runs (for example a person's upstream
+  tokens, or a signing key) and keeps in storage of its own MUST be encrypted at rest with a key
+  that is not kept with them. The key is resolved like any other secret: it MUST NOT be in the
+  store or in an ordinary configuration document. A copy of the store without the key MUST NOT
+  yield a credential.
 
-Rationale: the tool output and logs reach agents and operators who must never see credentials.
+Rationale: the tool output and logs reach agents and operators who must never see credentials, and
+a store of credentials is copied, backed up and mounted by people and systems that must not gain
+the accounts in it.
 
 ### IV. Small Internal Interfaces with Simple Defaults
 
@@ -76,8 +83,8 @@ Rationale: one runtime and one schema keep local and self-hosted behavior identi
 
 - Every safety boundary in Principles I–III MUST have automated tests covering both the allowed and
   the rejected path: operation allowlisting, write and cache opt-in, origin pinning against tool
-  arguments, private/loopback/metadata rejection, redirect and DNS revalidation, and secret
-  redaction.
+  arguments, private/loopback/metadata rejection, redirect and DNS revalidation, secret
+  redaction, and the encryption of stored credentials.
 - A change that touches a safety boundary MUST NOT merge without those tests passing in CI.
 - Bug fixes in a safety boundary MUST add a regression test.
 
@@ -114,4 +121,4 @@ they conflict with this document, amend one so they agree.
   adding a principle or section or materially expanding guidance, PATCH for clarifications.
 - Plans produced with `/speckit-plan` MUST include a constitution check against the current version.
 
-**Version**: 1.0.0 | **Ratified**: 2026-12-06 | **Last Amended**: 2026-12-06
+**Version**: 1.1.0 | **Ratified**: 2026-12-06 | **Last Amended**: 2026-12-10
