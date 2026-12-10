@@ -7,9 +7,9 @@ The extension is a file named `instant-mcp.mcpb`. It contains Instant MCP and ru
 [`serve --api`](run-from-an-api-url.md) with what you enter in the form, so it exposes read
 operations only (GET, HEAD, OPTIONS). It is attached to each release after 0.4.0.
 
-> Nobody has yet recorded installing this extension in Claude Desktop by hand: see
-> [Clients](../clients.md#the-claude-desktop-extension). What is tested automatically is listed
-> under [What is checked](#what-is-checked). If a step below does not match what you see, please
+> Installing this extension by hand and calling a tool was checked with 0.7.0: see
+> [Clients](../clients.md#the-claude-desktop-extension), which records what was checked. What is
+> tested automatically is listed under [What is checked](#what-is-checked). If a step below does not match what you see, please
 > [open an issue](https://github.com/AIProductLabs/instant-mcp/issues).
 
 ## Steps
