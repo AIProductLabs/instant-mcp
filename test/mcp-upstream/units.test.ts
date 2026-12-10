@@ -1,4 +1,9 @@
 import { describe, expect, it } from "vitest";
+import type { UpstreamPoster } from "../../src/mcp-upstream/index.js";
+import {
+  PostTransport,
+  withPostContext,
+} from "../../src/transport/upstream/index.js";
 import {
   EventStreamReader,
   parseUpstreamUrl,
@@ -34,6 +39,20 @@ describe("EventStreamReader", () => {
       "two",
       "three",
     ]);
+  });
+
+  it("gives an event that ends with CR at once, without waiting for another byte", () => {
+    const reader = new EventStreamReader();
+    // The blank line's CR is the last byte, and the stream stays open.
+    expect(reader.push(bytes('data: {"a":1}\r\r'))).toEqual(['{"a":1}']);
+    expect(reader.push(bytes("data: two\r"))).toEqual([]);
+    expect(reader.push(bytes("\r"))).toEqual(["two"]);
+    // CRLF whose halves arrive apart: the LF is not a second line end.
+    expect(reader.push(bytes("data: three\r"))).toEqual([]);
+    expect(reader.push(bytes("\n"))).toEqual([]);
+    expect(reader.push(bytes("data: more\r"))).toEqual([]);
+    expect(reader.push(bytes("\n\r"))).toEqual(["three\nmore"]);
+    expect(reader.push(bytes("\ndata: four\n\n"))).toEqual(["four"]);
   });
 
   it("joins data lines, and drops comments, other fields and other events", () => {
@@ -136,5 +155,54 @@ describe("redactJson", () => {
     expect(redactJson(value, [])).toBe(value);
     expect(redactJson(value, [""])).toBe(value);
     expect(redactText("a b", ["b"])).toBe("a [REDACTED]");
+  });
+});
+
+describe("PostTransport after the client closed", () => {
+  it("sends nothing: a notification is dropped, a request is refused", async () => {
+    let posts = 0;
+    const poster = {
+      post: () => {
+        posts++;
+        return Promise.resolve();
+      },
+    } as unknown as UpstreamPoster;
+    const shutdown = new AbortController();
+    const transport = new PostTransport(poster, 1000, shutdown.signal);
+    await transport.send({ jsonrpc: "2.0", method: "notifications/x" });
+    expect(posts).toBe(1);
+
+    shutdown.abort();
+    await transport.send({
+      jsonrpc: "2.0",
+      method: "notifications/cancelled",
+      params: { requestId: 1 },
+    });
+    await transport.send({ jsonrpc: "2.0", id: 1, result: {} });
+    const context = {
+      deadline: Date.now() + 1000,
+      timeoutMs: 1000,
+      isWrite: false,
+      maxBytes: 0,
+      bytes: 0,
+      secrets: [],
+    };
+    await expect(
+      withPostContext(context, () =>
+        transport.send({ jsonrpc: "2.0", id: 2, method: "tools/list" }),
+      ),
+    ).rejects.toMatchObject({ code: "cancelled" });
+    expect(posts).toBe(1);
+  });
+
+  it("refuses a request that has no call's limits", async () => {
+    const transport = new PostTransport(
+      {} as UpstreamPoster,
+      1000,
+      new AbortController().signal,
+    );
+    await expect(
+      transport.send({ jsonrpc: "2.0", id: 1, method: "tools/list" }),
+    ).rejects.toThrow("limits of a call");
   });
 });

@@ -215,6 +215,43 @@ describe("an upstream that says the secrets back", () => {
     expect(printed(error)).not.toContain(assigned);
   });
 
+  it.each([
+    ["the session id it assigned", (assigned: string) => assigned],
+    ["the credential", () => "upstream-Tok3n-plain.123"],
+  ])(
+    "has %s redacted from the revision it claims to speak",
+    async (_name, claim) => {
+      // A value that looks like a revision: letters, digits, dots and dashes.
+      const assigned = "session-1a2b3c4d.5e6f";
+      const token = "upstream-Tok3n-plain.123";
+      const { upstream, client } = await start(bearer(token), { token });
+      upstream.switches.intercept = (request, res) => {
+        res
+          .writeHead(200, {
+            "content-type": "application/json",
+            "mcp-session-id": assigned,
+          })
+          .end(
+            JSON.stringify({
+              jsonrpc: "2.0",
+              id: (JSON.parse(request.body) as { id: number }).id,
+              result: {
+                protocolVersion: claim(assigned),
+                capabilities: {},
+                serverInfo: { name: "x", version: "1" },
+              },
+            }),
+          );
+        return true;
+      };
+      const error = await failure(client.listTools());
+      expect(error.code).toBe("upstream-protocol");
+      expect(printed(error)).not.toContain(assigned);
+      expect(printed(error)).not.toContain(token);
+      expect(error.message).toContain("that is not known");
+    },
+  );
+
   it("has a credential in another header redacted too, and what the provider lists", async () => {
     const key = "key-5up3r-53cr3t";
     const derived = "derived-signing-material";
@@ -352,6 +389,10 @@ describe("every failure", () => {
       .toBe(true);
     controller.abort(new Error(`reason with ${TOKEN}`));
     await cancelled;
+    // Before closing: closing drops whatever is still on its way.
+    await expect
+      .poll(() => upstream.rpc("notifications/cancelled").length)
+      .toBe(1);
     await client.close();
     await attempt(client.callTool(read("get_item", { id: "1" })));
 

@@ -9,6 +9,8 @@ export class EventStreamReader {
   private data: string[] = [];
   private event = "";
   private started = false;
+  /** The last line ended with "\r": a "\n" that comes next belongs to it. */
+  private afterCr = false;
 
   /** The data of the events that `chunk` completed, in order. */
   push(chunk: Uint8Array): string[] {
@@ -19,12 +21,18 @@ export class EventStreamReader {
     }
     const events: string[] = [];
     for (;;) {
-      const end = /\r\n|\n|\r/.exec(this.text);
+      // A "\r" ends its line at once, also at the very end of a piece: the
+      // event it completes is not held back for a byte that may never come.
+      // If it was the first half of a "\r\n", the "\n" is dropped here.
+      if (this.afterCr && this.text !== "") {
+        this.afterCr = false;
+        if (this.text.startsWith("\n")) this.text = this.text.slice(1);
+      }
+      const end = /\r|\n/.exec(this.text);
       if (end === null) break;
-      // A "\r" at the very end may be the first half of a "\r\n".
-      if (end[0] === "\r" && end.index === this.text.length - 1) break;
       const line = this.text.slice(0, end.index);
-      this.text = this.text.slice(end.index + end[0].length);
+      this.text = this.text.slice(end.index + 1);
+      this.afterCr = end[0] === "\r";
       const event = this.line(line);
       if (event !== undefined) events.push(event);
     }

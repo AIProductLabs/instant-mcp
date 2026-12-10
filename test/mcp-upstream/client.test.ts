@@ -449,6 +449,23 @@ describe("a call", () => {
     expect(answers[0]?.headers["mcp-session-id"]).toBe(upstream.sessions[0]);
   });
 
+  it("returns when an answer with CR line ends arrived, though the stream stays open", async () => {
+    const { upstream, client } = await start();
+    upstream.switches.intercept = (request, res) => {
+      if (request.rpcMethod !== "tools/call") return false;
+      res.writeHead(200, { "content-type": "text/event-stream" });
+      res.write(
+        `data: ${JSON.stringify({ jsonrpc: "2.0", id: rpcId(request), result: { content: [{ type: "text", text: "cr" }] } })}\r\r`,
+      );
+      return true;
+    };
+    const started = Date.now();
+    expect(textOf(await client.callTool(read("get_item", { id: "1" })))).toBe(
+      "cr",
+    );
+    expect(Date.now() - started).toBeLessThan(1500);
+  });
+
   it("returns when the answer arrived, though the upstream keeps the stream open", async () => {
     const { upstream, client } = await start();
     let dropped = false;
@@ -884,6 +901,60 @@ describe("closing", () => {
     const started = Date.now();
     await expect(hung.client.close()).resolves.toBeUndefined();
     expect(Date.now() - started).toBeLessThan(2500);
+  });
+
+  it.each([
+    ["an upstream without a session", { session: false }],
+    ["an upstream that does not let a session be ended", { session: true }],
+  ])("drops a call that is under way, for %s", async (_name, switches) => {
+    const { upstream, client } = await start(switches);
+    await client.listTools();
+    let dropped = false;
+    upstream.switches.intercept = (request, res) => {
+      if (request.method === "DELETE") {
+        res.writeHead(405).end();
+        return true;
+      }
+      if (request.rpcMethod !== "tools/call") return false;
+      // An answer that is begun and never ended: nothing but the client
+      // closing, or the time limit, lets go of this connection.
+      writeEventStream(res, [], { end: false });
+      res.on("close", () => (dropped = true));
+      return true;
+    };
+    const pending = failure(client.callTool(read("get_item", { id: "1" })));
+    await expect.poll(() => upstream.rpc("tools/call").length).toBe(1);
+    const started = Date.now();
+    await client.close();
+    const error = await pending;
+    expect(error.code).toBe("cancelled");
+    await expect.poll(() => dropped).toBe(true);
+    // Well inside the call's time limit of three seconds.
+    expect(Date.now() - started).toBeLessThan(1500);
+    // The upstream is not told of a cancelling: nothing follows the close.
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    expect(upstream.rpc("notifications/cancelled")).toHaveLength(0);
+    expect(upstream.requests.at(-1)?.method).toBe(
+      switches.session ? "DELETE" : "POST",
+    );
+  });
+
+  it("drops a handshake that is under way, and the calls that wait for it", async () => {
+    const { upstream, client } = await start();
+    let dropped = false;
+    upstream.switches.intercept = (request, res) => {
+      if (request.rpcMethod !== "initialize") return false;
+      res.on("close", () => (dropped = true));
+      return true;
+    };
+    const pending = failure(client.listTools());
+    await expect.poll(() => upstream.rpc("initialize").length).toBe(1);
+    const started = Date.now();
+    await client.close();
+    expect((await pending).code).toBe("cancelled");
+    await expect.poll(() => dropped).toBe(true);
+    expect(Date.now() - started).toBeLessThan(1500);
+    expect(upstream.requests).toHaveLength(1);
   });
 
   it("refuses what is asked afterwards, and sends nothing", async () => {

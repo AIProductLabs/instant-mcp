@@ -48,6 +48,12 @@ export class PostTransport implements Transport {
   constructor(
     private readonly poster: UpstreamPoster,
     private readonly timeoutMs: number,
+    /**
+     * Aborted when the client closes. The limits of a call include it, so
+     * an exchange under way is dropped then; this transport sends nothing
+     * afterwards.
+     */
+    private readonly shutdown: AbortSignal,
   ) {}
 
   start(): Promise<void> {
@@ -65,6 +71,13 @@ export class PostTransport implements Transport {
 
   async send(message: JSONRPCMessage): Promise<void> {
     const call = calls.getStore();
+    // Nothing is sent once the client closed: not the answer to a request
+    // of the upstream, and not the notice of a cancelling.
+    if (this.shutdown.aborted) {
+      if ("method" in message && "id" in message)
+        throw new UpstreamError("cancelled", "the server is shutting down");
+      return;
+    }
     const body = new TextEncoder().encode(JSON.stringify(message));
     const options = {
       ...(this.sessionId !== undefined && { sessionId: this.sessionId }),
@@ -82,6 +95,9 @@ export class PostTransport implements Transport {
       const context: PostContext = {
         deadline: waited ? call.deadline : Date.now() + budget,
         timeoutMs: waited ? call.timeoutMs : budget,
+        // Not the call's signal: the notice of a cancelling is sent after
+        // it aborted. The client's closing still ends it.
+        signal: this.shutdown,
         isWrite: false,
         maxBytes: 0,
         bytes: 0,

@@ -55,7 +55,8 @@ would make every call last until the time limit.
 
 1. **Given** an upstream with or without a session, answering with JSON or an event stream,
    **Then** the tools are listed and a tool is called with one `POST` for each message to the
-   configured URL, and no `GET`.
+   configured URL, and no `GET`. An event stream may end its lines with LF, CRLF or CR; an
+   answer is read as soon as its last byte arrived.
 2. **Given** several calls, also at once, **Then** there is one handshake for the process. It
    offers no client capability.
 3. **Given** a session id, **Then** it and the protocol revision are on every later request.
@@ -70,8 +71,9 @@ would make every call last until the time limit.
 7. **Given** a 401, **Then** the credential provider is told; a read is sent again once if the
    provider has a new credential, and a write never is.
 8. **Given** a cancelled call, **Then** the request is dropped and the upstream is told once.
-9. **Given** shutdown, **Then** the session is ended with `DELETE` within one second, and a 405 is
-   accepted.
+9. **Given** shutdown, **Then** every exchange that is under way is dropped (a call, a handshake,
+   a notification), nothing more is sent for them, and the session is ended with `DELETE` within
+   one second. A 405 is accepted.
 10. **Given** an upstream that answers the handshake with a revision the SDK does not speak,
     **Then** the error is `upstream-protocol` and names both.
 

@@ -23,7 +23,6 @@ import {
   parseUpstreamUrl,
   redactJson,
   redactText,
-  SESSION_END_TIMEOUT_MS,
   timedOut,
   UpstreamError,
   UpstreamPoster,
@@ -91,6 +90,8 @@ export class McpUpstreamClient implements UpstreamClient {
   private readonly version = readVersion();
   private connection: Promise<Connection> | undefined;
   private closed = false;
+  /** Aborted by `close`: every exchange that is under way is dropped. */
+  private readonly shutdown = new AbortController();
 
   /** Throws `UpstreamUrlError` for a URL that is not accepted. */
   constructor(options: McpUpstreamClientOptions) {
@@ -189,18 +190,16 @@ export class McpUpstreamClient implements UpstreamClient {
 
   async close(): Promise<void> {
     this.closed = true;
+    // First, so that no call, no handshake and no notice of a cancelling
+    // keeps a connection or a timer after this returns. The `DELETE` below
+    // has limits of its own.
+    this.shutdown.abort();
     const pending = this.connection;
     this.connection = undefined;
     if (pending === undefined) return;
-    // A handshake that is still running is not waited for beyond the bound.
-    let timer: NodeJS.Timeout | undefined;
-    const connection = await Promise.race([
-      pending.catch(() => undefined),
-      new Promise<undefined>((resolve) => {
-        timer = setTimeout(() => resolve(undefined), SESSION_END_TIMEOUT_MS);
-      }),
-    ]);
-    clearTimeout(timer);
+    // A handshake that was still running has just been dropped, and with
+    // it any session it was about to get: there is none to end.
+    const connection = await pending.catch(() => undefined);
     if (connection === undefined) return;
     const { transport } = connection;
     if (transport.sessionId !== undefined)
@@ -224,7 +223,10 @@ export class McpUpstreamClient implements UpstreamClient {
     const context: PostContext = {
       deadline: Date.now() + this.http.timeoutMs,
       timeoutMs: this.http.timeoutMs,
-      ...(options.signal !== undefined && { signal: options.signal }),
+      signal:
+        options.signal === undefined
+          ? this.shutdown.signal
+          : AbortSignal.any([options.signal, this.shutdown.signal]),
       isWrite,
       maxBytes,
       bytes: 0,
@@ -285,6 +287,7 @@ export class McpUpstreamClient implements UpstreamClient {
     // sends the reason with it: a fixed word, not whatever the caller's
     // signal carries.
     const cancel = new AbortController();
+    // At shutdown the notice is not sent: the transport sends nothing then.
     const onAbort = () => cancel.abort("cancelled");
     signal?.addEventListener("abort", onAbort, { once: true });
     context.failure = undefined;
@@ -343,8 +346,8 @@ export class McpUpstreamClient implements UpstreamClient {
         },
         Math.max(0, context.deadline - Date.now()),
       );
-      if (signal?.aborted) return onAbort();
-      signal?.addEventListener("abort", onAbort, { once: true });
+      // Attached in every case, so that a handshake that fails is never a
+      // rejection nobody handles.
       pending.then(
         (connection) => {
           done();
@@ -357,6 +360,8 @@ export class McpUpstreamClient implements UpstreamClient {
           reject(error);
         },
       );
+      if (signal?.aborted) return onAbort();
+      signal?.addEventListener("abort", onAbort, { once: true });
     });
   }
 
@@ -364,12 +369,17 @@ export class McpUpstreamClient implements UpstreamClient {
     const context: PostContext = {
       deadline: Date.now() + this.http.timeoutMs,
       timeoutMs: this.http.timeoutMs,
+      signal: this.shutdown.signal,
       isWrite: false,
       maxBytes: HANDSHAKE_MAX_BYTES,
       bytes: 0,
       secrets: [],
     };
-    const transport = new PostTransport(this.poster, this.http.timeoutMs);
+    const transport = new PostTransport(
+      this.poster,
+      this.http.timeoutMs,
+      this.shutdown.signal,
+    );
     // No capability: the upstream is offered nothing to ask for.
     const client = new Client(
       { name: "instant-mcp", version: this.version },
@@ -397,7 +407,7 @@ export class McpUpstreamClient implements UpstreamClient {
           )
             throw new UpstreamError(
               "upstream-protocol",
-              `the upstream MCP server speaks protocol revision ${revision(offered)}; Instant MCP speaks ${LATEST_PROTOCOL_VERSION} and earlier`,
+              `the upstream MCP server speaks protocol revision ${revision(offered, context.secrets)}; Instant MCP speaks ${LATEST_PROTOCOL_VERSION} and earlier`,
             );
           throw this.failure(error, context);
         }
@@ -460,9 +470,14 @@ function definitionOf(tool: {
   return definition as unknown as UpstreamToolDefinition;
 }
 
-/** A protocol revision the upstream named, safe to print. */
-function revision(value: unknown): string {
-  return typeof value === "string" && /^[0-9A-Za-z.-]{1,32}$/.test(value)
+/**
+ * A protocol revision the upstream named, safe to print. It is text of the
+ * upstream like any other: one that repeats the credential or the session
+ * id has it redacted, and what is left is then not a revision.
+ */
+function revision(value: unknown, secrets: readonly string[]): string {
+  return typeof value === "string" &&
+    /^[0-9A-Za-z.-]{1,32}$/.test(redactText(value, secrets))
     ? value
     : "that is not known";
 }
