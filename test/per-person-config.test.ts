@@ -5,7 +5,7 @@
 // configuration.
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { run, type CliIo } from "../src/cli/run.js";
 import {
@@ -175,7 +175,8 @@ describe("server.auth.type: upstream", () => {
 
   it("resolves the store's path like any other store", () => {
     expect(load(doc()).store).toMatchObject({
-      path: "/etc/instant-mcp/store.db",
+      // Resolved from the directory of the file, as the platform writes paths.
+      path: resolve(dirname(SOURCE), "store.db"),
       keyEnv: ["INSTANT_MCP_STORE_KEY"],
     });
   });
