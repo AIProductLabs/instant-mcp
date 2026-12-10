@@ -13,7 +13,7 @@
 // the client is not a dependency of this package.
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { join, posix, resolve } from "node:path";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { afterEach, describe, expect, it } from "vitest";
@@ -88,7 +88,9 @@ function onlyEntry(): Marketplace["plugins"][number] {
 
 const entry = onlyEntry();
 // A relative source is resolved from the repository root, the marketplace's.
-const PLUGIN_FILE = join(entry.source, ".claude-plugin/plugin.json");
+// The path is kept with forward slashes on every platform, as Release Please's
+// configuration writes it: the test below compares the two.
+const PLUGIN_FILE = posix.join(entry.source, ".claude-plugin/plugin.json");
 const plugin = readJson(PLUGIN_FILE) as Plugin;
 
 function onlyServer(): Plugin["mcpServers"][string] {
