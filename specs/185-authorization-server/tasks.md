@@ -16,4 +16,5 @@
   separate processes, and across a restart
 - [x] T011 `docs/configuration.md`, `docs/how-to/fix-common-errors.md`, `docs/architecture.md`,
   `docs/json-output.md`, `docs/roadmap.md`
-- [ ] The guide, real providers, real browsers and real clients: #186
+- [x] The guide: [specs/186-per-person-guide](../186-per-person-guide/spec.md)
+- [ ] A person at a real provider, a real browser and real clients: #186
