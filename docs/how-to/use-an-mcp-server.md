@@ -322,7 +322,9 @@ Two things to know:
 
 - **The window.** A definition can change between a comparison and a call, for up to
   `verifySeconds`. `verifySeconds: 0` compares before every call, at the cost of one more request
-  each time.
+  each time. That makes the window short and does not close it: the comparison and the call are
+  two requests, and a server can change a tool between answering the one and running the other.
+  The agent has still read only the pinned text.
 - **A server that is down at startup** does not stop `serve`: it says so on stderr and starts.
   A call then fails with the error of the server, and nothing is called without a comparison.
 

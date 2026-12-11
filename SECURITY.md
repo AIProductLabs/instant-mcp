@@ -114,8 +114,11 @@ Instant MCP enforces the limits above. These are decided by the person who deplo
 - With `api.mcp`: the behavior of the upstream MCP server, and what it writes. A description
   that was pinned, and the text of a result, can hold instructions meant for the agent; a result
   is passed on as untrusted text, as an API response is.
-- With `api.mcp`: a definition that changes between a comparison and a call, within
-  `api.mcp.verifySeconds`. The window is documented, and `verifySeconds: 0` closes it.
+- With `api.mcp`: a definition that changes between a comparison and a call. The comparison
+  and the call are two requests, so the pin is not enforced atomically: a tool can run with a
+  definition the MCP server changed after it answered the comparison. The window is documented.
+  It is as long as `api.mcp.verifySeconds`; `verifySeconds: 0` makes one comparison for each
+  call, which shortens it to the time between those two requests and does not remove it.
 - With `api.mcp`: one caller's effect on another through the session of the MCP server, which
   all callers share. Tools that keep state in the session should not be listed.
 - A vulnerability in a dependency that cannot be reached through Instant MCP. Report it to that
