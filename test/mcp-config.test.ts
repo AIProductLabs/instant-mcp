@@ -1,5 +1,6 @@
 // The configuration of an MCP server as the upstream: `api.mcp`, and
 // `access` and `description` of an entry (specs/178-mcp-snapshot-config).
+import { dirname, resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 import {
   ConfigError,
@@ -49,7 +50,8 @@ describe("api.mcp", () => {
     expect(config.api).toEqual({
       mcp: {
         url: "https://mcp.example.com/mcp",
-        tools: "/etc/instant-mcp/example.tools.json",
+        // Beside the configuration file, as the platform writes the path.
+        tools: resolve(dirname(SOURCE), "example.tools.json"),
         sha256: SHA,
         verifySeconds: 300,
       },
