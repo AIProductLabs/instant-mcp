@@ -20,6 +20,7 @@ import { promisify } from "node:util";
 import { afterEach, describe, expect, it } from "vitest";
 import { PersonStore, type UpstreamGrant } from "../src/auth-server/store.js";
 import { run, type CliIo } from "../src/cli/run.js";
+import { startServer, type TestServer } from "./executor/helpers.js";
 import {
   FileSecretStore,
   generateStoreKey,
@@ -36,9 +37,11 @@ const MINUTE = 60_000;
 
 const dirs: string[] = [];
 const stores: FileSecretStore[] = [];
+const servers: TestServer[] = [];
 
 afterEach(async () => {
   await Promise.all(stores.splice(0).map((s) => s.close()));
+  await Promise.all(servers.splice(0).map((s) => s.close()));
   for (const dir of dirs.splice(0)) {
     if (posix) chmodSync(dir, 0o700);
     rmSync(dir, { recursive: true, force: true });
@@ -53,7 +56,11 @@ interface Deployment {
 
 /** A configuration in the mode, with its store beside it and a key. */
 function deployment(
-  options: { upstream?: boolean; revocation?: boolean } = {},
+  options: {
+    upstream?: boolean;
+    /** true: an endpoint nothing is sent to in these tests. A URL: that one. */
+    revocation?: boolean | string;
+  } = {},
 ): Deployment {
   const dir = mkdtempSync(join(tmpdir(), "instant-mcp-auth-cli-"));
   dirs.push(dir);
@@ -84,7 +91,13 @@ function deployment(
             "      clientId: instant-mcp",
             "      clientSecretEnv: PROVIDER_CLIENT_SECRET",
             ...(options.revocation
-              ? ["      revocationEndpoint: https://id.example.com/revoke"]
+              ? [
+                  `      revocationEndpoint: ${
+                    options.revocation === true
+                      ? "https://id.example.com/revoke"
+                      : options.revocation
+                  }`,
+                ]
               : []),
             "      identity:",
             "        endpoint: https://id.example.com/me",
@@ -93,6 +106,10 @@ function deployment(
             "      anyone: true",
             "    tokens:",
             "      accessTokenMinutes: 20",
+            // The revocation endpoint of these tests is on loopback.
+            ...(typeof options.revocation === "string"
+              ? ["    allowPrivateNetwork: true"]
+              : []),
           ]
         : []),
       "store:",
@@ -209,8 +226,9 @@ describe("instant-mcp auth remove, beside a running server", () => {
     const held = await people.grant(ALICE.subject);
     const result = await command(d, "remove", ALICE.subject);
     expect(result.code).toBe(0);
+    // The command was not given the client secret, so it asked nothing.
     expect(result.stdout).toContain(
-      "this version does not call provider.revocationEndpoint yet",
+      "The tokens were not revoked at Example ID: the client secret is not available (environment variable PROVIDER_CLIENT_SECRET is unset or empty).",
     );
     // The provider answers. The new tokens are not written.
     expect(
@@ -351,6 +369,103 @@ describe("instant-mcp auth list", () => {
   });
 });
 
+// specs/184-upstream-client: `auth remove` revokes at the provider what it
+// deletes here, where the provider has an RFC 7009 endpoint.
+describe("instant-mcp auth remove, with a revocation endpoint", () => {
+  const SECRET = "the-client-secret-of-these-tests";
+
+  async function revocationEndpoint(status = 200) {
+    const endpoint = await startServer((_req, res) => {
+      res.statusCode = status;
+      res.setHeader("content-type", "application/json");
+      res.end(status === 200 ? "{}" : '{"error_description":"SECRET-TEXT"}');
+    });
+    servers.push(endpoint);
+    return endpoint;
+  }
+
+  it("revokes the person's refresh token at the provider, as a command beside a running server", async () => {
+    const endpoint = await revocationEndpoint();
+    const d = deployment({ revocation: `${endpoint.origin}/revoke` });
+    const people = await server(d);
+    await signIn(people, ALICE);
+    const result = await command(
+      { ...d, env: { ...d.env, PROVIDER_CLIENT_SECRET: SECRET } },
+      "remove",
+      ALICE.subject,
+    );
+    expect(result).toMatchObject({ code: 0, stderr: "" });
+    expect(result.stdout).toContain("The tokens were revoked at Example ID.");
+    expect(result.stdout).not.toContain("not revoked");
+    for (const secret of [ALICE.accessToken, ALICE.refreshToken ?? "", SECRET])
+      expect(result.stdout).not.toContain(secret);
+
+    expect(endpoint.requests).toHaveLength(1);
+    expect(endpoint.requests[0]).toMatchObject({
+      method: "POST",
+      url: "/revoke",
+    });
+    expect(
+      Object.fromEntries(new URLSearchParams(endpoint.requests[0]?.body)),
+    ).toEqual({
+      token: ALICE.refreshToken,
+      token_type_hint: "refresh_token",
+      client_id: "instant-mcp",
+      client_secret: SECRET,
+    });
+    expect(await people.grant(ALICE.subject)).toBeUndefined();
+  }, 30_000);
+
+  it("revokes the access token of a person who has no refresh token", async () => {
+    const endpoint = await revocationEndpoint();
+    const d = deployment({ revocation: `${endpoint.origin}/revoke` });
+    const people = await server(d);
+    await signIn(people, BOB);
+    const removed = await cli(
+      ["auth", "remove", BOB.subject, "--config", d.config],
+      { ...d.env, PROVIDER_CLIENT_SECRET: SECRET },
+    );
+    expect(removed).toMatchObject({ code: 0, err: "" });
+    expect(removed.out).toContain("The tokens were revoked at Example ID.");
+    expect(
+      Object.fromEntries(new URLSearchParams(endpoint.requests[0]?.body)),
+    ).toMatchObject({
+      token: BOB.accessToken,
+      token_type_hint: "access_token",
+    });
+  });
+
+  it("removes the person all the same when the provider does not revoke, and says so without what the provider said", async () => {
+    const endpoint = await revocationEndpoint(503);
+    const d = deployment({ revocation: `${endpoint.origin}/revoke` });
+    const people = await server(d);
+    await signIn(people, ALICE);
+    const removed = await cli(
+      ["auth", "remove", ALICE.subject, "--config", d.config],
+      { ...d.env, PROVIDER_CLIENT_SECRET: SECRET },
+    );
+    expect(removed).toMatchObject({ code: 0, err: "" });
+    expect(removed.out).toContain(
+      "The tokens were not revoked at Example ID: Example ID's revocation endpoint answered HTTP 503. They work there until they expire, or until the grant is revoked at the provider.",
+    );
+    expect(removed.out).not.toContain("SECRET-TEXT");
+    expect(endpoint.requests).toHaveLength(1);
+    expect(await people.grant(ALICE.subject)).toBeUndefined();
+  });
+
+  it("asks the provider nothing for somebody who has nothing stored", async () => {
+    const endpoint = await revocationEndpoint();
+    const d = deployment({ revocation: `${endpoint.origin}/revoke` });
+    await server(d);
+    const removed = await cli(
+      ["auth", "remove", "nobody", "--config", d.config],
+      { ...d.env, PROVIDER_CLIENT_SECRET: SECRET },
+    );
+    expect(removed.code).toBe(1);
+    expect(endpoint.requests).toHaveLength(0);
+  });
+});
+
 describe("instant-mcp auth, what it prints", () => {
   it("says what remove did, and what it did not do", async () => {
     const d = deployment({ revocation: true });
@@ -366,7 +481,7 @@ describe("instant-mcp auth, what it prints", () => {
       [
         `Removed "583231" from ${d.path}: their upstream tokens are deleted, and 2 sign-in(s) ended.`,
         "A running server refuses their next request.",
-        "The tokens were not revoked at Example ID: this version does not call provider.revocationEndpoint yet. They work there until they expire, or until the grant is revoked at the provider.",
+        "The tokens were not revoked at Example ID: the client secret is not available (environment variable PROVIDER_CLIENT_SECRET is unset or empty). They work there until they expire, or until the grant is revoked at the provider.",
         "This does not stop them signing in again: take them off server.auth.allow for that.",
         "",
       ].join("\n"),

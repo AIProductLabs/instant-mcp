@@ -49,11 +49,12 @@ export default defineConfig({
         },
         // What per-person sign-in keeps, and the store it is kept in: the
         // encryption of stored credentials, and what makes a removed person
-        // stay removed. The `auth` command is tested as a child process,
-        // which is not measured.
+        // stay removed. Also the OAuth client of the upstream provider and
+        // the credential that sends each person's own token. The `auth`
+        // command is tested as a child process, which is not measured.
         "src/auth-server/**": {
-          statements: 95,
-          branches: 91,
+          statements: 97,
+          branches: 96,
           functions: 99,
           lines: 98,
         },

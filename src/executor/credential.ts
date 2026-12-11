@@ -27,7 +27,7 @@ export function sameCredential(
 }
 
 /** A token is replaced this long before it expires, or a tenth of its life if that is less. */
-const MAX_RENEW_MARGIN_MS = 60_000;
+export const MAX_RENEW_MARGIN_MS = 60_000;
 
 /** When a token is replaced and when it is no longer sent. */
 export interface TokenTimes {

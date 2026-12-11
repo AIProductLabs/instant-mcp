@@ -70,6 +70,12 @@ export interface UpstreamGrant {
   readonly refreshToken?: string;
   /** When the access token ends, in milliseconds. Absent: the provider did not say. */
   readonly expiresAt?: number;
+  /**
+   * When the request for the access token was sent, in milliseconds: its
+   * life is counted from here, which says how long before `expiresAt` it is
+   * replaced. Absent in a record written before this was kept.
+   */
+  readonly obtainedAt?: number;
   /** The scopes the provider granted. */
   readonly scopes: readonly string[];
   /** The claims `allow` was checked against. */
@@ -131,6 +137,14 @@ export type RenewOutcome =
   /** The person was removed meanwhile. Nothing was stored: discard the new tokens. */
   | "removed"
   /** Other tokens were stored meanwhile, by a renewal or a new sign-in. Nothing was stored. */
+  | "superseded";
+
+export type EndOutcome =
+  /** The tokens were still the ones kept. They are deleted, and the person's sign-ins ended. */
+  | "ended"
+  /** Nothing of the person was kept any more. */
+  | "removed"
+  /** Other tokens were stored meanwhile, by a renewal or a new sign-in. Nothing changed. */
   | "superseded";
 
 export type RotateOutcome =
@@ -197,7 +211,8 @@ function checkSubject(subject: string): string {
 }
 
 function checkGrant(grant: UpstreamGrant): UpstreamGrant {
-  const { accessToken, refreshToken, expiresAt, scopes, claims } = grant;
+  const { accessToken, refreshToken, expiresAt, obtainedAt, scopes, claims } =
+    grant;
   const subject = checkSubject(grant.subject);
   const ok =
     typeof accessToken === "string" &&
@@ -205,6 +220,7 @@ function checkGrant(grant: UpstreamGrant): UpstreamGrant {
     (refreshToken === undefined ||
       (typeof refreshToken === "string" && refreshToken !== "")) &&
     (expiresAt === undefined || isTime(expiresAt)) &&
+    (obtainedAt === undefined || isTime(obtainedAt)) &&
     Array.isArray(scopes) &&
     scopes.every((scope) => typeof scope === "string") &&
     isObject(claims) &&
@@ -224,6 +240,7 @@ function checkGrant(grant: UpstreamGrant): UpstreamGrant {
     accessToken,
     ...(refreshToken !== undefined && { refreshToken }),
     ...(expiresAt !== undefined && { expiresAt }),
+    ...(obtainedAt !== undefined && { obtainedAt }),
     scopes: [...scopes],
     // Own keys only, on an object with no prototype to reach.
     claims: Object.assign(
@@ -384,6 +401,35 @@ export class PersonStore {
         return "superseded";
       tx.put(key, renderGrant(checked));
       return "stored";
+    });
+  }
+
+  /**
+   * Deletes the tokens of a person whose grant has ended at the provider,
+   * and ends their sign-ins, if `previous` is still what is kept. Someone
+   * who signed in again meanwhile keeps the tokens of that sign-in.
+   */
+  async endGrant(previous: UpstreamGrant): Promise<EndOutcome> {
+    const subject = checkSubject(previous.subject);
+    return this.#store.transact((tx): EndOutcome => {
+      const index = indexIn(tx, false);
+      if (index === undefined) return "removed";
+      const key = grantKey(index, subject);
+      const value = tx.get(key);
+      if (value === undefined) return "removed";
+      const kept = this.#parseGrant(value, subject);
+      if (
+        kept.accessToken !== previous.accessToken ||
+        kept.refreshToken !== previous.refreshToken
+      )
+        return "superseded";
+      tx.delete(key);
+      for (const record of tx.list({
+        kind: PERSON_KINDS.signIn,
+        owner: ownerOf(index, subject),
+      }))
+        tx.delete(record);
+      return "ended";
     });
   }
 
