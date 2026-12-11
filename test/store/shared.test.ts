@@ -314,9 +314,12 @@ describe("a shared store", () => {
     expect(await lastUsed("alice")).toBe(now);
     expect(counter(path)).toBe(at + 1);
 
-    // Read every hour for three days; the other record is not read.
-    for (let hour = 0; hour < 72; hour += 1) {
-      now += 60 * 60 * 1000;
+    // Read every four hours for three days; the other record is not read.
+    // Each read is a change (lock, write, rename), which takes some 65 ms
+    // on a Windows runner: a read for every hour came to the 5 s a test
+    // is given by default (#196).
+    for (let hour = 0; hour < 72; hour += 4) {
+      now += 4 * 60 * 60 * 1000;
       expect(await server.get(ALICE)).toBe("a-1");
     }
     expect(await lastUsed("alice")).toBe(now);
@@ -326,7 +329,9 @@ describe("a shared store", () => {
     const reader = await open({ ...options, readOnly: true });
     expect((await reader.list())[0]?.lastUsedAt).toBe(now);
     expect(start).toBeLessThan(now);
-  });
+    // Tens of changes one after another: more time than the default, for
+    // a Windows runner that is busy with other test files (#196).
+  }, 30_000);
 
   it("does not write a last-used time over a record that was replaced or removed meanwhile", async () => {
     const { path, keys } = fresh();
@@ -542,7 +547,8 @@ describe("one change", () => {
       Array.from({ length: 40 }, (_, i) => add(i % 2 === 0 ? a : b)),
     );
     expect(await a.get(COUNT)).toBe("40");
-  });
+    // Forty changes: over a second on a Windows runner (#196).
+  }, 30_000);
 
   it("loses no change when several processes make them at once", async () => {
     const { path, key, keys } = fresh();
