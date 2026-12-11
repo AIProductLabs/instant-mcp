@@ -154,6 +154,14 @@ const bearer = (token: string): AppliedCredential => ({
 
 const NOT_OBTAINED = { unavailable: "not-obtained" };
 
+/**
+ * Waits until a call has got as far as the test needs it: a fixed pause is
+ * too short on a slow machine, and the test would then act too early.
+ */
+async function until(reached: () => boolean): Promise<void> {
+  while (!reached()) await new Promise((resolve) => setTimeout(resolve, 5));
+}
+
 /** A grant as it is without one of its optional members. */
 function without(
   grant: UpstreamGrant,
@@ -318,8 +326,8 @@ describe("renewal before expiry", () => {
       refused: bearer(alice.accessToken),
       signal,
     });
-    // Every call has read the store and is waiting for the provider.
-    await new Promise((resolve) => setTimeout(resolve, 100));
+    // Her renewal and his have reached the provider, which holds its answers.
+    await until(() => f.renewals() === 2);
     release();
     const answers = (await Promise.all(calls)).map(tokenOf);
     expect(await refused).toBe(true);
@@ -665,7 +673,7 @@ describe("a refresh the provider refuses", () => {
     const f = await fixture();
     const first = await f.signIn(ALICE);
     f.now = START + HOUR;
-    let answer: (value: UpstreamProblem) => void = () => {};
+    let answer: ((value: UpstreamProblem) => void) | undefined;
     const credentials = new PersonCredentialProvider({
       store: f.people,
       upstream: {
@@ -680,9 +688,9 @@ describe("a refresh the provider refuses", () => {
       now: () => f.now,
     });
     const call = credentials.resolve({ subject: "583231", signal });
-    await new Promise((resolve) => setTimeout(resolve, 50));
+    await until(() => answer !== undefined);
     const again = await f.signIn(ALICE);
-    answer({ step: "token", problem: "refused", error: "invalid_grant" });
+    answer?.({ step: "token", problem: "refused", error: "invalid_grant" });
     expect(tokenOf(await call)).toBe(again.accessToken);
     expect(await f.people.grant("583231")).toEqual(again);
     expect(again.accessToken).not.toBe(first.accessToken);
@@ -696,7 +704,7 @@ describe("a renewal that was on its way while the store changed", () => {
     f.now = START + HOUR;
     const release = f.provider.hold();
     const call = f.credentials.resolve({ subject: "583231", signal });
-    await new Promise((resolve) => setTimeout(resolve, 100));
+    await until(() => f.renewals() === 1);
     // `instant-mcp auth remove`, in another process.
     expect(await (await f.command()).removePerson("583231")).toBeDefined();
     release();
@@ -722,7 +730,7 @@ describe("a renewal that was on its way while the store changed", () => {
       await f.signIn(ALICE);
       f.now = START + HOUR;
       const revoked: string[] = [];
-      let answer: (value: UpstreamTokens) => void = () => {};
+      let answer: ((value: UpstreamTokens) => void) | undefined;
       const credentials = new PersonCredentialProvider({
         store: f.people,
         upstream: {
@@ -740,9 +748,9 @@ describe("a renewal that was on its way while the store changed", () => {
         now: () => f.now,
       });
       const call = credentials.resolve({ subject: "583231", signal });
-      await new Promise((resolve) => setTimeout(resolve, 50));
+      await until(() => answer !== undefined);
       await f.people.removePerson("583231");
-      answer({ accessToken: "new-access-token", obtainedAt: f.now });
+      answer?.({ accessToken: "new-access-token", obtainedAt: f.now });
       expect(await call).toEqual(NOT_OBTAINED);
       expect(revoked).toEqual(
         canRevoke ? ["access_token:new-access-token"] : [],
@@ -755,7 +763,7 @@ describe("a renewal that was on its way while the store changed", () => {
     const f = await fixture();
     await f.signIn(ALICE);
     f.now = START + HOUR;
-    let answer: (value: UpstreamTokens) => void = () => {};
+    let answer: ((value: UpstreamTokens) => void) | undefined;
     const credentials = new PersonCredentialProvider({
       store: f.people,
       upstream: {
@@ -772,9 +780,9 @@ describe("a renewal that was on its way while the store changed", () => {
       now: () => f.now,
     });
     const call = credentials.resolve({ subject: "583231", signal });
-    await new Promise((resolve) => setTimeout(resolve, 50));
+    await until(() => answer !== undefined);
     const again = await f.signIn(ALICE);
-    answer({
+    answer?.({
       accessToken: "renewed-too-late",
       refreshToken: "renewed-refresh",
       obtainedAt: f.now,
