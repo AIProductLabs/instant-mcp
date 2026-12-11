@@ -73,7 +73,8 @@ This is the only network request `validate` makes. The API itself is not called.
   same answer.
 - **A `401` from the API.** The token is dropped and one new token is asked for. A read is then
   sent once more with it. A write is never sent twice: the agent gets the `401`, and the next call
-  has the new token.
+  has the new token. A call whose `401` arrives after the token was replaced asks for no token: a
+  read is sent once more with the token that is held.
 - **Not more than one token request every five seconds because of failures.** An API that answers
   `401` to every token, or a token endpoint that refuses the client, does not cause a token
   request on every tool call.

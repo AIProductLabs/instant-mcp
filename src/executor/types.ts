@@ -111,6 +111,24 @@ export interface CredentialRequest extends CredentialContext {
   readonly signal: AbortSignal;
 }
 
+/**
+ * What a provider is given after the upstream answered `401`: who the
+ * request was for, and which credential it carried.
+ */
+export interface RefusedCredentialRequest extends CredentialRequest {
+  /**
+   * The credential the refused request carried: the object `resolve`
+   * returned for it. With it a provider can tell a credential it still
+   * holds from one it has replaced since, because another call was refused
+   * first or the credential was renewed while the request was on its way.
+   * In the second case it answers true and obtains nothing: obtaining
+   * again would, at an issuer that ends the old token with each new one,
+   * end the token the other calls were just given. Absent when the caller
+   * does not know which credential was refused.
+   */
+  readonly refused?: AppliedCredential;
+}
+
 /** What a credential adds to one upstream request. */
 export interface AppliedCredential {
   /**
@@ -162,19 +180,29 @@ export type TokenEndpointProblem =
 /**
  * The upstream credential, asked for once per upstream request. Everything
  * that knows where a credential comes from (the environment, the operating
- * system's keychain, later a token endpoint) is behind this interface; the executor only applies the answer.
+ * system's keychain, a token endpoint) is behind this interface; the executor only applies the answer.
  */
 export interface CredentialProvider {
-  /** What to add to the request, or a reason it cannot be provided. */
+  /**
+   * What to add to the request, or a reason it cannot be provided.
+   *
+   * A provider whose credential expires replaces it here, before it
+   * expires, and does not wait for the upstream to refuse it: a write is
+   * never sent twice, so a write that met an expired credential would hand
+   * its `401` to the agent. `tokenTimes` says when. `invalidate` remains
+   * for a credential that states no expiry or ends early.
+   */
   resolve(
     context: CredentialRequest,
   ): Promise<AppliedCredential | CredentialUnavailable>;
   /**
-   * Called after a 401 from the upstream. Returns true if `resolve` may now
-   * give a credential that works, so that a retry may succeed. If it has
-   * not answered when `signal` aborts, the call ends without a retry.
+   * Called after a 401 from the upstream, with the credential that was
+   * refused. Returns true if `resolve` may now give a credential that
+   * works, so that a retry may succeed: because this call replaced the
+   * refused one, or because it had been replaced already. If it has not
+   * answered when `signal` aborts, the call ends without a retry.
    */
-  invalidate?(context: CredentialRequest): Promise<boolean>;
+  invalidate?(context: RefusedCredentialRequest): Promise<boolean>;
   /**
    * Values to redact from the log line and the result of this request,
    * besides the header values `resolve` returned.

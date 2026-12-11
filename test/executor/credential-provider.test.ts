@@ -211,8 +211,13 @@ describe("ApiExecutor: retry after a 401", () => {
       "Bearer rotating-token-1",
       "Bearer rotating-token-2",
     ]);
+    // It is told who the request was for and which credential was refused.
     expect(invalidated).toEqual([
-      { subject: "alice", signal: expect.any(AbortSignal) as AbortSignal },
+      {
+        subject: "alice",
+        signal: expect.any(AbortSignal) as AbortSignal,
+        refused: { headers: { authorization: "Bearer rotating-token-1" } },
+      },
     ]);
     expect(result.ok).toBe(true);
     expect(textOf(result)).toContain("welcome [REDACTED]");
@@ -315,6 +320,109 @@ describe("ApiExecutor: retry after a 401", () => {
     expect(textOf(result)).toContain("credential-unavailable");
   });
 });
+
+// specs/181-refused-credential. The issuer here ends a token when it issues
+// the next, as GitHub does for a person's token: a refresh too many ends
+// the token other calls were just given.
+describe("ApiExecutor: the provider is told which credential was refused", () => {
+  /** Refreshes when the refused token is the one it holds, and counts. */
+  function refreshing() {
+    let generation = 1;
+    let refreshes = 0;
+    const applied = () => ({
+      headers: { authorization: `Bearer issued-token-${generation}` },
+    });
+    const refused: unknown[] = [];
+    const provider: CredentialProvider = {
+      resolve: () => Promise.resolve(applied()),
+      invalidate: (context) => {
+        refused.push(context.refused);
+        if (
+          context.refused?.headers["authorization"] ===
+          applied().headers.authorization
+        ) {
+          generation++;
+          refreshes++;
+        }
+        return Promise.resolve(true);
+      },
+      secrets: () => [],
+    };
+    return {
+      provider,
+      refused,
+      current: () => applied().headers.authorization,
+      refreshes: () => refreshes,
+    };
+  }
+
+  it("refreshes once for three calls that met the same expired token", async () => {
+    const issued = refreshing();
+    const held: (() => void)[] = [];
+    const s = await server((req, res) => {
+      const answer = () => {
+        // The token is checked when the answer is sent: only the newest is good.
+        const ok = req.headers.authorization === issued.current();
+        res.writeHead(ok ? 200 : 401, { "content-type": "text/plain" });
+        res.end(ok ? "welcome" : "refused");
+      };
+      // The first three requests are answered one after the other, each
+      // after the call before it has finished.
+      if (held.length < 3) held.push(answer);
+      else answer();
+    });
+    // The token every call starts with is no longer good upstream.
+    const stale = "Bearer issued-token-1";
+    const accepts = issued.current;
+    issued.current = () =>
+      accepts() === stale ? "Bearer nothing-is-good-yet" : accepts();
+    const { executor } = setup(s.origin, {
+      credentialProvider: issued.provider,
+    });
+
+    const calls = [1, 2, 3].map(() => executor.execute(read, {}));
+    await until(() => held.length === 3);
+    for (const [index, call] of calls.entries()) {
+      held[index]?.();
+      expect((await call).ok).toBe(true);
+    }
+    expect(issued.refreshes()).toBe(1);
+    expect(issued.refused).toEqual([
+      { headers: { authorization: stale } },
+      { headers: { authorization: stale } },
+      { headers: { authorization: stale } },
+    ]);
+    expect(s.requests.map((r) => r.headers.authorization)).toEqual([
+      stale,
+      stale,
+      stale,
+      "Bearer issued-token-2",
+      "Bearer issued-token-2",
+      "Bearer issued-token-2",
+    ]);
+  });
+
+  it("names the refused credential for a write too, which is not sent again", async () => {
+    const issued = refreshing();
+    const s = await server((_req, res) => {
+      res.writeHead(401);
+      res.end();
+    });
+    const { executor } = setup(s.origin, {
+      credentialProvider: issued.provider,
+    });
+    await executor.execute(write, { body: { name: "x" } });
+    expect(s.requests).toHaveLength(1);
+    expect(issued.refused).toEqual([
+      { headers: { authorization: "Bearer issued-token-1" } },
+    ]);
+  });
+});
+
+/** Waits until `done` holds. */
+async function until(done: () => boolean): Promise<void> {
+  while (!done()) await new Promise((resolve) => setTimeout(resolve, 5));
+}
 
 describe("ApiExecutor: a credential that cannot be provided", () => {
   const SECRET = "leaked-by-the-provider-7777";

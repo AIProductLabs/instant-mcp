@@ -37,6 +37,11 @@ export interface PostContext {
   /** Values to redact from whatever this request returns or throws. */
   readonly secrets: string[];
   /**
+   * The credential of the request sent last, as the provider gave it: what
+   * the provider is told was refused when the upstream answers 401.
+   */
+  applied?: AppliedCredential | undefined;
+  /**
    * Why the request failed, kept by the transport for the client: the
    * protocol library in between knows only its own errors.
    */
@@ -401,6 +406,7 @@ export class UpstreamPoster {
       const scheme = /^bearer\s+/i.exec(value);
       if (scheme) context.secrets.push(value.slice(scheme[0].length));
     }
+    context.applied = resolved;
     return resolved;
   }
 
@@ -409,8 +415,12 @@ export class UpstreamPoster {
     const provider = this.credentialProvider;
     if (provider?.invalidate === undefined) return false;
     const invalidate = provider.invalidate.bind(provider);
+    const refused = context.applied;
     const renewed = await this.bounded(context, (limit) =>
-      invalidate({ signal: limit }),
+      invalidate({
+        signal: limit,
+        ...(refused !== undefined && { refused }),
+      }),
     );
     return "value" in renewed && renewed.value;
   }

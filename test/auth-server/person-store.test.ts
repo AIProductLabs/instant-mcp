@@ -692,6 +692,9 @@ describe("the signing key", () => {
       path: f.path,
       keys: f.keys,
       shared: true,
+      // The fixture's clock: by the real one, a record made to end a day
+      // after the fixture's date has ended, and is not listed.
+      now: () => f.now,
     });
     stores.push(store);
     const record = {
@@ -735,6 +738,9 @@ describe("a record that is not what this version writes", () => {
       path: f.path,
       keys: f.keys,
       shared: true,
+      // The fixture's clock: by the real one, a record made to end a day
+      // after the fixture's date has ended, and is not listed.
+      now: () => f.now,
     });
     stores.push(store);
     const all = await store.list();

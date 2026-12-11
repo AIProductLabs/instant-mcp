@@ -1,7 +1,9 @@
 import type { HttpSettings } from "../../src/config/index.js";
 import type {
+  AppliedCredential,
   CredentialProvider,
   CredentialUnavailable,
+  RefusedCredentialRequest,
 } from "../../src/executor/index.js";
 import { UpstreamError } from "../../src/mcp-upstream/index.js";
 import {
@@ -34,19 +36,26 @@ export function clientFor(
 export function bearer(
   token: string,
   more: { renewTo?: string; unavailable?: CredentialUnavailable } = {},
-): CredentialProvider & { resolved: number; invalidated: number } {
+): CredentialProvider & {
+  resolved: number;
+  invalidated: number;
+  /** The credential each `invalidate` was told was refused. */
+  refused: (AppliedCredential | undefined)[];
+} {
   let current = token;
   const provider = {
     resolved: 0,
     invalidated: 0,
+    refused: [] as (AppliedCredential | undefined)[],
     resolve() {
       provider.resolved++;
       return Promise.resolve(
         more.unavailable ?? { headers: { Authorization: `Bearer ${current}` } },
       );
     },
-    invalidate() {
+    invalidate(context: RefusedCredentialRequest) {
       provider.invalidated++;
+      provider.refused.push(context.refused);
       if (more.renewTo === undefined || current === more.renewTo)
         return Promise.resolve(false);
       current = more.renewTo;

@@ -384,9 +384,11 @@ describe("oauth2-client-credentials: a 401 from the API", () => {
       api.origin,
       providerFor(ref(tokens.url), { now: time.now }),
     );
-    // The token is obtained, then revoked upstream while it is cached.
+    // The token is obtained, then revoked upstream while it is cached. A
+    // token that is refused the moment it was obtained is not sent again.
     const first = await executor.execute(read, {});
     expect(first.ok).toBe(false);
+    expect(api.requests).toHaveLength(1);
     time.advance(10_000);
 
     const result = await executor.execute(read, {});
@@ -394,7 +396,6 @@ describe("oauth2-client-credentials: a 401 from the API", () => {
     expect(textOf(result)).toContain('{"ok":true}');
     expect(tokens.requests).toHaveLength(2);
     expect(api.requests.map((r) => r.headers.authorization)).toEqual([
-      "Bearer access-token-1",
       "Bearer access-token-1",
       "Bearer access-token-1",
       "Bearer access-token-2",
@@ -472,6 +473,96 @@ describe("oauth2-client-credentials: a 401 from the API", () => {
     );
     for (const result of results) expect(result.ok).toBe(true);
     expect(tokens.requests).toHaveLength(2);
+  });
+
+  // specs/181-refused-credential: the token endpoint here ends the old
+  // token with each new one, as GitHub does. A second new token would end
+  // the one the first call was just given.
+  it("does not replace a token again for a call whose 401 arrives after it was replaced", async () => {
+    const time = clock();
+    const tokens = await tokenEndpoint();
+    let release = () => {};
+    const late = new Promise<void>((resolve) => (release = resolve));
+    let seen = 0;
+    const api = await server((req, res) => {
+      const position = ++seen;
+      // The first token was ended upstream; after it, only the one issued
+      // last is good.
+      const ok =
+        req.headers.authorization ===
+        `Bearer access-token-${Math.max(2, tokens.requests.length)}`;
+      const answer = () => {
+        res.writeHead(ok ? 200 : 401, { "content-type": "application/json" });
+        res.end(JSON.stringify({ ok }));
+      };
+      // The second request's 401 is on its way for a long time.
+      if (position === 2) void late.then(answer);
+      else answer();
+    });
+    const provider = providerFor(ref(tokens.url), { now: time.now });
+    const { executor } = setup(api.origin, provider);
+    await provider.resolve();
+    time.advance(10_000);
+
+    // Two reads are sent with token 1. One is refused at once, gets token 2
+    // and is answered.
+    const calls = [executor.execute(read, {}), executor.execute(read, {})];
+    expect((await Promise.race(calls)).ok).toBe(true);
+    expect(tokens.requests).toHaveLength(2);
+    // Long after, the other's 401 arrives. Its token is not the one held.
+    time.advance(60_000);
+    release();
+    for (const call of calls) expect((await call).ok).toBe(true);
+    expect(tokens.requests).toHaveLength(2);
+    expect(api.requests.map((r) => r.headers.authorization)).toEqual([
+      "Bearer access-token-1",
+      "Bearer access-token-1",
+      "Bearer access-token-2",
+      "Bearer access-token-2",
+    ]);
+  });
+
+  it("is told which token was refused: the one held is replaced, another one is not", async () => {
+    const time = clock();
+    const tokens = await tokenEndpoint();
+    const provider = providerFor(ref(tokens.url), { now: time.now });
+    const held = await provider.resolve();
+    if (!("headers" in held)) throw new Error("no token");
+    const other = { headers: { Authorization: "Bearer access-token-0" } };
+
+    // Obtained a moment ago and refused: asking again would not help.
+    expect(await provider.invalidate({ refused: held })).toBe(false);
+    // Another token was refused: the one held may work, at any age.
+    expect(await provider.invalidate({ refused: other })).toBe(true);
+    time.advance(10_000);
+    expect(await provider.invalidate({ refused: other })).toBe(true);
+    expect(tokens.requests).toHaveLength(1);
+    // The one held was refused: it is replaced.
+    expect(await provider.invalidate({ refused: held })).toBe(true);
+    expect(tokens.requests).toHaveLength(2);
+    expect(await provider.resolve()).toEqual({
+      headers: { authorization: "Bearer access-token-2" },
+    });
+    // A caller that does not say which: a new token is taken for the replacement.
+    expect(await provider.invalidate()).toBe(true);
+    expect(tokens.requests).toHaveLength(2);
+  });
+
+  it("sends a write once, with a new token, when the token is about to expire", async () => {
+    const time = clock();
+    const tokens = await tokenEndpoint();
+    const api = await accepting(() => "access-token-2");
+    const provider = providerFor(ref(tokens.url), { now: time.now });
+    const { executor } = setup(api.origin, provider);
+    await provider.resolve();
+    // An hour of life: replaced in its last minute, before any 401.
+    time.advance(3_600_000 - 30_000);
+
+    const result = await executor.execute(write, { body: { name: "x" } });
+    expect(result.ok).toBe(true);
+    expect(api.requests.map((r) => r.headers.authorization)).toEqual([
+      "Bearer access-token-2",
+    ]);
   });
 });
 
