@@ -574,7 +574,13 @@ describe("UsageCollector", () => {
         operationId: "listPets",
         calls: 8,
         ok: 3,
-        errors: { httpError: 1, invalidArguments: 1, timeout: 1, other: 2 },
+        errors: {
+          httpError: 1,
+          toolError: 0,
+          invalidArguments: 1,
+          timeout: 1,
+          other: 2,
+        },
         errorCodes: {
           "invalid-arguments": 1,
           timeout: 1,
@@ -652,13 +658,20 @@ describe("UsageCollector", () => {
         operationId: `old[31m ${"x".repeat(111)}\u2026`,
         calls: 1,
         ok: 1,
-        errors: { httpError: 0, invalidArguments: 0, timeout: 0, other: 0 },
+        errors: {
+          httpError: 0,
+          toolError: 0,
+          invalidArguments: 0,
+          timeout: 0,
+          other: 0,
+        },
         errorCodes: {},
       },
     ]);
     // Only the code the server writes is a timeout; both print the same.
     expect(report.operations[0]?.errors).toEqual({
       httpError: 0,
+      toolError: 0,
       invalidArguments: 0,
       timeout: 1,
       other: 3,

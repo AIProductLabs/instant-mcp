@@ -178,12 +178,25 @@ export class McpUpstreamClient implements UpstreamClient {
         },
         CallToolResultSchema,
       );
+      // A task in place of a result, and a result that asks the caller for
+      // something first (revision 2026-07-28), are not proxied.
+      const kind: unknown = result["resultType"];
+      if (
+        result["task"] !== undefined ||
+        (kind !== undefined && kind !== "complete")
+      )
+        throw new UpstreamError(
+          "upstream-unsupported",
+          "the upstream MCP server's tool asks for input or runs as a task, and neither is proxied",
+        );
+      const { secrets } = context;
       return {
         content: result.content as readonly UpstreamContentBlock[],
         ...(result.structuredContent !== undefined && {
           structuredContent: result.structuredContent,
         }),
         isError: result.isError === true,
+        redact: (text: string) => redactText(text, secrets),
       };
     });
   }
@@ -231,6 +244,8 @@ export class McpUpstreamClient implements UpstreamClient {
       maxBytes,
       bytes: 0,
       secrets: [...(options.secrets ?? [])],
+      onDispatch: options.onDispatch,
+      beforeDispatch: options.beforeDispatch,
     };
     // Every value read from the store while the request ran is redacted too,
     // whether or not the provider lists it.

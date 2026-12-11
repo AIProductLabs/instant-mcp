@@ -242,6 +242,12 @@ These follow `Cannot build the tool catalog:`.
   path is valid, but the description has no such field in a successful JSON response of that
   operation, so the path will probably keep (or drop) nothing. See
   [Return only the fields an agent needs](shape-a-response.md#3-check-the-paths).
+- `warning: the tool "..." changed at the MCP server since it was pinned (description)` comes
+  from `serve` with [`api.mcp`](../configuration.md#an-mcp-server-as-the-upstream). The MCP
+  server now defines the tool otherwise than you approved it, and calls to it are answered with
+  `Error (definition-changed)`. The other tools are served. Run `instant-mcp refresh --config
+  <file>` to read the change, `instant-mcp refresh --config <file> --write` to pin it if you
+  accept it, and restart the server.
 
 ## Tool errors
 

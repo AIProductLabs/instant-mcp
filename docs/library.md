@@ -131,7 +131,7 @@ const catalog = buildCatalog(loaded.config, description);
 - Whether a tool is a read comes from the configuration: only an entry with `access: read` makes one.
 - It rejects with `OpenApiLoadError` when the file cannot be read, has another hash or is not a snapshot; with `CatalogError` when the configuration lists a tool that cannot be one; and with a `TypeError` for a configuration without `api.mcp`.
 
-`createRuntime` reads the snapshot itself when it is given no description. A runtime for such a configuration lists the tools and answers every call with `request-rejected`: nothing calls the tools of an MCP server yet.
+`createRuntime` reads the snapshot itself when it is given no description. A runtime for such a configuration lists the tools without a request, and a call sends one `tools/call` to `api.mcp.url` once the tool's definition there was found equal to the pinned one ([configuration](configuration.md#an-mcp-server-as-the-upstream)). Call `runtime.close()` when the runtime is no longer used: it ends the session the MCP server may have assigned.
 
 `config.api` is one of two shapes: `openapi` with `baseUrl`, or `mcp`. In TypeScript, `config.api.openapi` and `config.api.baseUrl` are therefore `string | undefined`; check `config.api.mcp === undefined` first.
 
@@ -183,16 +183,17 @@ const result = await runtime.callTool("point", { latitude: 39.7, longitude: -104
 | `keychain` | Where an entry named by `credentials.keychain` is read from, when a tool is called: `systemKeychain()`, or an object of your own with `get`, `set`, `delete` and `list`. Default: none, no keychain is touched, and every call of such a configuration answers `credential-unavailable`. `createRuntime` does not check that the entry exists; `keychain.get(name)` does. |
 | `logger` | Receives one entry per tool call: operation, method, path without the query string, status, outcome, duration, sizes, and over HTTP the request id and the OAuth subject. No header, body or argument value. Default: nothing is logged. |
 | `description` | A description from `loadApiDescription` to use in place of the file. `api.source.sha256` is then not checked; pass `sha256` to `loadApiDescription`. |
+| `notify` | With `api.mcp`: a function that is given one line of text when a tool is found to be defined otherwise by the MCP server than it was pinned, once for each tool. The line names the tool and the fields that changed, and holds no text of the MCP server. Default: nothing is told. |
 
-A runtime has `description`, `tools` (what `tools/list` returns) and `callTool(name, args, options)`. `callTool` resolves to a result that belongs to no protocol (`OperationResult`); `createMcpServer` turns it into an MCP tool result. It rejects with `UnknownToolError` for a name that is not a listed tool. `options.signal` cancels the upstream request.
+A runtime has `description`, `tools` (what `tools/list` returns), `callTool(name, args, options)` and `close()`, which ends the session of an MCP server that is the upstream and does nothing for an API. `callTool` resolves to a result that belongs to no protocol (`OperationResult`); `createMcpServer` turns it into an MCP tool result. It rejects with `UnknownToolError` for a name that is not a listed tool. `options.signal` cancels the upstream request.
 
 | Field | Meaning |
 | --- | --- |
-| `ok` | `true` for a 2xx response. `false` for any other response and for a call that was refused or failed. |
+| `ok` | `true` for a 2xx response. `false` for any other response and for a call that was refused or failed. For a tool of an MCP server: `false` when the tool marked its result as an error. |
 | `status`, `statusText`, `contentType` | The upstream response's, when there was one. |
-| `body` | The response body as text, with a note when it was truncated or shaped; a binary body is summarized. For a call without a response, the error message. |
+| `body` | The response body as text, with a note when it was truncated or shaped; a binary body is summarized. For a call without a response, the error message. For a tool of an MCP server, the text of its result; there is then no `status`. |
 | `truncated` | Whether the body was cut at `http.maxResponseBytes`. |
-| `errorCode` | Why a call ended without a response: `invalid-arguments`, `credential-unavailable`, `request-rejected`, `redirect-refused`, `too-many-redirects`, `blocked-destination`, `timeout`, `network`, `cancelled` or `invalid-response`. |
+| `errorCode` | Why a call ended without a response: `invalid-arguments`, `credential-unavailable`, `request-rejected`, `redirect-refused`, `too-many-redirects`, `blocked-destination`, `timeout`, `network`, `cancelled` or `invalid-response`. With `api.mcp` also `definition-changed`, `upstream-refused`, `upstream-http`, `upstream-error`, `response-too-large`, `upstream-session-ended`, `upstream-protocol` and `upstream-unsupported`. |
 
 In search mode, `search_operations` and `describe_operation` answer from the catalog: `ok` is `true`, `body` is JSON, and there is no `status`.
 

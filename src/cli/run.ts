@@ -885,10 +885,6 @@ const PRESET_REFUSED_OPTIONS = [
   "max-operations",
 ] as const satisfies readonly OptionName[];
 
-/** Said by `serve`, which stops, and by `validate`, which goes on. */
-const MCP_NOT_SERVED =
-  "api.mcp is read and checked by this version and cannot be served by it yet: it has nothing that calls the tools of an MCP server";
-
 /** True when a regular file is at the path. */
 async function isFile(path: string): Promise<boolean> {
   try {
@@ -1808,7 +1804,7 @@ async function runCommand(
         allowPrivateNetwork,
         ...(maxDocumentBytes !== undefined && { maxDocumentBytes }),
         load: () =>
-          load(command, readConfig, io, deps, logger, maxDocumentBytes),
+          load(command, readConfig, io, deps, logger, maxDocumentBytes, true),
         logger,
         openLogFile,
       },
@@ -1856,6 +1852,19 @@ async function runCommand(
       await opened.close();
     }
   };
+  // With api.mcp, the pinned definitions are compared with what the MCP
+  // server lists now, once, without waiting: the server starts whether or
+  // not the MCP server answers, and a call compares again when it must.
+  // What the comparison finds is a warning on stderr. When the server
+  // stops, the session the MCP server assigned is ended.
+  const running = async (start: () => Promise<number>): Promise<number> => {
+    void loaded.runtime.checkUpstream().catch(() => undefined);
+    try {
+      return await start();
+    } finally {
+      await loaded.runtime.close();
+    }
+  };
   if ((transport ?? settings.transport) === "stdio") {
     // The file cannot say this (the loader requires server.transport: http
     // with the sign-in mode); --transport stdio can.
@@ -1870,7 +1879,7 @@ async function runCommand(
         return usage(`--${name} is only used with --transport http`);
     }
     if (!openLogFile()) return 1;
-    return withStore(() => serve(loaded, io, deps));
+    return withStore(() => running(() => serve(loaded, io, deps)));
   }
   // Read before anything listens. Over stdio there is no caller to
   // authenticate, so server.auth is not read there.
@@ -1917,7 +1926,7 @@ async function runCommand(
   };
   return withStore(async (store) => {
     if (signIn === undefined)
-      return serveHttp(loaded, listen, auth, io, deps, fromEnv);
+      return running(() => serveHttp(loaded, listen, auth, io, deps, fromEnv));
     // The loader requires a store with the mode.
     if (store === undefined) return 1;
     const started = await startSignIn(loaded, signIn, store, env, io);
@@ -2013,6 +2022,8 @@ async function load(
   deps: CliDeps,
   logger: ToolCallLogger,
   maxDocumentBytes: number | undefined,
+  /** `serve --manage`, which is for an API. */
+  manage = false,
 ): Promise<Loaded | { readonly failed: readonly OutputIssue[] }> {
   let mcpUpstream = false;
   try {
@@ -2025,13 +2036,14 @@ async function load(
       maxDocumentBytes === undefined
         ? loaded
         : { ...loaded, api: { ...loaded.api, maxDocumentBytes } };
-    // What an MCP server lists can be read and checked, and nothing calls
-    // its tools yet. A server that lists tools it refuses to call is worse
-    // than one that does not start.
-    if (command === "serve" && config.api.mcp !== undefined) {
-      const message = MCP_NOT_SERVED;
-      io.stderr(`instant-mcp serve: ${message}\n`);
-      return { failed: [{ code: "mcp-upstream-not-served", message }] };
+    // The manager proposes configurations for an API description, and what
+    // it serves is not compared with a pin when it starts or ended when it
+    // stops.
+    if (manage && config.api.mcp !== undefined) {
+      const message =
+        "a configuration with api.mcp cannot be served with --manage: the manager sets up an API from its description. Run it with serve --config";
+      io.stderr(`instant-mcp ${command}: ${message}\n`);
+      return { failed: [{ code: "mcp-upstream-not-managed", message }] };
     }
     // A keychain entry is looked for now, as a credential's variable is
     // when the file is read: a server that cannot call the API does not
@@ -2052,6 +2064,10 @@ async function load(
       env: deps.env ?? process.env,
       ...(keychain !== undefined && { keychain }),
       logger,
+      // With api.mcp: a tool that changed at the MCP server since it was
+      // pinned, once for each tool.
+      notify: (message) =>
+        io.stderr(`instant-mcp ${command}: warning: ${message}\n`),
     });
     for (const warning of runtime.description.warnings) {
       const where =
@@ -2175,10 +2191,6 @@ async function validate(
       io.stderr(
         `instant-mcp validate: with tools.mode: search the list would be ${search.tools} tool(s), about ${search.approxTokens} tokens\n`,
       );
-  }
-  if (config.api.mcp !== undefined) {
-    out.warn({ code: "mcp-upstream-not-served", message: MCP_NOT_SERVED });
-    io.stderr(`instant-mcp validate: warning: ${MCP_NOT_SERVED}\n`);
   }
   for (const line of responsePathWarnings(config, runtime.description)) {
     out.warn({ code: "response-path-unmatched", message: line });

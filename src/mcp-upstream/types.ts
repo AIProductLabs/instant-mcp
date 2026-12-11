@@ -24,6 +24,8 @@ export type UpstreamErrorCode =
   | "upstream-session-ended"
   /** The upstream speaks no protocol revision this client speaks. */
   | "upstream-protocol"
+  /** The result asks for input, or is a task: neither is proxied. */
+  | "upstream-unsupported"
   | "blocked-destination"
   | "redirect-refused"
   | "too-many-redirects"
@@ -63,6 +65,20 @@ export interface UpstreamRequestOptions {
    * the credential and the session id.
    */
   readonly secrets?: readonly string[];
+  /**
+   * Called once, when a request of this call is handed to the HTTP client:
+   * from then on the upstream may have received it. A call that fails
+   * before that sent nothing, and a write among them did not run.
+   */
+  readonly onDispatch?: () => void;
+  /**
+   * Called before each request of this call is handed to the HTTP client
+   * (the first, one that follows a redirect, one sent again in a new
+   * session), after everything the call waited for before it. When it
+   * throws an {@link UpstreamError} the request is not sent and the call
+   * fails with that error.
+   */
+  readonly beforeDispatch?: () => void;
 }
 
 /**
@@ -112,6 +128,13 @@ export interface UpstreamToolResult {
   readonly structuredContent?: Readonly<Record<string, unknown>>;
   /** True when the tool ran and reported a failure. */
   readonly isError: boolean;
+  /**
+   * Replaces, in a text made from this result afterwards, what was redacted
+   * in the result: the credential and the session id of the call. Writing a
+   * result back as JSON can spell a secret in a way it was not spelled
+   * before. Absent: there is nothing to replace.
+   */
+  readonly redact?: (text: string) => string;
 }
 
 export interface UpstreamToolCall {

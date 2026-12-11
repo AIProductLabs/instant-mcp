@@ -201,7 +201,8 @@ function escapeProtoArgs(value: unknown): unknown {
   return out ?? value;
 }
 
-function describeErrors(errors: readonly ErrorObject[]): string {
+/** What a validator found, as the message of `invalid-arguments`. */
+export function describeErrors(errors: readonly ErrorObject[]): string {
   const lines = errors.slice(0, MAX_REPORTED_ERRORS).map((e) => {
     const where = e.instancePath === "" ? "arguments" : e.instancePath;
     let detail = e.message ?? "is invalid";

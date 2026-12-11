@@ -16,16 +16,34 @@ export type ExecutorErrorCode =
   | "timeout"
   | "network"
   | "cancelled"
-  | "invalid-response";
+  | "invalid-response"
+  // Calls to a tool of an MCP server (`api.mcp`) only.
+  /** The tool's definition is not the pinned one, or the tool is gone. */
+  | "definition-changed"
+  /** The MCP server answered 401 or 403. */
+  | "upstream-refused"
+  /** The MCP server answered another HTTP status that is not a success. */
+  | "upstream-http"
+  /** The MCP server answered the call with a JSON-RPC error. */
+  | "upstream-error"
+  | "response-too-large"
+  /** The MCP server forgot the session, and the call is a write. */
+  | "upstream-session-ended"
+  /** The MCP server speaks no protocol revision this server speaks. */
+  | "upstream-protocol"
+  /** The result asks for input or is a task, which is not proxied. */
+  | "upstream-unsupported";
 
 /**
  * What a call gave, in no protocol's terms. A front end (the MCP transport
- * is the one there is) turns it into its own result. It is one of three:
+ * is the one there is) turns it into its own result. It is one of four:
  *
  * - an upstream response: `status` is set, `ok` says whether it is 2xx, and
  *   `body` is the response body as text;
  * - a call that ended without a response: `errorCode` is set, `ok` is false,
  *   and `body` is the message;
+ * - the result of a tool of an MCP server: neither is set, `body` is the
+ *   result's text, and `ok` is false when the tool said it failed;
  * - an answer the runtime made itself (search mode's own tools): neither is
  *   set, `ok` is true, and `body` is the answer.
  *
@@ -33,7 +51,10 @@ export type ExecutorErrorCode =
  * string before it is put here.
  */
 export interface OperationResult {
-  /** False for a non-2xx response and for a call that ended without one. */
+  /**
+   * False for a non-2xx response, for a call that ended without one, and
+   * for a tool of an MCP server that reported a failure.
+   */
   readonly ok: boolean;
   /** The upstream response's HTTP status. */
   readonly status?: number;

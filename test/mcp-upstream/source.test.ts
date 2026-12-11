@@ -514,6 +514,13 @@ describe("the pinned snapshot on disk", () => {
         operationId: "get_item",
         inputSchema: OBJECT,
         isWrite: false,
+        // The hashes a call compares with what the server lists then.
+        pinned: {
+          fingerprint: expect.stringMatching(/^[0-9a-f]{64}$/) as string,
+          fields: expect.objectContaining({
+            name: expect.stringMatching(/^[0-9a-f]{64}$/) as string,
+          }) as Record<string, string>,
+        },
       },
     ]);
   });

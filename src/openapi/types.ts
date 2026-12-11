@@ -93,6 +93,18 @@ export interface McpInputSchema {
 }
 
 /**
+ * What was pinned of the definition an {@link McpOperation} was made from:
+ * SHA-256 hashes, never the definition's text. A call compares them with
+ * what the MCP server lists now.
+ */
+export interface PinnedDefinition {
+  /** The fingerprint of the definition: the hash of its seven fields. */
+  readonly fingerprint: string;
+  /** The hash of each of the seven fields, by the field's name. */
+  readonly fields: Readonly<Record<string, string>>;
+}
+
+/**
  * A tool of an MCP server: one `tools/call`. It is the `mcp` kind of
  * {@link Operation}. It has no method, no path, no parameters and no request
  * body, and none is invented for it: the arguments are one JSON object, as
@@ -118,6 +130,12 @@ export interface McpOperation {
    */
   readonly destructive?: boolean;
   readonly idempotent?: boolean;
+  /**
+   * The pin of the definition, from the snapshot. Absent for an operation
+   * that was not made from a snapshot: nothing then says what was approved,
+   * and the operation is not called.
+   */
+  readonly pinned?: PinnedDefinition;
 }
 
 /** One thing the upstream can do: an API operation, or a tool of an MCP server. */

@@ -53,4 +53,5 @@ export {
   type OperationKind,
   type ParameterLocation,
   type ParameterStyle,
+  type PinnedDefinition,
 } from "./types.js";

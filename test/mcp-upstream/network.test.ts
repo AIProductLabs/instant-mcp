@@ -6,6 +6,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import {
   ANSWER_ALLOWANCE_BYTES,
   MAX_REDIRECTS,
+  UpstreamError,
 } from "../../src/mcp-upstream/index.js";
 import type { McpUpstreamClient } from "../../src/transport/upstream/index.js";
 import {
@@ -346,6 +347,87 @@ describe("the time limit", () => {
     expect(error.message).not.toContain("may have run");
     expect(Date.now() - started).toBeLessThan(2000);
     await expect.poll(() => dropped).toBe(true);
+  });
+
+  it("does not say of a write that it may have run when it was never sent", async () => {
+    const upstream = await upstreamOf();
+    // The credential is given for the handshake and the list, and then
+    // takes longer than the call may last.
+    let stall = false;
+    const client = connect(upstream, {
+      http: httpSettings({ timeoutMs: 300 }),
+      credentialProvider: {
+        resolve: () =>
+          stall
+            ? new Promise(() => undefined)
+            : Promise.resolve({ headers: {} }),
+        secrets: () => [],
+      },
+    });
+    await client.listTools();
+    stall = true;
+    let left = false;
+    const error = await failure(
+      client.callTool(write("delete_item", { id: "1" }), {
+        onDispatch: () => (left = true),
+      }),
+    );
+    expect(error.code).toBe("timeout");
+    expect(error.message).not.toContain("may have run");
+    expect(left).toBe(false);
+    expect(upstream.rpc("tools/call")).toHaveLength(0);
+
+    // Once it is sent, the caller is told, and the message says so.
+    stall = false;
+    upstream.handlers.set("delete_item", () => new Promise(() => undefined));
+    const sent = await failure(
+      client.callTool(write("delete_item", { id: "2" }), {
+        onDispatch: () => (left = true),
+      }),
+    );
+    expect(sent.message).toContain("may have run");
+    expect(left).toBe(true);
+    expect(upstream.rpc("tools/call")).toHaveLength(1);
+  });
+
+  it("asks the caller before each request leaves, after the credential, and sends nothing when it refuses", async () => {
+    const upstream = await upstreamOf();
+    const order: string[] = [];
+    const client = connect(upstream, {
+      credentialProvider: {
+        resolve: () => {
+          order.push("credential");
+          return Promise.resolve({ headers: {} });
+        },
+        secrets: () => [],
+      },
+    });
+    await client.listTools();
+    order.length = 0;
+    const refusal = new UpstreamError("timeout", "the comparison is too old");
+    let left = false;
+    const error = await failure(
+      client.callTool(write("delete_item", { id: "1" }), {
+        beforeDispatch: () => {
+          order.push("asked");
+          throw refusal;
+        },
+        onDispatch: () => (left = true),
+      }),
+    );
+    expect(error).toMatchObject({ code: "timeout", message: refusal.message });
+    expect(error.message).not.toContain("may have run");
+    expect(order).toEqual(["credential", "asked"]);
+    expect(left).toBe(false);
+    expect(upstream.rpc("tools/call")).toHaveLength(0);
+
+    // Allowed, it is asked once for the one request, and the call is sent.
+    let asked = 0;
+    await client.callTool(write("delete_item", { id: "2" }), {
+      beforeDispatch: () => void asked++,
+    });
+    expect(asked).toBe(1);
+    expect(upstream.rpc("tools/call")).toHaveLength(1);
   });
 
   it("says of a write that it may have run, and does not send it again", async () => {

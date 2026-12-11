@@ -64,3 +64,10 @@ export {
   type SnapshotOperations,
   type UnusableTool,
 } from "./source.js";
+export {
+  DefinitionCheck,
+  type ChangedDefinition,
+  type DefinitionCheckOptions,
+} from "./verify.js";
+export { renderToolResult, type RenderedToolResult } from "./result.js";
+export { McpExecutor, type McpExecutorOptions } from "./executor.js";

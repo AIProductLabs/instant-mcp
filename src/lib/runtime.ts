@@ -1,11 +1,16 @@
 // Library entry: the runtime (see docs/library.md). The same wiring `serve`
 // uses: configuration -> description -> catalog -> policy -> executor.
-import { PERSON_CREDENTIALS, type RuntimeConfig } from "../config/index.js";
+import {
+  PERSON_CREDENTIALS,
+  type McpUpstreamSettings,
+  type RuntimeConfig,
+} from "../config/index.js";
 import {
   credentialProviderFor,
   type CredentialProvider,
 } from "../executor/index.js";
 import type { Keychain } from "../keychain/index.js";
+import type { UpstreamClient } from "../mcp-upstream/types.js";
 import type { ApiDescription, Operation } from "../openapi/index.js";
 import {
   createRuntime as wireRuntime,
@@ -46,6 +51,14 @@ export interface CreateRuntimeOptions {
    * checked: pass `sha256` to `loadApiDescription` for that.
    */
   readonly description?: ApiDescription<Operation>;
+  /**
+   * With `api.mcp`: told, as one line of text, when a tool is found to be
+   * defined otherwise by the MCP server than it was pinned (once for each
+   * tool; calls to it are then refused with `definition-changed`). The line
+   * names the tool and the fields that changed, and holds no text of the
+   * MCP server. Default: nothing is told.
+   */
+  readonly notify?: (message: string) => void;
 }
 
 /** What this package keeps about a runtime it made. */
@@ -77,6 +90,11 @@ export function runtimeState(runtime: Runtime): RuntimeState {
  * operations, writes only with `allowWrite`, requests only to `api.baseUrl`,
  * and a private address only with `http.allowPrivateNetwork`.
  *
+ * With `api.mcp` the tools are those of the snapshot, requests go only to
+ * `api.mcp.url`, and nothing is requested here: the MCP server is first
+ * contacted when a tool is called. Call `close()` on the runtime when it is
+ * no longer used, to end the session the MCP server may have assigned.
+ *
  * Rejects with `OpenApiLoadError` when the description cannot be loaded and
  * with `CatalogError` when the configuration cannot be applied to it.
  */
@@ -84,35 +102,66 @@ export async function createRuntime(
   config: RuntimeConfig,
   options: CreateRuntimeOptions = {},
 ): Promise<Runtime> {
-  const { description, logger } = options;
+  const { description, logger, notify } = options;
   if (description !== undefined) assertLoaded(description);
   const secrets: string[] = [];
   const state: RuntimeState = { config, secrets };
+  const credentialProvider =
+    config.credentials === undefined
+      ? undefined
+      : config.credentials.type === PERSON_CREDENTIALS
+        ? personCredential(
+            state,
+            credentialProviderFor(config.credentials, options.env ?? {}),
+          )
+        : credentialProviderFor(
+            config.credentials,
+            options.env ?? {},
+            options.keychain,
+            { http: config.http },
+          );
   const runtime = await wireRuntime({
     config,
     ...(description !== undefined && {
       source: { load: () => Promise.resolve(description) },
     }),
-    ...(config.credentials !== undefined && {
-      credentialProvider:
-        config.credentials.type === PERSON_CREDENTIALS
-          ? personCredential(
-              state,
-              credentialProviderFor(config.credentials, options.env ?? {}),
-            )
-          : credentialProviderFor(
-              config.credentials,
-              options.env ?? {},
-              options.keychain,
-              { http: config.http },
-            ),
+    ...(credentialProvider !== undefined && { credentialProvider }),
+    ...(config.api.mcp !== undefined && {
+      upstreamClient: await upstreamClient(
+        config.api.mcp,
+        config,
+        credentialProvider,
+      ),
     }),
+    ...(notify !== undefined && { notify }),
     ...(logger !== undefined && {
       logger: redactingLogger((entry) => logger.log(entry), secrets),
     }),
   });
   states.set(runtime, state);
   return runtime;
+}
+
+/**
+ * The client of the MCP server a configuration names. It makes no request
+ * until a tool is called. The client, and the SDK it speaks the protocol
+ * with, are loaded only for a configuration that has `api.mcp`.
+ */
+async function upstreamClient(
+  mcp: McpUpstreamSettings,
+  config: RuntimeConfig,
+  credentialProvider: CredentialProvider | undefined,
+): Promise<UpstreamClient> {
+  const { McpUpstreamClient } = await import("../transport/upstream/index.js");
+  return new McpUpstreamClient({
+    url: mcp.url,
+    http: config.http,
+    ...(credentialProvider !== undefined && { credentialProvider }),
+    // What a comparison with the pin may read: what the snapshot may be.
+    ...(config.api.maxDocumentBytes !== undefined && {
+      maxListBytes: config.api.maxDocumentBytes,
+    }),
+  });
 }
 
 /**

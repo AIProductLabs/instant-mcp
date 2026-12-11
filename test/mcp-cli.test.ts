@@ -384,7 +384,7 @@ describe("validate, for an MCP upstream", () => {
     expect(checked.out).toContain("Tools (3):");
     expect(checked.out).toMatch(/delete_item {2}write/);
     expect(checked.out).toMatch(/get_item {5}read/);
-    expect(checked.err).toContain("cannot be served by it yet");
+    expect(checked.err).toBe("");
     expect(server.requests).toHaveLength(before);
 
     const asJson = json(
@@ -401,9 +401,7 @@ describe("validate, for an MCP upstream", () => {
       ],
     );
     expect(asJson["tools"][0]).not.toHaveProperty("method");
-    expect(asJson["warnings"].map((w: Row) => w.code)).toEqual([
-      "mcp-upstream-not-served",
-    ]);
+    expect(asJson["warnings"]).toEqual([]);
   });
 
   it("keeps a tool off unless its entry says it is a read or allows the write", async () => {
@@ -503,16 +501,13 @@ describe("validate, for an MCP upstream", () => {
     );
   });
 
-  it("is not served yet, and is not run from the environment", async () => {
+  it("is not run from the environment", async () => {
     const server = await upstream();
     const { config } = await configured(
       server,
       THREE.replace("  tool_01: { access: read }\n", ""),
     );
     const before = server.requests.length;
-    const served = await cli(["serve", "--config", config]);
-    expect(served.status).toBe(1);
-    expect(served.err).toContain("api.mcp is read and checked by this version");
     const env = await cli(["env", "--config", config]);
     expect(env.status).toBe(1);
     expect(env.err).toContain(
@@ -886,7 +881,7 @@ describe("refresh, for an MCP upstream", () => {
 });
 
 describe("the library, for an MCP upstream", () => {
-  it("builds the catalog from the snapshot and calls nothing", async () => {
+  it("builds the catalog from the snapshot with no request, and calls a tool", async () => {
     const server = await upstream();
     const { config } = await configured(
       server,
@@ -940,13 +935,21 @@ describe("the library, for an MCP upstream", () => {
         "delete_item",
         "get_item",
       ]);
+      // Nothing is asked of the MCP server until a tool is called.
+      expect(server.requests).toHaveLength(before);
       const result = await runtime.callTool("get_item", { id: "1" });
-      expect(result).toMatchObject({
-        ok: false,
-        errorCode: "request-rejected",
+      expect(result).toEqual({
+        ok: true,
+        body: '{"id":"1","name":"An item"}',
+        truncated: false,
       });
+      await runtime.close();
+      server.requests.length = before;
     }
-    expect(server.requests).toHaveLength(before);
+    expect(server.calls).toEqual([
+      { name: "get_item", arguments: { id: "1" } },
+      { name: "get_item", arguments: { id: "1" } },
+    ]);
   });
 
   it("refuses a configuration that names an API, and a listed tool that cannot be one", async () => {
