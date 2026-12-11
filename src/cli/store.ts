@@ -1,6 +1,7 @@
 import {
   ConfigError,
   LocalFileConfigProvider,
+  UPSTREAM_AUTH,
   type RuntimeConfig,
   type StoreSettings,
 } from "../config/index.js";
@@ -35,11 +36,11 @@ const DAY_MS = 24 * 60 * 60 * 1000;
 /** How often a running server deletes records past their expiry or unused. */
 export const SWEEP_INTERVAL_MS = 60 * 60 * 1000;
 
-function unusedMs(settings: StoreSettings): number {
+export function unusedMs(settings: StoreSettings): number {
   return settings.deleteUnusedAfterDays * DAY_MS;
 }
 
-function time(ms: number): string {
+export function time(ms: number): string {
   return new Date(ms).toISOString().replace(/\.\d{3}Z$/, "Z");
 }
 
@@ -54,7 +55,7 @@ const UNPRINTABLE =
  * which one it is. Characters a terminal would act on are written as
  * \uXXXX escapes, which a JSON parser reads back.
  */
-function exact(text: string): string {
+export function exact(text: string): string {
   return JSON.stringify(text).replace(
     UNPRINTABLE,
     (char) => `\\u${char.charCodeAt(0).toString(16).padStart(4, "0")}`,
@@ -158,7 +159,13 @@ export async function storeCommand(
   const settings = config.store;
   if (settings === undefined)
     return fail(`${config.source} has no store section`);
-  const options = { path: settings.path, unusedMs: unusedMs(settings) };
+  const options = {
+    path: settings.path,
+    unusedMs: unusedMs(settings),
+    // With per-person sign-in the server holds the lock for one change at a
+    // time, so that a command can run beside it; this is such a command.
+    shared: config.server.auth?.type === UPSTREAM_AUTH,
+  };
 
   let store: FileSecretStore | undefined;
   try {

@@ -47,6 +47,22 @@ export default defineConfig({
           functions: 99,
           lines: 98,
         },
+        // What per-person sign-in keeps, and the store it is kept in: the
+        // encryption of stored credentials, and what makes a removed person
+        // stay removed. The `auth` command is tested as a child process,
+        // which is not measured.
+        "src/auth-server/**": {
+          statements: 95,
+          branches: 91,
+          functions: 99,
+          lines: 98,
+        },
+        "src/store/**": {
+          statements: 95,
+          branches: 88,
+          functions: 96,
+          lines: 97,
+        },
         "src/transport/upstream/**": {
           statements: 95,
           branches: 91,

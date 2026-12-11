@@ -20,7 +20,8 @@ export {
   type RotateResult,
   type UnreadableRecord,
 } from "./file-store.js";
-export { lockPath, takeoverPath } from "./lock.js";
+export { changePath } from "./change.js";
+export { LOCK_WAIT_MS, lockPath, takeoverPath } from "./lock.js";
 export { collectStoreReads, noteStoreRead } from "./reads.js";
 export {
   SERVER_OWNER,
@@ -31,4 +32,5 @@ export {
   type RecordKey,
   type SecretStore,
   type StoreErrorCode,
+  type StoreTransaction,
 } from "./types.js";

@@ -63,6 +63,23 @@ export interface SecretStore {
   list(filter?: ListFilter): Promise<readonly RecordInfo[]>;
 }
 
+/**
+ * What one change to a store may do, given to `transact`. Everything it
+ * reads and writes is one change: no other is made in between, by this
+ * process or by another, and its writes reach the store together or not at
+ * all.
+ */
+export interface StoreTransaction {
+  /** As {@link SecretStore.get}. */
+  get(key: RecordKey): string | undefined;
+  /** As {@link SecretStore.put}. */
+  put(key: RecordKey, value: string, options?: PutOptions): void;
+  /** As {@link SecretStore.delete}. */
+  delete(key: RecordKey): boolean;
+  /** As {@link SecretStore.list}. */
+  list(filter?: ListFilter): readonly RecordInfo[];
+}
+
 export type StoreErrorCode =
   /** No key variable is set. */
   | "key-missing"

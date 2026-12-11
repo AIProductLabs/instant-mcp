@@ -506,10 +506,39 @@ The rules the loader applies, besides those of each field:
 - **`allow` is required.** Being able to sign in at GitHub or Google says nothing about being welcome here, so nobody is admitted by default. It has `subjects`, `claims`, or both, and a person must satisfy each one given. To admit everyone the provider signs in, write `anyone: true`. It cannot stand beside `subjects` or `claims`: read as "either" that would admit everyone, and read as "both" it would say nothing.
 - **Ids, not names.** `allow.subjects` lists the provider's stable ids for accounts, as strings. A login name or an email address can change hands.
 - **HTTP only.** `server.transport` must be `http`, and `serve --transport stdio` is refused: over stdio nobody signs in.
-- **A `store` section is required.** Each person's tokens are kept in the [encrypted store](#the-encrypted-store), under its key.
+- **A `store` section is required.** Each person's tokens are kept in the [encrypted store](#the-encrypted-store), under its key. [What is kept](#what-per-person-sign-in-keeps) says what, and which commands look after it.
 - **https.** `publicUrl` and every URL of the provider must use `https`. `server.auth.allowPrivateNetwork: true` accepts plain `http`, for a provider on your own network or a trial on one machine.
 - **No secret in the file.** `provider.clientSecretEnv` names a variable. `serve` stops with `server.auth.provider.clientSecretEnv: environment variable <NAME> is not set` when it has no value.
 - **Not from environment variables.** `instant-mcp env` refuses a configuration in this mode.
+
+#### What per-person sign-in keeps
+
+The parts that keep and look after the mode's data are in this version, ahead of the server that will use them. In the [encrypted store](#the-encrypted-store) the mode keeps:
+
+| Kind (as `store list` prints it) | One per | Holds |
+| --- | --- | --- |
+| `auth.grant` | person | Their upstream access token, their upstream refresh token when the provider gave one, its expiry, the scopes granted, their subject, and the claims `allow` was checked against. |
+| `auth.sign-in` | sign-in (one person, one client, one approval) | Its id, the subject, the client id, when it ends, and SHA-256 digests of its refresh tokens: the current one, and the first 8 bytes of each spent one for as long as a replay must be recognized. No refresh token itself. It expires when the sign-in ends. |
+| `auth.signing-key` | signing key | An ES256 key pair that signs the access tokens Instant MCP issues, named by its key id. A key that was replaced carries the time it is withdrawn, and expires then. |
+| `auth.index-key` | store | A random key that turns a subject into a record's owner. |
+
+- **No subject is readable without the store's key.** The owner of a person's record is `p-` and an HMAC-SHA-256 of their subject under the index key, which is itself encrypted. A sign-in's name is hashed the same way. `store list` therefore shows how many people have signed in, how many sign-ins each has, and when, and no subject. `auth list` decrypts, and needs the key.
+- **A record belongs to one person.** The store binds each value to its owner, so a person's record moved under another person's does not decrypt. The subject is in the value too and is compared when it is read.
+- **A spent refresh token is known after a restart.** One that is presented again ends its sign-in. A sign-in remembers at most 3,500 spent tokens, each for `tokens.refreshTokenDays`; one that reaches that number ends, and the person signs in again, so that no replay goes unseen. A client that renews a 15-minute access token day and night for 30 days makes 2,880.
+- **The commands and the server share the store.** In this mode a process holds the store's lock for one change and not for as long as it runs. Every write raises a change counter, `<path>.change`, before it replaces the file, and a process reads the file again before it answers from a copy the counter has moved past. Before a change it reads the file whatever the counter says. So a command run beside the server takes effect at the server's next request, and a change the server makes starts from what the command left: a person who was removed is not written back by a renewal of their tokens that was in flight.
+- **One server instance.** Two servers on one store are not detected and do not work. The commands are not a second instance.
+- **`store.deleteUnusedAfterDays` applies.** A person whose tokens were not used for that long is forgotten, and signs in again.
+
+#### `instant-mcp auth <action>`
+
+| Command | What it does |
+| --- | --- |
+| `auth list --config <path>` | Prints the subject of everyone whose tokens are kept, when they signed in, when their tokens were last used, and how many sign-ins of theirs have not ended. A subject is printed in full, as a JSON string. It reads only and takes no lock. |
+| `auth remove <subject> --config <path>` | Deletes that person's upstream tokens and ends their sign-ins, as one change. It exits with status 1 when nothing of that subject is kept. It does not revoke the tokens at the provider, and it does not stop the person signing in again: take them off `allow` for that. |
+| `auth rotate-key --config <path>` | Makes a new signing key. The key that signed until now stays published for `tokens.accessTokenMinutes`, so access tokens in use work until they expire. |
+| `auth rotate-key --now --config <path>` | Withdraws every older key at once, which ends every access token in use; clients get a new one with their refresh token. For when the store or its key may have been copied. |
+
+Each needs the store's key in the environment, because subjects and keys are encrypted, and each works with or without a server running. No action prints a token or a key. `remove` and `rotate-key` change nothing when the store holds records that a key not in `store.keyEnv` encrypted. `store list` and `store delete --owner <owner>` work on this store as on any other and need no key: `store delete` with an owner as `store list` prints it removes a person whose key is lost.
 
 ### Clients in a browser page (CORS)
 
@@ -603,7 +632,8 @@ Some credentials are obtained while the server runs, for example a refresh token
 - **Owner only.** The file and its lock are created with mode `0600`. On macOS and Linux, a file that the group or other users can read or write is refused (`chmod 600` it), and so is a symbolic link.
 - **Windows** has no such permission bits, so there is no check: the file gets the permissions of its directory. Keep it in a directory only the server's account can read, such as one under `%LOCALAPPDATA%`.
 - **Written atomically.** Every change writes a new file beside the store and renames it over it once it is on disk, so a crash leaves the old file or the new one.
-- **One process.** The server keeps the records in memory and holds `<path>.lock` while it runs. A second process that opens the store to write is refused with a message that names the first, and so is a second open in the same process, also through another path to the same file; a lock left by a process that no longer runs is taken over, by one process at a time (`<path>.lock.takeover` exists for that moment). Sharing one store between several server instances is not supported: give each its own file.
+- **A change counter.** Every change first writes a higher number to `<path>.change`, created with mode `0600`, and then replaces the file, which carries the same number. It is how a process that shares the store sees another's change; see [What per-person sign-in keeps](#what-per-person-sign-in-keeps). It holds nothing else. When it is lost, or a writer stopped between the two, the counter and the file do not agree: a process that shares the store then reads the file every time, and the next change, or the next start, writes both again.
+- **One process**, except with [per-person sign-in](#what-per-person-sign-in-keeps). The server keeps the records in memory and holds `<path>.lock` while it runs. A second process that opens the store to write is refused with a message that names the first, and so is a second open in the same process, also through another path to the same file; a lock left by a process that no longer runs is taken over, by one process at a time (`<path>.lock.takeover` exists for that moment). Sharing one store between several server instances is not supported: give each its own file.
 - **Limits.** The file is at most 33554432 bytes (32 MiB): a change that would take it past that is refused with `the store <path> is full`, and the file keeps what it had. A value is at most 65536 bytes of well-formed text. An expiry is at most 8640000000000000 milliseconds since the epoch, the last time a date can hold. A kind is 1 to 64 of `a-z`, `0-9`, `.`, `_`, `-`. An owner is at most 1024 characters and a name 256.
 
 ### Housekeeping
@@ -623,7 +653,7 @@ No log line or message contains a key or a record's value. A value read from the
 | `store rotate --config <path>` | Encrypts with the first key of `store.keyEnv` every record another key encrypted, after which the other variables can be removed. It changes every record or none. |
 | `store delete --config <path> --owner <subject>` | Deletes every record of one owner, given exactly: the text `list` prints between the quotes, with the character itself wherever `list` shows an escape. `--owner ""` is the server's own records. It needs no key. |
 
-`rotate` and `delete` change the file, so they are refused while a server has the store open. `rotate` reads every record first, also those the first key already encrypted, and changes nothing when one does not decrypt. To replace a key: put the new variable first in `store.keyEnv` and keep the old one after it, restart, run `store rotate`, then remove the old one.
+`rotate` and `delete` change the file, so they are refused while a server has the store open. With `server.auth.type: upstream` they run beside the server instead, as `instant-mcp auth` does. `rotate` reads every record first, also those the first key already encrypted, and changes nothing when one does not decrypt. To replace a key: put the new variable first in `store.keyEnv` and keep the old one after it, restart, run `store rotate`, then remove the old one.
 
 ## Usage report
 
