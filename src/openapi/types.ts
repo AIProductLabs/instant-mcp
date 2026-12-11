@@ -143,7 +143,11 @@ export type LoadWarningCode =
   | "invalid-operation"
   | "ignored-parameter"
   | "ignored-request-body"
-  | "unsupported-parameter-style";
+  | "unsupported-parameter-style"
+  /** A tool of an MCP server that cannot be listed, and is not. */
+  | "unusable-tool"
+  /** `access: read` for a tool whose own definition says it may destroy. */
+  | "read-marked-destructive";
 
 export interface LoadWarning {
   readonly code: LoadWarningCode;
@@ -153,7 +157,12 @@ export interface LoadWarning {
 }
 
 /** The description format a document declares, as shown to an operator. */
-export type DescriptionFormat = "OpenAPI 3.0" | "OpenAPI 3.1" | "Swagger 2.0";
+export type DescriptionFormat =
+  | "OpenAPI 3.0"
+  | "OpenAPI 3.1"
+  | "Swagger 2.0"
+  /** The snapshot of an MCP server's tool definitions (`api.mcp`). */
+  | "MCP tool list";
 
 /**
  * What a source gives. `O` is the kind of its operations: an OpenAPI

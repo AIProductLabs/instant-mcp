@@ -17,6 +17,7 @@ import {
   ENV_OVERRIDES,
   parseConfig,
   type RuntimeConfig,
+  openApiSettings,
 } from "../config/index.js";
 import {
   OpenApiLoadError,
@@ -574,7 +575,7 @@ export async function prepareApi(
     if (!(error instanceof ConfigError)) throw error;
     return fail(error.message);
   }
-  const effectiveBaseUrl = config.api.baseUrl;
+  const effectiveBaseUrl = openApiSettings(config).baseUrl;
   const overridden = envValue(env, BASE_URL_ENV) !== undefined;
 
   // Nobody reads the output of an unattended start, so a credential is not

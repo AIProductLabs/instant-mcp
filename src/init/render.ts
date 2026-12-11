@@ -87,14 +87,14 @@ export function yamlString(value: string): string {
  * identifier YAML does not read as null, a boolean, or a number; quoted
  * otherwise.
  */
-function yamlScalar(value: string): string {
+export function yamlScalar(value: string): string {
   return PLAIN_KEY.test(value) && !RESERVED_WORDS.has(value.toLowerCase())
     ? value
     : yamlString(value);
 }
 
 /** Untrusted text as it may appear after "# ": one line, no control characters. */
-function comment(value: string, maxLength = 160): string {
+export function comment(value: string, maxLength = 160): string {
   return sanitizeLine(value, maxLength) ?? "";
 }
 

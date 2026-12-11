@@ -13,6 +13,7 @@ Available after 0.5.0. The library needs Node.js 22.12 or later and is an ES mod
 | [`validateConfig(object)`](#validateconfig) | Checks a configuration that is already an object. |
 | [`loadConfig(source)`](#loadconfig) | Reads and checks a configuration file, or the text of one. |
 | [`loadApiDescription(source, options)`](#loadapidescription) | Loads an OpenAPI or Swagger document from a file, a URL or a string. |
+| [`loadToolSnapshot(config)`](#loadtoolsnapshot) | For a configuration with `api.mcp`: the tools of the MCP server, from the pinned snapshot on disk. |
 | [`buildCatalog(config, description)`](#buildcatalog) | The tools a configuration would expose, and what it leaves out. |
 | [`createRuntime(config, options)`](#createruntime) | The part of `serve` that runs tools. |
 | [`createMcpServer(runtime, options)`](#createmcpserver) | An MCP server for a transport of your own. |
@@ -112,6 +113,28 @@ for (const warning of fromFile.warnings) console.log(warning.code, warning.messa
 
 Keep the returned object as it is. `buildCatalog` and `createRuntime` accept only an object this function returned, not a copy or one made by hand, because only that object is known to have been checked.
 
+## `loadToolSnapshot`
+
+For a configuration whose upstream is an MCP server ([`api.mcp`](configuration.md#an-mcp-server-as-the-upstream)): reads the snapshot of the server's tool definitions and returns its tools as operations of the `mcp` kind, with the warnings about what cannot be listed.
+
+```ts
+import { buildCatalog, loadConfig, loadToolSnapshot } from "instant-mcp";
+
+const loaded = await loadConfig("instant-mcp.yaml");
+if (!loaded.ok) throw new Error("not valid");
+const description = await loadToolSnapshot(loaded.config);
+const catalog = buildCatalog(loaded.config, description);
+```
+
+- Nothing is requested. The snapshot is the local file `api.mcp.tools` names, and it must have the hash `api.mcp.sha256` pins.
+- The snapshot is untrusted input every time it is read: every definition is checked, and every text is cleaned.
+- Whether a tool is a read comes from the configuration: only an entry with `access: read` makes one.
+- It rejects with `OpenApiLoadError` when the file cannot be read, has another hash or is not a snapshot; with `CatalogError` when the configuration lists a tool that cannot be one; and with a `TypeError` for a configuration without `api.mcp`.
+
+`createRuntime` reads the snapshot itself when it is given no description. A runtime for such a configuration lists the tools and answers every call with `request-rejected`: nothing calls the tools of an MCP server yet.
+
+`config.api` is one of two shapes: `openapi` with `baseUrl`, or `mcp`. In TypeScript, `config.api.openapi` and `config.api.baseUrl` are therefore `string | undefined`; check `config.api.mcp === undefined` first.
+
 ## `buildCatalog`
 
 Answers "what would an agent be given?" without starting anything.
@@ -121,6 +144,7 @@ import { buildCatalog, loadApiDescription, loadConfig } from "instant-mcp";
 
 const loaded = await loadConfig("examples/nws/instant-mcp.yaml");
 if (!loaded.ok) throw new Error("not valid");
+if (loaded.config.api.mcp !== undefined) throw new Error("not an API");
 const description = await loadApiDescription(loaded.config.api.openapi);
 
 const catalog = buildCatalog(loaded.config, description);
@@ -131,7 +155,7 @@ console.log(catalog.tools.map((tool) => tool.name));
 | Field | Meaning |
 | --- | --- |
 | `mode` | `direct` or `search` ([Serve a large API through three tools](how-to/serve-a-large-api.md)). |
-| `tools` | The tools a client is given, in the order `tools/list` returns them. Each has `name`, `title`, `description`, `inputSchema`, `annotations`, and `operation` (`operationId`, `kind`, `method`, `path`, `isWrite`). `kind` is `http` for an operation of an API. The type also has `mcp`, for a tool of an MCP server, which has no `method` and no `path`: the two are optional in the type. No configuration gives such an operation yet. |
+| `tools` | The tools a client is given, in the order `tools/list` returns them. Each has `name`, `title`, `description`, `inputSchema`, `annotations`, and `operation` (`operationId`, `kind`, `method`, `path`, `isWrite`). `kind` is `http` for an operation of an API. It is `mcp` for a tool of an MCP server (a configuration with `api.mcp`), which has no `method` and no `path`: the two are optional in the type. |
 | `searchable` | In search mode, the operations reached through `call_operation`. Empty in direct mode. |
 | `excluded` | Listed operations that are not exposed, each with a `reason`. A write without `allowWrite: true` is `write-not-allowed`. |
 

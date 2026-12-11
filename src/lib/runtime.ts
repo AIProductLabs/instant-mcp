@@ -3,7 +3,7 @@
 import type { RuntimeConfig } from "../config/index.js";
 import { credentialProviderFor } from "../executor/index.js";
 import type { Keychain } from "../keychain/index.js";
-import type { ApiDescription } from "../openapi/index.js";
+import type { ApiDescription, Operation } from "../openapi/index.js";
 import {
   createRuntime as wireRuntime,
   type Runtime,
@@ -37,12 +37,12 @@ export interface CreateRuntimeOptions {
   /** Default: nothing is logged. Nothing is written to stdout or stderr. */
   readonly logger?: ToolCallLogger;
   /**
-   * A description `loadApiDescription` returned, to use in place of the file
-   * `config.api.openapi` names. That file is then not read, and
-   * `api.source.sha256` is not checked: pass `sha256` to
-   * `loadApiDescription` for that.
+   * A description `loadApiDescription` or `loadToolSnapshot` returned, to
+   * use in place of the file `config.api.openapi` or `config.api.mcp.tools`
+   * names. That file is then not read, and `api.source.sha256` is not
+   * checked: pass `sha256` to `loadApiDescription` for that.
    */
-  readonly description?: ApiDescription;
+  readonly description?: ApiDescription<Operation>;
 }
 
 /** What this package keeps about a runtime it made. */

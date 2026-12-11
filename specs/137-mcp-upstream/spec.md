@@ -8,6 +8,10 @@
 deliverable of #137: a specification and a recommendation, for a decision. No runtime code changes
 with them.
 
+**Amended 2026-12-11** (decision 3, with #178): only the operator's `access: read` makes a read.
+No annotation of the upstream counts on its own. "Reads and writes", the example, User Story 2,
+FR-006 and decision 3 below say so; what they said before is kept in decision 3.
+
 **Input**: "Instant MCP builds its tools from an API description. More and more services now
 publish their own MCP server instead of, or as well as, an OpenAPI document. Those servers usually
 expose everything: every tool, reads and writes together, with descriptions the operator did not
@@ -56,10 +60,11 @@ api:
     tools: ./example.tools.json #       the snapshot, written by init and refresh
     sha256: 5f2c… #                     the pin
 operations: #                           the allowlist, by upstream tool name
-  search_items: {} #                    a read: the pinned definition says readOnlyHint: true
-  get_item: { access: read } #          the upstream says nothing; the operator says it is a read
+  search_items: { access: read } #      a read: the operator says so
+  get_item: {} #                        a write, whatever the upstream says of it: not exposed
   delete_item: { allowWrite: true } #   a write, allowed
   run_report:
+    access: read
     description: Run one of the saved reports and return its rows. # replaces the upstream's text
 credentials:
   type: bearer
@@ -81,7 +86,8 @@ What the other thirty-six tools are called, and what they say about themselves, 
 ### User Story 1 - Three tools of a forty-tool server (Priority: P1)
 
 An operator runs `instant-mcp init --mcp <url>`, removes the comment marks from three tools in the
-file it wrote, and starts the server. The agent sees those three.
+file it wrote, and starts the server. The agent sees those three. Each line `init` wrote for a tool
+the upstream marks read-only already says `access: read`, so removing the mark approves it.
 
 **Independent Test**: the local test MCP server (see "Testing") with forty tools.
 
@@ -98,15 +104,17 @@ file it wrote, and starts the server. The agent sees those three.
 
 **Acceptance Scenarios**:
 
-1. **Given** a listed tool whose pinned definition does not say `readOnlyHint: true`, and no
-   `allowWrite`, **Then** it is not a tool, `validate` reports it as left out with
-   `write-not-allowed`, and a call to it sends nothing upstream.
-2. **Given** an upstream that marks a deleting tool `readOnlyHint: true`, and an operator who wrote
-   `access: write` for it, **Then** it is a write: off without `allowWrite`, and with it a tool of
-   its own in search mode, never sent twice.
-3. **Given** a tool that was a read when it was pinned, **When** the upstream stops marking it
-   read-only, **Then** calls to it are refused (User Story 3) and, after `refresh --write`, it is
-   left out until the operator adds `allowWrite: true`.
+1. **Given** a listed tool whose entry does not say `access: read`, and no `allowWrite`, **Then**
+   it is not a tool, `validate` reports it as left out with `write-not-allowed`, and a call to it
+   sends nothing upstream. This is so whatever its pinned definition says: `readOnlyHint: true`
+   alone exposes nothing.
+2. **Given** an upstream that marks a deleting tool `readOnlyHint: true`, and an operator who did
+   not write `access: read` for it (or wrote `access: write`), **Then** it is a write: off without
+   `allowWrite`, and with it a tool of its own in search mode, never sent twice.
+3. **Given** a tool with `access: read`, **When** the upstream stops marking it read-only, **Then**
+   calls to it are refused (User Story 3), and `refresh` says that the mark changed and that the
+   entry still says it is a read. After `refresh --write` it is served as a read again: the
+   operator's word decides, and the operator was told to check it.
 
 ### User Story 3 - A definition that changes after approval is not served (Priority: P1)
 
@@ -273,26 +281,24 @@ to enforce permissions." An upstream's `readOnlyHint` is exactly such a hint, an
 specification says the same from the other side: "clients MUST consider tool annotations to be
 untrusted unless they come from trusted servers."
 
-The rule:
+The rule (decision 3, as the maintainer settled it on 2026-12-11):
 
-1. If the entry has `access`, the tool is what it says: `read` or `write`.
-2. Otherwise it is a read only when the **pinned** definition has `readOnlyHint: true`.
-3. Otherwise it is a write. A tool with no annotations is a write.
-4. A write is exposed only with `allowWrite: true`.
+1. A tool is a read only when its entry says `access: read`.
+2. Otherwise it is a write: with `access: write`, with no `access`, and whatever the upstream's
+   definition says. No annotation of the upstream counts on its own.
+3. A write is exposed only with `allowWrite: true`.
 
-What makes this more than trusting a hint:
+So that this stays convenient:
 
-- The hint is part of the pin. It is read from the snapshot, never from the live upstream. An
-  upstream that flips it afterwards changes the fingerprint, and the tool is refused.
-- `init`, `validate`, `operations` and `refresh` print the class of every tool beside its name, so
-  the operator approves the class with the tool.
-- The operator's `access` wins in both directions.
-- A wrong `readOnlyHint` at the time of the pin, which the operator did not notice, exposes one
-  tool the operator listed by name. It cannot expose a tool that is not listed.
+- `init --mcp` writes `access: read` into the generated configuration for each tool whose
+  definition says `readOnlyHint: true`. Every tool is written as a comment, so the operator sees
+  the words and approves them by removing the mark.
+- `operations --mcp` shows the same class beside each tool: what `init` would write.
+- `refresh` says when the upstream's mark on a listed tool changed, and names the entry's `access`
+  beside it. The annotations are still in the fingerprint, so a tool whose mark changes is refused
+  until the new definition is pinned.
 
-The other position is that no upstream hint counts, and every tool is a write unless the entry
-says `access: read`. It is safer by one step and makes `search_items: {}` expose nothing. It is
-decision 3 for the reviewer.
+`search_items: {}` therefore exposes nothing: it is a write without `allowWrite`.
 
 `validate` warns when `access: read` is written for a tool whose pinned definition says
 `destructiveHint: true`.
@@ -482,7 +488,7 @@ there. It is noted here so that it is not missed.
 | Search mode | Unchanged rule: reads are searched, writes and `tools.direct` are tools of their own. The index has the name, title and description. A result has `id` and `summary`; `method`, `path` and `tags` are absent. The three reserved names apply. |
 | Context cost report | Unchanged: it measures the tool list as it is sent. `operations --mcp <url>` lists every tool of the upstream with its class and its approximate tokens, to choose from. |
 | Usage report | One log line for each call, with `operationId`, `outcome`, `errorCode`, the duration and the sizes. There is no method, path or HTTP status. A result with `isError: true` has the new outcome `tool-error`, which `stats` counts as its own kind of error. Arguments, results and the session id are never logged. |
-| `init` | `init --mcp <url>` writes the snapshot and a configuration with every tool listed and commented out, reads first, each with its class. |
+| `init` | `init --mcp <url>` writes the snapshot and a configuration with every tool listed and commented out, the tools the upstream marks read-only first, each with its class: `{ access: read }` for those, `{ allowWrite: true }` for the others. |
 | `validate` | Offline. Lists the tools, the left-out entries with the reason, and the token estimate. |
 | `--json` | The same fields as today, with `kind: "mcp"` and without `method` and `path`. |
 | Inbound authentication, CORS, the HTTP transport | Unchanged. |
@@ -553,11 +559,11 @@ failures arrive as the "result's text" row, and that text is whatever the upstre
   that must not be passed on.
 - **The pin, as the issue asks**: a listed tool's description changes on the upstream; the client
   still lists the pinned text; the call is refused and no `tools/call` reaches the upstream; after
-  `refresh --write` and a restart it is served. The same for the schema, for an annotation that
-  turns a write into a "read", and for a removal. A change to an unlisted tool refuses nothing.
+  `refresh --write` and a restart it is served. The same for the schema, for an annotation, and
+  for a removal. A change to an unlisted tool refuses nothing.
 - **The allowlist and the write rule**: an unlisted tool is not listed and not callable; a write
-  without `allowWrite` is neither; `access` in both directions; a write is never sent twice, after
-  a 401 and after a lost session.
+  without `allowWrite` is neither; a tool the upstream marks read-only is a write without
+  `access: read`; a write is never sent twice, after a 401 and after a lost session.
 - **The network rules**, each with its allowed and its refused case: a private address, a redirect
   to another origin, the time limit, the size limit, and that no argument changes the destination.
 - **Secrets**: the upstream credential, the session id and the inbound token are in no result, no
@@ -586,9 +592,9 @@ failures arrive as the "result's text" row, and that text is whatever the upstre
   until the process starts with a new pin.
 - **FR-005**: The text and schema given to a client MUST come from the snapshot and the
   configuration, never from the live upstream.
-- **FR-006**: A tool MUST be a write unless the entry says `access: read` or the pinned definition
-  says `readOnlyHint: true` and the entry does not say `access: write`. A write MUST need
-  `allowWrite: true` and MUST NOT be sent twice.
+- **FR-006**: A tool MUST be a write unless its entry says `access: read`. No annotation of the
+  upstream MAY make a read. A write MUST need `allowWrite: true` and MUST NOT be sent twice.
+  `init --mcp` MUST write `access: read` for each tool whose definition says `readOnlyHint: true`.
 - **FR-007**: Names, titles, descriptions and schemas from the upstream MUST pass the checks in
   "Untrusted text and schemas" before they are in a catalog. `instructions`, `icons`, `_meta` and
   the output schema MUST NOT be given to a client.
@@ -618,10 +624,13 @@ failures arrive as the "result's text" row, and that text is whatever the upstre
    key exists and means something else (`tools.mode`, `tools.direct`). Keeping `operations` also
    keeps one policy provider, one search mode and one usage report. The cost is the word: an
    "operation" is then one thing the upstream can do, whether an API operation or an MCP tool.
-3. **A pinned `readOnlyHint: true` makes a read, and `access` overrides it.** This is the issue's
-   proposed rule, made to depend on the pin and not on the live upstream. The stricter choice is
-   that only `access: read` makes a read. It is a reading of constitution principle I, and the
-   reviewer should confirm it.
+3. **Only the operator's `access: read` makes a read.** Settled by the maintainer on 2026-12-11,
+   in #178: no upstream annotation counts on its own, and `init --mcp` writes `access: read` for
+   the tools whose definition says `readOnlyHint: true`, so that the operator sees and approves
+   it. What was proposed here before, and not taken: a pinned `readOnlyHint: true` makes a read
+   and `access` overrides it. That read constitution principle I ("annotations ... MUST NOT be
+   relied on to enforce permissions") as allowing a pinned annotation; the decision is that it
+   does not.
 4. **`api.mcp` is a mapping (`url`, `tools`, `sha256`, `verifySeconds`), not a URL.** The sketch has
    a bare URL. The pin needs a file and a hash, as `api.openapi` and `api.source` are today.
 5. **A session is kept, one for each process.** The choices not taken: refuse an upstream that

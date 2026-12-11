@@ -3,6 +3,7 @@ import {
   DEFAULT_MAX_DOCUMENT_BYTES,
   MAX_DOCUMENT_BYTES_LIMIT,
 } from "../openapi/parse.js";
+import { MAX_DESCRIPTION_LENGTH, sanitizeText } from "../openapi/sanitize.js";
 import { SECRET_NAME_PATTERN } from "../keychain/types.js";
 import {
   MAX_PATH_LENGTH,
@@ -146,6 +147,75 @@ const apiSource = z.strictObject(
   { error: "must be a mapping with url and, optionally, sha256" },
 );
 
+/** Default of `api.mcp.verifySeconds`. */
+export const DEFAULT_VERIFY_SECONDS = 300;
+/** Largest `api.mcp.verifySeconds`. */
+export const MAX_VERIFY_SECONDS = 3600;
+
+/**
+ * The address of an MCP server. The rule is the one the upstream client
+ * applies (`parseUpstreamUrl`), without the part that depends on
+ * `http.allowPrivateNetwork`, which the loader checks. Kept as written.
+ */
+const mcpUrl = z
+  .string({ error: "must be an https URL string" })
+  .superRefine((value, ctx) => {
+    let url: URL;
+    try {
+      url = new URL(value);
+    } catch {
+      ctx.addIssue({ code: "custom", message: "must be an absolute URL" });
+      return;
+    }
+    if (url.protocol !== "http:" && url.protocol !== "https:")
+      ctx.addIssue({ code: "custom", message: "must use https" });
+    else if (url.username !== "" || url.password !== "")
+      ctx.addIssue({
+        code: "custom",
+        message:
+          "must not contain credentials; use the credentials section instead",
+      });
+    else if (value.includes("?"))
+      ctx.addIssue({ code: "custom", message: "must not contain a query" });
+    else if (value.includes("#"))
+      ctx.addIssue({ code: "custom", message: "must not contain a fragment" });
+  });
+
+const snapshotPath = z
+  .string({ error: "must be a string path to a local file" })
+  .min(1, { error: "must not be empty" })
+  .refine((v) => !URL_SCHEME.test(v), {
+    error: "must be a local file path, not a URL",
+  })
+  .meta({ not: { pattern: URL_SCHEME.source } });
+
+const apiMcp = z.strictObject(
+  {
+    url: mcpUrl.describe(
+      "The MCP server's address, over Streamable HTTP: the only address requests go to. https, with an optional port and path; no user info, query, or fragment. Plain http only with http.allowPrivateNetwork: true.",
+    ),
+    tools: snapshotPath.describe(
+      "Path to the snapshot: the server's tool definitions as they were when init or 'refresh --write' wrote the file. A relative path resolves from the directory of the configuration file. serve and validate read it and contact nothing.",
+    ),
+    sha256: sha256.describe(
+      "The pin: SHA-256 of the snapshot file, as 64 hexadecimal characters. Required. serve and validate stop if the file has a different hash.",
+    ),
+    verifySeconds: z
+      .number({ error: "must be a number" })
+      .int({ error: "must be an integer" })
+      .min(0, { error: "must be 0 or more" })
+      .max(MAX_VERIFY_SECONDS, {
+        error: `must be at most ${MAX_VERIFY_SECONDS} seconds`,
+      })
+      .optional()
+      .default(DEFAULT_VERIFY_SECONDS)
+      .describe(
+        `How old, in seconds, the comparison of a tool's definition on the server with the pinned one may be when the tool is called. 0 compares before every call. Default ${DEFAULT_VERIFY_SECONDS}.`,
+      ),
+  },
+  { error: "must be a mapping with url, tools and sha256" },
+);
+
 const positiveInt = (max: number, label: string) =>
   z
     .number({ error: "must be a number" })
@@ -196,6 +266,9 @@ const operationResponse = z
   )
   .optional();
 
+/** What `operations.<id>.access` can say. */
+export const OPERATION_ACCESS = ["read", "write"] as const;
+
 const operationPolicy = z
   .strictObject({
     allowWrite: z
@@ -210,6 +283,26 @@ const operationPolicy = z
       description:
         "Return only part of this operation's successful JSON responses. Error responses and responses that are not JSON are returned as they are.",
     }),
+    access: z
+      .enum(OPERATION_ACCESS, { error: "must be read or write" })
+      .optional()
+      .describe(
+        "Only with api.mcp: whether the tool of the MCP server is a read or a write. Without it the tool is a write, whatever the server says of it, and needs allowWrite: true. With api.openapi the HTTP method decides, and access is refused.",
+      ),
+    description: z
+      .string({ error: "must be a string" })
+      .max(MAX_DESCRIPTION_LENGTH, {
+        error: `must be at most ${MAX_DESCRIPTION_LENGTH} characters`,
+      })
+      .refine((v) => sanitizeText(v, MAX_DESCRIPTION_LENGTH) !== undefined, {
+        error: "must not be empty",
+      })
+      .transform((v) => sanitizeText(v, MAX_DESCRIPTION_LENGTH) ?? "")
+      .optional()
+      .describe(
+        "The description a client is given for this tool, in place of the one from the API description or the MCP server.",
+      )
+      .meta({ minLength: 1 }),
   })
   .nullable()
   .transform((v): OperationPolicy => {
@@ -221,6 +314,8 @@ const operationPolicy = z
         response.maxBytes !== undefined);
     return {
       allowWrite: v?.allowWrite ?? false,
+      ...(v?.access !== undefined && { access: v.access }),
+      ...(v?.description !== undefined && { description: v.description }),
       ...(shaped && {
         response: {
           ...(response.select !== undefined && { select: response.select }),
@@ -1533,35 +1628,68 @@ export const configDocumentSchema = z.strictObject({
   api: z
     .strictObject(
       {
-        openapi: openapiPath.describe(
-          "Path to a local OpenAPI document. URLs are rejected. A relative path resolves from the directory of the configuration file.",
-        ),
-        baseUrl: baseUrl.describe(
-          "The only upstream destination: an absolute http or https URL with an optional port and base path. No user info, query, or fragment. Tool arguments cannot change it.",
-        ),
+        // Which of the two an `api` section must have (`openapi` with
+        // `baseUrl`, or `mcp`) is checked by the loader, which says
+        // "is required" for a field that is missing whatever else is wrong.
+        openapi: openapiPath
+          .optional()
+          .describe(
+            "Path to a local OpenAPI document. URLs are rejected. A relative path resolves from the directory of the configuration file. Required unless api.mcp is set.",
+          ),
+        baseUrl: baseUrl
+          .optional()
+          .describe(
+            "The only upstream destination: an absolute http or https URL with an optional port and base path. No user info, query, or fragment. Tool arguments cannot change it. Required unless api.mcp is set.",
+          ),
         maxDocumentBytes: positiveInt(MAX_DOCUMENT_BYTES_LIMIT, "bytes")
           .optional()
           .default(DEFAULT_MAX_DOCUMENT_BYTES)
           .describe(
-            "Largest OpenAPI document to load, in bytes. Raise it for large descriptions such as GitHub's or Stripe's.",
+            "Largest OpenAPI document to load, in bytes. Raise it for large descriptions such as GitHub's or Stripe's. With api.mcp: the largest snapshot, and the largest tool list 'refresh' reads.",
           ),
         source: apiSource.optional().meta({
           title: "api.source",
           description:
             "Where the OpenAPI document was downloaded from, and the hash it is pinned to. Written by init, and updated by 'instant-mcp refresh --write'.",
         }),
+        mcp: apiMcp.optional().meta({
+          title: "api.mcp",
+          description:
+            "An MCP server as the upstream, in place of an API: its address, the snapshot of its tool definitions, and the hash the snapshot is pinned to. Written by 'instant-mcp init --mcp', and updated by 'instant-mcp refresh --write'. Not with openapi, baseUrl or source.",
+        }),
       },
-      { error: "must be a mapping with openapi and baseUrl" },
+      { error: "must be a mapping with openapi and baseUrl, or with mcp" },
     )
     .meta({
       title: "api",
       description:
-        "The API to expose: its OpenAPI document and the one address requests go to.",
+        "What is exposed: an API (its OpenAPI document and the one address requests go to), or an MCP server (api.mcp).",
+      // The rule the loader checks, in a form a strict validator takes: a
+      // property a branch refuses is `false` there.
+      allOf: [
+        {
+          oneOf: [
+            {
+              properties: { openapi: {}, baseUrl: {}, mcp: false },
+              required: ["openapi", "baseUrl"],
+            },
+            {
+              properties: {
+                mcp: {},
+                openapi: false,
+                baseUrl: false,
+                source: false,
+              },
+              required: ["mcp"],
+            },
+          ],
+        },
+      ],
     }),
   operations: operations.meta({
     title: "operations",
     description:
-      "Allowlist keyed by operationId, exactly as the OpenAPI document writes it; at least one entry. Operations not listed here are never exposed.",
+      "Allowlist keyed by operationId, exactly as the OpenAPI document writes it; at least one entry. Operations not listed here are never exposed. With api.mcp the keys are the names of the MCP server's tools.",
   }),
   credentials: credentials.optional().meta({
     title: "credentials",
@@ -1592,6 +1720,13 @@ export const configDocumentSchema = z.strictObject({
 export interface OperationPolicy {
   /** True only when the operator opted this operation in to non-safe methods. */
   readonly allowWrite: boolean;
+  /**
+   * With `api.mcp` only: what the operator says the tool is. Absent means a
+   * write: nothing the MCP server says of its own tool makes it a read.
+   */
+  readonly access?: (typeof OPERATION_ACCESS)[number];
+  /** The description a client is given, in place of the upstream's. Cleaned text. */
+  readonly description?: string;
   /** How the operation's successful JSON results are cut down, when set. */
   readonly response?: ResponseOptions;
 }
@@ -1839,21 +1974,63 @@ export interface ApiSourcePin {
   readonly sha256?: string;
 }
 
+/** `api` for an API: its OpenAPI document and the one address requests go to. */
+export interface OpenApiSettings {
+  /** Absolute path to the local OpenAPI document. */
+  readonly openapi: string;
+  /** Normalized upstream origin plus optional base path, without trailing slash. */
+  readonly baseUrl: string;
+  /** Largest OpenAPI document accepted, in bytes. Defaults to 5 MiB. */
+  readonly maxDocumentBytes?: number;
+  /** Download origin and pinned hash of the document, when recorded. */
+  readonly source?: ApiSourcePin;
+  readonly mcp?: undefined;
+}
+
+/** `api.mcp`: an MCP server as the upstream. */
+export interface McpUpstreamSettings {
+  /** The only address requests go to, as it was written. */
+  readonly url: string;
+  /** Absolute path of the snapshot of the server's tool definitions. */
+  readonly tools: string;
+  /** The pin: lower-case hex SHA-256 the snapshot file must have. */
+  readonly sha256: string;
+  /** How old the comparison with the live definition may be at a call, in seconds. */
+  readonly verifySeconds: number;
+}
+
+/** `api` for an MCP server. It has no OpenAPI document and no base URL. */
+export interface McpApiSettings {
+  readonly mcp: McpUpstreamSettings;
+  /** Largest snapshot accepted, in bytes. Defaults to 5 MiB. */
+  readonly maxDocumentBytes?: number;
+  readonly openapi?: undefined;
+  readonly baseUrl?: undefined;
+  readonly source?: undefined;
+}
+
+/**
+ * The `api` of a configuration that names an API. Throws for one that names
+ * an MCP server: for the code that reads an OpenAPI document and has no
+ * meaning for anything else.
+ */
+export function openApiSettings(config: {
+  readonly api: OpenApiSettings | McpApiSettings;
+}): OpenApiSettings {
+  if (config.api.mcp !== undefined)
+    throw new TypeError(
+      "this configuration names an MCP server (api.mcp), not an API",
+    );
+  return config.api;
+}
+
 /** A validated, fully resolved runtime configuration. Contains no secret values. */
 export interface RuntimeConfig {
   readonly version: typeof CONFIG_VERSION;
   /** Absolute path of the configuration file this was loaded from. */
   readonly source: string;
-  readonly api: {
-    /** Absolute path to the local OpenAPI document. */
-    readonly openapi: string;
-    /** Normalized upstream origin plus optional base path, without trailing slash. */
-    readonly baseUrl: string;
-    /** Largest OpenAPI document accepted, in bytes. Defaults to 5 MiB. */
-    readonly maxDocumentBytes?: number;
-    /** Download origin and pinned hash of the document, when recorded. */
-    readonly source?: ApiSourcePin;
-  };
+  /** An API (`openapi` with `baseUrl`), or an MCP server (`mcp`): never both. */
+  readonly api: OpenApiSettings | McpApiSettings;
   /** Allowlist keyed by operationId. Operations not present are not exposed. */
   readonly operations: ReadonlyMap<string, OperationPolicy>;
   /** Reference to where the upstream credential comes from; never the value. */

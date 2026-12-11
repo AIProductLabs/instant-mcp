@@ -12,6 +12,11 @@ export {
   type SecurityScheme,
 } from "./document.js";
 export {
+  renderMcpConfig,
+  type McpRenderInput,
+  type McpToolLine,
+} from "./render-mcp.js";
+export {
   renderConfig,
   yamlString,
   type CredentialPlan,

@@ -53,10 +53,11 @@ Each group is one follow-up issue; plan.md, "Follow-up issues", gives the order.
   [`specs/177-mcp-upstream-client`](../177-mcp-upstream-client/spec.md))
 - [x] T015 The network-rule tests and the secret tests for the upstream MCP connection, each with
   its allowed and its refused case (#177)
-- [ ] T016 `api.mcp`, `access` and `description` in the schema and the JSON schema; the snapshot,
+- [x] T016 `api.mcp`, `access` and `description` in the schema and the JSON schema; the snapshot,
   its canonical form and the fingerprint, with property tests; the checks on untrusted definitions
-- [ ] T017 `init --mcp`, `operations --mcp`, `refresh` for an MCP upstream, with `--json`;
-  `validate` offline
+  (#178, [`specs/178-mcp-snapshot-config`](../178-mcp-snapshot-config/spec.md))
+- [x] T017 `init --mcp`, `operations --mcp`, `refresh` for an MCP upstream, with `--json`;
+  `validate` offline (#178)
 - [ ] T018 The executor: argument validation, the fingerprint check, `definition-changed`, the
   call, the error table, results as text
 - [ ] T019 The test the issue names: a changed definition is refused until refreshed; the same for
