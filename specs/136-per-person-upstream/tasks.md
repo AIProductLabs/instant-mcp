@@ -60,11 +60,15 @@ Each group is one follow-up issue; plan.md, "Follow-up issues", gives the order.
 - [x] T018 The offline test provider in `test/helpers`; the upstream OAuth client; the `person`
   credential provider with one renewal at a time
   ([specs/184-upstream-client](../184-upstream-client/spec.md))
-- [ ] T019 Settle whether the upstream sign-in fits `oidc-provider`'s interaction with the state
-  made only after consent; if not, write the server
-- [ ] T020 The authorization server, the consent page, the callback, the HTTP routes
-- [ ] T021 One test per defense, D-01 to D-20, and the checklist that records each was seen to
+- [x] T019 Settle whether the upstream sign-in fits `oidc-provider`'s interaction with the state
+  made only after consent; if not, write the server. It fits
+  ([specs/185-authorization-server](../185-authorization-server/spec.md), "The question this
+  change starts with")
+- [x] T020 The authorization server, the consent page, the callback, the HTTP routes
+  ([specs/185-authorization-server](../185-authorization-server/spec.md))
+- [x] T021 One test per defense, D-01 to D-20, and the checklist that records each was seen to
   fail without its defense; D-13 and D-18 also across a restart and across processes
+  ([checklist](../185-authorization-server/checklist.md))
 - [ ] T022 The guide, with GitHub and Google run for real; `docs/configuration.md`,
   `docs/how-to/fix-common-errors.md`, `docs/architecture.md`
 - [ ] T023 Real clients: Claude (web, desktop), Claude Code, ChatGPT, VS Code, each recorded with

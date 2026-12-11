@@ -360,7 +360,7 @@ export class UpstreamClient {
     this.#httpClient =
       options.httpClient ??
       new NodeHttpClient({ allowPrivateNetwork: auth.allowPrivateNetwork });
-    this.#now = options.now ?? Date.now;
+    this.#now = options.now ?? (() => Date.now());
     this.#timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS;
     this.redirectUri = `${new URL(auth.publicUrl).origin}${UPSTREAM_CALLBACK_PATH}`;
   }

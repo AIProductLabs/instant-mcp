@@ -859,3 +859,137 @@ describe("a record that is not what this version writes", () => {
     }
   });
 });
+
+describe("a sign-in found by its id (specs/185-authorization-server)", () => {
+  const DAY = 86_400_000;
+
+  async function signedIn(f: Fixture) {
+    const people = await f.open();
+    await people.putGrant(ALICE);
+    await people.putGrant(BOB);
+    const mine = await people.startSignIn({
+      subject: ALICE.subject,
+      clientId: "client-a",
+      refreshToken: "first-token",
+      endsAt: f.now + DAY,
+    });
+    const other = await people.startSignIn({
+      subject: BOB.subject,
+      clientId: "client-b",
+      refreshToken: "bobs-token",
+      endsAt: f.now + DAY,
+    });
+    if (mine === undefined || other === undefined)
+      throw new Error("no sign-in");
+    return { people, mine, other };
+  }
+
+  it("is found without knowing whose it is, while the person's tokens are stored", async () => {
+    const f = fixture();
+    const { people, mine, other } = await signedIn(f);
+    expect(await people.findSignIn(mine.id)).toEqual(mine);
+    expect(await people.findSignIn(other.id)).toEqual(other);
+    for (const id of ["", "unknown", `${mine.id}x`])
+      expect(await people.findSignIn(id)).toBeUndefined();
+    expect(await people.findSignIn(7 as unknown as string)).toBeUndefined();
+    // A store nothing was written to has nothing to find.
+    const empty = await fixture().open();
+    expect(await empty.findSignIn(mine.id)).toBeUndefined();
+    expect(await empty.endSignInById(mine.id)).toBe(false);
+    expect(await empty.publishedKeys()).toBeUndefined();
+
+    // A command beside the server removes the person.
+    const command = await f.open();
+    await command.removePerson(ALICE.subject);
+    expect(await people.findSignIn(mine.id)).toBeUndefined();
+    expect(await people.refreshToken(mine.id, "first-token")).toBeUndefined();
+    expect(await people.findSignIn(other.id)).toEqual(other);
+  });
+
+  it("says whether a refresh token is the current one, a spent one, or neither, and changes nothing", async () => {
+    const f = fixture();
+    const { people, mine } = await signedIn(f);
+    expect(await people.refreshToken(mine.id, "first-token")).toEqual({
+      signIn: mine,
+      state: "current",
+    });
+    expect(await people.refreshToken(mine.id, "bobs-token")).toBeUndefined();
+    expect(await people.refreshToken(mine.id, "")).toBeUndefined();
+    expect(
+      await people.refreshToken(mine.id, 7 as unknown as string),
+    ).toBeUndefined();
+    expect(await people.refreshToken("unknown", "first-token")).toBeUndefined();
+
+    expect(
+      await people.rotateRefreshToken({
+        subject: ALICE.subject,
+        id: mine.id,
+        presented: "first-token",
+        next: "second-token",
+        endsAt: f.now + 2 * DAY,
+      }),
+    ).toBe("rotated");
+    const spent = await people.refreshToken(mine.id, "first-token");
+    expect(spent?.state).toBe("spent");
+    expect(spent?.signIn.endsAt).toBe(f.now + 2 * DAY);
+    expect((await people.refreshToken(mine.id, "second-token"))?.state).toBe(
+      "current",
+    );
+    // Asking is not using: the sign-in still stands.
+    expect(await people.findSignIn(mine.id)).toBeDefined();
+    // And after a restart.
+    const again = await f.restart(people);
+    expect((await again.refreshToken(mine.id, "first-token"))?.state).toBe(
+      "spent",
+    );
+  });
+
+  it("is ended by its id, once", async () => {
+    const f = fixture();
+    const { people, mine, other } = await signedIn(f);
+    expect(await people.endSignInById(mine.id)).toBe(true);
+    expect(await people.endSignInById(mine.id)).toBe(false);
+    expect(await people.endSignInById("")).toBe(false);
+    expect(await people.findSignIn(mine.id)).toBeUndefined();
+    expect(await people.signIn(ALICE.subject, mine.id)).toBeUndefined();
+    expect(await people.findSignIn(other.id)).toEqual(other);
+    // The person's tokens are not a sign-in's to end.
+    expect(await people.grant(ALICE.subject)).toEqual(ALICE);
+  });
+
+  it("is refused when its record was moved under another person", async () => {
+    const f = fixture();
+    const { people, mine, other } = await signedIn(f);
+    // Bob's record takes the owner of Alice's, and the other way around.
+    edit(f.path, (all) => {
+      const signIns = all.filter((r) => r.kind === "auth.sign-in");
+      const [a, b] = signIns;
+      if (a === undefined || b === undefined) throw new Error("two sign-ins");
+      [a.owner, b.owner] = [b.owner, a.owner];
+    });
+    for (const id of [mine.id, other.id])
+      await expect(people.findSignIn(id)).rejects.toThrow(StoreError);
+  });
+});
+
+describe("the keys as they are published now", () => {
+  it("are read without making one, and follow a rotation by a command", async () => {
+    const f = fixture();
+    const server = await f.open();
+    expect(await server.publishedKeys()).toBeUndefined();
+    const made = await server.signingKeys();
+    expect(await server.publishedKeys()).toEqual(made);
+
+    const command = await f.open();
+    const rotated = await command.rotateSigningKey(f.now + 60_000);
+    const seen = await server.publishedKeys();
+    expect(seen?.current.kid).toBe(rotated.current.kid);
+    expect(seen?.published.map((key) => key.kid).sort()).toEqual(
+      [made.current.kid, rotated.current.kid].sort(),
+    );
+    await command.rotateSigningKey(f.now);
+    expect(
+      (await server.publishedKeys())?.published.map((key) => key.kid),
+    ).not.toContain(made.current.kid);
+  });
+});

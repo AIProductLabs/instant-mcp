@@ -217,7 +217,6 @@ With `--check-credentials` the document has `credentials`: `checked` is `true` w
 | `preset-document-limit-raised` | `init <preset>` | The description is larger than the preset allows and was downloaded because `--max-document-bytes` allowed it. The configuration sets `api.maxDocumentBytes` to that value, so `validate` and `serve` load it. |
 | `tool-list-too-large` | `init`, `validate` | The tool list is estimated above the limit (`--max-tool-tokens` for `validate`). |
 | `response-path-unmatched` | `validate` | A `response.select` or `response.omit` path matches nothing in the response the description documents. |
-| `auth-mode-not-served` | `validate` | The configuration is valid and has `server.auth.type: upstream`, which this version checks and does not serve. |
 | `local-unreadable`, `local-invalid` | `refresh` | The local document cannot be read, or does not load, so operations were not compared. |
 
 ## Example: choose, preview, apply

@@ -345,7 +345,7 @@ export class PersonStore {
 
   constructor(store: FileSecretStore, options: PersonStoreOptions = {}) {
     this.#store = store;
-    this.#now = options.now ?? Date.now;
+    this.#now = options.now ?? (() => Date.now());
   }
 
   /** The path of the store, for messages. */
@@ -551,6 +551,54 @@ export class PersonStore {
   }
 
   /**
+   * The sign-in with this id, whoever it belongs to, when its tokens may
+   * still be used: as {@link signIn}, for a caller that holds the id and
+   * not the subject (a refresh token names its sign-in, not the person).
+   */
+  async findSignIn(id: string): Promise<SignIn | undefined> {
+    const found = await this.#signInById(id);
+    return found === undefined ? undefined : publicSignIn(found);
+  }
+
+  /**
+   * What a refresh token is to the sign-in it names: the one that works
+   * now, or one that was used before. Undefined when there is no such
+   * sign-in, the person's tokens are gone, or the token was never its own.
+   * Nothing changes: {@link rotateRefreshToken} is what uses a token.
+   */
+  async refreshToken(
+    id: string,
+    token: string,
+  ): Promise<
+    { readonly signIn: SignIn; readonly state: "current" | "spent" } | undefined
+  > {
+    if (typeof token !== "string" || token === "") return undefined;
+    const found = await this.#signInById(id);
+    if (found === undefined) return undefined;
+    const digest = refreshTokenDigest(token);
+    const signIn = publicSignIn(found);
+    if (sameDigest(found.current, digest)) return { signIn, state: "current" };
+    return wasSpent(liveSpent(found.spent, this.#now()), digest)
+      ? { signIn, state: "spent" }
+      : undefined;
+  }
+
+  /** Ends the sign-in with this id, whoever it belongs to. True when there was one. */
+  async endSignInById(id: string): Promise<boolean> {
+    if (typeof id !== "string" || id === "") return false;
+    return this.#store.transact((tx) => {
+      const index = indexIn(tx, false);
+      if (index === undefined) return false;
+      const name = hashed(index, "sign-in", id);
+      let ended = false;
+      for (const record of tx.list({ kind: PERSON_KINDS.signIn })) {
+        if (record.name === name && tx.delete(record)) ended = true;
+      }
+      return ended;
+    });
+  }
+
+  /**
    * Uses a refresh token once. The current one is replaced by `next` and
    * remembered as spent until `endsAt`. One that was spent before ends the
    * sign-in: whoever holds its current token, and its access tokens, is
@@ -636,6 +684,27 @@ export class PersonStore {
   }
 
   /**
+   * The keys as they are kept now, without making one and without taking
+   * the store's lock: what a server asks at each request. Undefined when no
+   * key signs, which {@link signingKeys} then makes.
+   */
+  async publishedKeys(): Promise<SigningKeys | undefined> {
+    const keys: SigningKey[] = [];
+    for (const record of await this.#store.list({
+      kind: PERSON_KINDS.signingKey,
+      owner: SERVER_OWNER,
+    })) {
+      const value = await this.#store.get(record);
+      // Withdrawn since it was listed.
+      if (value === undefined) continue;
+      keys.push(this.#parseSigningKey(value, record.name));
+    }
+    const published = sortKeys(keys);
+    const current = currentOf(published);
+    return current === undefined ? undefined : { current, published };
+  }
+
+  /**
    * Replaces the signing key. The key that signed until now stays published
    * until `withdrawOldAt`, so that tokens it signed are accepted until they
    * expire; at or before the present time it is withdrawn at once, which
@@ -682,13 +751,32 @@ export class PersonStore {
       if (value === undefined) continue;
       keys.push(this.#parseSigningKey(value, record.name));
     }
-    // Those that are going first, in the order they go; the one that signs
-    // last. Two keys can be made in the same millisecond.
-    return keys.sort(
-      (a, b) =>
-        (a.withdrawAt ?? Infinity) - (b.withdrawAt ?? Infinity) ||
-        a.createdAt - b.createdAt,
-    );
+    return sortKeys(keys);
+  }
+
+  /** A sign-in found by its id alone, when the person's tokens are still stored. */
+  async #signInById(id: string): Promise<StoredSignIn | undefined> {
+    if (typeof id !== "string" || id === "") return undefined;
+    const index = await this.#index();
+    if (index === undefined) return undefined;
+    const name = hashed(index, "sign-in", id);
+    for (const record of await this.#store.list({
+      kind: PERSON_KINDS.signIn,
+    })) {
+      if (record.name !== name) continue;
+      const value = await this.#store.get(record);
+      if (value === undefined) return undefined;
+      const signIn = this.#parseSignIn(value, undefined, id);
+      // The record is kept under its person, and names them.
+      if (record.owner !== ownerOf(index, signIn.subject))
+        throw unreadableValue(this.path, "a sign-in's record");
+      if (
+        (await this.#store.get(grantKey(index, signIn.subject))) === undefined
+      )
+        return undefined;
+      return signIn;
+    }
+    return undefined;
   }
 
   #parseGrant(value: string, subject?: string): UpstreamGrant {
@@ -711,7 +799,12 @@ export class PersonStore {
     return grant;
   }
 
-  #parseSignIn(value: string, subject: string, id: string): StoredSignIn {
+  #parseSignIn(
+    value: string,
+    /** Undefined: whoever the record names. */
+    expected: string | undefined,
+    id: string,
+  ): StoredSignIn {
     const bad = unreadableValue(this.path, "a sign-in's record");
     let doc: unknown;
     try {
@@ -720,10 +813,12 @@ export class PersonStore {
       throw bad;
     }
     if (!isObject(doc) || doc["v"] !== VALUE_VERSION) throw bad;
-    const { clientId, endsAt, current, spent } = doc;
+    const { subject, clientId, endsAt, current, spent } = doc;
     if (
       doc["id"] !== id ||
-      doc["subject"] !== subject ||
+      typeof subject !== "string" ||
+      subject === "" ||
+      (expected !== undefined && subject !== expected) ||
       typeof clientId !== "string" ||
       !isTime(endsAt) ||
       typeof current !== "string" ||
@@ -860,6 +955,18 @@ function putSigningKey(tx: StoreTransaction, key: SigningKey): void {
     signingKeyRecord(key.kid),
     JSON.stringify({ v: VALUE_VERSION, ...key }),
     key.withdrawAt === undefined ? {} : { expiresAt: key.withdrawAt },
+  );
+}
+
+/**
+ * Those that are going first, in the order they go; the one that signs
+ * last. Two keys can be made in the same millisecond.
+ */
+function sortKeys(keys: SigningKey[]): SigningKey[] {
+  return keys.sort(
+    (a, b) =>
+      (a.withdrawAt ?? Infinity) - (b.withdrawAt ?? Infinity) ||
+      a.createdAt - b.createdAt,
   );
 }
 

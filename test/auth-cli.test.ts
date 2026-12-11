@@ -10,6 +10,7 @@ import {
   chmodSync,
   existsSync,
   mkdtempSync,
+  readdirSync,
   readFileSync,
   rmSync,
   writeFileSync,
@@ -586,14 +587,35 @@ describe("instant-mcp store, on a store of per-person sign-in", () => {
 });
 
 describe("the code of per-person sign-in", () => {
-  it("is loaded by the auth command only", () => {
+  it("is loaded by the auth command and by serve in the mode only (FR-012)", () => {
     const source = (file: string) =>
       readFileSync(join(ROOT, "src", file), "utf8");
-    // `run.ts` is what every command and every server starts from.
-    expect(source("cli/run.ts")).not.toMatch(/from "\.\/auth\.js"/);
-    expect(source("cli/run.ts")).toContain('await import("./auth.js")');
+    // `run.ts` is what every command and every server starts from. It
+    // names the code of the mode in two places, each loaded when needed.
+    const run = source("cli/run.ts");
+    expect(run).not.toMatch(/from "\.\/auth\.js"/);
+    expect(run).toContain('await import("./auth.js")');
+    expect(run).toContain('await import("../auth-server/server.js")');
+    expect(run.match(/auth-server/g)).toHaveLength(1);
+    // The protocol library is named by one file, which loads it when the
+    // server of the mode starts.
+    const files = readdirSync(join(ROOT, "src"), {
+      recursive: true,
+      encoding: "utf8",
+    })
+      .filter((file) => /\.ts$/.test(file) && !file.endsWith(".d.ts"))
+      .map((file) => file.replaceAll("\\", "/"));
+    // Types are erased; nothing else imports it where a module is read.
+    for (const file of files)
+      expect(source(file), file).not.toMatch(
+        /^import (?!type )[^;]*from "oidc-provider"/m,
+      );
+    expect(
+      files.filter((file) =>
+        /(?<!typeof )import\("oidc-provider"\)/.test(source(file)),
+      ),
+    ).toEqual(["auth-server/provider.ts"]);
     for (const file of [
-      "cli/run.ts",
       "cli/store.ts",
       "index.ts",
       "store/index.ts",

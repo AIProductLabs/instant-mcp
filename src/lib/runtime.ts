@@ -1,7 +1,10 @@
 // Library entry: the runtime (see docs/library.md). The same wiring `serve`
 // uses: configuration -> description -> catalog -> policy -> executor.
-import type { RuntimeConfig } from "../config/index.js";
-import { credentialProviderFor } from "../executor/index.js";
+import { PERSON_CREDENTIALS, type RuntimeConfig } from "../config/index.js";
+import {
+  credentialProviderFor,
+  type CredentialProvider,
+} from "../executor/index.js";
 import type { Keychain } from "../keychain/index.js";
 import type { ApiDescription } from "../openapi/index.js";
 import {
@@ -50,6 +53,12 @@ export interface RuntimeState {
   readonly config: RuntimeConfig;
   /** Inbound tokens, redacted from every log entry. Filled in by whatever accepts them. */
   readonly secrets: string[];
+  /**
+   * With `credentials.type: person`: the provider of each person's own
+   * upstream token, set by the server of per-person sign-in once it has
+   * opened the store. Until then a call has no credential.
+   */
+  personCredential?: CredentialProvider;
 }
 
 const states = new WeakMap<Runtime, RuntimeState>();
@@ -78,23 +87,48 @@ export async function createRuntime(
   const { description, logger } = options;
   if (description !== undefined) assertLoaded(description);
   const secrets: string[] = [];
+  const state: RuntimeState = { config, secrets };
   const runtime = await wireRuntime({
     config,
     ...(description !== undefined && {
       source: { load: () => Promise.resolve(description) },
     }),
     ...(config.credentials !== undefined && {
-      credentialProvider: credentialProviderFor(
-        config.credentials,
-        options.env ?? {},
-        options.keychain,
-        { http: config.http },
-      ),
+      credentialProvider:
+        config.credentials.type === PERSON_CREDENTIALS
+          ? personCredential(
+              state,
+              credentialProviderFor(config.credentials, options.env ?? {}),
+            )
+          : credentialProviderFor(
+              config.credentials,
+              options.env ?? {},
+              options.keychain,
+              { http: config.http },
+            ),
     }),
     ...(logger !== undefined && {
       logger: redactingLogger((entry) => logger.log(entry), secrets),
     }),
   });
-  states.set(runtime, { config, secrets });
+  states.set(runtime, state);
   return runtime;
+}
+
+/**
+ * The credential of a runtime in per-person sign-in: whatever provider the
+ * server gave its state, asked at each call, and `none` (no credential, and
+ * the call says so) for as long as there is none.
+ */
+function personCredential(
+  state: RuntimeState,
+  none: CredentialProvider,
+): CredentialProvider {
+  const now = () => state.personCredential ?? none;
+  return {
+    resolve: (context) => now().resolve(context),
+    invalidate: (context) =>
+      now().invalidate?.(context) ?? Promise.resolve(false),
+    secrets: (context) => now().secrets(context),
+  };
 }
