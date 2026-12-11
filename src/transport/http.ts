@@ -82,8 +82,24 @@ export interface McpRequestHandlerOptions {
    * headers. Default: none, and no response from `/mcp` has CORS headers.
    */
   readonly corsOrigins?: readonly string[];
+  /**
+   * Further paths, answered by something else than the MCP server: the
+   * authorization server of per-person sign-in. They are open, as the
+   * metadata document is, and are served by {@link McpRequestHandler.handle}
+   * only: a platform that hands over a web-standard request has no such
+   * paths, and answers 404 for them.
+   */
+  readonly routes?: HttpRoutes;
   readonly maxRequestBytes?: number;
   readonly requestTimeoutMs?: number;
+}
+
+/** Paths of the HTTP transport that the MCP server does not answer. */
+export interface HttpRoutes {
+  /** Whether a request path, without its query, is one of them. */
+  handles(path: string): boolean;
+  /** Answers one request to such a path. Must not reject. */
+  handle(req: http.IncomingMessage, res: http.ServerResponse): Promise<void>;
 }
 
 export interface HttpTransportOptions extends McpRequestHandlerOptions {
@@ -233,16 +249,15 @@ export class McpRequestHandler {
   }
 
   /**
-   * Everything that is decided before the body is read: how the request
-   * arrived, the path, CORS, the caller and the method. `headers` go on
-   * every response to this request, the MCP server's included; `answer` is
-   * set when the request ends here.
+   * How the request arrived, which is checked for every path: the answer
+   * when it is refused, and the origin when it is one listed for CORS.
    */
-  async #before(
+  #arrival(
     head: RequestHead,
     local: LocalEndpoint,
-  ): Promise<{ headers: Record<string, string>; answer?: Answer }> {
-    const headers: Record<string, string> = {};
+    /** False: the Host header is checked and Origin is not. */
+    checkOrigin = true,
+  ): { corsOrigin?: string; answer?: Answer } {
     // DNS rebinding: a page on another site can point its own name at
     // 127.0.0.1 and have the browser send requests here. Such a request
     // carries the attacker's name in Host and Origin. On another address
@@ -258,20 +273,34 @@ export class McpRequestHandler {
         ? origin
         : undefined;
     if (local.refuse !== undefined)
-      return { headers, answer: failure(403, local.refuse) };
+      return { answer: failure(403, local.refuse) };
     if (local.loopback) {
       if (!hostAllowed(head.host, local.allowedHosts))
-        return { headers, answer: failure(403, "Host header is not allowed") };
+        return { answer: failure(403, "Host header is not allowed") };
       if (
+        checkOrigin &&
         origin !== undefined &&
         corsOrigin === undefined &&
         !originAllowed(origin, local.allowedHosts)
       )
-        return {
-          headers,
-          answer: failure(403, "Origin header is not allowed"),
-        };
+        return { answer: failure(403, "Origin header is not allowed") };
     }
+    return corsOrigin === undefined ? {} : { corsOrigin };
+  }
+
+  /**
+   * Everything that is decided before the body is read: how the request
+   * arrived, the path, CORS, the caller and the method. `headers` go on
+   * every response to this request, the MCP server's included; `answer` is
+   * set when the request ends here.
+   */
+  async #before(
+    head: RequestHead,
+    local: LocalEndpoint,
+  ): Promise<{ headers: Record<string, string>; answer?: Answer }> {
+    const headers: Record<string, string> = {};
+    const { corsOrigin, answer: refused } = this.#arrival(head, local);
+    if (refused !== undefined) return { headers, answer: refused };
 
     const { path, method } = head;
     if (path === HEALTH_PATH) {
@@ -403,16 +432,29 @@ export class McpRequestHandler {
     req: http.IncomingMessage,
     res: http.ServerResponse,
   ): Promise<void> {
-    const before = await this.#before(
-      {
-        method: req.method,
-        path: (req.url ?? "/").split("?", 1)[0],
-        host: req.headers.host,
-        origin: req.headers.origin,
-        authorization: req.headers.authorization,
-      },
-      this.#local(req),
-    );
+    const head: RequestHead = {
+      method: req.method,
+      path: (req.url ?? "/").split("?", 1)[0],
+      host: req.headers.host,
+      origin: req.headers.origin,
+      authorization: req.headers.authorization,
+    };
+    const local = this.#local(req);
+    const routes = this.#options.routes;
+    if (
+      routes !== undefined &&
+      head.path !== undefined &&
+      routes.handles(head.path)
+    ) {
+      // The Host header is checked as for every path. Origin is not: a
+      // browser sends `Origin: null` with the form of a page that asks for
+      // no referrer, as these pages do, and what such a form may do is
+      // decided by the token in it and the cookie beside it.
+      const { answer } = this.#arrival(head, local, false);
+      if (answer !== undefined) return send(res, answer);
+      return routes.handle(req, res);
+    }
+    const before = await this.#before(head, local);
     for (const [name, value] of Object.entries(before.headers))
       res.setHeader(name, value);
     if (before.answer !== undefined) return send(res, before.answer);

@@ -724,7 +724,7 @@ describe("nothing serves the mode yet", () => {
       GITHUB_CLIENT_SECRET: secret,
     });
     await expect(refused).rejects.toThrow(
-      "server.auth.type: upstream cannot be served by this version",
+      "server.auth.type: upstream is served by `instant-mcp serve` only",
     );
     await expect(refused).rejects.not.toThrow(secret);
   });
@@ -753,7 +753,7 @@ describe("nothing serves the mode yet", () => {
       createHttpHandler(runtime, {
         env: { GITHUB_CLIENT_SECRET: "x".repeat(40) },
       }),
-    ).rejects.toThrow("cannot be served by this version");
+    ).rejects.toThrow("is served by `instant-mcp serve` only");
   });
 });
 
@@ -823,13 +823,11 @@ describe("the commands", () => {
     return { code, out: io.out, err: io.err };
   }
 
-  it("validate accepts the file without any secret, and says it is not served yet", async () => {
+  it("validate accepts the file without any secret", async () => {
     const config = writeConfig();
     const text = await cli(["validate", "--config", config]);
     expect(text.code).toBe(0);
-    expect(text.err).toContain(
-      "instant-mcp validate: warning: server.auth.type: upstream is checked by this version and cannot be served by it yet",
-    );
+    expect(text.err).not.toContain("server.auth.type");
     const json = await cli(["validate", "--config", config, "--json"]);
     expect(json.code).toBe(0);
     const document = JSON.parse(json.out) as {
@@ -837,7 +835,7 @@ describe("the commands", () => {
       warnings: { code: string }[];
     };
     expect(document.ok).toBe(true);
-    expect(document.warnings.map((warning) => warning.code)).toContain(
+    expect(document.warnings.map((warning) => warning.code)).not.toContain(
       "auth-mode-not-served",
     );
   });
@@ -853,7 +851,7 @@ describe("the commands", () => {
     expect(out).toContain("Credentials: each person's own token");
   });
 
-  it("serve stops before it listens, with and without the client secret", async () => {
+  it("serve stops before it listens without the client secret, and without the key of the store", async () => {
     const config = writeConfig();
     const unset = await cli(["serve", "--config", config]);
     expect(unset.code).toBe(1);
@@ -864,10 +862,8 @@ describe("the commands", () => {
       GITHUB_CLIENT_SECRET: SECRET,
     });
     expect(set.code).toBe(1);
-    expect(set.err).toContain(
-      "instant-mcp serve: server.auth.type: upstream cannot be served by this version",
-    );
-    expect(set.err).not.toContain("listening on");
+    expect(set.err).toContain("INSTANT_MCP_STORE_KEY");
+    expect(set.err).not.toContain("over http at");
     expect(set.err + set.out).not.toContain(SECRET);
   });
 

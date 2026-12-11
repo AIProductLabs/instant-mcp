@@ -42,11 +42,16 @@ export {
   McpRequestHandler,
   REQUEST_TIMEOUT_MARGIN_MS,
   urlHostname,
+  type HttpRoutes,
   type HttpTransportOptions,
   type LocalEndpoint,
   type McpRequestHandlerOptions,
 } from "./http.js";
-export { resolveInboundAuth, type InboundAuth } from "./inbound.js";
+export {
+  requireUpstreamSecrets,
+  resolveInboundAuth,
+  type InboundAuth,
+} from "./inbound.js";
 export { redactingLogger, type ToolCallLogEntry } from "./log.js";
 export {
   BearerTokenAuth,

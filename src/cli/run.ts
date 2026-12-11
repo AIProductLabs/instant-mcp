@@ -14,6 +14,7 @@ import {
   isEnvVarName,
   type RuntimeConfig,
   type ServerTransport,
+  type UpstreamAuthRef,
 } from "../config/index.js";
 // The public functions of the package (docs/library.md). `validate` and
 // `serve` load the configuration and build the runtime through them, so the
@@ -34,6 +35,7 @@ import {
   type Keychain,
 } from "../keychain/index.js";
 import { runtimeState } from "../lib/runtime.js";
+import type { FileSecretStore } from "../store/index.js";
 import { DEFAULT_MAX_OPERATIONS, OpenApiLoadError } from "../openapi/index.js";
 import type { Runtime } from "../runtime/index.js";
 import {
@@ -49,10 +51,12 @@ import {
   HttpTransportAdapter,
   InboundAuthError,
   REQUEST_TIMEOUT_MARGIN_MS,
+  requireUpstreamSecrets,
   resolveInboundAuth,
   StdioTransportAdapter,
   toolListSize,
   toolListWarning,
+  type HttpRoutes,
   type InboundAuth,
   type TransportAdapter,
 } from "../transport/index.js";
@@ -1832,18 +1836,26 @@ async function runCommand(
 
   // The store is opened last before the server starts, and released when
   // it stops, however it stops.
-  const withStore = async (start: () => Promise<number>): Promise<number> => {
+  const settings = loaded.config.server;
+  const withStore = async (
+    start: (store: FileSecretStore | undefined) => Promise<number>,
+  ): Promise<number> => {
     const kept = loaded.config.store;
-    if (kept === undefined) return start();
-    const opened = await openServeStore(kept, io, deps);
+    if (kept === undefined) return start(undefined);
+    const opened = await openServeStore(
+      kept,
+      io,
+      deps,
+      // The `auth` commands run beside a server of per-person sign-in.
+      settings.auth?.type === UPSTREAM_AUTH,
+    );
     if (opened === undefined) return 1;
     try {
-      return await start();
+      return await start(opened.store);
     } finally {
       await opened.close();
     }
   };
-  const settings = loaded.config.server;
   if ((transport ?? settings.transport) === "stdio") {
     // The file cannot say this (the loader requires server.transport: http
     // with the sign-in mode); --transport stdio can.
@@ -1863,7 +1875,18 @@ async function runCommand(
   // Read before anything listens. Over stdio there is no caller to
   // authenticate, so server.auth is not read there.
   let auth: InboundAuth | undefined;
-  if (settings.auth !== undefined) {
+  const signIn =
+    settings.auth?.type === UPSTREAM_AUTH ? settings.auth : undefined;
+  if (signIn !== undefined) {
+    // The authorization server is started further down, with the store.
+    try {
+      requireUpstreamSecrets(signIn, env);
+    } catch (error) {
+      if (!(error instanceof InboundAuthError)) throw error;
+      io.stderr(`instant-mcp serve: ${error.message}\n`);
+      return 1;
+    }
+  } else if (settings.auth !== undefined) {
     try {
       auth = await resolveInboundAuth(settings.auth, env);
       // The logger redacts them from here on.
@@ -1888,16 +1911,83 @@ async function runCommand(
     }
   }
   if (!openLogFile()) return 1;
-  return withStore(() =>
-    serveHttp(
+  const listen = {
+    host: values.host ?? settings.host,
+    port: port ?? settings.port,
+  };
+  return withStore(async (store) => {
+    if (signIn === undefined)
+      return serveHttp(loaded, listen, auth, io, deps, fromEnv);
+    // The loader requires a store with the mode.
+    if (store === undefined) return 1;
+    const started = await startSignIn(loaded, signIn, store, env, io);
+    if (started === undefined) return 1;
+    return serveHttp(
       loaded,
-      { host: values.host ?? settings.host, port: port ?? settings.port },
-      auth,
+      listen,
+      started.auth,
       io,
       deps,
       fromEnv,
-    ),
-  );
+      started.routes,
+    );
+  });
+}
+
+/**
+ * Starts the authorization server of per-person sign-in on the store
+ * `serve` opened, and gives the runtime each person's own credential. The
+ * code of the mode, and the protocol library it uses, are loaded here and
+ * by nothing a configuration without the mode runs. Undefined when the
+ * server must not start; stderr then says why.
+ */
+async function startSignIn(
+  { runtime }: Loaded,
+  auth: UpstreamAuthRef,
+  store: FileSecretStore,
+  env: Readonly<Record<string, string | undefined>>,
+  io: CliIo,
+): Promise<
+  { readonly auth: InboundAuth; readonly routes: HttpRoutes } | undefined
+> {
+  const { AuthorizationServer } = await import("../auth-server/server.js");
+  let server;
+  try {
+    server = await AuthorizationServer.start({
+      auth,
+      store,
+      env,
+      apiTitle: runtime.description.title,
+      notify: (line) => io.stderr(`instant-mcp serve: ${line}\n`),
+    });
+  } catch (error) {
+    // A store that cannot be written, or a registered client the protocol
+    // library refuses. Neither message holds a secret.
+    io.stderr(
+      `instant-mcp serve: per-person sign-in cannot start: ${
+        error instanceof Error ? error.message : "unexpected error"
+      }\n`,
+    );
+    return undefined;
+  }
+  const state = runtimeState(runtime);
+  state.personCredential = server.credentials;
+  // The logger redacts the client secret from here on.
+  state.secrets.push(...server.secrets());
+  const { allow, provider } = auth;
+  return {
+    auth: {
+      tokens: [],
+      check: server.check,
+      notice:
+        `callers of /mcp sign in at ${provider.name} through this server, and each calls the API as themselves; ` +
+        `their tokens are kept in the store ${store.path}. Run one instance on a store`,
+      ...(allow.anyone === true && {
+        warning: `server.auth.allow.anyone: everyone ${provider.name} signs in is admitted, and gets what the API gives their own account`,
+      }),
+    },
+    routes: server,
+  };
 }
 
 function isServerTransport(value: string): value is ServerTransport {
@@ -2086,13 +2176,6 @@ async function validate(
         `instant-mcp validate: with tools.mode: search the list would be ${search.tools} tool(s), about ${search.approxTokens} tokens\n`,
       );
   }
-  if (config.server.auth?.type === UPSTREAM_AUTH) {
-    // The file is right, and `serve` would still stop: say so here, where
-    // the operator is told the file is right.
-    const message = `server.auth.type: ${UPSTREAM_AUTH} is checked by this version and cannot be served by it yet: it has no server for per-person sign-in`;
-    out.warn({ code: "auth-mode-not-served", message });
-    io.stderr(`instant-mcp validate: warning: ${message}\n`);
-  }
   if (config.api.mcp !== undefined) {
     out.warn({ code: "mcp-upstream-not-served", message: MCP_NOT_SERVED });
     io.stderr(`instant-mcp validate: warning: ${MCP_NOT_SERVED}\n`);
@@ -2254,6 +2337,8 @@ async function serveHttp(
   deps: CliDeps,
   /** Configured from the environment: there is no file to point to. */
   fromEnv: boolean,
+  /** The paths of the authorization server, with per-person sign-in. */
+  routes?: HttpRoutes,
 ): Promise<number> {
   const version = readVersion();
   const cors = config.server.cors;
@@ -2276,6 +2361,7 @@ async function serveHttp(
     host: listen.host,
     port: listen.port,
     ...(auth !== undefined && { auth: auth.check }),
+    ...(routes !== undefined && { routes }),
     refuseWrite: (toolName) => runtime.refuseWrite(toolName),
     ...(cors !== undefined && { corsOrigins: cors.allowedOrigins }),
     requestTimeoutMs: config.http.timeoutMs + REQUEST_TIMEOUT_MARGIN_MS,
@@ -2319,7 +2405,9 @@ async function serveHttp(
     reached ??
     (config.server.auth?.type === "oauth"
       ? publicUrl(config.server.auth.resource)
-      : undefined) ??
+      : config.server.auth?.type === UPSTREAM_AUTH
+        ? publicUrl(config.server.auth.publicUrl)
+        : undefined) ??
     reachableUrl(url);
   // To a client, signing in at this server is OAuth like any other.
   const configured = config.server.auth?.type ?? "none";

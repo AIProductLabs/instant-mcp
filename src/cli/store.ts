@@ -232,6 +232,11 @@ export async function openServeStore(
   settings: StoreSettings,
   io: CliIo,
   deps: CliDeps,
+  /**
+   * With per-person sign-in: `instant-mcp auth` and `store` run beside the
+   * server, on the same file.
+   */
+  shared = false,
 ): Promise<ServeStore | undefined> {
   let store: FileSecretStore | undefined;
   try {
@@ -240,6 +245,7 @@ export async function openServeStore(
       path: settings.path,
       keys,
       unusedMs: unusedMs(settings),
+      ...(shared && { shared }),
     });
     const removed = await store.sweep();
     const unreadable = store.unreadable();

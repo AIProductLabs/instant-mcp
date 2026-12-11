@@ -168,7 +168,7 @@ export class PersonCredentialProvider implements CredentialProvider {
   constructor(options: PersonCredentialOptions) {
     this.#store = options.store;
     this.#upstream = options.upstream;
-    this.#now = options.now ?? Date.now;
+    this.#now = options.now ?? (() => Date.now());
   }
 
   async resolve(

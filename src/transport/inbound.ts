@@ -52,11 +52,13 @@ export async function resolveInboundAuth(
 ): Promise<InboundAuth> {
   if (ref.type === UPSTREAM_AUTH) {
     requireUpstreamSecrets(ref, env);
-    // The configuration of the mode is checked; its authorization server is
-    // not built (specs/182-per-person-config). Refusing here keeps every
-    // way of serving closed: `serve`, the library's handlers, and Lambda.
+    // The mode keeps a store on disk, serves pages and runs as one
+    // instance: `instant-mcp serve` starts its authorization server
+    // (src/auth-server) with the store it opened. A handler made from the
+    // library, and the Lambda entry, answer a request and keep nothing, so
+    // the mode stays closed there.
     throw new InboundAuthError(
-      `server.auth.type: ${UPSTREAM_AUTH} cannot be served by this version: it checks the configuration of per-person sign-in and has no server for it yet`,
+      `server.auth.type: ${UPSTREAM_AUTH} is served by \`instant-mcp serve\` only: per-person sign-in keeps a store on disk and runs as one instance, which a request handler or a function does not`,
     );
   }
   if (ref.type === "oauth") {

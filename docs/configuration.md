@@ -479,7 +479,7 @@ server:
 
 ### Per-person sign-in
 
-**This version checks this configuration and does not serve it.** `validate` accepts the file and prints a warning that says so. `serve` stops before it listens, with `server.auth.type: upstream cannot be served by this version`. The server for the mode is being built ([#136](https://github.com/AIProductLabs/instant-mcp/issues/136)); the fields are here so that a configuration can be written and checked ahead of it, and they may still change until it ships.
+**Preview.** `instant-mcp serve` serves this mode, and it is tested against an offline provider, a scripted browser and a scripted client. It has not yet been run against GitHub, Google and the MCP clients people use; that, and the guide, are the last step of [#136](https://github.com/AIProductLabs/instant-mcp/issues/136). Until then the fields and the behavior may still change. [What `serve` does in this mode](#what-serve-does-in-this-mode) says what is there now.
 
 With `bearer` and `oauth`, the API sees one credential, whoever signed in. With `server.auth.type: upstream` and `credentials.type: person`, each person signs in once at the API's own provider (GitHub, Google), and their calls reach the API with their own token. Instant MCP is then the authorization server for its own `/mcp`, and one client of the provider that you registered there by hand. What it will do with these settings is specified in [`specs/136-per-person-upstream`](../specs/136-per-person-upstream/spec.md).
 
@@ -545,9 +545,35 @@ The rules the loader applies, besides those of each field:
 - **No secret in the file.** `provider.clientSecretEnv` names a variable. `serve` stops with `server.auth.provider.clientSecretEnv: environment variable <NAME> is not set` when it has no value.
 - **Not from environment variables.** `instant-mcp env` refuses a configuration in this mode.
 
+#### What `serve` does in this mode
+
+`instant-mcp serve` is then three things at one address: the MCP server at `/mcp`, the authorization server that MCP clients sign in at, and one client of the provider. It prints `callers of /mcp sign in at <provider> through this server, and each calls the API as themselves`, with the path of the store, and with `allow.anyone` a second line that says everyone the provider signs in is admitted.
+
+| Path | What it is |
+| --- | --- |
+| `/.well-known/oauth-protected-resource/mcp` | Tells a client that this server is its own authorization server. Open. |
+| `/.well-known/oauth-authorization-server` | The authorization server's metadata: PKCE with `S256`, public clients only, Client ID Metadata Documents, no registration endpoint. Open. |
+| `/oauth/authorize` | Where a client sends the person. A valid request is answered with the consent page, every time: no consent is remembered. |
+| `/oauth/consent/<id>` | The consent page and its form. It shows the host the person will be sent back to, the full redirect URI, the name the client gave itself, the provider and the scopes asked of it, and a warning when the redirect URI is on the person's own computer. |
+| `/oauth/callback` | Where the provider sends the person back. **Register `<origin of publicUrl>/oauth/callback` as the redirect URI of your OAuth app at the provider.** |
+| `/oauth/token` | Where the client exchanges its code, and later its refresh token. |
+| `/oauth/jwks` | The public keys access tokens are signed with. |
+
+What to know before you run it:
+
+- **A person is sent to the provider only after they pressed Allow** on the consent page, and comes back to the browser they pressed it in. The form is answered with a short page that sends the browser on, not with a redirect, because the consent page's policy lets its form go to this server only. A link to any later step, opened in another browser, is refused.
+- **A client is known by its metadata document or by `clients.registered`.** There is no Dynamic Client Registration. A metadata document is downloaded over https from a public address, at most 5 KB, without following a redirect; `clients.metadataDocumentHosts` limits which hosts are asked. A redirect URI is `https`, or `http` on a loopback address, where the port is not compared. A redirect URI with a scheme of its own (`myapp://`) is not accepted.
+- **A person who is not admitted by `allow` gets a page that says so**, nothing about them is stored, and the tokens the provider issued for them are revoked there when it has a revocation endpoint. The server's stderr names the subject that was refused, which is the value to put in `allow.subjects`.
+- **Access tokens last `tokens.accessTokenMinutes`; a client renews with a refresh token that changes at every use.** A refresh token that comes back a second time ends that sign-in, also after a restart.
+- **`instant-mcp auth remove <subject>` takes effect at the person's next request**, while the server runs. So does `auth rotate-key`.
+- **Run one instance on a store.** A sign-in in progress is kept in memory by the instance that started it, so a second instance behind the same address would refuse it. Nothing detects a second instance. Signed-in people are in the store and survive a restart; a sign-in that was in progress when the server stopped is started again by the client.
+- **Behind https.** The cookies of the sign-in have the `__Host-` prefix and `Secure`, and `publicUrl` is the address everything is issued for, whatever the proxy in front writes into `Host`. With `allowPrivateNetwork: true` and a `publicUrl` on plain `http`, for a trial on one machine, the cookies are set without the prefix and without `Secure`.
+- **`serve` only.** The library's request handlers and the Lambda entry refuse a configuration in this mode: it keeps a store on disk and runs as one instance.
+- **A web page cannot be the client.** The token endpoint sends no CORS headers; MCP clients call it from their own program or their own servers.
+
 #### What per-person sign-in keeps
 
-The parts that keep and look after the mode's data are in this version, ahead of the server that will use them. In the [encrypted store](#the-encrypted-store) the mode keeps:
+In the [encrypted store](#the-encrypted-store) the mode keeps:
 
 | Kind (as `store list` prints it) | One per | Holds |
 | --- | --- | --- |
