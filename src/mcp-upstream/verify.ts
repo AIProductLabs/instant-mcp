@@ -135,6 +135,21 @@ export class DefinitionCheck {
   }
 
   /**
+   * Whether a call to the tool may be sent at this moment: it is not
+   * refused, and the comparison {@link ensure} waited for is still recent
+   * enough. Asked again where the request leaves, because a call can wait
+   * between the two (for the handshake, for the credential) for longer
+   * than a comparison may be old. With `verifySeconds: 0` there is no age
+   * to be within, and the comparison made for the call holds for it.
+   */
+  allows(name: string): boolean {
+    if (!this.#pinned.has(name) || this.#refused.has(name)) return false;
+    return this.#maxAgeMs === 0
+      ? this.#comparedAt !== undefined
+      : this.#fresh();
+  }
+
+  /**
    * One comparison of every pinned tool, shared by whoever asks while it
    * runs. Rejects with the {@link UpstreamError} of the list.
    */

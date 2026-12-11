@@ -138,7 +138,9 @@ test/mcp-upstream/executor.test.ts test/mcp-serve.test.ts test/stats.test.ts`.
 - **FR-003**: A `tools/call` MUST be sent only for a tool whose live fingerprint was compared with
   the pinned one, and was equal, no longer than `api.mcp.verifySeconds` ago. The age MUST be
   counted from before the list was asked for, and MUST be looked at when the wait for a list
-  ends: a call MUST NOT be let through on a list that is already too old when it arrives.
+  ends: a call MUST NOT be let through on a list that is already too old when it arrives. It MUST
+  be looked at once more where the request is handed to the HTTP client, after the handshake and
+  the credential: a request MUST NOT leave on a comparison that became too old in that wait.
 - **FR-004**: A listed tool that changed or is gone MUST be refused with `definition-changed`
   until the process ends, whatever the upstream lists later, and MUST cost no request once it is
   refused. The other tools MUST be served.
@@ -183,6 +185,11 @@ test/mcp-upstream/executor.test.ts test/mcp-serve.test.ts test/stats.test.ts`.
    took longer than `verifySeconds`, or that a call joined long after it was asked for, lets no
    call through: the call asks once more, and if that list is too old as well it fails with
    `timeout` and nothing is sent. A tool the old list shows as changed is refused all the same.
+   The same holds for what a call waits for after the comparison, the handshake and the
+   credential: the client asks the executor before each request leaves
+   (`UpstreamRequestOptions.beforeDispatch`), and when the comparison is too old by then, or
+   the tool was refused meanwhile, nothing is sent. The call is compared and tried once more,
+   and then fails with `timeout`. A request that left is never sent again for this reason.
    With `verifySeconds: 0` there is no age to be within, and a call that arrives while a list is
    being fetched uses that list: 137 says "one fetch serves all calls that are waiting".
 4. **The comparison is not cancelled by one caller.** It has the limits of a request of its own.

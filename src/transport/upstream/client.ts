@@ -245,6 +245,7 @@ export class McpUpstreamClient implements UpstreamClient {
       bytes: 0,
       secrets: [...(options.secrets ?? [])],
       onDispatch: options.onDispatch,
+      beforeDispatch: options.beforeDispatch,
     };
     // Every value read from the store while the request ran is redacted too,
     // whether or not the provider lists it.

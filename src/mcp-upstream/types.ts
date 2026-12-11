@@ -71,6 +71,14 @@ export interface UpstreamRequestOptions {
    * before that sent nothing, and a write among them did not run.
    */
   readonly onDispatch?: () => void;
+  /**
+   * Called before each request of this call is handed to the HTTP client
+   * (the first, one that follows a redirect, one sent again in a new
+   * session), after everything the call waited for before it. When it
+   * throws an {@link UpstreamError} the request is not sent and the call
+   * fails with that error.
+   */
+  readonly beforeDispatch?: () => void;
 }
 
 /**

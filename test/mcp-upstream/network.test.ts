@@ -6,6 +6,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import {
   ANSWER_ALLOWANCE_BYTES,
   MAX_REDIRECTS,
+  UpstreamError,
 } from "../../src/mcp-upstream/index.js";
 import type { McpUpstreamClient } from "../../src/transport/upstream/index.js";
 import {
@@ -386,6 +387,46 @@ describe("the time limit", () => {
     );
     expect(sent.message).toContain("may have run");
     expect(left).toBe(true);
+    expect(upstream.rpc("tools/call")).toHaveLength(1);
+  });
+
+  it("asks the caller before each request leaves, after the credential, and sends nothing when it refuses", async () => {
+    const upstream = await upstreamOf();
+    const order: string[] = [];
+    const client = connect(upstream, {
+      credentialProvider: {
+        resolve: () => {
+          order.push("credential");
+          return Promise.resolve({ headers: {} });
+        },
+        secrets: () => [],
+      },
+    });
+    await client.listTools();
+    order.length = 0;
+    const refusal = new UpstreamError("timeout", "the comparison is too old");
+    let left = false;
+    const error = await failure(
+      client.callTool(write("delete_item", { id: "1" }), {
+        beforeDispatch: () => {
+          order.push("asked");
+          throw refusal;
+        },
+        onDispatch: () => (left = true),
+      }),
+    );
+    expect(error).toMatchObject({ code: "timeout", message: refusal.message });
+    expect(error.message).not.toContain("may have run");
+    expect(order).toEqual(["credential", "asked"]);
+    expect(left).toBe(false);
+    expect(upstream.rpc("tools/call")).toHaveLength(0);
+
+    // Allowed, it is asked once for the one request, and the call is sent.
+    let asked = 0;
+    await client.callTool(write("delete_item", { id: "2" }), {
+      beforeDispatch: () => void asked++,
+    });
+    expect(asked).toBe(1);
     expect(upstream.rpc("tools/call")).toHaveLength(1);
   });
 

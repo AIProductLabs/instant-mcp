@@ -168,6 +168,33 @@ describe("when the list is asked for", () => {
     expect(state.lists).toBe(2);
   });
 
+  it("says whether a call may be sent at this moment", async () => {
+    const { state, check } = setup(10);
+    // Nothing was compared yet.
+    expect(check.allows("get_item")).toBe(false);
+    await check.ensure("get_item");
+    expect(check.allows("get_item")).toBe(true);
+    expect(check.allows("not_listed")).toBe(false);
+    state.now += 10_000;
+    expect(check.allows("get_item")).toBe(true);
+    // The comparison is too old by now: what a call waited for took long.
+    state.now += 1;
+    expect(check.allows("get_item")).toBe(false);
+    // A tool found changed is not allowed, however recent the comparison.
+    state.tools = [{ ...GET, description: "Changed." }, DELETE];
+    await check.ensure("delete_item");
+    expect(check.allows("delete_item")).toBe(true);
+    expect(check.allows("get_item")).toBe(false);
+  });
+
+  it("allows the call a comparison was made for when verifySeconds is 0", async () => {
+    const { state, check } = setup(0);
+    expect(check.allows("get_item")).toBe(false);
+    await check.ensure("get_item");
+    state.now += 60_000;
+    expect(check.allows("get_item")).toBe(true);
+  });
+
   it("still finds a changed tool on a list that arrived too old", async () => {
     const { state, check } = setup(10);
     state.tools = [{ ...GET, description: "Changed." }, DELETE];

@@ -47,6 +47,12 @@ export interface PostContext {
    * call has left, whatever it waited for (the handshake, the credential).
    */
   dispatched?: boolean | undefined;
+  /**
+   * Called before each request of this call is handed to the HTTP client,
+   * after every wait that comes before it (the handshake, the credential).
+   * What it throws ends the call, and that request is not sent.
+   */
+  readonly beforeDispatch?: (() => void) | undefined;
   /** Told the first time `dispatched` becomes true. */
   readonly onDispatch?: (() => void) | undefined;
   /**
@@ -290,6 +296,9 @@ export class UpstreamPoster {
     if (context.signal?.aborted) throw cancelled();
     const remaining = context.deadline - Date.now();
     if (remaining <= 0) throw timedOut(context);
+    // The last word of the caller: nothing is awaited between this and the
+    // request leaving.
+    context.beforeDispatch?.();
     // Said before the request is handed over, not after it was answered: a
     // request that fails on its way may still have arrived.
     if (context.dispatched !== true) {

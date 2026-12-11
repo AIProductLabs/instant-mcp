@@ -16,6 +16,7 @@ import {
   snapshotOf,
   UpstreamError,
   type UpstreamClient,
+  type UpstreamToolDefinition,
 } from "../../src/mcp-upstream/index.js";
 import { sha256Hex, type McpOperation } from "../../src/openapi/index.js";
 import {
@@ -929,6 +930,96 @@ describe("the executor on its own", () => {
     expect(notices[0]).toContain("(unexpected error)");
     // Without a listener, nothing is said and nothing fails.
     await broken.check();
+  });
+
+  describe("a comparison that expires while the call waits to be sent", () => {
+    const made = operationOf(
+      { name: "delete_item", inputSchema: { type: "object" } },
+      undefined,
+    );
+    if ("rule" in made) throw new Error(made.rule);
+    const { operation } = made;
+    const DEFINITION: UpstreamToolDefinition = {
+      name: "delete_item",
+      inputSchema: { type: "object" },
+    };
+
+    /**
+     * A client whose call waits `waits[n]` ms of the test's clock (for the
+     * credential, say) before the request is to leave, and then asks, as
+     * the real client does, whether it may.
+     */
+    function world(waits: number[], listed = [[DEFINITION]]) {
+      const state = { now: 1_000_000, lists: 0, tried: 0, sent: 0 };
+      const client: UpstreamClient = {
+        ...never,
+        listTools: () =>
+          Promise.resolve({
+            protocolVersion: "2025-11-25",
+            server: { name: "test", version: "1" },
+            tools: listed[Math.min(state.lists++, listed.length - 1)] ?? [],
+          }),
+        callTool: (_call, options) => {
+          state.now += waits[state.tried++] ?? 0;
+          try {
+            options?.beforeDispatch?.();
+          } catch (error) {
+            return Promise.reject(error as Error);
+          }
+          options?.onDispatch?.();
+          state.sent++;
+          return Promise.resolve({
+            content: [{ type: "text", text: "deleted" }],
+            isError: false,
+          });
+        },
+      };
+      const executor = new McpExecutor({
+        client,
+        http,
+        verifySeconds: 1,
+        operations: [operation],
+        now: () => state.now,
+      });
+      return { state, executor };
+    }
+
+    it("sends a call whose comparison is still recent enough", async () => {
+      const { state, executor } = world([1_000]);
+      const result = await executor.execute(operation, {});
+      expect(result).toMatchObject({ ok: true, body: "deleted" });
+      expect(state).toMatchObject({ lists: 1, tried: 1, sent: 1 });
+    });
+
+    it("compares again, and then sends, when the wait outlasted the comparison", async () => {
+      // Two seconds for the credential, with a comparison good for one.
+      const { state, executor } = world([2_000, 0]);
+      const result = await executor.execute(operation, {});
+      expect(result).toMatchObject({ ok: true, body: "deleted" });
+      // The first try sent nothing; the second followed a new comparison.
+      expect(state).toMatchObject({ lists: 2, tried: 2, sent: 1 });
+    });
+
+    it("refuses a tool the second comparison finds changed", async () => {
+      const { state, executor } = world(
+        [2_000, 0],
+        [[DEFINITION], [{ ...DEFINITION, description: "Changed." }]],
+      );
+      const result = await executor.execute(operation, {});
+      expect(result.errorCode).toBe("definition-changed");
+      expect(state).toMatchObject({ lists: 2, tried: 1, sent: 0 });
+    });
+
+    it("fails, and sends nothing, when the wait outlasts the comparison again", async () => {
+      const { state, executor } = world([2_000, 2_000]);
+      const result = await executor.execute(operation, {});
+      expect(result.ok).toBe(false);
+      expect(result.errorCode).toBe("timeout");
+      expect(result.body).toContain("api.mcp.verifySeconds");
+      expect(result.body).not.toContain("may have run");
+      // It does not try without end.
+      expect(state).toMatchObject({ lists: 2, tried: 2, sent: 0 });
+    });
   });
 
   it("says a write may have run only when the client says the call left", async () => {

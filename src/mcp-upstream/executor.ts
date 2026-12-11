@@ -20,7 +20,11 @@ import type { McpOperation } from "../openapi/types.js";
 import { ResponseShaper } from "../response/index.js";
 import { renderToolResult } from "./result.js";
 import { withoutDialect } from "./source.js";
-import { UpstreamError, type UpstreamClient } from "./types.js";
+import {
+  UpstreamError,
+  type UpstreamClient,
+  type UpstreamToolResult,
+} from "./types.js";
 import { DefinitionCheck, type ChangedDefinition } from "./verify.js";
 
 export interface McpExecutorOptions {
@@ -46,6 +50,8 @@ export interface McpExecutorOptions {
    * fields, and no text of the MCP server.
    */
   readonly notify?: (message: string) => void;
+  /** The clock a comparison's age is read from. Default: `Date.now`. */
+  readonly now?: () => number;
 }
 
 /** What a client is told when a tool's definition is not the pinned one. */
@@ -69,6 +75,12 @@ function changedMessage(name: string, change: ChangedDefinition): string {
  * Nothing is sent for arguments that do not match, for a tool that changed,
  * or for an operation that carries no pin.
  */
+/** How often a call is tried when its comparison expired before it left. */
+const MAX_ATTEMPTS = 2;
+
+const EXPIRED =
+  "the comparison of the tool with its pin became older than api.mcp.verifySeconds allows before the call could be sent, so the tool was not called";
+
 export class McpExecutor {
   readonly #client: UpstreamClient;
   readonly #http: Pick<HttpSettings, "timeoutMs" | "maxResponseBytes">;
@@ -87,6 +99,7 @@ export class McpExecutor {
       client: options.client,
       operations: options.operations,
       verifySeconds: options.verifySeconds,
+      ...(options.now !== undefined && { now: options.now }),
       onChanged: (change) =>
         this.#notify(
           `the tool ${quote(change.name)} ${
@@ -181,15 +194,41 @@ export class McpExecutor {
     // a write have run.
     let sent = false;
     try {
-      const changed = await this.#check.ensure(operationId, signal);
-      if (changed !== undefined)
-        return fail("definition-changed", changedMessage(operationId, changed));
-      const result = await this.#client.callTool(
-        { name: operationId, arguments: value, isWrite },
-        // Told by the client when the request leaves, and not before: the
-        // call may still wait for the handshake and for the credential.
-        { signal, onDispatch: () => (sent = true) },
-      );
+      let result: UpstreamToolResult;
+      for (let attempt = 1; ; attempt++) {
+        const changed = await this.#check.ensure(operationId, signal);
+        if (changed !== undefined)
+          return fail(
+            "definition-changed",
+            changedMessage(operationId, changed),
+          );
+        // Set when the comparison was too old, or the tool refused, by the
+        // time the request was to leave.
+        let expired = false;
+        try {
+          result = await this.#client.callTool(
+            { name: operationId, arguments: value, isWrite },
+            {
+              signal,
+              // Told by the client when the request leaves, and not before:
+              // the call may still wait for the handshake and the credential.
+              onDispatch: () => (sent = true),
+              // Asked by the client where the request leaves: that wait may
+              // have outlasted the comparison.
+              beforeDispatch: () => {
+                if (this.#check.allows(operationId)) return;
+                expired = true;
+                throw new UpstreamError("timeout", EXPIRED);
+              },
+            },
+          );
+          break;
+        } catch (error) {
+          // Nothing of the call left: it is compared again, once, and then
+          // sent or refused. A request that left is not sent a second time.
+          if (!expired || sent || attempt >= MAX_ATTEMPTS) throw error;
+        }
+      }
       const rendered = renderToolResult(
         result,
         this.#http.maxResponseBytes,
