@@ -33,6 +33,9 @@ The access token stops at Instant MCP. The call to your API still uses the crede
 `credentials`, one per deployment, exactly as without OAuth. Every signed-in person gets the same
 tools.
 
+To have the API called with each person's own account instead (their GitHub or Google token),
+see [Let each person call the API as themselves](call-the-api-as-each-person.md).
+
 **Anyone your identity provider will give a token for this audience can call every tool.**
 Instant MCP checks that a token is genuine, has not expired, and was issued for this server. It
 does not check who the person is. Who can get a token is decided at the identity provider, and

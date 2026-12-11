@@ -25,4 +25,8 @@ Left for the issues that follow:
   hands the provider to the runtime; it calls `begin` only for an approved consent form and
   `complete` only for a callback whose state belongs to the browser (D-08); it checks `allow`
   before `putGrant` (D-17); `serve` stops refusing the mode.
-- #186: GitHub and Google run for real, which settles how each takes the client secret.
+- #186: GitHub and Google run for real, which settles how each takes the client secret. Seen on
+  2026-12-11 with a client neither provider knows
+  ([specs/186-per-person-guide](../186-per-person-guide/spec.md)): GitHub's token endpoint, the
+  secret in the body, answered `404`; Google's, the secret in a Basic header, answered
+  `invalid_client`. Whether each accepts a real client's secret that way is still to be run.

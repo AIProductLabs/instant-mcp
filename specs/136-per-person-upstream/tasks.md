@@ -69,7 +69,12 @@ Each group is one follow-up issue; plan.md, "Follow-up issues", gives the order.
 - [x] T021 One test per defense, D-01 to D-20, and the checklist that records each was seen to
   fail without its defense; D-13 and D-18 also across a restart and across processes
   ([checklist](../185-authorization-server/checklist.md))
-- [ ] T022 The guide, with GitHub and Google run for real; `docs/configuration.md`,
-  `docs/how-to/fix-common-errors.md`, `docs/architecture.md`
+- [x] T022a The guide, `docs/how-to/call-the-api-as-each-person.md`, with GitHub and Google as
+  worked examples, each run against the provider's real endpoints as far as that goes without an
+  account there; `docs/configuration.md`, `docs/how-to/fix-common-errors.md`
+  ([specs/186-per-person-guide](../186-per-person-guide/spec.md))
+- [ ] T022b A person signs in at GitHub and at Google with a registered client, and the guide
+  records it with the date. Needs an account at each provider, a public https address and a
+  browser (#186)
 - [ ] T023 Real clients: Claude (web, desktop), Claude Code, ChatGPT, VS Code, each recorded with
-  the date
+  the date. The guide has the table, every cell "Not run" (#186)
