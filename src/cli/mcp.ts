@@ -268,15 +268,29 @@ function warnUnusable(
 function snapshotBytes(
   url: string,
   list: UpstreamToolList,
+  /** What validate and serve will read at most: the file must fit. */
+  maxBytes: number,
+  /** How the operator raises that limit, for the message. */
+  raise: string,
 ):
   | { readonly snapshot: Snapshot; readonly bytes: Uint8Array }
-  | { readonly message: string } {
+  | { readonly code: string; readonly message: string } {
   try {
     const snapshot = snapshotOf(url, list);
-    return { snapshot, bytes: renderSnapshot(snapshot) };
+    const bytes = renderSnapshot(snapshot);
+    // The snapshot is indented, so it is larger than the answer it was made
+    // from: an answer under the limit can give a file over it, which no
+    // command would then load.
+    if (bytes.byteLength > maxBytes)
+      return {
+        code: "too-large",
+        message: `the snapshot of the MCP server's tools is ${bytes.byteLength} bytes, which is more than the limit of ${maxBytes}, so nothing was written; ${raise}`,
+      };
+    return { snapshot, bytes };
   } catch (error) {
     if (!(error instanceof RangeError)) throw error;
     return {
+      code: "limit-exceeded",
       message:
         "a tool definition of the MCP server is nested too deeply to keep, so nothing was written",
     };
@@ -304,8 +318,15 @@ export async function operationsMcpCommand(
     deps,
   );
   if (!fetched.ok) return out.fail(fetched.code, fetched.message);
-  const made = snapshotBytes(args.url, fetched.list);
-  if ("message" in made) return out.fail("limit-exceeded", made.message);
+  // Nothing is written here, so the size of the file is reported and not
+  // held to a limit: init is where it must fit.
+  const made = snapshotBytes(
+    args.url,
+    fetched.list,
+    Number.POSITIVE_INFINITY,
+    "",
+  );
+  if ("message" in made) return out.fail(made.code, made.message);
   const { tools, unusable } = listedTools(made.snapshot);
   warnUnusable("operations", unusable, out, io);
   const server = serverFields(fetched.list);
@@ -386,8 +407,13 @@ export async function initMcpCommand(
     deps,
   );
   if (!fetched.ok) return fail(fetched.code, fetched.message);
-  const made = snapshotBytes(args.url, fetched.list);
-  if ("message" in made) return fail("limit-exceeded", made.message);
+  const made = snapshotBytes(
+    args.url,
+    fetched.list,
+    maxListBytes,
+    "pass --max-document-bytes to raise it",
+  );
+  if ("message" in made) return fail(made.code, made.message);
   const { snapshot, bytes } = made;
   const { tools, unusable } = listedTools(snapshot);
   warnUnusable("init", unusable, out, io);
@@ -411,6 +437,19 @@ export async function initMcpCommand(
   const selected = new Set(
     args.operations.filter((name) => usable.get(name)?.access === "read"),
   );
+  // Two names can give one tool name ("a:b" and "a_b"). The catalog refuses
+  // that, so it is refused here, before a file is written that validate
+  // would not accept.
+  const named = new Map<string, string>();
+  for (const name of selected) {
+    const other = named.get(toolNameFor(name));
+    if (other !== undefined)
+      return fail(
+        "invalid-catalog",
+        `--operations names ${quote(other)} and ${quote(name)}, which would both be the tool ${quote(toolNameFor(name))}; select one of them`,
+      );
+    named.set(toolNameFor(name), name);
+  }
 
   const definitions = new Map(snapshot.tools.map((tool) => [tool.name, tool]));
   const lines: McpToolLine[] = [...usable.values()].map((tool) => {
@@ -732,8 +771,15 @@ export async function refreshMcpCommand(
     deps,
   );
   if (!fetched.ok) return fail(fetched.code, fetched.message);
-  const made = snapshotBytes(mcp.url, fetched.list);
-  if ("message" in made) return fail("limit-exceeded", made.message);
+  // Not the option's value: --max-document-bytes raises what this run reads
+  // from the server, and the file is read later under the configuration's.
+  const made = snapshotBytes(
+    mcp.url,
+    fetched.list,
+    config.api.maxDocumentBytes ?? DEFAULT_MAX_DOCUMENT_BYTES,
+    "set api.maxDocumentBytes to raise it",
+  );
+  if ("message" in made) return fail(made.code, made.message);
   const { snapshot: next, bytes } = made;
 
   // The local file as it is now, whatever the pin says.

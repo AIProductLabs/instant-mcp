@@ -235,6 +235,12 @@ export function buildToolCatalog<O extends Operation = NormalizedOperation>(
         : (Object.freeze({
             ...(tool as object),
             description: described,
+            // The operation's too: search mode indexes and summarizes that,
+            // and the text that was replaced must not come back there.
+            operation: Object.freeze({
+              ...(tool.operation as object),
+              description: described,
+            }),
           }) as CatalogTool<O>),
     );
   }

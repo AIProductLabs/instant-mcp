@@ -195,11 +195,17 @@ test/mcp-upstream/snapshot.test.ts test/property/mcp-fingerprint.property.test.t
     again with the YAML library moves comments that follow `operations`, and the file `init --mcp`
     writes is mostly comments.
 13. **The description of an entry is applied in the catalog, for both kinds**, after the tool is
-    built, so one place does it and search mode indexes the operator's text.
+    built: to the tool and to its operation, because search mode indexes and summarizes the
+    operation's text, and the text that was replaced must not come back there.
 14. **`OpenApiLoadError` is the error of a snapshot that does not load**, with its codes
     (`hash-mismatch`, `file-not-found`, `too-large`, `parse-error`, `invalid-document`,
     `unsupported-version`, `limit-exceeded`). The commands and the library already report it.
-15. **Fixed bounds**: 128 characters for a name; 256 KiB and 64 levels for an input schema; 96
+15. **A snapshot must fit the limit it will be read under.** The file is indented, so it is larger
+    than the answer it was made from. `init --mcp` refuses one larger than
+    `--max-document-bytes`, which it also writes as `api.maxDocumentBytes`; `refresh` refuses one
+    larger than `api.maxDocumentBytes`, whatever its own option says. `init --mcp` also refuses
+    two selected names that would be one tool name, as the catalog does.
+16. **Fixed bounds**: 128 characters for a name; 256 KiB and 64 levels for an input schema; 96
     levels for a definition as a whole; 5000 tools.
 
 ## Published types that change

@@ -1004,3 +1004,160 @@ describe("refresh --write, for a configuration in JSON", () => {
     expect((await cli(["validate", "--config", config])).status).toBe(0);
   });
 });
+
+describe("what init --mcp refuses to write", () => {
+  it("refuses two selected names that would be one tool", async () => {
+    const server = await upstream();
+    for (const name of ["a:b", "a_b"])
+      server.tools.push({
+        name,
+        inputSchema: { type: "object" },
+        annotations: { readOnlyHint: true },
+      });
+    const dir = tempDir();
+    const made = await cli([
+      "init",
+      "--mcp",
+      server.url,
+      "--allow-private-network",
+      "--out",
+      dir,
+      "--operations",
+      "a:b,a_b",
+      "--json",
+    ]);
+    expect(made.status).toBe(1);
+    expect(json(made.out)["errors"][0]).toMatchObject({
+      code: "invalid-catalog",
+      message: expect.stringContaining('"a:b" and "a_b"') as string,
+    });
+    expect(readdirSync(dir)).toEqual([]);
+    // One of the two is fine.
+    const one = await cli([
+      "init",
+      "--mcp",
+      server.url,
+      "--allow-private-network",
+      "--out",
+      dir,
+      "--operations",
+      "a:b",
+    ]);
+    expect(one.status).toBe(0);
+    expect(
+      (await cli(["validate", "--config", join(dir, "instant-mcp.yaml")]))
+        .status,
+    ).toBe(0);
+  });
+
+  it("refuses a snapshot that is larger than what would be read", async () => {
+    const server = await upstream({ fillers: 31 });
+    const args = ["--mcp", server.url, "--allow-private-network"];
+    const size = json((await cli(["operations", ...args, "--json"])).out)[
+      "snapshot"
+    ]["bytes"] as number;
+    // The answer of the server fits this limit; the indented file does not.
+    const limit = String(size - 1);
+    const dir = tempDir();
+    const made = await cli([
+      "init",
+      ...args,
+      "--out",
+      dir,
+      "--max-document-bytes",
+      limit,
+      "--json",
+    ]);
+    expect(made.status).toBe(1);
+    expect(json(made.out)["errors"][0]).toMatchObject({
+      code: "too-large",
+      message: expect.stringContaining(
+        `the snapshot of the MCP server's tools is ${size} bytes`,
+      ) as string,
+    });
+    expect(readdirSync(dir)).toEqual([]);
+    // At the size of the file it is written, with the limit beside it.
+    const fits = await cli([
+      "init",
+      ...args,
+      "--out",
+      dir,
+      "--max-document-bytes",
+      String(size),
+    ]);
+    expect(fits.status).toBe(0);
+  });
+
+  it("refresh --write refuses a snapshot the configuration would not read", async () => {
+    const server = await upstream();
+    const { config, snapshot } = await configured(
+      server,
+      "  get_item: { access: read }\n",
+    );
+    const size = readFileSync(snapshot).byteLength;
+    writeFileSync(
+      config,
+      readFileSync(config, "utf8").replace(
+        "  mcp:\n",
+        `  maxDocumentBytes: ${size + 10}\n  mcp:\n`,
+      ),
+    );
+    expect((await cli(["validate", "--config", config])).status).toBe(0);
+    const before = readFileSync(snapshot, "utf8");
+    server.changeTool("get_item", {
+      description: "Returns one item by id, at some length.",
+    });
+    const written = await cli([
+      "refresh",
+      "--config",
+      config,
+      "--write",
+      "--max-document-bytes",
+      "1000000",
+      "--json",
+    ]);
+    expect(written.status).toBe(1);
+    expect(json(written.out)["errors"][0]["code"]).toBe("too-large");
+    expect(written.err).toContain("set api.maxDocumentBytes to raise it");
+    expect(readFileSync(snapshot, "utf8")).toBe(before);
+  });
+});
+
+describe("an entry's description, in search mode", () => {
+  it("is what is searched and shown, in place of the server's text", async () => {
+    const server = await upstream({ fillers: 1 });
+    const { config } = await configured(
+      server,
+      [
+        "  tool_01:",
+        "    access: read",
+        "    description: Counts the widgets in one warehouse.",
+        "",
+      ].join("\n"),
+    );
+    writeFileSync(
+      config,
+      readFileSync(config, "utf8") + "tools:\n  mode: search\n",
+    );
+    const loaded = await loadConfig(config);
+    if (!loaded.ok) throw new Error("the configuration does not load");
+    const runtime = await createRuntime(loaded.config);
+    const found = await runtime.callTool("search_operations", {
+      query: "warehouse",
+    });
+    expect(found.ok).toBe(true);
+    expect(found.body).toContain("tool_01");
+    expect(found.body).toContain("Counts the widgets in one warehouse.");
+    expect(found.body).not.toContain("Filler 1.");
+    // The server's own words no longer find it.
+    const old = await runtime.callTool("search_operations", {
+      query: "filler",
+    });
+    expect(old.body).not.toContain("Filler 1.");
+    const described = await runtime.callTool("describe_operation", {
+      operation: "tool_01",
+    });
+    expect(described.body).toContain("Counts the widgets in one warehouse.");
+    expect(described.body).not.toContain("Filler 1.");
+  });
+});
