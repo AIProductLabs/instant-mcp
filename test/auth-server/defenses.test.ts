@@ -96,7 +96,7 @@ describe("D-01: consent comes before the upstream provider", () => {
       csrf: csrfOf(next.consent),
       decision: "allow",
     });
-    expect(allowed.status).toBe(303);
+    expect(allowed.status).toBe(200);
     expect(allowed.location).toContain(`${h.provider.origin}/authorize?`);
   });
 });
@@ -204,7 +204,9 @@ describe("D-04: the consent form cannot be posted by another site", () => {
     const twice = await atConsent(h);
     const form = { csrf: csrfOf(twice.consent), decision: "allow" };
     const kept = twice.browser.cookie("-consent") ?? "";
-    expect((await twice.browser.post(twice.url, form)).status).toBe(303);
+    expect((await twice.browser.post(twice.url, form)).location).toContain(
+      h.provider.origin,
+    );
     twice.browser.jar.set("__Host-instant-mcp-consent", {
       value: kept,
       path: "/",

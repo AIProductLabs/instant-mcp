@@ -25,7 +25,7 @@ import type { FileSecretStore } from "../store/index.js";
 import { Expiring, ProtocolState, RESOURCE_SCOPE } from "./adapter.js";
 import { admitted, checkedClaims } from "./allow.js";
 import { metadataDocumentFetch } from "./clients.js";
-import { consentPage, errorPage, PAGE_HEADERS } from "./consent.js";
+import { consentPage, errorPage, onwardPage, PAGE_HEADERS } from "./consent.js";
 import { PersonCredentialProvider } from "./credential.js";
 import {
   AUTHORIZATION_PATH,
@@ -348,10 +348,15 @@ export class AuthorizationServer {
     if (interaction === undefined) return this.#expired(res);
 
     if (form.get("decision") !== "allow") {
-      return this.#finish(res, interaction, {
-        error: "access_denied",
-        error_description: "the person did not allow the request",
-      });
+      return this.#finish(
+        res,
+        interaction,
+        {
+          error: "access_denied",
+          error_description: "the person did not allow the request",
+        },
+        "form",
+      );
     }
 
     // Only here, for an approved form, is anything about the provider made:
@@ -381,7 +386,7 @@ export class AuthorizationServer {
       Date.now() + PENDING_MS,
     );
     this.#setCookie(res, this.#names.state, start.state);
-    this.#redirect(res, start.url);
+    this.#onward(res, start.url);
   }
 
   /** The provider sent the person back. */
@@ -514,12 +519,28 @@ export class AuthorizationServer {
       Awaited<ReturnType<Provider["Interaction"]["find"]>>
     >,
     result: Record<string, unknown>,
+    /** What is being answered: the consent form, or a link the person followed. */
+    answering: "form" | "link" = "link",
   ): Promise<void> {
     const left = interaction.exp - Math.floor(Date.now() / 1000);
     if (left <= 0) return this.#expired(res);
     interaction.result = result;
     await interaction.save(left);
-    this.#redirect(res, new URL(interaction.returnTo).pathname);
+    const resume = new URL(interaction.returnTo).pathname;
+    if (answering === "form") this.#onward(res, resume);
+    else this.#redirect(res, resume);
+  }
+
+  /**
+   * Sends the browser on from the answer to a posted form. Never a
+   * redirect: a browser applies the `form-action` of the page the form was
+   * on to every redirect that follows its submission, and the consent page
+   * allows this server only. The provider, and the client the person ends
+   * at, are elsewhere. A page that sends the browser on starts a navigation
+   * of its own, which that rule does not reach.
+   */
+  #onward(res: http.ServerResponse, location: string): void {
+    this.#html(res, 200, onwardPage(location));
   }
 
   #expired(res: http.ServerResponse): void {
@@ -545,6 +566,7 @@ export class AuthorizationServer {
     );
   }
 
+  /** A redirect, in answer to a GET. A form is answered with {@link #onward}. */
   #redirect(res: http.ServerResponse, location: string): void {
     res.writeHead(303, { ...PAGE_HEADERS, location });
     res.end();

@@ -105,6 +105,56 @@ describe("pages of the authorization server", () => {
     );
   });
 
+  it("answers the consent form with a page that sends the browser on, never with a redirect", async () => {
+    // A browser holds every redirect after a form's submission to the
+    // form-action of the form's page, which allows this server only. The
+    // provider and the client are elsewhere, so a redirect would stop there.
+    const h = await startHarness();
+    for (const decision of ["allow", "deny"]) {
+      const { browser, url, consent } = await atConsent(h);
+      expect(consent.headers.get("content-security-policy")).toContain(
+        "form-action 'self'",
+      );
+      const cookie = [...browser.jar]
+        .map(([name, c]) => `${name}=${c.value}`)
+        .join("; ");
+      const answer = await raw(h, new URL(url).pathname, {
+        method: "POST",
+        headers: {
+          "content-type": "application/x-www-form-urlencoded",
+          cookie,
+        },
+        chunks: [`csrf=${csrfOf(consent)}&decision=${decision}`],
+      });
+      expect(answer.status, decision).toBe(200);
+      expect(answer.headers.location, decision).toBeUndefined();
+      expect(answer.headers["x-frame-options"]).toBe("DENY");
+      expect(answer.headers["cache-control"]).toBe("no-store");
+      expect(answer.headers["referrer-policy"]).toBe("no-referrer");
+      // No script: the page's own policy allows none.
+      expect(answer.text).not.toContain("<script");
+      const target = /<meta http-equiv="refresh" content="0;url=([^"]*)">/
+        .exec(answer.text)?.[1]
+        ?.replace(/&#(\d+);/g, (_all, code: string) =>
+          String.fromCharCode(Number(code)),
+        );
+      expect(answer.text.match(/href="/g)).toHaveLength(1);
+      if (decision === "allow") {
+        expect(target).toContain(`${h.provider.origin}/authorize?`);
+        // The state's cookie comes with the page that sends the person on.
+        expect(String(answer.headers["set-cookie"])).toContain("-state=");
+      } else {
+        // Back to the library, which tells the client: a navigation of its
+        // own, that no form started.
+        expect(target).toMatch(/^\/oauth\/authorize\/[A-Za-z0-9_-]+$/);
+        const back = await browser.get(`${PUBLIC_ORIGIN}${target ?? ""}`);
+        expect(new URL(back.location ?? "").searchParams.get("error")).toBe(
+          "access_denied",
+        );
+      }
+    }
+  });
+
   it("shows no consent page to a browser the request did not come from, or for a request nobody made", async () => {
     const h = await startHarness();
     const { url } = await atConsent(h);
@@ -330,8 +380,8 @@ describe("the paths of the authorization server on the HTTP transport", () => {
       },
       chunks: [`csrf=${csrfOf(consent)}&decision=allow`],
     });
-    expect(posted.status).toBe(303);
-    expect(posted.headers.location).toContain(h.provider.origin);
+    expect(posted.status).toBe(200);
+    expect(posted.text).toContain('<meta http-equiv="refresh"');
     // `/mcp` itself still refuses a page of another origin.
     const mcp = await raw(h, "/mcp", {
       method: "POST",
@@ -421,7 +471,8 @@ describe("what the server does when something under it fails", () => {
       },
       chunks: [`csrf=${csrfOf(again.consent)}&decision=deny`],
     });
-    expect(answer.status).toBe(303);
+    expect(answer.status).toBe(200);
+    expect(answer.text).toContain('<meta http-equiv="refresh"');
   });
 });
 

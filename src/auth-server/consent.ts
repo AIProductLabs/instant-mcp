@@ -35,13 +35,13 @@ export function isLoopbackRedirect(redirectUri: string): boolean {
   }
 }
 
-function page(title: string, body: string): string {
+function page(title: string, body: string, head = ""): string {
   return (
     "<!doctype html>\n" +
     '<html lang="en"><head><meta charset="utf-8">' +
     '<meta name="viewport" content="width=device-width, initial-scale=1">' +
     '<meta name="robots" content="noindex">' +
-    `<title>${escapeHtml(title)}</title></head>\n` +
+    `<title>${escapeHtml(title)}</title>${head}</head>\n` +
     `<body>\n${body}\n</body></html>\n`
   );
 }
@@ -107,6 +107,23 @@ export function consentPage(input: ConsentPage): string {
       '<button type="submit" name="decision" value="allow">Allow</button>',
       "</form>",
     ].join("\n"),
+  );
+}
+
+/**
+ * The answer to the consent form: a page that sends the browser on, to the
+ * provider or back towards the client. It is a page and not a redirect
+ * because a browser holds every redirect after a form's submission to the
+ * `form-action` of the page the form was on, which here is this server
+ * only. The page has no script: it uses the refresh a document may ask
+ * for, and a link for a browser that does not follow one.
+ */
+export function onwardPage(location: string): string {
+  const to = escapeHtml(location);
+  return page(
+    "Continuing",
+    `<p id="onward">Continuing. If nothing happens, <a href="${to}" rel="noreferrer">continue</a>.</p>`,
+    `<meta http-equiv="refresh" content="0;url=${to}">`,
   );
 }
 

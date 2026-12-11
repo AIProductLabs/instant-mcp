@@ -40,6 +40,12 @@ a scripted browser that keeps cookies as a browser does, and a scripted client.
 | D-18 | `resource.ts`: a token is accepted without its sign-in being found | "refuses the access token and the refresh token of a person a command removed while the server ran" |
 | D-20 | `server.ts`: the callback's `iss` is not passed to the check of #184 | "refuses an answer that names another issuer, and an ID token with another nonce" |
 
+Added after the review of PR #200, run against the source before and after its fix:
+
+| Fix | What it keeps working | Tests that failed before it |
+| --- | --- | --- |
+| The consent form is answered with a page that sends the browser on, not with a redirect | A browser holds every redirect after a form's submission to the page's `form-action 'self'`; the provider and the client are other origins | "answers the consent form with a page that sends the browser on, never with a redirect", and every test that signs in: the scripted browser now refuses a redirect in answer to a posted form (`test/helpers/sign-in.ts`) |
+
 What this table does not show, said plainly:
 
 - **Three defenses hold in more than one place**, and their tests fail only when every place is
@@ -62,6 +68,7 @@ What this table does not show, said plainly:
 - **D-18 across processes and D-13 across a restart** are also in `test/cli-sign-in.test.ts`,
   through `instant-mcp serve` with the `auth` commands as separate processes of the built CLI.
   Those tests were not run with a defense taken out; the rows above cover the same code.
-- **No real browser.** D-06 is asserted on the headers the server sends and by a scripted browser
+- **No real browser.** That a browser follows the page that answers the consent form, and applies
+  `form-action` as the scripted one does, is not seen in one. D-06 is asserted on the headers the server sends and by a scripted browser
   that refuses a `__Host-` cookie without `Secure`, with a `Domain`, or with another path. Real
   browsers are #186.

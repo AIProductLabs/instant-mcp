@@ -50,6 +50,14 @@ store it opened and gives the runtime the `person` credential of #184.
   origin of `publicUrl`. The transport checks Host for those paths as for `/mcp`; it does not
   check Origin there, because a browser sends `Origin: null` with the form of a page that sends
   no referrer, and the form is held by its token and cookie.
+- **The consent form is answered with a page, never with a redirect.** A browser applies the
+  `form-action` of the page a form was on to every redirect that follows its submission, and the
+  consent page allows this server only. The provider, and the client the person ends at, are on
+  other origins, so a redirect would stop there (found in the review of PR #200). The answer to
+  Allow and to Deny is a page without script that asks to be refreshed to the next address, with
+  a link beside it: a navigation of its own, which the form's rule does not reach. The policy of
+  the consent page stays as spec 136 has it. The state's cookie is set with that page, still only
+  for an approved form (D-01, D-08).
 - **Errors that must not redirect are pages in fixed words** with the error's code. Nothing a
   request carried is repeated.
 

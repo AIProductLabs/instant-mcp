@@ -26,6 +26,7 @@ import {
   errorPage,
   escapeHtml,
   isLoopbackRedirect,
+  onwardPage,
 } from "../../src/auth-server/consent.js";
 import { PersonTokenAuth } from "../../src/auth-server/resource.js";
 import { PersonStore } from "../../src/auth-server/store.js";
@@ -325,6 +326,11 @@ describe("the pages", () => {
     for (const markup of ["<img", "<b>", "<i>", "<s>", "<script>"])
       expect(page).not.toContain(markup);
     expect(errorPage("<h>", "<m>")).not.toMatch(/<h>|<m>/);
+    const onward = onwardPage('https://p.example/a?x=1&y="><script>');
+    expect(onward).not.toContain("<script>");
+    expect(onward).toContain(
+      'content="0;url=https:&#47;&#47;p.example&#47;a?x&#61;1&#38;y&#61;&#34;&#62;&#60;script&#62;"',
+    );
   });
 
   it("say when the provider is asked for no scope, and warn for this computer's address", () => {

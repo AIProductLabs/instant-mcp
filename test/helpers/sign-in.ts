@@ -49,7 +49,11 @@ const posix = process.platform !== "win32";
 export interface Page {
   readonly status: number;
   readonly headers: Headers;
-  /** The `Location` header, made absolute against the public origin. */
+  /**
+   * Where the browser goes next without the person doing anything: the
+   * `Location` header of a redirect, or the address a page asks to be
+   * refreshed to. Absolute.
+   */
   readonly location: string | undefined;
   readonly text: string;
   /** Every `Set-Cookie` header of the response, as sent. */
@@ -66,7 +70,10 @@ interface Cookie {
  * back to the paths they are for, and does not follow redirects, so that a
  * test sees every step. It refuses what a browser refuses: a `__Host-`
  * cookie without `Secure`, with another `Path` than `/`, or with a
- * `Domain`.
+ * `Domain`; and a redirect in answer to a posted form, because every page
+ * with a form here has `form-action 'self'`, which a browser applies to
+ * each redirect after the form's submission, and each of them ends at
+ * another origin (the provider, or the client).
  */
 export class Browser {
   readonly jar = new Map<string, Cookie>();
@@ -125,7 +132,13 @@ export class Browser {
     );
     const setCookies = response.headers.getSetCookie();
     for (const header of setCookies) this.#store(header);
-    const location = response.headers.get("location");
+    const header = response.headers.get("location");
+    if (method === "POST" && response.status >= 300 && response.status < 400)
+      throw new Error(
+        `a browser would stop here: the form at ${target.pathname} was answered with a redirect (${response.status} to ${header ?? "nowhere"}), which the form-action of its page does not allow`,
+      );
+    const text = await response.text();
+    const location = header ?? refreshOf(text);
     return {
       status: response.status,
       headers: response.headers,
@@ -133,7 +146,7 @@ export class Browser {
         location === null
           ? undefined
           : new URL(location, this.#origin).toString(),
-      text: await response.text(),
+      text,
       setCookies,
     };
   }
@@ -169,6 +182,17 @@ export class Browser {
     if (gone) this.jar.delete(name);
     else this.jar.set(name, { value, path });
   }
+}
+
+/** The address a page asks the browser to go on to, or null. */
+function refreshOf(html: string): string | null {
+  const found = /<meta http-equiv="refresh" content="0;url=([^"]*)">/.exec(
+    html,
+  )?.[1];
+  if (found === undefined) return null;
+  return found.replace(/&#(\d+);/g, (_all, code: string) =>
+    String.fromCharCode(Number(code)),
+  );
 }
 
 /** The hidden token of a consent page. */

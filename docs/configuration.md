@@ -527,7 +527,7 @@ The rules the loader applies, besides those of each field:
 
 What to know before you run it:
 
-- **A person is sent to the provider only after they pressed Allow** on the consent page, and comes back to the browser they pressed it in. A link to any later step, opened in another browser, is refused.
+- **A person is sent to the provider only after they pressed Allow** on the consent page, and comes back to the browser they pressed it in. The form is answered with a short page that sends the browser on, not with a redirect, because the consent page's policy lets its form go to this server only. A link to any later step, opened in another browser, is refused.
 - **A client is known by its metadata document or by `clients.registered`.** There is no Dynamic Client Registration. A metadata document is downloaded over https from a public address, at most 5 KB, without following a redirect; `clients.metadataDocumentHosts` limits which hosts are asked. A redirect URI is `https`, or `http` on a loopback address, where the port is not compared. A redirect URI with a scheme of its own (`myapp://`) is not accepted.
 - **A person who is not admitted by `allow` gets a page that says so**, nothing about them is stored, and the tokens the provider issued for them are revoked there when it has a revocation endpoint. The server's stderr names the subject that was refused, which is the value to put in `allow.subjects`.
 - **Access tokens last `tokens.accessTokenMinutes`; a client renews with a refresh token that changes at every use.** A refresh token that comes back a second time ends that sign-in, also after a restart.
