@@ -219,9 +219,12 @@ export function credentialProviderFor(
   keychain?: Keychain,
   options: CredentialProviderOptions = {},
 ): CredentialProvider {
-  // A person's token comes from their sign-in, which this version does not
-  // have (specs/182-per-person-config). Until it does, there is none to send,
-  // and a call says so instead of reaching the API without a credential.
+  // A person's token comes from their sign-in and is kept in the store: the
+  // provider for it is PersonCredentialProvider (src/auth-server), which the
+  // server of per-person sign-in makes with the store it opened and hands to
+  // the runtime. Nothing here opens a store, so a runtime that was not given
+  // that provider has no credential to send, and a call says so instead of
+  // reaching the API without one.
   if (ref.type === PERSON_CREDENTIALS) return NO_PERSON_CREDENTIAL;
   if (ref.type === OAUTH_CLIENT_CREDENTIALS)
     return new OAuthClientCredentialsProvider(ref, env, {

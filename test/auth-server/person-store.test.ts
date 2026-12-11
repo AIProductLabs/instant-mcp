@@ -295,6 +295,7 @@ describe("a person's upstream tokens", () => {
       { ...ALICE, accessToken: "" },
       { ...ALICE, refreshToken: "" },
       { ...ALICE, expiresAt: -1 },
+      { ...ALICE, obtainedAt: 1.5 },
       { ...ALICE, scopes: "repo" },
       { ...ALICE, scopes: [1] },
       { ...ALICE, claims: [] },
@@ -414,6 +415,87 @@ describe("removing a person", () => {
     });
     expect(await people.removePerson(ALICE.subject)).toEqual({ signIns: 0 });
     expect(await people.people()).toEqual({ people: [], unreadable: 0 });
+  });
+});
+
+// specs/184-upstream-client: what the `person` credential needs of the store.
+describe("a grant the provider ended", () => {
+  it("is deleted with the person's sign-ins, and nobody else's", async () => {
+    const f = fixture();
+    const people = await f.open();
+    await people.putGrant(ALICE);
+    await people.putGrant(BOB);
+    const hers = await people.startSignIn({
+      subject: ALICE.subject,
+      clientId: "client",
+      refreshToken: "refresh-1",
+      endsAt: f.now + DAY,
+    });
+    const his = await people.startSignIn({
+      subject: BOB.subject,
+      clientId: "client",
+      refreshToken: "refresh-2",
+      endsAt: f.now + DAY,
+    });
+    expect(await people.endGrant(ALICE)).toBe("ended");
+    expect(await people.grant(ALICE.subject)).toBeUndefined();
+    expect(await people.signIn(ALICE.subject, hers?.id ?? "")).toBeUndefined();
+    expect(await people.signIn(BOB.subject, his?.id ?? "")).toEqual(his);
+    // Seen by another process at its next read.
+    expect(await (await f.open()).grant(ALICE.subject)).toBeUndefined();
+    expect(
+      records(f.path)
+        .map((r) => r.kind)
+        .sort(),
+    ).toEqual([PERSON_KINDS.grant, PERSON_KINDS.index, PERSON_KINDS.signIn]);
+  });
+
+  it("leaves the tokens and sign-ins of a person who signed in again meanwhile", async () => {
+    const f = fixture();
+    const people = await f.open();
+    await people.putGrant(ALICE);
+    // A new sign-in, by another process, while the provider was refusing
+    // the refresh token of the old one.
+    const again = { ...ALICE, accessToken: "ghu_2", refreshToken: "ghr_2" };
+    await (await f.open()).putGrant(again);
+    const made = await people.startSignIn({
+      subject: ALICE.subject,
+      clientId: "client",
+      refreshToken: "refresh-1",
+      endsAt: f.now + DAY,
+    });
+    expect(await people.endGrant(ALICE)).toBe("superseded");
+    expect(await people.grant(ALICE.subject)).toEqual(again);
+    expect(await people.signIn(ALICE.subject, made?.id ?? "")).toEqual(made);
+    // The same access token with another refresh token is another grant.
+    expect(await people.endGrant({ ...again, refreshToken: "ghr_other" })).toBe(
+      "superseded",
+    );
+  });
+
+  it("says so when nothing of the person is kept, in a store with people and in an empty one", async () => {
+    const f = fixture();
+    const people = await f.open();
+    expect(await people.endGrant(ALICE)).toBe("removed");
+    await people.putGrant(BOB);
+    expect(await people.endGrant(ALICE)).toBe("removed");
+    await expect(
+      people.endGrant({ ...ALICE, subject: "" }),
+    ).rejects.toMatchObject({ code: "invalid-record" });
+  });
+});
+
+describe("when a token was obtained", () => {
+  it("is kept with it, and a record without it is read as before", async () => {
+    const f = fixture();
+    const people = await f.open();
+    const timed = { ...ALICE, obtainedAt: Date.UTC(2026, 11, 10) };
+    await people.putGrant(timed);
+    expect(await (await f.restart(people)).grant(ALICE.subject)).toEqual(timed);
+    const server = await f.open();
+    await server.putGrant(ALICE);
+    expect(await server.grant(ALICE.subject)).toEqual(ALICE);
+    expect(await server.grant(ALICE.subject)).not.toHaveProperty("obtainedAt");
   });
 });
 

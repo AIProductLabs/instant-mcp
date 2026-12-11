@@ -1,4 +1,9 @@
-import { PersonStore } from "../auth-server/store.js";
+import { PersonStore, type UpstreamGrant } from "../auth-server/store.js";
+import {
+  describeUpstreamProblem,
+  UpstreamClient,
+  type UpstreamProblem,
+} from "../auth-server/upstream.js";
 import {
   ConfigError,
   LocalFileConfigProvider,
@@ -140,6 +145,31 @@ export async function authCommand(
 
     if (args.action === "remove") {
       const subject = args.subject ?? "";
+      const upstream = new UpstreamClient(auth, env);
+      // The refresh token when there is one: ending it ends the grant.
+      const revoke = (grant: UpstreamGrant) =>
+        grant.refreshToken !== undefined
+          ? upstream.revoke(grant.refreshToken, "refresh_token")
+          : upstream.revoke(grant.accessToken, "access_token");
+      // Revoked first, so that tokens are not deleted here and left working
+      // at the provider by a command that stopped half way.
+      let revoked:
+        | {
+            readonly grant: UpstreamGrant;
+            readonly result: true | UpstreamProblem;
+          }
+        | undefined;
+      if (upstream.canRevoke) {
+        let kept: UpstreamGrant | undefined;
+        try {
+          kept = await people.grant(subject);
+        } catch (error) {
+          // A record that cannot be read is removed all the same.
+          if (!(error instanceof StoreError)) throw error;
+        }
+        if (kept !== undefined)
+          revoked = { grant: kept, result: await revoke(kept) };
+      }
       const removed = await people.removePerson(subject);
       if (removed === undefined)
         return fail(
@@ -153,12 +183,29 @@ export async function authCommand(
         }, and ${removed.signIns} sign-in(s) ended.`,
         "A running server refuses their next request.",
       ];
-      if (removed.grant !== undefined)
-        lines.push(
-          auth.provider.revocationEndpoint === undefined
-            ? `The tokens were not revoked at ${auth.provider.name}: they work there until they expire, or until the grant is revoked at the provider.`
-            : `The tokens were not revoked at ${auth.provider.name}: this version does not call provider.revocationEndpoint yet. They work there until they expire, or until the grant is revoked at the provider.`,
-        );
+      if (removed.grant !== undefined) {
+        const { name } = auth.provider;
+        const until =
+          "work there until they expire, or until the grant is revoked at the provider.";
+        if (!upstream.canRevoke) {
+          // The configuration names no endpoint to revoke them at.
+          lines.push(`The tokens were not revoked at ${name}: they ${until}`);
+        } else {
+          // A renewal between the two steps stored other tokens: those are
+          // the ones that were deleted, and the ones to revoke.
+          const result =
+            revoked !== undefined &&
+            revoked.grant.accessToken === removed.grant.accessToken &&
+            revoked.grant.refreshToken === removed.grant.refreshToken
+              ? revoked.result
+              : await revoke(removed.grant);
+          lines.push(
+            result === true
+              ? `The tokens were revoked at ${name}.`
+              : `The tokens were not revoked at ${name}: ${describeUpstreamProblem(result, name)}. They ${until}`,
+          );
+        }
+      }
       lines.push(
         "This does not stop them signing in again: take them off server.auth.allow for that.",
       );
