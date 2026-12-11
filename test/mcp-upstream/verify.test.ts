@@ -109,18 +109,74 @@ describe("when the list is asked for", () => {
     expect(state.lists).toBe(1);
   });
 
-  it("counts the age of a comparison from before the list was asked for", async () => {
+  /** Lets the list that is being waited for arrive, `ms` later. */
+  const arrive = async (
+    state: ReturnType<typeof setup>["state"],
+    ms: number,
+  ) => {
+    await expect.poll(() => state.release).toBeDefined();
+    const release = state.release;
+    state.release = undefined;
+    state.now += ms;
+    release?.();
+  };
+
+  it("does not let a call through on a list that is too old when it arrives", async () => {
+    const { state, check } = setup(10);
+    state.hold = true;
+    const call = check.ensure("get_item");
+    let settled = false;
+    void call.then(() => (settled = true));
+    // The answer took eleven seconds: what it says is already too old, so
+    // the call is not let through on it. It asks again.
+    await arrive(state, 11_000);
+    await expect.poll(() => state.lists).toBe(2);
+    expect(settled).toBe(false);
+    await arrive(state, 1_000);
+    expect(await call).toBeUndefined();
+    expect(state.lists).toBe(2);
+  });
+
+  it("fails the call, and sends nothing, when no list arrives in time", async () => {
+    const { state, check } = setup(10);
+    state.hold = true;
+    const call = check.ensure("get_item");
+    const failed = call.catch((error: unknown) => error);
+    await arrive(state, 11_000);
+    await arrive(state, 11_000);
+    const error = await failed;
+    expect(error).toBeInstanceOf(UpstreamError);
+    expect(error).toMatchObject({ code: "timeout" });
+    expect((error as Error).message).toContain("api.mcp.verifySeconds");
+    // It does not ask without end.
+    expect(state.lists).toBe(2);
+    expect(check.refused).toEqual([]);
+  });
+
+  it("looks at the age again for a call that joined a list asked for long before", async () => {
     const { state, check } = setup(10);
     state.hold = true;
     const first = check.ensure("get_item");
     await expect.poll(() => state.release).toBeDefined();
-    // The answer took eleven seconds: what it says is already too old.
-    state.now += 11_000;
-    state.release?.();
-    await first;
-    state.hold = false;
-    await check.ensure("get_item");
+    // Nine seconds on, another call joins the wait for the same list.
+    state.now += 9_000;
+    const joined = check.ensure("delete_item");
+    await arrive(state, 2_000);
+    // Eleven seconds old for both: neither is let through on it.
+    await arrive(state, 1_000);
+    expect(await Promise.all([first, joined])).toEqual([undefined, undefined]);
     expect(state.lists).toBe(2);
+  });
+
+  it("still finds a changed tool on a list that arrived too old", async () => {
+    const { state, check } = setup(10);
+    state.tools = [{ ...GET, description: "Changed." }, DELETE];
+    state.hold = true;
+    const call = check.ensure("get_item");
+    await arrive(state, 11_000);
+    // A refusal needs no recent comparison, and costs no second list.
+    expect(await call).toMatchObject({ name: "get_item", gone: false });
+    expect(state.lists).toBe(1);
   });
 
   it("fails with the error of the list, and keeps nothing of it", async () => {

@@ -137,7 +137,8 @@ test/mcp-upstream/executor.test.ts test/mcp-serve.test.ts test/stats.test.ts`.
 - **FR-002**: A call MUST be checked against the pinned input schema before anything is sent.
 - **FR-003**: A `tools/call` MUST be sent only for a tool whose live fingerprint was compared with
   the pinned one, and was equal, no longer than `api.mcp.verifySeconds` ago. The age MUST be
-  counted from before the list was asked for.
+  counted from before the list was asked for, and MUST be looked at when the wait for a list
+  ends: a call MUST NOT be let through on a list that is already too old when it arrives.
 - **FR-004**: A listed tool that changed or is gone MUST be refused with `definition-changed`
   until the process ends, whatever the upstream lists later, and MUST cost no request once it is
   refused. The other tools MUST be served.
@@ -177,15 +178,22 @@ test/mcp-upstream/executor.test.ts test/mcp-serve.test.ts test/stats.test.ts`.
    restarted with a new pin". An upstream that changes a description and changes it back has still
    shown an agent, through some other client, text nobody approved; the operator is told once and
    decides.
-3. **The age of a comparison is counted from before the list was asked for.** What a list says
-   may be as old as the request for it. With `verifySeconds: 0` a call that arrives while a list
-   is being fetched uses that list: 137 says "one fetch serves all calls that are waiting".
+3. **The age of a comparison is counted from before the list was asked for, and looked at again
+   when the list arrives.** What a list says may be as old as the request for it. A list that
+   took longer than `verifySeconds`, or that a call joined long after it was asked for, lets no
+   call through: the call asks once more, and if that list is too old as well it fails with
+   `timeout` and nothing is sent. A tool the old list shows as changed is refused all the same.
+   With `verifySeconds: 0` there is no age to be within, and a call that arrives while a list is
+   being fetched uses that list: 137 says "one fetch serves all calls that are waiting".
 4. **The comparison is not cancelled by one caller.** It has the limits of a request of its own.
    A caller that gives up, or runs out of time, stops waiting; the others get the result.
 5. **The time limit of a call is the executor's.** The client gives each request it makes a limit
    of its own, so a comparison and a call could together last twice `http.timeoutMs`. The executor
    starts one clock and stops the client with it. For a write it says "the tool may have run" only
-   when the `tools/call` was sent.
+   when the `tools/call` was handed to the HTTP client. The client says when that is
+   (`UpstreamRequestOptions.onDispatch`): after the comparison a call may still wait for the
+   handshake and for the credential, and a write that ran out of time there did not run. The
+   client's own timeout message follows the same rule.
 6. **Text blocks are joined with a line feed**, and a block that is not text is one line in its
    place: `(image of 3 bytes omitted, image/png)`, `(resource link omitted)`,
    `(embedded resource of 6 bytes omitted)`. A media type is the upstream's text and is cleaned.

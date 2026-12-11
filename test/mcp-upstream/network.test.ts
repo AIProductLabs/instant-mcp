@@ -348,6 +348,47 @@ describe("the time limit", () => {
     await expect.poll(() => dropped).toBe(true);
   });
 
+  it("does not say of a write that it may have run when it was never sent", async () => {
+    const upstream = await upstreamOf();
+    // The credential is given for the handshake and the list, and then
+    // takes longer than the call may last.
+    let stall = false;
+    const client = connect(upstream, {
+      http: httpSettings({ timeoutMs: 300 }),
+      credentialProvider: {
+        resolve: () =>
+          stall
+            ? new Promise(() => undefined)
+            : Promise.resolve({ headers: {} }),
+        secrets: () => [],
+      },
+    });
+    await client.listTools();
+    stall = true;
+    let left = false;
+    const error = await failure(
+      client.callTool(write("delete_item", { id: "1" }), {
+        onDispatch: () => (left = true),
+      }),
+    );
+    expect(error.code).toBe("timeout");
+    expect(error.message).not.toContain("may have run");
+    expect(left).toBe(false);
+    expect(upstream.rpc("tools/call")).toHaveLength(0);
+
+    // Once it is sent, the caller is told, and the message says so.
+    stall = false;
+    upstream.handlers.set("delete_item", () => new Promise(() => undefined));
+    const sent = await failure(
+      client.callTool(write("delete_item", { id: "2" }), {
+        onDispatch: () => (left = true),
+      }),
+    );
+    expect(sent.message).toContain("may have run");
+    expect(left).toBe(true);
+    expect(upstream.rpc("tools/call")).toHaveLength(1);
+  });
+
   it("says of a write that it may have run, and does not send it again", async () => {
     const upstream = await upstreamOf();
     const client = connect(upstream, {

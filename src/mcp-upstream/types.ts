@@ -65,6 +65,12 @@ export interface UpstreamRequestOptions {
    * the credential and the session id.
    */
   readonly secrets?: readonly string[];
+  /**
+   * Called once, when a request of this call is handed to the HTTP client:
+   * from then on the upstream may have received it. A call that fails
+   * before that sent nothing, and a write among them did not run.
+   */
+  readonly onDispatch?: () => void;
 }
 
 /**

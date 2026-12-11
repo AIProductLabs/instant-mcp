@@ -177,15 +177,18 @@ export class McpExecutor {
         : AbortSignal.any([options.signal, budget]);
     // Anything but an explicit `false` counts as a write, as in policy.
     const isWrite = operation.isWrite !== false;
+    // Whether the `tools/call` was handed to the HTTP client. Only then may
+    // a write have run.
     let sent = false;
     try {
       const changed = await this.#check.ensure(operationId, signal);
       if (changed !== undefined)
         return fail("definition-changed", changedMessage(operationId, changed));
-      sent = true;
       const result = await this.#client.callTool(
         { name: operationId, arguments: value, isWrite },
-        { signal },
+        // Told by the client when the request leaves, and not before: the
+        // call may still wait for the handshake and for the credential.
+        { signal, onDispatch: () => (sent = true) },
       );
       const rendered = renderToolResult(
         result,

@@ -42,6 +42,14 @@ export interface PostContext {
    */
   applied?: AppliedCredential | undefined;
   /**
+   * True once a request of this call was handed to the HTTP client: from
+   * then on the upstream may have received it. Until then nothing of the
+   * call has left, whatever it waited for (the handshake, the credential).
+   */
+  dispatched?: boolean | undefined;
+  /** Told the first time `dispatched` becomes true. */
+  readonly onDispatch?: (() => void) | undefined;
+  /**
    * Why the request failed, kept by the transport for the client: the
    * protocol library in between knows only its own errors.
    */
@@ -282,6 +290,12 @@ export class UpstreamPoster {
     if (context.signal?.aborted) throw cancelled();
     const remaining = context.deadline - Date.now();
     if (remaining <= 0) throw timedOut(context);
+    // Said before the request is handed over, not after it was answered: a
+    // request that fails on its way may still have arrived.
+    if (context.dispatched !== true) {
+      context.dispatched = true;
+      context.onDispatch?.();
+    }
     try {
       return await this.httpClient.open({
         ...request,
@@ -461,14 +475,23 @@ function tooLarge(): UpstreamError {
   );
 }
 
+/**
+ * The error of a call whose time ran out. Of a write it says that the tool
+ * may have run only when a request of the call was sent: a write that ran
+ * out of time waiting for the handshake or the credential did not run, and
+ * may be called again.
+ */
 export function timedOut(context: {
   readonly timeoutMs: number;
   readonly isWrite: boolean;
+  readonly dispatched?: boolean | undefined;
 }): UpstreamError {
   return new UpstreamError(
     "timeout",
     `no complete answer from the upstream MCP server within ${context.timeoutMs} ms` +
-      (context.isWrite ? "; the tool may have run" : ""),
+      (context.isWrite && context.dispatched === true
+        ? "; the tool may have run"
+        : ""),
   );
 }
 
@@ -478,7 +501,11 @@ export function timedOut(context: {
  */
 export function fromHttp(
   error: unknown,
-  context: { readonly timeoutMs: number; readonly isWrite: boolean },
+  context: {
+    readonly timeoutMs: number;
+    readonly isWrite: boolean;
+    readonly dispatched?: boolean | undefined;
+  },
 ): UpstreamError {
   if (error instanceof UpstreamError) return error;
   const code = error instanceof HttpClientError ? error.code : "network";

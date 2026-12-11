@@ -36,6 +36,9 @@ export interface DefinitionCheckOptions {
   readonly now?: () => number;
 }
 
+/** How many lists one call asks for before it gives up on a recent one. */
+const MAX_COMPARISONS = 2;
+
 /** Which fields of a live definition differ from the pinned ones. */
 function changedFields(
   live: UpstreamToolDefinition,
@@ -99,7 +102,10 @@ export class DefinitionCheck {
   /**
    * Resolves once the tool's live definition has been compared with its
    * pin recently enough for a call to be sent: with undefined when they
-   * are equal, and with what changed when they are not. Rejects with the
+   * are equal, and with what changed when they are not. The age of the
+   * comparison is looked at when the wait for it ends, not only before: one
+   * that is already too old then is made again, once, and after that the
+   * call fails with `timeout` and nothing is sent. Rejects with the
    * {@link UpstreamError} of the list when it cannot be fetched, and with
    * `cancelled` when `signal` aborts first; the comparison then goes on for
    * the other calls that wait for it.
@@ -108,10 +114,24 @@ export class DefinitionCheck {
     name: string,
     signal?: AbortSignal,
   ): Promise<ChangedDefinition | undefined> {
-    const refused = this.#refused.get(name);
-    if (refused !== undefined) return refused;
-    if (!this.#fresh()) await waitFor(this.compare(), signal);
-    return this.#refused.get(name);
+    for (let comparisons = 0; ; comparisons++) {
+      const refused = this.#refused.get(name);
+      if (refused !== undefined) return refused;
+      if (this.#fresh()) return undefined;
+      // A list that took longer to arrive than a comparison may be old says
+      // nothing recent enough, however often it is asked for.
+      if (comparisons >= MAX_COMPARISONS)
+        throw new UpstreamError(
+          "timeout",
+          "the tool list of the upstream MCP server took longer to arrive than api.mcp.verifySeconds allows a comparison to be old, so the tool was not called",
+        );
+      await waitFor(this.compare(), signal);
+      // With 0 there is no age to be within: a comparison that ended while
+      // the call waited is the one made before it.
+      if (this.#maxAgeMs === 0) return this.#refused.get(name);
+      // Otherwise its age is looked at again. The list may have been asked
+      // for long before this call joined the wait, or have been slow.
+    }
   }
 
   /**

@@ -11,6 +11,7 @@ import type { OperationPolicy, RuntimeConfig } from "../../src/config/index.js";
 import { createRuntime } from "../../src/lib/runtime.js";
 import {
   McpExecutor,
+  operationOf,
   renderSnapshot,
   snapshotOf,
   UpstreamError,
@@ -928,6 +929,49 @@ describe("the executor on its own", () => {
     expect(notices[0]).toContain("(unexpected error)");
     // Without a listener, nothing is said and nothing fails.
     await broken.check();
+  });
+
+  it("says a write may have run only when the client says the call left", async () => {
+    const made = operationOf(
+      { name: "delete_item", inputSchema: { type: "object" } },
+      undefined,
+    );
+    if ("rule" in made) throw new Error(made.rule);
+    const { operation } = made;
+    // A client that waits until it is told to stop: after the request
+    // left, or before (it is still waiting for the credential).
+    const stalled = (leaves: boolean): UpstreamClient => ({
+      ...never,
+      listTools: () =>
+        Promise.resolve({
+          protocolVersion: "2025-11-25",
+          server: { name: "test", version: "1" },
+          tools: [{ name: "delete_item", inputSchema: { type: "object" } }],
+        }),
+      callTool: (_call, options) =>
+        new Promise((_resolve, reject) => {
+          if (leaves) options?.onDispatch?.();
+          options?.signal?.addEventListener("abort", () =>
+            reject(new UpstreamError("cancelled", "the request was cancelled")),
+          );
+        }),
+    });
+    const run = (leaves: boolean) =>
+      new McpExecutor({
+        client: stalled(leaves),
+        http: { timeoutMs: 100, maxResponseBytes: 1024 },
+        verifySeconds: 300,
+        operations: [operation],
+      }).execute(operation, {});
+    const before = await run(false);
+    expect(before.errorCode).toBe("timeout");
+    expect(before.body).toBe(
+      "no complete answer from the upstream MCP server within 100 ms",
+    );
+    const after = await run(true);
+    expect(after.body).toBe(
+      "no complete answer from the upstream MCP server within 100 ms; the tool may have run",
+    );
   });
 
   it("hands each kind of operation to its executor, with check and close", async () => {
