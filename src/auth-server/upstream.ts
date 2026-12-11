@@ -79,6 +79,8 @@ const DEFAULT_TIMEOUT_MS = 10_000;
 const DISCOVERY_MAX_AGE_MS = 60 * 60_000;
 /** Shortest time between two requests for a document that failed, or for the keys. */
 const MIN_REFETCH_MS = 30_000;
+/** Keys older than this are downloaded again before the next ID token is checked. */
+const KEYS_MAX_AGE_MS = 15 * 60_000;
 /** Allowed difference between this clock and the provider's, for an ID token. */
 const CLOCK_TOLERANCE_SECONDS = 30;
 
@@ -189,6 +191,16 @@ type Failed<S extends UpstreamStep = UpstreamStep> = UpstreamProblem & {
   readonly step: S;
 };
 
+/** A JSON object a provider sent, kept apart from what is said about it. */
+interface Answered {
+  readonly json: Record<string, unknown>;
+}
+
+/**
+ * Only for a value made in this module. What a provider sent is never told
+ * apart by a member it could name itself: it is handed on inside
+ * {@link Answered}.
+ */
 function isProblem(value: object): value is UpstreamProblem {
   return "problem" in value;
 }
@@ -331,6 +343,7 @@ export class UpstreamClient {
   #discoveryFailed: { readonly at: number; readonly why: Failed } | undefined;
   #keys: JWTVerifyGetKey | undefined;
   #keysAskedAt = Number.NEGATIVE_INFINITY;
+  #keysLoadedAt = 0;
   #loadingKeys: Promise<boolean> | undefined;
 
   constructor(
@@ -383,8 +396,10 @@ export class UpstreamClient {
     url.searchParams.set("response_type", "code");
     url.searchParams.set("client_id", this.#provider.clientId);
     url.searchParams.set("redirect_uri", this.redirectUri);
+    // Also what is left out wins over a query the configured endpoint has.
     if (this.#provider.scopes.length > 0)
       url.searchParams.set("scope", this.#provider.scopes.join(" "));
+    else url.searchParams.delete("scope");
     url.searchParams.set("state", state);
     url.searchParams.set(
       "code_challenge",
@@ -392,6 +407,7 @@ export class UpstreamClient {
     );
     url.searchParams.set("code_challenge_method", "S256");
     if (nonce !== undefined) url.searchParams.set("nonce", nonce);
+    else url.searchParams.delete("nonce");
     return {
       url: url.toString(),
       state,
@@ -453,10 +469,12 @@ export class UpstreamClient {
       started.nonce,
     );
     if (isProblem(identity)) return identity;
-    const subject = subjectOf(own(identity, this.#provider.identity.subject));
+    const subject = subjectOf(
+      own(identity.json, this.#provider.identity.subject),
+    );
     if (subject === undefined)
       return { step: "identity", problem: "no-subject" };
-    return { subject, claims: claimsOf(identity), tokens: answer.tokens };
+    return { subject, claims: claimsOf(identity.json), tokens: answer.tokens };
   }
 
   /**
@@ -585,8 +603,9 @@ export class UpstreamClient {
       `${issuer.replace(/\/+$/, "")}/.well-known/openid-configuration`,
     );
     if (url === undefined) return { step, problem: "not-configured" };
-    const document = await this.#getJson(step, url, MAX_DOCUMENT_BYTES);
-    if (isProblem(document)) return document;
+    const read = await this.#getJson(step, url, MAX_DOCUMENT_BYTES);
+    if (isProblem(read)) return read;
+    const document = read.json;
     // A document that names another issuer is another provider's.
     if (own(document, "issuer") !== issuer) return bad;
     const authorization = this.#endpointUrl(
@@ -698,7 +717,7 @@ export class UpstreamClient {
     tokens: UpstreamTokens,
     idToken: string | undefined,
     nonce: string | undefined,
-  ): Promise<Record<string, unknown> | Failed> {
+  ): Promise<Answered | Failed> {
     const step = "identity" as const;
     const { identity } = this.#provider;
     if (identity.idToken !== true) {
@@ -715,8 +734,15 @@ export class UpstreamClient {
       return { step: "keys", problem: "not-configured" };
     if (idToken === undefined || nonce === undefined)
       return { step, problem: "id-token" };
-    if (this.#keys === undefined && !(await this.#loadKeys(endpoints.jwks)))
-      return { step: "keys", problem: "invalid-response" };
+    if (this.#keys === undefined) {
+      if (!(await this.#loadKeys(endpoints.jwks)))
+        return { step: "keys", problem: "invalid-response" };
+    } else if (this.#now() - this.#keysLoadedAt >= KEYS_MAX_AGE_MS) {
+      // A key the provider has withdrawn must stop being trusted, and one
+      // it replaced under the same key id, or without one, is found by no
+      // key id. If the download fails, the keys already held stay in use.
+      await this.#loadKeys(endpoints.jwks);
+    }
     let payload: JWTPayload;
     try {
       ({ payload } = await jwtVerify(
@@ -756,7 +782,7 @@ export class UpstreamClient {
     const carried = payload["nonce"];
     if (typeof carried !== "string" || !sameText(carried, nonce))
       return { step, problem: "mismatch", what: "nonce" };
-    return payload;
+    return { json: payload };
   }
 
   /**
@@ -769,13 +795,14 @@ export class UpstreamClient {
       return Promise.resolve(false);
     this.#keysAskedAt = this.#now();
     this.#loadingKeys = this.#getJson("keys", url, MAX_DOCUMENT_BYTES)
-      .then((document) => {
-        if (isProblem(document)) return false;
+      .then((read) => {
+        if (isProblem(read)) return false;
         try {
-          this.#keys = createLocalJWKSet(document as unknown as JSONWebKeySet);
+          this.#keys = createLocalJWKSet(read.json as unknown as JSONWebKeySet);
         } catch {
           return false;
         }
+        this.#keysLoadedAt = this.#now();
         return true;
       })
       .finally(() => {
@@ -841,7 +868,7 @@ export class UpstreamClient {
     url: URL,
     maxResponseBytes: number,
     headers: Readonly<Record<string, string>> = {},
-  ): Promise<Record<string, unknown> | Failed<S>> {
+  ): Promise<Answered | Failed<S>> {
     const response = await this.#send(step, {
       method: "GET",
       url,
@@ -851,10 +878,10 @@ export class UpstreamClient {
     if ("problem" in response) return response;
     if (response.status !== 200)
       return { step, problem: "status", status: response.status } as Failed<S>;
-    return (
-      parseJsonObject(response) ??
-      ({ step, problem: "invalid-response" } as Failed<S>)
-    );
+    const json = parseJsonObject(response);
+    return json === undefined
+      ? ({ step, problem: "invalid-response" } as Failed<S>)
+      : { json };
   }
 }
 

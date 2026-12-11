@@ -84,8 +84,11 @@ export interface TestUpstreamProvider {
   authorize(url: string): Promise<URLSearchParams>;
   /** Changes what the next ID tokens look like. */
   idToken: IdTokenOverrides;
-  /** Replaces the published key, as a rotation does. */
-  rotateKey(): Promise<void>;
+  /**
+   * Replaces the published key, as a rotation does. With `keepKid`, the new
+   * key has the key id of the old one.
+   */
+  rotateKey(keepKid?: boolean): Promise<void>;
   /** Ends an access token, as its expiry does. */
   expire(accessToken: string): void;
   /** Revokes everything issued to a person: their next refresh is refused. */
@@ -128,11 +131,11 @@ interface Issued {
 }
 
 let keyCounter = 0;
-async function newKey(): Promise<Key> {
+async function newKey(as?: string): Promise<Key> {
   const { publicKey, privateKey } = await generateKeyPair("ES256", {
     extractable: true,
   });
-  const kid = `upstream-key-${++keyCounter}`;
+  const kid = as ?? `upstream-key-${++keyCounter}`;
   return {
     kid,
     privateKey,
@@ -476,8 +479,8 @@ export async function startUpstreamProvider(
     set idToken(value: IdTokenOverrides) {
       overrides.value = value;
     },
-    async rotateKey() {
-      key = await newKey();
+    async rotateKey(keepKid = false) {
+      key = await newKey(keepKid ? key.kid : undefined);
     },
     expire(accessToken) {
       accessTokens.delete(accessToken);

@@ -142,13 +142,15 @@ endpoint".
   MUST refuse a URL that is not `https` unless `server.auth.allowPrivateNetwork` is set.
 - **FR-002**: The authorization request MUST carry a new `state` of 256 random bits and an `S256`
   PKCE challenge, and with `identity.idToken` a new nonce. The parameters Instant MCP sets MUST
-  win over a query of the configured endpoint.
+  win over a query of the configured endpoint, also when it sets none: without configured scopes
+  no `scope` is sent, and without an ID token no `nonce`.
 - **FR-003**: Completing a sign-in MUST check, in this order and before the code is sent: the
   `state`; the `iss` parameter when it is present or the provider's metadata says it is sent; an
   `error`. (D-20)
 - **FR-004**: An ID token MUST be verified against the issuer's keys with an asymmetric
   algorithm, the issuer, this client as audience (and as `azp` when it has one or several
-  audiences), its expiry, and the nonce. (D-20)
+  audiences), its expiry, and the nonce. The keys MUST be downloaded again when they are older
+  than 15 minutes, and no more often than every 30 seconds. (D-20)
 - **FR-005**: The subject MUST be the configured claim as a string: a string as it is, a whole
   number in digits. Anything else MUST refuse the sign-in.
 - **FR-006**: The client secret MUST be read from the environment at each request and MUST be
@@ -157,7 +159,8 @@ endpoint".
   of an identity, a status code, and an error code that matches `[A-Za-z0-9_.-]{1,64}`.
 - **FR-008**: `PersonCredentialProvider` MUST give the stored token of the request's subject and
   none without a subject or a grant; MUST read the store at each call; MUST renew by the rule of
-  spec 181 (`tokenTimes`); and MUST NOT send a token past its stated expiry.
+  spec 181 (`tokenTimes`); and MUST NOT send a token past its stated expiry. After a renewal that
+  failed, the token in hand MUST be sent only if the store still holds it.
 - **FR-009**: One renewal MUST run at a time for one person, and `invalidate` MUST renew nothing
   when the refused credential is not the stored one. (FR-010 of spec 136)
 - **FR-010**: A refused refresh token MUST end the grant only if the stored tokens are still the

@@ -792,6 +792,51 @@ describe("a renewal that was on its way while the store changed", () => {
     expect(await f.people.grant("583231")).toEqual(again);
   });
 
+  it("does not send the token of a person removed while a renewal that then failed was on its way", async () => {
+    const f = await fixture();
+    const first = await f.signIn(ALICE);
+    // Due for renewal, and good for half a minute more.
+    f.now = START + HOUR - 30_000;
+    const release = f.provider.hold();
+    const call = f.credentials.resolve({ subject: "583231", signal });
+    await until(() => f.renewals() === 1);
+    expect(await (await f.command()).removePerson("583231")).toBeDefined();
+    f.provider.failNext("temporarily_unavailable", 503);
+    release();
+    // The token is not expired, and it is no longer hers to send.
+    expect(await call).toEqual(NOT_OBTAINED);
+    expect(f.credentials.secrets({ subject: "583231" })).not.toContain(
+      first.accessToken,
+    );
+    expect(await f.people.grant("583231")).toBeUndefined();
+  });
+
+  it("sends the token of a new sign-in stored while a renewal that then failed was on its way", async () => {
+    const f = await fixture();
+    const first = await f.signIn(ALICE);
+    f.now = START + HOUR - 30_000;
+    let answer: ((value: UpstreamProblem) => void) | undefined;
+    const credentials = new PersonCredentialProvider({
+      store: f.people,
+      upstream: {
+        canRevoke: false,
+        secrets: () => [],
+        revoke: () => Promise.resolve(true),
+        refresh: () =>
+          new Promise<UpstreamProblem>((resolve) => {
+            answer = resolve;
+          }),
+      },
+      now: () => f.now,
+    });
+    const call = credentials.resolve({ subject: "583231", signal });
+    await until(() => answer !== undefined);
+    const again = await f.signIn(ALICE);
+    answer?.({ step: "token", problem: "status", status: 503 });
+    expect(tokenOf(await call)).toBe(again.accessToken);
+    expect(again.accessToken).not.toBe(first.accessToken);
+  });
+
   it("gives no credential when the tokens stored meanwhile are gone again", async () => {
     const f = await fixture();
     const first = await f.signIn(ALICE);

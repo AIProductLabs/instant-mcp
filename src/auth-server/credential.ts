@@ -195,9 +195,19 @@ export class PersonCredentialProvider implements CredentialProvider {
       }
       const renewal = await this.#renew(grant, grant.refreshToken);
       if ("grant" in renewal) return this.#send(renewal.grant);
-      // The token being replaced is still good until it expires.
-      if (!renewal.ended && this.#now() < times.expiresAt)
-        return this.#send(grant);
+      if (renewal.ended) return renewal.failed;
+      // The token being replaced is still good until it expires, if it is
+      // still the person's: the store is asked again, because the renewal
+      // took time, and a person removed meanwhile has no token, and one who
+      // signed in again has another.
+      const current = await this.#store.grant(subject);
+      if (current === undefined) {
+        this.#forget(subject);
+        return NOT_OBTAINED;
+      }
+      const left = timesOf(current);
+      if (left === undefined || this.#now() < left.expiresAt)
+        return this.#send(current);
       return renewal.failed;
     } catch {
       // A store that cannot be read. What it said stays out of the result.

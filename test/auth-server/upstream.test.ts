@@ -117,6 +117,27 @@ describe("the authorization request", () => {
     expect(query.get("tenant")).toBe("a");
     expect(query.getAll("state")).toEqual([start.state]);
   });
+
+  it("sends no scope and no nonce that only the configured endpoint's query names", async () => {
+    const p = await provider();
+    const endpoint = `${p.origin}/authorize?tenant=a&scope=write&nonce=fixed`;
+    const none = new UpstreamClient(
+      p.auth(undefined, { scopes: [], authorizationEndpoint: endpoint }),
+      p.env,
+    );
+    const query = new URL(started(await none.begin()).url).searchParams;
+    expect(query.get("tenant")).toBe("a");
+    expect(query.has("scope")).toBe(false);
+    expect(query.has("nonce")).toBe(false);
+    // And the configured scopes replace the endpoint's.
+    const some = new UpstreamClient(
+      p.auth(undefined, { scopes: ["read"], authorizationEndpoint: endpoint }),
+      p.env,
+    );
+    expect(
+      new URL(started(await some.begin()).url).searchParams.getAll("scope"),
+    ).toEqual(["read"]);
+  });
 });
 
 describe("a provider with written-out endpoints and an identity endpoint", () => {
@@ -567,6 +588,70 @@ describe("an OpenID provider", () => {
     now += 30_000;
     signedIn((await signIn(p, client)).result);
     expect(jwks()).toBe(2);
+  });
+
+  it("downloads keys older than a quarter of an hour again, so a key replaced under the same key id is found", async () => {
+    const p = await provider({ oidc: true });
+    let now = 0;
+    const client = new UpstreamClient(p.auth(), p.env, { now: () => now });
+    signedIn((await signIn(p, client)).result);
+    const jwks = () =>
+      p.server.requests.filter((r) => r.url === "/jwks").length;
+
+    // The key id is found among the keys held, so nothing says "unknown key".
+    await p.rotateKey(true);
+    now += 15 * 60_000 - 1;
+    expect((await signIn(p, client)).result).toEqual({
+      step: "identity",
+      problem: "id-token",
+    });
+    expect(jwks()).toBe(1);
+    now += 1;
+    signedIn((await signIn(p, client)).result);
+    expect(jwks()).toBe(2);
+
+    // Keys that cannot be downloaded when they are due stay in use.
+    const q = await provider({ oidc: true });
+    let failing = false;
+    const { NodeHttpClient } =
+      await import("../../src/executor/node-http-client.js");
+    const http = new NodeHttpClient({ allowPrivateNetwork: true });
+    const flaky = new UpstreamClient(q.auth(), q.env, {
+      now: () => now,
+      httpClient: {
+        send: (request) =>
+          failing && request.url.pathname === "/jwks"
+            ? Promise.reject(new Error("down"))
+            : http.send(request),
+      },
+    });
+    signedIn((await signIn(q, flaky)).result);
+    failing = true;
+    now += 15 * 60_000;
+    signedIn((await signIn(q, flaky)).result);
+  });
+
+  it("takes a member named problem, in a discovery document or an identity, as what it is", async () => {
+    // Nothing a provider sends is told apart from a failure by its members.
+    const p = await provider({
+      oidc: true,
+      discovery: { problem: "none", step: "token" },
+    });
+    p.person = { id: "sub-7", claims: { problem: "custom value", step: 3 } };
+    const person = signedIn(
+      (await signIn(p, new UpstreamClient(p.auth(), p.env))).result,
+    );
+    expect(person.subject).toBe("sub-7");
+    expect(person.claims).toMatchObject({ problem: "custom value", step: 3 });
+    expect(person.tokens.accessToken).toMatch(/^upstream-access-/);
+
+    const q = await provider();
+    q.person = { id: 42, claims: { problem: "custom value" } };
+    const other = signedIn(
+      (await signIn(q, new UpstreamClient(q.auth(), q.env))).result,
+    );
+    expect(other.subject).toBe("42");
+    expect({ ...other.claims }).toEqual({ id: 42, problem: "custom value" });
   });
 
   it("refuses a discovery document that names another issuer, or lacks an endpoint", async () => {

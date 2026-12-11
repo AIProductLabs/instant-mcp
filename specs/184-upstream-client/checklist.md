@@ -21,6 +21,14 @@ In `src/auth-server/upstream.ts`:
 | The pattern an error code must match | FR-007 | "passes on an error by its code, and never its description or an odd code" |
 | An `error` member read whatever the status | "an error reported with HTTP 200" | "reports an error the token endpoint states with HTTP 200"; "deletes the person's tokens and ends their sign-ins (GitHub's bad_refresh_token, sent with HTTP 200)" |
 
+Added after the review of PR #198, each run against the source before its fix:
+
+| Fix | Defense | Tests that failed before it |
+| --- | --- | --- |
+| What a provider sent is kept inside an envelope, and never told apart from a failure by a member it names (`problem`) | A valid identity is not taken for a failure, and no provider-made object is returned as one | "takes a member named problem, in a discovery document or an identity, as what it is" |
+| `scope` and `nonce` removed from the configured endpoint's query when Instant MCP sends none | FR-002: the configured scopes are the ones asked for | "sends no scope and no nonce that only the configured endpoint's query names" |
+| Keys older than 15 minutes are downloaded again | A key replaced under the same key id, or without one, is found; a withdrawn key stops being trusted | "downloads keys older than a quarter of an hour again, so a key replaced under the same key id is found" |
+
 One line has no test that fails without it: the list of algorithms an ID token may use. With it
 removed, an unsigned token and a token signed with an unpublished key are still refused, by
 `jose` and by the key set, which holds only the provider's asymmetric keys. The list stays as a
@@ -40,6 +48,12 @@ In `src/auth-server/credential.ts`:
 | The return on "superseded" (so that the new tokens are revoked) | A new sign-in is not ended by an old renewal | "sends the tokens of a new sign-in that was stored meanwhile, and does not replace them" |
 | The five seconds between two renewals that failed | A failing provider is not asked once per call | "sends the token in hand until it expires when the provider cannot be asked, and asks no more than every few seconds"; "answers false when the renewal fails, and asks no more than every few seconds" |
 | No renewal of a token obtained moments ago | An API that refuses every token causes no renewal per call | "does not renew a token obtained moments ago: an API that refuses it refuses every token" |
+
+Added after the review of PR #198, run against the source before its fix:
+
+| Fix | Defense | Tests that failed before it |
+| --- | --- | --- |
+| The store is read again before the token in hand is sent after a renewal that failed | D-18: a person removed while the renewal was on its way has no token; one who signed in again has that sign-in's | "does not send the token of a person removed while a renewal that then failed was on its way"; "sends the token of a new sign-in stored while a renewal that then failed was on its way" |
 
 In `src/auth-server/store.ts`:
 
