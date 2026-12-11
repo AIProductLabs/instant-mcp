@@ -1,7 +1,7 @@
 {
   "name": "instant-mcp",
   "displayName": "Instant MCP",
-  "version": "0.7.0",
+  "version": "0.8.0",
   "description": "Turn an API you already have into a small, safe set of tools for an AI agent.",
   "author": {
     "name": "AIProductLabs",
@@ -45,7 +45,7 @@
       "command": "npx",
       "args": [
         "-y",
-        "instant-mcp@0.7.0",
+        "instant-mcp@0.8.0",
         "serve"
       ],
       "env": {
