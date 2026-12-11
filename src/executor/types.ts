@@ -245,7 +245,11 @@ export interface ExecutionLogEntry {
   /** Path only, without the query string. */
   readonly path?: string;
   readonly status?: number;
-  readonly outcome: "ok" | "http-error" | "rejected" | "failed";
+  /**
+   * `tool-error`: a tool of an MCP server ran and reported a failure
+   * (`isError`). An MCP server has no HTTP status to report.
+   */
+  readonly outcome: "ok" | "http-error" | "tool-error" | "rejected" | "failed";
   readonly errorCode?: string;
   readonly durationMs: number;
   readonly responseBytes?: number;

@@ -245,12 +245,11 @@ The same commands, for an MCP server in place of an API ([configuration](configu
 | `preset-description-changed` | `init <preset>` | The downloaded description is not the one the preset was checked against. Every allowlisted operation is still in it, and the configuration pins the downloaded one. |
 | `preset-document-limit-raised` | `init <preset>` | The description is larger than the preset allows and was downloaded because `--max-document-bytes` allowed it. The configuration sets `api.maxDocumentBytes` to that value, so `validate` and `serve` load it. |
 | `tool-list-too-large` | `init`, `validate` | The tool list is estimated above the limit (`--max-tool-tokens` for `validate`). |
-| `response-path-unmatched` | `validate` | A `response.select` or `response.omit` path matches nothing in the response the description documents. |
+| `response-path-unmatched` | `validate` | A `response.select` or `response.omit` path matches nothing in the response the description documents, or in the output schema of a tool of an MCP server. |
 | `local-unreadable`, `local-invalid` | `refresh` | The local document cannot be read, or does not load, so operations were not compared. |
 | `unusable-tool` | `init --mcp`, `operations --mcp`, `validate` | A tool of the MCP server cannot be listed in a configuration, and is not. The message names the tool and the rule. |
 | `read-marked-destructive` | `validate` | An entry says `access: read` for a tool whose own definition says `destructiveHint: true`. |
 | `write-not-selected` | `init --mcp` | `--operations` names a tool the server does not mark read-only. It is in the file as a comment. |
-| `mcp-upstream-not-served` | `validate` | The configuration is valid and has `api.mcp`, which this version checks and does not serve. |
 
 ## Example: choose, preview, apply
 

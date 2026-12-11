@@ -64,6 +64,7 @@ export type {
   OperationKind,
   ParameterLocation,
   ParameterStyle,
+  PinnedDefinition,
 } from "./openapi/index.js";
 
 // The tool catalog.

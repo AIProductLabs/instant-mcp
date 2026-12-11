@@ -27,8 +27,14 @@ import {
   type McpInputSchema,
   type McpOperation,
 } from "../openapi/types.js";
-import { canonicalJson, parseSnapshot, type Snapshot } from "./snapshot.js";
-import type { UpstreamToolDefinition } from "./types.js";
+import {
+  canonicalJson,
+  definitionFingerprint,
+  fieldFingerprint,
+  parseSnapshot,
+  type Snapshot,
+} from "./snapshot.js";
+import { DEFINITION_FIELDS, type UpstreamToolDefinition } from "./types.js";
 
 /** Longest tool name: the limit of the MCP specification. */
 export const MAX_TOOL_NAME_LENGTH = 128;
@@ -245,9 +251,25 @@ export function operationOf(
         description: definition.description,
       }),
       inputSchema: schema.value,
+      // Read by `validate` only, to check response paths. Never given to a
+      // client.
+      ...(isObject(definition.outputSchema) && {
+        outputSchema: definition.outputSchema,
+      }),
       isWrite: entry?.access !== "read",
       ...(annotations["destructiveHint"] === false && { destructive: false }),
       ...(annotations["idempotentHint"] === true && { idempotent: true }),
+      // Of the definition as it is in the snapshot, before any cleaning: a
+      // call compares it with what the upstream lists then.
+      pinned: {
+        fingerprint: definitionFingerprint(definition),
+        fields: Object.fromEntries(
+          DEFINITION_FIELDS.map((field) => [
+            field,
+            fieldFingerprint(definition, field),
+          ]),
+        ),
+      },
     },
   };
 }

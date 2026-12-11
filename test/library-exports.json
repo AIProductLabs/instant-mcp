@@ -66,6 +66,7 @@
     "OperationResult",
     "ParameterLocation",
     "ParameterStyle",
+    "PinnedDefinition",
     "PolicyDenialReason",
     "ResponseOptions",
     "Runtime",

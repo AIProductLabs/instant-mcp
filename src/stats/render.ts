@@ -5,24 +5,33 @@ import {
   type UsageReport,
 } from "./report.js";
 
-const COLUMNS = [
-  "Operation",
-  "Calls",
-  "OK",
-  "HTTP error",
-  "Invalid arguments",
-  "Timeout",
-  "Other error",
-  "Median ms",
-  "Median bytes",
-] as const;
+/**
+ * `toolErrors`: the log has a tool of an MCP server that reported a failure.
+ * The column is left out of a report that has none, which is every report
+ * on an API.
+ */
+function columns(toolErrors: boolean): string[] {
+  return [
+    "Operation",
+    "Calls",
+    "OK",
+    "HTTP error",
+    ...(toolErrors ? ["Tool error"] : []),
+    "Invalid arguments",
+    "Timeout",
+    "Other error",
+    "Median ms",
+    "Median bytes",
+  ];
+}
 
-function row(op: OperationUsage): string[] {
+function row(op: OperationUsage, toolErrors: boolean): string[] {
   return [
     op.operationId,
     `${op.calls}`,
     `${op.ok}`,
     `${op.errors.httpError}`,
+    ...(toolErrors ? [`${op.errors.toolError}`] : []),
     `${op.errors.invalidArguments}`,
     `${op.errors.timeout}`,
     `${op.errors.other}`,
@@ -33,8 +42,10 @@ function row(op: OperationUsage): string[] {
 
 /** The name column to the left, the numbers to the right. */
 function table(operations: readonly OperationUsage[]): string[] {
-  const rows = [[...COLUMNS], ...operations.map(row)];
-  const widths = COLUMNS.map((_, column) =>
+  const toolErrors = operations.some((op) => op.errors.toolError > 0);
+  const head = columns(toolErrors);
+  const rows = [head, ...operations.map((op) => row(op, toolErrors))];
+  const widths = head.map((_, column) =>
     Math.max(...rows.map((cells) => (cells[column] ?? "").length)),
   );
   return rows.map((cells) =>

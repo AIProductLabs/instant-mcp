@@ -24,6 +24,8 @@ export type UpstreamErrorCode =
   | "upstream-session-ended"
   /** The upstream speaks no protocol revision this client speaks. */
   | "upstream-protocol"
+  /** The result asks for input, or is a task: neither is proxied. */
+  | "upstream-unsupported"
   | "blocked-destination"
   | "redirect-refused"
   | "too-many-redirects"
@@ -112,6 +114,13 @@ export interface UpstreamToolResult {
   readonly structuredContent?: Readonly<Record<string, unknown>>;
   /** True when the tool ran and reported a failure. */
   readonly isError: boolean;
+  /**
+   * Replaces, in a text made from this result afterwards, what was redacted
+   * in the result: the credential and the session id of the call. Writing a
+   * result back as JSON can spell a secret in a way it was not spelled
+   * before. Absent: there is nothing to replace.
+   */
+  readonly redact?: (text: string) => string;
 }
 
 export interface UpstreamToolCall {

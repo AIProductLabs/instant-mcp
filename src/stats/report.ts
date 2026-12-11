@@ -19,7 +19,13 @@ export const LARGE_RESPONSE_BYTES = 8 * 1024;
 const MAX_LISTED = 20;
 
 const LINE_START = '{"event":"tool-call"';
-const OUTCOMES = ["ok", "http-error", "rejected", "failed"] as const;
+const OUTCOMES = [
+  "ok",
+  "http-error",
+  "tool-error",
+  "rejected",
+  "failed",
+] as const;
 type Outcome = (typeof OUTCOMES)[number];
 
 /**
@@ -110,6 +116,8 @@ export interface OperationUsage {
   readonly errors: {
     /** The API answered with a status other than 2xx. */
     readonly httpError: number;
+    /** A tool of an MCP server ran and reported a failure. */
+    readonly toolError: number;
     readonly invalidArguments: number;
     readonly timeout: number;
     /** Every other `rejected` or `failed` call. */
@@ -172,6 +180,7 @@ interface Tally {
   calls: number;
   ok: number;
   httpError: number;
+  toolError: number;
   invalidArguments: number;
   timeout: number;
   other: number;
@@ -189,6 +198,7 @@ function emptyTally(medians: boolean): Tally {
     calls: 0,
     ok: 0,
     httpError: 0,
+    toolError: 0,
     invalidArguments: 0,
     timeout: 0,
     other: 0,
@@ -219,6 +229,7 @@ function usage(operationId: string, tally: Tally): OperationUsage {
     ok: tally.ok,
     errors: {
       httpError: tally.httpError,
+      toolError: tally.toolError,
       invalidArguments: tally.invalidArguments,
       timeout: tally.timeout,
       other: tally.other,
@@ -387,6 +398,7 @@ function count(tally: Tally, record: ToolCallRecord): void {
   const { outcome, errorCode } = record;
   if (outcome === "ok") tally.ok += 1;
   else if (outcome === "http-error") tally.httpError += 1;
+  else if (outcome === "tool-error") tally.toolError += 1;
   else if (errorCode === "invalid-arguments") tally.invalidArguments += 1;
   else if (errorCode === "timeout") tally.timeout += 1;
   else tally.other += 1;

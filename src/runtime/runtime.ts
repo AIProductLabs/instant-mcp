@@ -5,7 +5,12 @@ import {
   type ListedTool,
   type ToolCatalog,
 } from "../catalog/index.js";
-import type { RuntimeConfig, ToolSettings } from "../config/index.js";
+import type {
+  McpUpstreamSettings,
+  ResponseOptions,
+  RuntimeConfig,
+  ToolSettings,
+} from "../config/index.js";
 import {
   ApiExecutor,
   credentialProviderFor,
@@ -30,6 +35,7 @@ import {
   type NormalizedOperation,
   type Operation,
 } from "../openapi/index.js";
+import type { UpstreamClient } from "../mcp-upstream/types.js";
 import { quote, sanitizeLine } from "../openapi/sanitize.js";
 import {
   AllowlistPolicyProvider,
@@ -64,6 +70,13 @@ export interface OperationExecutor<O extends Operation = Operation> {
     args: unknown,
     options?: ExecuteOptions,
   ): Promise<OperationResult>;
+  /**
+   * Looks at the upstream once, before any call, where an executor has
+   * something to look at (see {@link Runtime.checkUpstream}). Never rejects.
+   */
+  check?(): Promise<void>;
+  /** Releases what the executor holds at the upstream. Never rejects. */
+  close?(): Promise<void>;
 }
 
 /** One executor for each kind of operation. */
@@ -84,7 +97,16 @@ export function executorByKind(
   executors: KindExecutors,
   logger: ExecutionLogger = noopLogger,
 ): OperationExecutor {
+  const each = [executors.http, executors.mcp] as readonly (
+    OperationExecutor<never> | undefined
+  )[];
   return {
+    async check() {
+      await Promise.all(each.map((executor) => executor?.check?.()));
+    },
+    async close() {
+      await Promise.all(each.map((executor) => executor?.close?.()));
+    },
     execute(operation, args, options) {
       if (operation.kind !== "mcp") {
         if (executors.http !== undefined)
@@ -135,6 +157,20 @@ export interface RuntimeOptions {
    * provider that makes requests of its own sends them with `httpClient`.
    */
   readonly credentialProvider?: CredentialProvider;
+  /**
+   * With `config.api.mcp`: the client of that MCP server, which the default
+   * executor calls its tools with. The runtime ends it in
+   * {@link Runtime.close}. Default: none, and every call of a tool is
+   * refused with `request-rejected`. The client that speaks the protocol is
+   * in src/transport/upstream, which this directory does not import.
+   */
+  readonly upstreamClient?: UpstreamClient;
+  /**
+   * With `config.api.mcp`: told, as one line, of a tool whose definition
+   * changed at the MCP server since it was pinned, and of a comparison at
+   * the start that could not be made.
+   */
+  readonly notify?: (message: string) => void;
 }
 
 /**
@@ -352,6 +388,27 @@ export class Runtime {
     if (!grouped.ok) return reject("invalid-arguments", grouped.message);
     return this.#executor.execute(tool.operation, grouped.args, options);
   }
+
+  /**
+   * With an MCP server as the upstream: compare the pinned definitions with
+   * what it lists now, without waiting for a call to need it. `serve` does
+   * this once when it starts. It never rejects, and what it finds is told
+   * to the runtime's `notify`. With an API there is nothing to compare.
+   * @internal Not in the package's declarations.
+   */
+  async checkUpstream(): Promise<void> {
+    await this.#executor.check?.();
+  }
+
+  /**
+   * Release what the runtime holds at the upstream: with an MCP server, the
+   * session it assigned, which is ended within a second. Calls that are
+   * under way are dropped. With an API there is nothing to release. Call it
+   * when the runtime is no longer used; it never rejects.
+   */
+  async close(): Promise<void> {
+    await this.#executor.close?.();
+  }
 }
 
 /** The method of an API operation, for a log entry. An `mcp` operation has none. */
@@ -392,10 +449,9 @@ export async function createRuntime(options: RuntimeOptions): Promise<Runtime> {
   const executor =
     options.executor ??
     executorByKind(
-      // A configuration names an API or an MCP server. With an MCP server
-      // there is no API to call, and nothing calls its tools yet.
+      // A configuration names an API or an MCP server.
       config.api.mcp !== undefined
-        ? {}
+        ? await mcpExecutors(config.api.mcp, catalog, responses, options)
         : {
             http: new ApiExecutor({
               baseUrl: config.api.baseUrl,
@@ -418,6 +474,35 @@ export async function createRuntime(options: RuntimeOptions): Promise<Runtime> {
     options.logger,
     config.tools,
   );
+}
+
+/**
+ * The executor for the tools of a configuration's MCP server, when a client
+ * of that server was given. Its code is loaded only for a configuration
+ * that has `api.mcp`.
+ */
+async function mcpExecutors(
+  mcp: McpUpstreamSettings,
+  catalog: ToolCatalog<Operation>,
+  responses: ReadonlyMap<string, ResponseOptions>,
+  options: RuntimeOptions,
+): Promise<KindExecutors> {
+  const client = options.upstreamClient;
+  if (client === undefined) return {};
+  const { McpExecutor } = await import("../mcp-upstream/executor.js");
+  return {
+    mcp: new McpExecutor({
+      client,
+      http: options.config.http,
+      verifySeconds: mcp.verifySeconds,
+      operations: catalog.tools.flatMap(({ operation }) =>
+        operation.kind === "mcp" ? [operation] : [],
+      ),
+      ...(responses.size > 0 && { responses }),
+      ...(options.logger !== undefined && { logger: options.logger }),
+      ...(options.notify !== undefined && { notify: options.notify }),
+    }),
+  };
 }
 
 /**

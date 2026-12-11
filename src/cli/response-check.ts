@@ -4,6 +4,7 @@ import {
   type ApiDescription,
   type Operation,
 } from "../openapi/index.js";
+import type { Json } from "../openapi/refs.js";
 import { quote } from "../openapi/sanitize.js";
 import { parsePath } from "../response/index.js";
 
@@ -11,8 +12,9 @@ import { parsePath } from "../response/index.js";
  * One warning for each `select` or `omit` path that cannot match the
  * successful JSON response the description documents for its operation. An
  * operation whose response is not described, or not described far enough to
- * tell, gives no warning; so does an operation of the `mcp` kind, for which
- * no description documents a response.
+ * tell, gives no warning. For an operation of the `mcp` kind the description
+ * of a result is the output schema of the pinned definition, when it has
+ * one: it describes the structured content, which is what is shaped.
  */
 export function responsePathWarnings(
   config: RuntimeConfig,
@@ -25,9 +27,20 @@ export function responsePathWarnings(
   for (const [id, policy] of config.operations) {
     const operation = byId.get(id);
     const documented =
-      operation === undefined || operation.kind === "mcp"
+      operation === undefined
         ? undefined
-        : operation.documentedResponse;
+        : operation.kind !== "mcp"
+          ? operation.documentedResponse
+          : typeof operation.outputSchema === "object"
+            ? {
+                document: operation.outputSchema as Json,
+                schemas: [operation.outputSchema as Json],
+              }
+            : undefined;
+    const where =
+      operation?.kind === "mcp"
+        ? "the output schema the MCP server gives for this tool"
+        : "the response the OpenAPI document describes for this operation";
     if (policy.response === undefined || documented === undefined) continue;
     for (const list of ["select", "omit"] as const) {
       (policy.response[list] ?? []).forEach((path, index) => {
@@ -35,7 +48,7 @@ export function responsePathWarnings(
         if (!parsed.ok) return;
         if (matchResponsePath(documented, parsed.steps) !== "miss") return;
         warnings.push(
-          `operations.${operationKey(id)}.response.${list}[${index}]: path ${quote(path)} matches nothing in the response the OpenAPI document describes for this operation; check its spelling`,
+          `operations.${operationKey(id)}.response.${list}[${index}]: path ${quote(path)} matches nothing in ${where}; check its spelling`,
         );
       });
     }
