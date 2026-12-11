@@ -394,11 +394,13 @@ The container image runs `serve --config /config/instant-mcp.yaml --transport ht
 | Request        | Answer                                                                                                                                                                  |
 | -------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `POST /mcp`    | MCP. Each request is answered with one JSON response. With `server.auth`, `401` unless the request carries the token.                                                  |
-| `GET /.well-known/oauth-protected-resource` | With `server.auth.type: oauth` only: the protected resource metadata, also served with the path of the server's URL appended (`.../oauth-protected-resource/mcp`). It needs no token. |
+| `GET /.well-known/oauth-protected-resource` | With `server.auth.type: oauth` and `server.auth.type: upstream` only: the protected resource metadata, also served with the path of the server's URL appended (`.../oauth-protected-resource/mcp`). It needs no token. |
 | `GET /healthz` | `200` with `{"status":"ok","version":"...","tools":N}`. It is answered from memory and never contacts the upstream API, so it stays `200` when the API is unreachable. It needs no token and reveals nothing else. |
-| Anything else  | `404`. `GET` and `DELETE` on `/mcp` are `405`.                                                                                                                          |
+| Anything else  | `404`. `GET` and `DELETE` on `/mcp` are `405`. With `server.auth.type: upstream`, the paths of the sign-in are served as well: see [What `serve` does in this mode](#what-serve-does-in-this-mode). |
 
 The server is stateless. It keeps no session between requests and opens no server-to-client stream, so any request can be answered by any instance, and an instance can be stopped between requests. The legacy HTTP+SSE transport is not supported.
+
+[Per-person sign-in](#per-person-sign-in) (`server.auth.type: upstream`) is the exception. The server then keeps each person's tokens in a store, holds a sign-in in progress in memory, and must run as one instance.
 
 ### Loopback only without authentication
 
@@ -545,6 +547,7 @@ The rules the loader applies, besides those of each field:
 
 - **The two halves name each other.** `server.auth.type: upstream` is refused without `credentials.type: person`, and `credentials.type: person` without `server.auth.type: upstream`. Sign-in with a shared credential would call the API as one account for everybody, and a person's credential without sign-in has no person.
 - **`allow` is required.** Being able to sign in at GitHub or Google says nothing about being welcome here, so nobody is admitted by default. It has `subjects`, `claims`, or both, and a person must satisfy each one given. To admit everyone the provider signs in, write `anyone: true`. It cannot stand beside `subjects` or `claims`: read as "either" that would admit everyone, and read as "both" it would say nothing.
+- **`allow` is checked when a person signs in**, and not again. Taking someone out of `allow` and restarting keeps them from signing in again; it does not end a sign-in they already have, and their client goes on renewing its tokens. `instant-mcp auth remove <subject>` ends it: their next request is refused. To shut someone out, do both.
 - **Ids, not names.** `allow.subjects` lists the provider's stable ids for accounts, as strings. A login name or an email address can change hands.
 - **HTTP only.** `server.transport` must be `http`, and `serve --transport stdio` is refused: over stdio nobody signs in.
 - **A `store` section is required.** Each person's tokens are kept in the [encrypted store](#the-encrypted-store), under its key. [What is kept](#what-per-person-sign-in-keeps) says what, and which commands look after it.

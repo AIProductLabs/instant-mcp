@@ -20,6 +20,10 @@ The server is the published image, `ghcr.io/aiproductlabs/instant-mcp`, started 
 `serve` and configured from environment variables. It is stateless: it keeps nothing between
 requests, so an instance can be stopped when idle, restarted, or run beside others.
 
+That is the deployment this page describes. With per-person sign-in the server keeps a store: it
+needs a configuration file, a directory that persists, and it must run as a single instance. See
+[Let each person call the API as themselves](how-to/call-the-api-as-each-person.md).
+
 ### 1. HTTPS in front
 
 Instant MCP does not terminate TLS. Over plain HTTP, the token a client sends can be read on the

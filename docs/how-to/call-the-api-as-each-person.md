@@ -128,6 +128,11 @@ instant-mcp serve: a sign-in was refused: the account with subject "583231" at G
 
 Put that value in `allow.subjects` and restart, and they can sign in.
 
+**`allow` is checked when a person signs in, and not again.** Taking someone out of `allow` and
+restarting keeps them from signing in again. It does not end a sign-in they already have: their
+client goes on renewing its tokens. `instant-mcp auth remove <subject>` ends it, and their next
+request is refused. To shut someone out, do both: see [Looking after it](#looking-after-it).
+
 ### 4. Set the two secrets
 
 ```sh
