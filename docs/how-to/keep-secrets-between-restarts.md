@@ -129,8 +129,16 @@ store:
 ```
 
 Put the new key in `INSTANT_MCP_STORE_KEY` and the old one in `INSTANT_MCP_STORE_KEY_OLD`. The
-first key encrypts what is written from now on, and both read. Then, with both variables set, and
-with the server stopped unless it uses per-person sign-in:
+first key encrypts what is written from now on, and both read.
+
+A server reads its keys when it starts, and not again. So before the next command:
+
+- **Without per-person sign-in**, stop the server.
+- **With per-person sign-in**, restart the server with both variables set. `store rotate` then
+  runs beside it. A server that still has only the old key cannot read a record once `rotate` has
+  re-encrypted it, and refuses everyone until it is restarted.
+
+Then, with both variables set:
 
 ```sh
 npx instant-mcp store rotate --config instant-mcp.yaml
@@ -142,7 +150,7 @@ Every record in /path/to/instant-mcp-store.db now uses that key: any other varia
 ```
 
 Now remove `INSTANT_MCP_STORE_KEY_OLD` from the file and from the environment, and start the
-server. `rotate` changes every record or none: if one cannot be read, it says which and leaves the
+server, or restart it if it was running. `rotate` changes every record or none: if one cannot be read, it says which and leaves the
 file as it was.
 
 ## What is deleted without you
