@@ -179,19 +179,36 @@ must be allowed to write there.
 | Secrets                     | Environment variables named by the configuration (`credentials.env`, `server.auth.env`). The values never go in the file or the image.                               |
 | No configuration file at all | Give the command `serve` and set `INSTANT_MCP_API` and the other variables in [Configure a hosted server from environment variables](configure-from-environment.md). Read operations only. |
 
-The configuration must be readable by user id 1000, or by everyone. Nothing in the image needs to
-write to disk, so the container can run with a read-only file system (`--read-only`) and without
-Linux capabilities (`--cap-drop ALL`), as the [Compose example](../../examples/docker/compose.yaml)
-does.
+The configuration must be readable by user id 1000, or by everyone. The container can run without
+Linux capabilities (`--cap-drop ALL`).
+
+**A read-only file system.** With a configuration file, and without the three settings below,
+nothing in the image writes to disk, so the container can run with `--read-only`, as the
+[Compose example](../../examples/docker/compose.yaml) does. Three settings write, and each needs
+a directory that user id 1000 can write:
+
+| What writes | Mount as writable |
+| --- | --- |
+| A store (`store.path`), which [per-person sign-in](call-the-api-as-each-person.md) requires | The directory of `store.path`, on a volume, so that it outlives the container: the store, and the `.lock` and `.change` files beside it, are written there. For example `-v instant-mcp-data:/data` with `store.path: /data/store.db`. |
+| A description downloaded at start: no configuration file, and `INSTANT_MCP_API` is a URL | The cache directory. Nothing there is needed after a restart, so a `tmpfs` will do: `--tmpfs /tmp -e INSTANT_MCP_CACHE_DIR=/tmp/instant-mcp`. Without it the server does not start, and says `cannot write the cache directory`. |
+| `--log-file <path>` | The directory of the file. |
+
+A new named volume belongs to root, and the server then says
+`cannot lock the store /data/store.db: permission denied`. Give it to the container's user once:
+
+```sh
+docker run --rm --user 0 --entrypoint chown -v instant-mcp-data:/data \
+  ghcr.io/aiproductlabs/instant-mcp 1000:1000 /data
+```
+
+A directory of your own machine mounted there (`-v "$PWD/data:/data"`) must be writable by user
+id 1000 in the same way. A store is used by one container at a time.
 
 **An API on your own machine.** Inside a container, `127.0.0.1` is the container, not your
 machine. Use `http://host.docker.internal:<port>` as the base URL (on Linux, also pass
 `--add-host host.docker.internal:host-gateway`), or run the API in the same Compose project and
 use its service name. Both are private addresses, so the configuration needs
 `http.allowPrivateNetwork: true`: see [Use an API on your own network](private-network.md).
-
-**A configuration is required.** Starting from environment variables alone, with no file, is
-planned ([#35](https://github.com/AIProductLabs/instant-mcp/issues/35)).
 
 ## With Docker Compose
 
