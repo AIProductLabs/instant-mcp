@@ -68,7 +68,8 @@ export interface OperationExecutor<O extends Operation = Operation> {
 
 /** One executor for each kind of operation. */
 export interface KindExecutors {
-  readonly http: OperationExecutor<NormalizedOperation>;
+  /** Absent: an API operation is refused and nothing is sent. */
+  readonly http?: OperationExecutor<NormalizedOperation>;
   /** Absent: an `mcp` operation is refused and nothing is sent. */
   readonly mcp?: OperationExecutor<McpOperation>;
 }
@@ -85,10 +86,12 @@ export function executorByKind(
 ): OperationExecutor {
   return {
     execute(operation, args, options) {
-      if (operation.kind !== "mcp")
-        return executors.http.execute(operation, args, options);
-      if (executors.mcp !== undefined)
+      if (operation.kind !== "mcp") {
+        if (executors.http !== undefined)
+          return executors.http.execute(operation, args, options);
+      } else if (executors.mcp !== undefined) {
         return executors.mcp.execute(operation, args, options);
+      }
       logger.log({
         operationId: operation.operationId,
         outcome: "failed",
@@ -98,7 +101,9 @@ export function executorByKind(
       return Promise.resolve(
         errorResult(
           "request-rejected",
-          `operation ${quote(operation.operationId)} is a tool of an MCP server, which this server cannot call`,
+          operation.kind === "mcp"
+            ? `operation ${quote(operation.operationId)} is a tool of an MCP server, which this server cannot call`
+            : `operation ${quote(operation.operationId)} is an operation of an API, which this server has none of`,
         ),
       );
     },
@@ -360,16 +365,7 @@ function methodOf(operation: Operation): Pick<ExecutionLogEntry, "method"> {
  */
 export async function createRuntime(options: RuntimeOptions): Promise<Runtime> {
   const { config } = options;
-  const source =
-    options.source ??
-    new OpenApiFileSource(config.api.openapi, {
-      ...(config.api.maxDocumentBytes !== undefined && {
-        maxBytes: config.api.maxDocumentBytes,
-      }),
-      ...(config.api.source?.sha256 !== undefined && {
-        expectedSha256: config.api.source.sha256,
-      }),
-    });
+  const source = options.source ?? (await defaultSource(config));
   const description = await source.load();
   const policy =
     options.policy ?? new AllowlistPolicyProvider(config.operations);
@@ -396,18 +392,22 @@ export async function createRuntime(options: RuntimeOptions): Promise<Runtime> {
   const executor =
     options.executor ??
     executorByKind(
-      {
-        http: new ApiExecutor({
-          baseUrl: config.api.baseUrl,
-          http: config.http,
-          ...(responses.size > 0 && { responses }),
-          ...(options.httpClient !== undefined && {
-            httpClient: options.httpClient,
-          }),
-          ...(credentialProvider !== undefined && { credentialProvider }),
-          ...(options.logger !== undefined && { logger: options.logger }),
-        }),
-      },
+      // A configuration names an API or an MCP server. With an MCP server
+      // there is no API to call, and nothing calls its tools yet.
+      config.api.mcp !== undefined
+        ? {}
+        : {
+            http: new ApiExecutor({
+              baseUrl: config.api.baseUrl,
+              http: config.http,
+              ...(responses.size > 0 && { responses }),
+              ...(options.httpClient !== undefined && {
+                httpClient: options.httpClient,
+              }),
+              ...(credentialProvider !== undefined && { credentialProvider }),
+              ...(options.logger !== undefined && { logger: options.logger }),
+            }),
+          },
       options.logger,
     );
   return new Runtime(
@@ -418,6 +418,36 @@ export async function createRuntime(options: RuntimeOptions): Promise<Runtime> {
     options.logger,
     config.tools,
   );
+}
+
+/**
+ * Where the operations of a configuration come from: its OpenAPI document,
+ * or the snapshot of its MCP server. The code for the second is loaded only
+ * for a configuration that has `api.mcp`.
+ */
+async function defaultSource(
+  config: RuntimeConfig,
+): Promise<ApiDescriptionSource> {
+  const { api } = config;
+  if (api.mcp !== undefined) {
+    const { McpSnapshotSource } = await import("../mcp-upstream/source.js");
+    return new McpSnapshotSource(api.mcp.tools, {
+      url: api.mcp.url,
+      expectedSha256: api.mcp.sha256,
+      operations: config.operations,
+      ...(api.maxDocumentBytes !== undefined && {
+        maxBytes: api.maxDocumentBytes,
+      }),
+    });
+  }
+  return new OpenApiFileSource(api.openapi, {
+    ...(api.maxDocumentBytes !== undefined && {
+      maxBytes: api.maxDocumentBytes,
+    }),
+    ...(api.source?.sha256 !== undefined && {
+      expectedSha256: api.source.sha256,
+    }),
+  });
 }
 
 /** Enough to rank every searchable operation before policy filters the list. */

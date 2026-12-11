@@ -225,7 +225,18 @@ export function buildToolCatalog<O extends Operation = NormalizedOperation>(
     }
     // A tool is of the kind of its operation, which `O` names.
     const tool = buildTool(operation, issues) as CatalogTool<O> | undefined;
-    if (tool !== undefined) tools.push(tool);
+    if (tool === undefined) continue;
+    // The operator's own text for the tool, in place of the upstream's. It
+    // was cleaned when the configuration was read.
+    const described = operations.get(id)?.description;
+    tools.push(
+      described === undefined
+        ? tool
+        : (Object.freeze({
+            ...(tool as object),
+            description: described,
+          }) as CatalogTool<O>),
+    );
   }
 
   if (issues.length > 0) throw new CatalogError(issues);

@@ -102,7 +102,8 @@ function isOperation(value: unknown): value is Operation {
  * schemas, and the listed operations that are left out with the reason for
  * each. Nothing is started and no request is made.
  *
- * `description` must be the object `loadApiDescription` returned. Throws
+ * `description` must be the object `loadApiDescription` returned or, for a
+ * configuration with `api.mcp`, the one `loadToolSnapshot` returned. Throws
  * `CatalogError` (code `invalid-catalog`, one line per problem in `issues`)
  * when the configuration cannot be applied to the description: an operationId
  * that is not in it, two operations with one tool name, or an operation no
@@ -110,7 +111,7 @@ function isOperation(value: unknown): value is Operation {
  */
 export function buildCatalog(
   config: RuntimeConfig,
-  description: ApiDescription,
+  description: ApiDescription<Operation>,
 ): Catalog {
   assertLoaded(description);
   const catalog = buildToolCatalog({

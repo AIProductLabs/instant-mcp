@@ -163,6 +163,19 @@ export async function refreshCommand(
       return output.failAll(error.message, configIssues(error));
     throw error;
   }
+  // An MCP server as the upstream: its tool list is read again, with the
+  // credential, and compared with the snapshot. The code for it is loaded
+  // only here.
+  if (config.api.mcp !== undefined) {
+    const { refreshMcpCommand } = await import("./mcp.js");
+    return refreshMcpCommand(
+      { ...config, api: config.api },
+      args,
+      output,
+      io,
+      deps,
+    );
+  }
   const pin = config.api.source;
   if (pin === undefined) {
     return fail(

@@ -150,6 +150,8 @@ export function parseConfig(
       });
   }
 
+  issues.push(...apiShapeIssues(doc));
+
   // reportInput only lets toIssue tell a missing field from a wrong one;
   // inputs are never copied into ConfigIssue.
   const result = configDocumentSchema.safeParse(doc, { reportInput: true });
@@ -175,6 +177,10 @@ export function parseConfig(
       },
     ]);
   }
+  // First: with an MCP server, per-person sign-in is not half configured,
+  // it is not available.
+  const upstream = mcpUpstreamIssues(parsed);
+  if (upstream.length > 0) throw new ConfigError(source, upstream);
   const pairing = personSignInIssues(parsed);
   if (pairing.length > 0) throw new ConfigError(source, pairing);
 
@@ -219,19 +225,31 @@ export function parseConfig(
   const config: RuntimeConfig = {
     version: parsed.version,
     source,
-    api: {
-      openapi: resolve(dirname(source), parsed.api.openapi),
-      baseUrl: parsed.api.baseUrl,
-      maxDocumentBytes: parsed.api.maxDocumentBytes,
-      ...(parsed.api.source !== undefined && {
-        source: {
-          url: parsed.api.source.url,
-          ...(parsed.api.source.sha256 !== undefined && {
-            sha256: parsed.api.source.sha256,
-          }),
-        },
-      }),
-    },
+    api:
+      parsed.api.mcp !== undefined
+        ? {
+            mcp: {
+              url: parsed.api.mcp.url,
+              tools: resolve(dirname(source), parsed.api.mcp.tools),
+              sha256: parsed.api.mcp.sha256,
+              verifySeconds: parsed.api.mcp.verifySeconds,
+            },
+            maxDocumentBytes: parsed.api.maxDocumentBytes,
+          }
+        : {
+            // apiShapeIssues stopped a document that has neither.
+            openapi: resolve(dirname(source), parsed.api.openapi ?? ""),
+            baseUrl: parsed.api.baseUrl ?? "",
+            maxDocumentBytes: parsed.api.maxDocumentBytes,
+            ...(parsed.api.source !== undefined && {
+              source: {
+                url: parsed.api.source.url,
+                ...(parsed.api.source.sha256 !== undefined && {
+                  sha256: parsed.api.source.sha256,
+                }),
+              },
+            }),
+          },
     operations: parsed.operations,
     http: parsed.http,
     server: parsed.server,
@@ -287,6 +305,73 @@ function personSignInIssues(
     issues.push({
       path: "store",
       message: `is required with server.auth.type: ${UPSTREAM_AUTH}: each person's tokens are kept there, encrypted`,
+    });
+  return issues;
+}
+
+/**
+ * `api` names an API (`openapi` with `baseUrl`) or an MCP server (`mcp`),
+ * never both. Read from the document as it was written, so that a missing
+ * field is reported whatever else is wrong with the section.
+ */
+function apiShapeIssues(doc: unknown): ConfigIssue[] {
+  const api = isPlainObject(doc) ? doc["api"] : undefined;
+  if (!isPlainObject(api)) return [];
+  const has = (key: string) => Object.hasOwn(api, key) && api[key] != null;
+  if (!has("mcp"))
+    return ["openapi", "baseUrl"]
+      .filter((key) => !has(key))
+      .map((key) => ({ path: `api.${key}`, message: "is required" }));
+  return ["openapi", "baseUrl", "source"]
+    .filter((key) => has(key))
+    .map((key) => ({
+      path: `api.${key}`,
+      message:
+        "is not used with api.mcp: a configuration names an API or an MCP server, not both",
+    }));
+}
+
+/**
+ * The rules of a configuration whose upstream is an MCP server, and the one
+ * rule `access` has without it.
+ */
+function mcpUpstreamIssues(
+  parsed: z.output<typeof configDocumentSchema>,
+): ConfigIssue[] {
+  const issues: ConfigIssue[] = [];
+  const mcp = parsed.api.mcp;
+  if (mcp === undefined) {
+    // An API operation is a read or a write by its method. An entry that
+    // called a POST a read would let it be sent twice.
+    for (const [id, policy] of parsed.operations)
+      if (policy.access !== undefined)
+        issues.push({
+          path: `${formatPath(["operations", id])}.access`,
+          message:
+            "is only used with api.mcp; for an API the HTTP method decides what is a write",
+        });
+    return issues;
+  }
+  if (
+    new URL(mcp.url).protocol !== "https:" &&
+    !parsed.http.allowPrivateNetwork
+  )
+    issues.push({
+      path: "api.mcp.url",
+      message:
+        "must use https; plain http is accepted only with http.allowPrivateNetwork: true",
+    });
+  // One session and one credential for the deployment: a person's own
+  // credential would need a session for each person.
+  if (parsed.credentials?.type === PERSON_CREDENTIALS)
+    issues.push({
+      path: "credentials.type",
+      message: `${PERSON_CREDENTIALS} is not supported with api.mcp: an MCP server is called with one credential for the deployment`,
+    });
+  if (parsed.server.auth?.type === UPSTREAM_AUTH)
+    issues.push({
+      path: "server.auth.type",
+      message: `${UPSTREAM_AUTH} is not supported with api.mcp: an MCP server is called with one credential for the deployment`,
     });
   return issues;
 }
@@ -351,6 +436,20 @@ function applyEnvOverrides(raw: unknown, env: Env, issues: ConfigIssue[]) {
         continue;
       }
       parsed = Number(value);
+    }
+    // The address of an MCP server is api.mcp.url, which no variable
+    // changes: said, so that the variable is not taken to have moved it.
+    if (
+      name === "INSTANT_MCP_BASE_URL" &&
+      isPlainObject(doc["api"]) &&
+      doc["api"]["mcp"] != null
+    ) {
+      issues.push({
+        path: name,
+        message:
+          "is not used with api.mcp: the MCP server's address is api.mcp.url. Unset it",
+      });
+      continue;
     }
     doc = setIn(doc, spec.path, parsed);
   }

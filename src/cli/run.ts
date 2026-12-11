@@ -192,15 +192,17 @@ Turn an API you already have into a small, safe set of tools for an AI agent.
 
 Commands:
   init             Create a configuration from an API URL, an OpenAPI document,
-                   or a preset (a ready-made configuration for a common API)
+                   a preset (a ready-made configuration for a common API),
+                   or an MCP server (--mcp)
   presets          List the presets "init <name>" takes
   serve            Run the MCP server for a configuration, straight from
                    an API URL (--api), or from environment variables alone
-  operations       List every operation of an API, to choose from; writes
-                   nothing
+  operations       List every operation of an API, or every tool of an MCP
+                   server (--mcp), to choose from; writes nothing
   validate         Check a configuration and list the tools it exposes
   fetch            Download an OpenAPI document, check it, and print its SHA-256
-  refresh          Download api.source.url again and show what changed
+  refresh          Download api.source.url again, or read an MCP server's
+                   tool list again, and show what changed
   token            Print a new random token for server.auth
   install          Add a configuration to an MCP client (Claude Desktop,
                    Claude Code, Cursor, VS Code)
@@ -346,7 +348,9 @@ const VALIDATE_HELP = `Usage: instant-mcp validate --config <path> [--json] [--m
                             [--max-document-bytes <n>] [--check-credentials]
 
 Load a configuration and its OpenAPI document, then list the tools it exposes.
-Exits non-zero if anything is invalid.
+Exits non-zero if anything is invalid. For a configuration with api.mcp, the
+snapshot of the MCP server's tools is read in place of an OpenAPI document,
+and the server is not contacted.
 
 Each tool is listed with the size of its entry in the tools/list result an MCP
 client receives, in bytes, and the approximate number of tokens that takes in
@@ -382,6 +386,10 @@ const INIT_HELP = `Usage: instant-mcp init <url-or-file> [--out <dir>] [--base-u
                         [--allow-private-network] [--max-document-bytes <n>]
                         [--dry-run] [--json]
        instant-mcp init <preset> [--out <dir>] [--force] [--dry-run] [--json]
+       instant-mcp init --mcp <url> [--out <dir>] [--token-env <NAME>]
+                        [--operations <name>,<name>...] [--force]
+                        [--allow-private-network] [--max-document-bytes <n>]
+                        [--dry-run] [--json]
 
 Create instant-mcp.yaml from an API. The argument is a local OpenAPI file, the
 URL of an OpenAPI document, or an API base URL; for a base URL the document is
@@ -407,9 +415,23 @@ preset allowlists is still in it. A preset takes --out, --force, --dry-run,
 options decide is in the preset, and the file can be edited afterwards. A
 file with the same name as a preset is read as a file.
 
+With --mcp <url>, the upstream is an MCP server (Streamable HTTP) in place of
+an API. init asks it for its tool list, saves the definitions next to the
+configuration as a snapshot, pins the snapshot by its SHA-256, and writes
+every tool as a comment, each with its class. Nothing is selected unless
+--operations names it, and only a tool the server itself marks read-only is
+selected. A tool is a write unless its entry says "access: read", whatever
+the server says of it; init writes "access: read" for the tools the server
+marks read-only, so that you see and approve it. The token named by
+--token-env or --keychain is sent, as a bearer token, to that address only.
+With --mcp, init takes --out, --token-env, --keychain, --operations, --force,
+--allow-private-network, --max-document-bytes, --dry-run and --json.
+
 Options:
   -o, --out <dir>                 Directory to write to (default: the current
                                   directory)
+      --mcp <url>                 The address of an MCP server to use as the
+                                  upstream, in place of <url-or-file>
       --base-url <url>            Where the API is served. Default: the
                                   document's first absolute servers entry,
                                   then the URL argument
@@ -452,6 +474,10 @@ Options:
 const OPERATIONS_HELP = `Usage: instant-mcp operations <url-or-file> [--json] [--base-url <url>]
                               [--allow-private-network]
                               [--max-document-bytes <n>]
+       instant-mcp operations --mcp <url> [--json] [--token-env <NAME>]
+                              [--keychain <service>/<account>]
+                              [--allow-private-network]
+                              [--max-document-bytes <n>]
 
 List every operation of an API, to choose which to expose. The argument is
 what init takes: a local OpenAPI file, the URL of an OpenAPI document, or an
@@ -466,7 +492,21 @@ document has the API's title and version, the base URL init would use, the
 credential scheme the description declares (its type and header name; no
 value is read), and the document's URL and SHA-256.
 
+With --mcp <url>, every tool of an MCP server is listed in place of the
+operations of an API: its name, the class init --mcp would write for it
+("read" only when the server's own definition says readOnlyHint: true), the
+approximate number of tokens, and its title. A tool that cannot be listed in
+a configuration is shown with the reason. The server is asked for its tool
+list and for nothing else.
+
 Options:
+      --mcp <url>                 The address of an MCP server, in place of
+                                  <url-or-file>
+      --token-env <NAME>          With --mcp: the environment variable that
+                                  holds the bearer token the server needs
+      --keychain <service>/<account>
+                                  With --mcp: read that token from this
+                                  entry of the operating system's keychain
       --json                      Print the result as one JSON document
       --base-url <url>            Where the API is served. Default: the
                                   document's first absolute servers entry,
@@ -509,10 +549,19 @@ file. Prints the operationIds that were added, removed, or changed method or
 path, and which allowlisted operations are affected. Without --write, nothing
 is written.
 
+For a configuration with api.mcp, the MCP server is asked for its tool list
+again, with the configured credential, which is sent to api.mcp.url only.
+Prints the tools that were added and removed, which fields of a changed tool
+changed, and for each listed tool that changed, its title and description
+before and now. --write saves the new snapshot and sets api.mcp.sha256;
+nothing under operations is changed.
+
 Options:
   -c, --config <path>             Configuration file (YAML or JSON)
       --write                     Save the new document and set
                                   api.source.sha256 in the configuration
+                                  (for api.mcp: the snapshot and
+                                  api.mcp.sha256)
       --allow-private-network     Allow plain http, and private, loopback and
                                   link-local addresses (for a local server)
       --max-document-bytes <n>    Largest document to download, in bytes
@@ -778,6 +827,7 @@ type OptionName =
   | "write"
   | "allow-private-network"
   | "base-url"
+  | "mcp"
   | "token-env"
   | "keychain"
   | "operations"
@@ -814,6 +864,13 @@ const API_ONLY_OPTIONS = [
   "max-operations",
 ] as const satisfies readonly OptionName[];
 
+/** What `init` and `operations` take for an API and refuse with --mcp. */
+const MCP_REFUSED_OPTIONS = [
+  "base-url",
+  "tag",
+  "max-operations",
+] as const satisfies readonly OptionName[];
+
 /** What `init` takes for a URL or a file and refuses for a preset. */
 const PRESET_REFUSED_OPTIONS = [
   "base-url",
@@ -823,6 +880,10 @@ const PRESET_REFUSED_OPTIONS = [
   "tag",
   "max-operations",
 ] as const satisfies readonly OptionName[];
+
+/** Said by `serve`, which stops, and by `validate`, which goes on. */
+const MCP_NOT_SERVED =
+  "api.mcp is read and checked by this version and cannot be served by it yet: it has nothing that calls the tools of an MCP server";
 
 /** True when a regular file is at the path. */
 async function isFile(path: string): Promise<boolean> {
@@ -861,6 +922,7 @@ const COMMANDS: Readonly<Record<string, CommandSpec>> = {
       "max-operations",
       "dry-run",
       "json",
+      "mcp",
     ],
     positional: "url-or-file",
   },
@@ -872,6 +934,9 @@ const COMMANDS: Readonly<Record<string, CommandSpec>> = {
       "max-document-bytes",
       "base-url",
       "json",
+      "mcp",
+      "token-env",
+      "keychain",
     ],
     positional: "url-or-file",
   },
@@ -1029,6 +1094,7 @@ async function runCommand(
         host: { type: "string" },
         port: { type: "string" },
         "base-url": { type: "string" },
+        mcp: { type: "string" },
         "token-env": { type: "string" },
         keychain: { type: "string" },
         operations: { type: "string", multiple: true },
@@ -1113,9 +1179,32 @@ async function runCommand(
     ];
   if (extra !== undefined) return usage(`unexpected argument '${extra}'`);
   const positional = rest[0];
+  // --mcp <url> stands in the place of the URL or the file.
+  const mcpUrl = values.mcp;
+  if (mcpUrl !== undefined) {
+    if (mcpUrl === "") return usage("--mcp must not be empty");
+    if (positional !== undefined)
+      return usage(
+        `--mcp names the upstream, so <${spec.positional ?? "argument"}> is not used with it`,
+      );
+    for (const name of MCP_REFUSED_OPTIONS) {
+      if (values[name] !== undefined)
+        return usage(
+          `--${name} is not used with --mcp: an MCP server has no ${name === "base-url" ? "base URL but its own address" : "tags, and init selects no tool that is not named"}`,
+        );
+    }
+  } else if (command === "operations") {
+    for (const name of ["token-env", "keychain"] as const) {
+      if (values[name] !== undefined)
+        return usage(
+          `--${name} is only used with --mcp: no credential is sent to read an API description`,
+        );
+    }
+  }
   if (
     spec.positional !== undefined &&
     positional === undefined &&
+    mcpUrl === undefined &&
     !spec.checksOwnArguments
   )
     return usage(`<${spec.positional}> is required`);
@@ -1507,6 +1596,32 @@ async function runCommand(
     tags,
     maxOperations,
   };
+  if (mcpUrl !== undefined) {
+    // Loaded here: no other command reads the code that talks to an MCP
+    // server.
+    const { initMcpCommand, operationsMcpCommand } = await import("./mcp.js");
+    const source = {
+      url: mcpUrl,
+      allowPrivateNetwork,
+      ...(maxDocumentBytes !== undefined && { maxDocumentBytes }),
+      ...(tokenEnv !== undefined && { tokenEnv }),
+      ...(keychainEntry !== undefined && { keychain: keychainEntry }),
+    };
+    return command === "init"
+      ? initMcpCommand(
+          {
+            ...source,
+            ...(values.out !== undefined && { out: values.out }),
+            force: values.force ?? false,
+            dryRun: values["dry-run"] ?? false,
+            json,
+            operations,
+          },
+          io,
+          deps,
+        )
+      : operationsMcpCommand({ ...source, json }, io, deps);
+  }
   if (command === "init") {
     return initCommand(
       {
@@ -1809,15 +1924,25 @@ async function load(
   logger: ToolCallLogger,
   maxDocumentBytes: number | undefined,
 ): Promise<Loaded | { readonly failed: readonly OutputIssue[] }> {
+  let mcpUpstream = false;
   try {
     const read = await readConfig();
     if (!read.ok) throw new ConfigError(read.source, read.issues);
     const loaded = read.config;
+    mcpUpstream = loaded.api.mcp !== undefined;
     // The command-line flag wins over the configuration file.
     const config: RuntimeConfig =
       maxDocumentBytes === undefined
         ? loaded
         : { ...loaded, api: { ...loaded.api, maxDocumentBytes } };
+    // What an MCP server lists can be read and checked, and nothing calls
+    // its tools yet. A server that lists tools it refuses to call is worse
+    // than one that does not start.
+    if (command === "serve" && config.api.mcp !== undefined) {
+      const message = MCP_NOT_SERVED;
+      io.stderr(`instant-mcp serve: ${message}\n`);
+      return { failed: [{ code: "mcp-upstream-not-served", message }] };
+    }
     // A keychain entry is looked for now, as a credential's variable is
     // when the file is read: a server that cannot call the API does not
     // start. Nothing touches a keychain unless the configuration names one.
@@ -1860,7 +1985,7 @@ async function load(
       };
     }
     if (error instanceof OpenApiLoadError) {
-      const message = `cannot load the OpenAPI document: ${error.message}`;
+      const message = `cannot load the ${mcpUpstream ? "snapshot of the MCP server's tools" : "OpenAPI document"}: ${error.message}`;
       io.stderr(`instant-mcp ${command}: ${message}\n`);
       return { failed: [{ code: error.code, message }] };
     }
@@ -1926,7 +2051,8 @@ async function validate(
   const summary = {
     source: config.source,
     description: runtime.description,
-    baseUrl: config.api.baseUrl,
+    baseUrl:
+      config.api.mcp !== undefined ? config.api.mcp.url : config.api.baseUrl,
     catalog: runtime.catalog,
     size,
     exposure: runtime.exposure,
@@ -1966,6 +2092,10 @@ async function validate(
     const message = `server.auth.type: ${UPSTREAM_AUTH} is checked by this version and cannot be served by it yet: it has no server for per-person sign-in`;
     out.warn({ code: "auth-mode-not-served", message });
     io.stderr(`instant-mcp validate: warning: ${message}\n`);
+  }
+  if (config.api.mcp !== undefined) {
+    out.warn({ code: "mcp-upstream-not-served", message: MCP_NOT_SERVED });
+    io.stderr(`instant-mcp validate: warning: ${MCP_NOT_SERVED}\n`);
   }
   for (const line of responsePathWarnings(config, runtime.description)) {
     out.warn({ code: "response-path-unmatched", message: line });

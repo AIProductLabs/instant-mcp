@@ -270,6 +270,8 @@ export async function initPresetCommand(
     if (error instanceof ConfigError) return broken(error.message);
     return broken("its configuration is not valid YAML");
   }
+  if (config.api.mcp !== undefined)
+    return broken("it names an MCP server, which a preset does not");
   const pin = config.api.source;
   if (pin?.sha256 === undefined)
     return broken("it does not say where its description is downloaded from");

@@ -32,3 +32,35 @@ export {
   type UpstreamToolResult,
 } from "./types.js";
 export { parseUpstreamUrl, UpstreamUrlError } from "./url.js";
+export { diffToolLists, type ChangedTool, type ToolListDiff } from "./diff.js";
+export {
+  canonicalJson,
+  definitionFields,
+  definitionFingerprint,
+  fieldFingerprint,
+  MAX_SNAPSHOT_DEPTH,
+  parseSnapshot,
+  renderSnapshot,
+  SNAPSHOT_FORMAT,
+  snapshotOf,
+  type DefinitionField,
+  type Snapshot,
+} from "./snapshot.js";
+export {
+  describeSnapshot,
+  MAX_INPUT_SCHEMA_BYTES,
+  MAX_INPUT_SCHEMA_DEPTH,
+  MAX_TOOL_NAME_LENGTH,
+  MCP_DESCRIPTION_FORMAT,
+  McpSnapshotSource,
+  operationOf,
+  readPinnedSnapshot,
+  sameUrl,
+  saysDestructive,
+  saysReadOnly,
+  snapshotOperations,
+  withoutDialect,
+  type McpSnapshotSourceOptions,
+  type SnapshotOperations,
+  type UnusableTool,
+} from "./source.js";

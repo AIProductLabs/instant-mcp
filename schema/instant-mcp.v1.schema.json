@@ -14,20 +14,20 @@
       "type": "object",
       "properties": {
         "openapi": {
+          "description": "Path to a local OpenAPI document. URLs are rejected. A relative path resolves from the directory of the configuration file. Required unless api.mcp is set.",
           "type": "string",
           "minLength": 1,
           "not": {
             "pattern": "^[A-Za-z][A-Za-z0-9+.-]*:\\/\\/"
-          },
-          "description": "Path to a local OpenAPI document. URLs are rejected. A relative path resolves from the directory of the configuration file."
+          }
         },
         "baseUrl": {
-          "description": "The only upstream destination: an absolute http or https URL with an optional port and base path. No user info, query, or fragment. Tool arguments cannot change it.",
+          "description": "The only upstream destination: an absolute http or https URL with an optional port and base path. No user info, query, or fragment. Tool arguments cannot change it. Required unless api.mcp is set.",
           "type": "string"
         },
         "maxDocumentBytes": {
           "default": 5242880,
-          "description": "Largest OpenAPI document to load, in bytes. Raise it for large descriptions such as GitHub's or Stripe's.",
+          "description": "Largest OpenAPI document to load, in bytes. Raise it for large descriptions such as GitHub's or Stripe's. With api.mcp: the largest snapshot, and the largest tool list 'refresh' reads.",
           "type": "integer",
           "exclusiveMinimum": 0,
           "maximum": 67108864
@@ -51,19 +51,80 @@
             "url"
           ],
           "additionalProperties": false
+        },
+        "mcp": {
+          "title": "api.mcp",
+          "description": "An MCP server as the upstream, in place of an API: its address, the snapshot of its tool definitions, and the hash the snapshot is pinned to. Written by 'instant-mcp init --mcp', and updated by 'instant-mcp refresh --write'. Not with openapi, baseUrl or source.",
+          "type": "object",
+          "properties": {
+            "url": {
+              "type": "string",
+              "description": "The MCP server's address, over Streamable HTTP: the only address requests go to. https, with an optional port and path; no user info, query, or fragment. Plain http only with http.allowPrivateNetwork: true."
+            },
+            "tools": {
+              "type": "string",
+              "minLength": 1,
+              "not": {
+                "pattern": "^[A-Za-z][A-Za-z0-9+.-]*:\\/\\/"
+              },
+              "description": "Path to the snapshot: the server's tool definitions as they were when init or 'refresh --write' wrote the file. A relative path resolves from the directory of the configuration file. serve and validate read it and contact nothing."
+            },
+            "sha256": {
+              "description": "The pin: SHA-256 of the snapshot file, as 64 hexadecimal characters. Required. serve and validate stop if the file has a different hash.",
+              "type": "string",
+              "pattern": "^[0-9a-fA-F]{64}$"
+            },
+            "verifySeconds": {
+              "default": 300,
+              "description": "How old, in seconds, the comparison of a tool's definition on the server with the pinned one may be when the tool is called. 0 compares before every call. Default 300.",
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 3600
+            }
+          },
+          "required": [
+            "url",
+            "tools",
+            "sha256"
+          ],
+          "additionalProperties": false
         }
       },
-      "required": [
-        "openapi",
-        "baseUrl"
-      ],
       "additionalProperties": false,
       "title": "api",
-      "description": "The API to expose: its OpenAPI document and the one address requests go to."
+      "description": "What is exposed: an API (its OpenAPI document and the one address requests go to), or an MCP server (api.mcp).",
+      "allOf": [
+        {
+          "oneOf": [
+            {
+              "properties": {
+                "openapi": {},
+                "baseUrl": {},
+                "mcp": false
+              },
+              "required": [
+                "openapi",
+                "baseUrl"
+              ]
+            },
+            {
+              "properties": {
+                "mcp": {},
+                "openapi": false,
+                "baseUrl": false,
+                "source": false
+              },
+              "required": [
+                "mcp"
+              ]
+            }
+          ]
+        }
+      ]
     },
     "operations": {
       "title": "operations",
-      "description": "Allowlist keyed by operationId, exactly as the OpenAPI document writes it; at least one entry. Operations not listed here are never exposed.",
+      "description": "Allowlist keyed by operationId, exactly as the OpenAPI document writes it; at least one entry. Operations not listed here are never exposed. With api.mcp the keys are the names of the MCP server's tools.",
       "minProperties": 1,
       "type": "object",
       "propertyNames": {
@@ -116,6 +177,20 @@
                   }
                 },
                 "additionalProperties": false
+              },
+              "access": {
+                "description": "Only with api.mcp: whether the tool of the MCP server is a read or a write. Without it the tool is a write, whatever the server says of it, and needs allowWrite: true. With api.openapi the HTTP method decides, and access is refused.",
+                "type": "string",
+                "enum": [
+                  "read",
+                  "write"
+                ]
+              },
+              "description": {
+                "description": "The description a client is given for this tool, in place of the one from the API description or the MCP server.",
+                "minLength": 1,
+                "type": "string",
+                "maxLength": 4096
               }
             },
             "additionalProperties": false

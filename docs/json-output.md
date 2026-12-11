@@ -179,6 +179,34 @@ With `--check-credentials` the document has `credentials`: `checked` is `true` w
 | `compared` | `false` when the four lists are empty because nothing was compared: the document did not change, or the local file does not load. |
 | `written` | The paths written. Empty without `--write`. |
 
+## An MCP server as the upstream
+
+The same commands, for an MCP server in place of an API ([configuration](configuration.md#an-mcp-server-as-the-upstream)). A tool of the server is listed as an operation with `kind: "mcp"` and without `method` and `path`.
+
+### `operations --mcp <url> --json`
+
+| Field | Meaning |
+| ----- | ------- |
+| `mcp` | `url`, `server` (the `name` and `version` the server gives itself, each as one cleaned line) and `protocolVersion`. |
+| `snapshot` | `sha256` and `bytes` of the snapshot `init --mcp` would write for this list. |
+| `counts` | `operations`, `read`, `write`, and `unusable`: the tools that cannot be listed in a configuration. |
+| `operations` | One entry per tool, with the fields of `operations <url-or-file> --json`. `access` is the class `init --mcp` would write: `read` only when the server's own definition says `readOnlyHint: true`. `exposable` is `false`, with `reason`, for a tool that cannot be listed. |
+
+### `init --mcp <url> --json`
+
+`dryRun`, `mcp` and `counts` as above; `snapshot` with its `path` as well; `credential` (`state` is `none`, or `written` with `type: "bearer"` and `env` or `keychain`); `selected` (`operationId`, `toolName`, `kind`, `access`); `notSelected` (`operationId`, `kind`, and `reason`: `write`, `not-chosen` or `unusable`); `files` (`kind` is `snapshot` or `configuration`); and `configuration`, the text of the file. Selecting nothing is not a failure here: `ok` is `true`, and every tool is in the file as a comment.
+
+### `refresh --config <file> --json`, with `api.mcp`
+
+| Field | Meaning |
+| ----- | ------- |
+| `configuration`, `mcp`, `local` | The configuration file, the server (as above), and the snapshot file. |
+| `changed`, `pinChanged`, `sha256`, `compared`, `written` | As for an API, for the snapshot and `api.mcp.sha256`. |
+| `tools` | `before` and `after`: the number of tools. `before` is `null` when the local snapshot does not load. |
+| `added`, `removed` | Lists of tool names. |
+| `changedTools` | `{ "operationId", "fields", "listed" }`: which of `name`, `title`, `description`, `inputSchema`, `outputSchema`, `annotations` and `execution` changed, and whether the configuration lists the tool. |
+| `affected` | The listed tools among them. `effect` is `removed`; `unusable`, with `reason`; or `changed`, with `fields`, `title` and `description` (each `{ "old", "new", "hiddenOnly" }`, cleaned text, when that field changed), `inputSchemaChanged`, `access` (what the entry says) and `readOnlyHint` (`old` and `new`: what the server says). |
+
 ## Error codes
 
 | Code | Commands | Meaning |
@@ -204,7 +232,8 @@ With `--check-credentials` the document has `credentials`: `checked` is `true` w
 | `unknown-preset` | `init` | The argument is a plain name that is no preset, and no file has that name. The message lists the presets. |
 | `preset-out-of-date` | `init <preset>` | The description the preset names no longer has an operation the preset allowlists, or has it as a write. Nothing was written. |
 | `invalid-preset` | `init <preset>` | The preset itself cannot be used. A fault in the package; please report it. |
-| `no-source-url`, `cached-description`, `pin-update-failed` | `refresh` | `api.source.url` is not set; `api.openapi` is in the `serve --api` cache, which `refresh` does not rewrite; `api.source.sha256` could not be set in the configuration file. |
+| `no-source-url`, `cached-description`, `pin-update-failed` | `refresh` | `api.source.url` is not set; `api.openapi` is in the `serve --api` cache, which `refresh` does not rewrite; `api.source.sha256` (or `api.mcp.sha256`) could not be set in the configuration file. |
+| `credential-unavailable`, `upstream-refused`, `upstream-http`, `upstream-error`, `upstream-protocol`, `invalid-response`, `response-too-large`, `timeout`, `network`, `blocked-destination`, `redirect-refused`, `too-many-redirects` | `init --mcp`, `operations --mcp`, `refresh` with `api.mcp` | The tool list of the MCP server could not be read: no credential; a 401 or 403; another error status; a JSON-RPC error; no protocol revision in common; an answer that is not JSON-RPC, is too long or came too late; no connection; a private address; a redirect that was not followed. Nothing was written. |
 
 ## Warning codes
 
@@ -219,6 +248,10 @@ With `--check-credentials` the document has `credentials`: `checked` is `true` w
 | `response-path-unmatched` | `validate` | A `response.select` or `response.omit` path matches nothing in the response the description documents. |
 | `auth-mode-not-served` | `validate` | The configuration is valid and has `server.auth.type: upstream`, which this version checks and does not serve. |
 | `local-unreadable`, `local-invalid` | `refresh` | The local document cannot be read, or does not load, so operations were not compared. |
+| `unusable-tool` | `init --mcp`, `operations --mcp`, `validate` | A tool of the MCP server cannot be listed in a configuration, and is not. The message names the tool and the rule. |
+| `read-marked-destructive` | `validate` | An entry says `access: read` for a tool whose own definition says `destructiveHint: true`. |
+| `write-not-selected` | `init --mcp` | `--operations` names a tool the server does not mark read-only. It is in the file as a comment. |
+| `mcp-upstream-not-served` | `validate` | The configuration is valid and has `api.mcp`, which this version checks and does not serve. |
 
 ## Example: choose, preview, apply
 
