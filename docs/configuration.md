@@ -271,7 +271,7 @@ Values are never transformed, renamed, or summarized, and results of several cal
 
 ### An MCP server as the upstream
 
-`api.mcp` names an MCP server (over Streamable HTTP) in place of an API. The keys under `operations` are then the names of the server's tools, and the same allowlist applies: a tool that is not listed is not exposed.
+`api.mcp` names an MCP server (over Streamable HTTP) in place of an API. The keys under `operations` are then the names of the server's tools, and the same allowlist applies: a tool that is not listed is not exposed. This reference says "operation" for both: one request to an API, or one call to a tool of an MCP server. [Use an MCP server as the upstream](how-to/use-an-mcp-server.md) goes through it step by step, with a real server, and says what has been run.
 
 ```yaml
 version: 1
@@ -300,7 +300,9 @@ credentials:
 - **Errors.** Besides the codes of an API call: `definition-changed`; `upstream-refused` (the server answered 401 or 403); `upstream-http` (another error status); `upstream-error` (a JSON-RPC error, with its code and its message as one cleaned line); `response-too-large`; `upstream-session-ended` (the server forgot the session and the call is a write, which is not sent twice; the next call starts a new session); `upstream-protocol`; `upstream-unsupported` (the result asks for input or is a task). No message holds the body of a refusal.
 - **One session.** All callers share the one session the server assigns to this process. A tool whose result depends on an earlier call in the same session behaves as if every agent were one client; do not list such a tool.
 - **The log.** A call's [log line](how-to/read-the-logs.md) has no `method`, `path` or `status`. A result the tool marks as an error has the outcome `tool-error`, which `stats` counts in a column of its own.
-- **Not available with `api.mcp`.** `credentials.type: person`, `server.auth.type: upstream`, `serve --api`, `serve --manage` and a configuration from environment variables alone.
+- **What is not passed on.** Tools only. Resources, prompts, sampling, elicitation, tasks, progress and log notifications, the server's `instructions`, and a tool's output schema do not reach the client. Instant MCP declares no client capabilities to the MCP server, so a tool that needs to ask the person something fails.
+- **Results are untrusted text**, as an API response is. The pin covers definitions, not results.
+- **Not available with `api.mcp`.** More than one MCP server in a configuration, an MCP server that runs as a local program (stdio) or speaks only HTTP+SSE, one that asks each person to sign in with OAuth, `credentials.type: person`, `server.auth.type: upstream`, `serve --api`, `serve --manage` and a configuration from environment variables alone.
 
 ## Swagger 2.0 descriptions
 

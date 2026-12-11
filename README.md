@@ -251,6 +251,7 @@ Until 1.0 the configuration schema may still change, in a minor version and with
 | `install` and `uninstall`: add the server to Claude Desktop, Claude Code, Cursor, or VS Code | Available since 0.4.0 |
 | Claude Code plugin: add this repository as a plugin marketplace and install `instant-mcp`, which asks for the API URL | Available; the plugin starts the version on npm. See [Install the Claude Code plugin](docs/how-to/install-in-claude-code.md) |
 | `connect`: print the steps to add a server to each client; [client compatibility table](docs/clients.md) | Available since 0.5.0 |
+| `api.mcp`, `init --mcp`, `operations --mcp`: an MCP server that already exists as the upstream, in place of an API, with its tool definitions pinned | In the repository after 0.7.0, in no release yet. Run by hand against five public MCP servers on 2026-12-11, none with a credential or a write; see [Use an MCP server as the upstream](docs/how-to/use-an-mcp-server.md) |
 | `serve --api`: run from an API URL with no configuration file            | Available                                                               |
 | `serve` from environment variables alone, and `env` to print them for a configuration | Available since 0.5.0; see [Configure a hosted server from environment variables](docs/how-to/configure-from-environment.md) |
 | `serve --log-file` and `stats`: a report of which exposed tools an agent uses, from the server's own log | Available after 0.5.0; see [See which tools are used](docs/how-to/see-which-tools-are-used.md) |

@@ -14,11 +14,13 @@ If you are not sure whether something is a vulnerability, report it privately an
 ## What to include
 
 - The Instant MCP version (`instant-mcp --version`), the Node.js version, and the operating system.
-- The smallest configuration file and OpenAPI document that reproduce the problem. Replace real
+- The smallest configuration file and OpenAPI document that reproduce the problem (with
+  `api.mcp`: the configuration and the snapshot of the tool definitions). Replace real
   credentials, host names, and customer data with placeholders.
 - The steps to reproduce it, what you expected, and what happened instead.
 - What an attacker gains, and what they need to control to get it: the tool arguments, the OpenAPI
-  document, the upstream API's responses, or the configuration file.
+  document, the upstream API's responses, the tool definitions or the results of an upstream MCP
+  server, or the configuration file.
 
 ## What to expect
 
@@ -60,14 +62,39 @@ A report is in scope when Instant MCP fails to enforce a limit it documents. Exa
   making Instant MCP send a caller's access token to the upstream API; or, with
   `server.auth.writeScopes`, calling a write tool with a token that lacks one of those scopes.
 - Code execution, or exhaustion of memory, CPU, or disk, caused by a crafted OpenAPI document.
+- With an MCP server as the upstream (`api.mcp`):
+  - Calling a tool of the MCP server that is not in the allowlist, or a tool whose entry has
+    neither `access: read` nor `allowWrite: true`.
+  - Having a tool count as a read because of what the MCP server says of it (`readOnlyHint`),
+    without `access: read` in its entry.
+  - Showing a client a title, a description or an input schema of a tool that is not the pinned
+    one; or serving a snapshot whose hash is not `api.mcp.sha256`.
+  - Having a `tools/call` sent for a listed tool whose definition on the MCP server is not the
+    pinned one, when the comparison `api.mcp.verifySeconds` asks for would have shown it; or
+    having a tool that was refused with `definition-changed` called again before a restart.
+  - Making Instant MCP send a request to an address other than `api.mcp.url`, through a tool
+    argument, a tool definition, a result or a redirect.
+  - Sending a caller's token to the MCP server, or disclosing the upstream credential or the
+    session id the MCP server assigned.
+  - Sending a write a second time.
+  - Code execution, or exhaustion of memory, CPU, or disk, caused by a crafted tool list or
+    result.
 
-The limits are described in [docs/configuration.md](docs/configuration.md).
+The limits are described in [docs/configuration.md](docs/configuration.md); those of an MCP server
+as the upstream in
+[An MCP server as the upstream](docs/configuration.md#an-mcp-server-as-the-upstream).
 
 ## The operator's responsibilities
 
 Instant MCP enforces the limits above. These are decided by the person who deploys it:
 
 - **Which operations are allowlisted,** and which of them may write.
+- **Which tools of an MCP server are reads,** with `api.mcp`. `access: read` is your statement,
+  and nothing checks it: a tool marked so is offered to clients as read-only whatever it does.
+- **Whether the text of a tool is fit for an agent,** with `api.mcp`. The descriptions and
+  schemas in the snapshot are written by whoever runs the MCP server. Instant MCP pins them and
+  cleans them of control and invisible characters; it does not judge what they say. Read them
+  before you list a tool, and read what `instant-mcp refresh` shows before you pin a change.
 - **Who holds the shared token,** with `server.auth.type: bearer`.
 - **Who can sign in,** with `server.auth.type: oauth`. Anyone your identity provider will give a
   token for the configured audience can call every tool, with the deployment's upstream
@@ -84,5 +111,12 @@ Instant MCP enforces the limits above. These are decided by the person who deplo
   issued to someone the operator did not mean to admit. Who can get a token is configured at the
   provider.
 - The behavior of the upstream API, including vulnerabilities in it and the data it returns.
+- With `api.mcp`: the behavior of the upstream MCP server, and what it writes. A description
+  that was pinned, and the text of a result, can hold instructions meant for the agent; a result
+  is passed on as untrusted text, as an API response is.
+- With `api.mcp`: a definition that changes between a comparison and a call, within
+  `api.mcp.verifySeconds`. The window is documented, and `verifySeconds: 0` closes it.
+- With `api.mcp`: one caller's effect on another through the session of the MCP server, which
+  all callers share. Tools that keep state in the session should not be listed.
 - A vulnerability in a dependency that cannot be reached through Instant MCP. Report it to that
   project.

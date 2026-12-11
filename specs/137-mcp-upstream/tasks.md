@@ -58,11 +58,13 @@ Each group is one follow-up issue; plan.md, "Follow-up issues", gives the order.
   (#178, [`specs/178-mcp-snapshot-config`](../178-mcp-snapshot-config/spec.md))
 - [x] T017 `init --mcp`, `operations --mcp`, `refresh` for an MCP upstream, with `--json`;
   `validate` offline (#178)
-- [ ] T018 The executor: argument validation, the fingerprint check, `definition-changed`, the
-  call, the error table, results as text
-- [ ] T019 The test the issue names: a changed definition is refused until refreshed; the same for
-  a schema, an annotation and a removal
-- [ ] T020 Response shaping, search mode, the log line and `stats` on proxied tools
-- [ ] T021 The guide, `docs/configuration.md`, `docs/architecture.md`, `SECURITY.md`, the README's
-  status table
-- [ ] T022 One real server, run by hand and recorded in the guide with the date
+- [x] T018 The executor: argument validation, the fingerprint check, `definition-changed`, the
+  call, the error table, results as text (#179,
+  [`specs/179-mcp-calls`](../179-mcp-calls/spec.md))
+- [x] T019 The test the issue names: a changed definition is refused until refreshed; the same for
+  a schema, an annotation and a removal (#179)
+- [x] T020 Response shaping, search mode, the log line and `stats` on proxied tools (#179)
+- [x] T021 The guide, `docs/configuration.md`, `docs/architecture.md`, `SECURITY.md`, the README's
+  status table (#180, [`specs/180-mcp-upstream-docs`](../180-mcp-upstream-docs/spec.md))
+- [x] T022 One real server, run by hand and recorded in the guide with the date: five public
+  servers on 2026-12-11, none with a credential or a write (#180)
