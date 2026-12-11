@@ -8,6 +8,11 @@
 deliverable of #137: a specification and a recommendation, for a decision. No runtime code changes
 with them.
 
+**Built since**, in five steps: [176](../176-operation-kind/spec.md),
+[177](../177-mcp-upstream-client/spec.md), [178](../178-mcp-snapshot-config/spec.md),
+[179](../179-mcp-calls/spec.md) and [180](../180-mcp-upstream-docs/spec.md), which has the guide
+and the run against real servers. The text below is the proposal as it was decided on.
+
 **Amended 2026-12-11** (decision 3, with #178): only the operator's `access: read` makes a read.
 No annotation of the upstream counts on its own. "Reads and writes", the example, User Story 2,
 FR-006 and decision 3 below say so; what they said before is kept in decision 3.
