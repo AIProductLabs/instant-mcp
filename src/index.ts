@@ -24,7 +24,10 @@ export type {
   ConfigIssue,
   CredentialsRef,
   HttpSettings,
+  McpApiSettings,
+  McpUpstreamSettings,
   OAuthAuthRef,
+  OpenApiSettings,
   OperationPolicy,
   ResponseOptions,
   RuntimeConfig,
@@ -39,6 +42,7 @@ export type {
 // API descriptions.
 export {
   loadApiDescription,
+  loadToolSnapshot,
   type DescriptionSource,
   type DescriptionText,
   type LoadApiDescriptionOptions,
@@ -50,10 +54,14 @@ export type {
   JsonSchema,
   LoadWarning,
   LoadWarningCode,
+  McpInputSchema,
+  McpOperation,
   NormalizedOperation,
   NormalizedParameter,
   NormalizedRequestBody,
   OpenApiLoadErrorCode,
+  Operation,
+  OperationKind,
   ParameterLocation,
   ParameterStyle,
 } from "./openapi/index.js";

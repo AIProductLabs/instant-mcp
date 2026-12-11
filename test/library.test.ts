@@ -352,9 +352,12 @@ describe("loadApiDescription", () => {
   it("checks the pinned hash", async () => {
     const pinned = (await loadConfig(NWS)) as { config: RuntimeConfig };
     const sha256 = pinned.config.api.source?.sha256 ?? "";
-    const description = await loadApiDescription(pinned.config.api.openapi, {
-      sha256: sha256.toUpperCase(),
-    });
+    const description = await loadApiDescription(
+      pinned.config.api.openapi ?? "",
+      {
+        sha256: sha256.toUpperCase(),
+      },
+    );
     expect(description.operations.length).toBe(69);
     const error = await loadApiDescription(PETSTORE, { sha256 }).catch(
       (e: unknown) => e,
@@ -400,7 +403,9 @@ describe("buildCatalog", () => {
   it("lists the NWS tools of the example configuration", async () => {
     const loaded = await loadConfig(NWS);
     if (!loaded.ok) throw new Error("the example does not load");
-    const description = await loadApiDescription(loaded.config.api.openapi);
+    const description = await loadApiDescription(
+      loaded.config.api.openapi ?? "",
+    );
     const catalog = buildCatalog(loaded.config, description);
     expect(catalog.mode).toBe("direct");
     expect(catalog.tools.map((tool) => tool.name)).toEqual([

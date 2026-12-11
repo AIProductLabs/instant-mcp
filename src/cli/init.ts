@@ -31,6 +31,7 @@ import {
   DEFAULT_TIMEOUT_MS,
   parseConfig,
   type RuntimeConfig,
+  openApiSettings,
 } from "../config/index.js";
 import { DescriptionFetchError, downloadDescription } from "../fetch/index.js";
 import {
@@ -699,7 +700,7 @@ export function buildConfiguration(
       summary = summaryLines({
         source: target.configPath,
         description,
-        baseUrl: config.api.baseUrl,
+        baseUrl: openApiSettings(config).baseUrl,
         catalog,
         size,
         modes: modeCosts(catalog, exposeTools(catalog), config.tools),

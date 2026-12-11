@@ -36,6 +36,7 @@ import {
   parseConfig,
   parseConfigText,
   type RuntimeConfig,
+  openApiSettings,
 } from "../config/index.js";
 import { tagCounts } from "../init/index.js";
 import { sha256Hex, type NormalizedOperation } from "../openapi/index.js";
@@ -574,7 +575,7 @@ export class Manager {
         "generated-config-invalid",
         "the configuration does not select what was chosen, so nothing is proposed; please report this",
       );
-    const callsGoTo = loaded.api.baseUrl;
+    const callsGoTo = openApiSettings(loaded).baseUrl;
     const overridden = this.#isSet(BASE_URL_ENV);
     // The manager never names a keychain entry, so a written credential is
     // always read from an environment variable here.
@@ -827,7 +828,7 @@ export class Manager {
       // again: the address that was approved must be the one in effect.
       let callsGoToNow: string | undefined;
       try {
-        callsGoToNow = this.#asLoaded(proposal.text).api.baseUrl;
+        callsGoToNow = openApiSettings(this.#asLoaded(proposal.text)).baseUrl;
       } catch (error) {
         if (!(error instanceof ConfigError)) throw error;
       }

@@ -7,6 +7,7 @@ import {
   DEFAULT_TIMEOUT_MS,
   MAX_DOCUMENT_BYTES_LIMIT,
 } from "../config/index.js";
+import type { RuntimeConfig } from "../config/index.js";
 import { downloadDescription } from "../fetch/index.js";
 import {
   formatForPath,
@@ -16,6 +17,8 @@ import {
   sha256Hex,
   type ApiDescription,
   type DocumentFormat,
+  type McpOperation,
+  type Operation,
 } from "../openapi/index.js";
 
 /** Tells a URL from a local path, as the CLI does. */
@@ -59,21 +62,64 @@ export interface LoadApiDescriptionOptions {
 // The descriptions this module returned. What the catalog is built from is
 // untrusted input that must have been validated (constitution, principle
 // II), so the functions that take a description accept these only.
-const loaded = new WeakSet<ApiDescription>();
+const loaded = new WeakSet<ApiDescription<Operation>>();
 
-/** Throws unless `description` came from {@link loadApiDescription}. */
-export function assertLoaded(description: ApiDescription): void {
+/**
+ * Throws unless `description` came from {@link loadApiDescription} or
+ * {@link loadToolSnapshot}.
+ */
+export function assertLoaded(description: ApiDescription<Operation>): void {
   if (!loaded.has(description))
     throw new TypeError(
-      "the description must be the object loadApiDescription returned: " +
+      "the description must be the object loadApiDescription or loadToolSnapshot returned: " +
         "a description is validated when it is loaded, and a copy or a hand-made one was not",
     );
 }
 
 /** Mark a description this package loaded and validated itself. */
-export function markLoaded(description: ApiDescription): ApiDescription {
+export function markLoaded<D extends ApiDescription<Operation>>(
+  description: D,
+): D {
   loaded.add(description);
   return description;
+}
+
+/**
+ * For a configuration with `api.mcp`: read the snapshot of the MCP server's
+ * tool definitions and return its tools as operations, with the warnings
+ * about what cannot be listed. Nothing is requested: the snapshot is the
+ * local file `api.mcp.tools` names, and it must have the hash
+ * `api.mcp.sha256` pins. It is untrusted every time it is read, and every
+ * definition in it is checked.
+ *
+ * Whether a tool is a read comes from the configuration: only an entry with
+ * `access: read` makes one.
+ *
+ * Rejects with `OpenApiLoadError` when the file cannot be read, has another
+ * hash or is not a snapshot; with `CatalogError` when the configuration
+ * lists a tool that cannot be one; and with a `TypeError` for a
+ * configuration without `api.mcp`.
+ */
+export async function loadToolSnapshot(
+  config: RuntimeConfig,
+): Promise<ApiDescription<McpOperation>> {
+  const { api } = config;
+  if (api.mcp === undefined)
+    throw new TypeError(
+      "the configuration has no api.mcp: its description is an OpenAPI document, which loadApiDescription reads",
+    );
+  // Loaded here, so that a program that never names an MCP server does not
+  // load the code for one.
+  const { McpSnapshotSource } = await import("../mcp-upstream/source.js");
+  const description = await new McpSnapshotSource(api.mcp.tools, {
+    url: api.mcp.url,
+    expectedSha256: api.mcp.sha256,
+    operations: config.operations,
+    ...(api.maxDocumentBytes !== undefined && {
+      maxBytes: api.maxDocumentBytes,
+    }),
+  }).load();
+  return markLoaded(description);
 }
 
 function sniff(bytes: Uint8Array): DocumentFormat {

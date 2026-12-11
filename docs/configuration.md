@@ -71,13 +71,19 @@ store:
 | Field                      | Required | Rules                                                                                                                                                                                                                       |
 | -------------------------- | -------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `version`                  | yes      | Must be `1`.                                                                                                                                                                                                                |
-| `api.openapi`              | yes      | Path to a local OpenAPI 3.0 or 3.1 or [Swagger 2.0](#swagger-20-descriptions) document. URLs are rejected. Relative paths resolve from the directory of the configuration file.                                                                                                   |
-| `api.baseUrl`              | yes      | Absolute `http` or `https` URL: scheme, host, optional port, optional base path. No user info, query, or fragment. A trailing slash is removed.                                                                              |
+| `api.openapi`              | unless `api.mcp` | Path to a local OpenAPI 3.0 or 3.1 or [Swagger 2.0](#swagger-20-descriptions) document. URLs are rejected. Relative paths resolve from the directory of the configuration file.                                                                                                   |
+| `api.baseUrl`              | unless `api.mcp` | Absolute `http` or `https` URL: scheme, host, optional port, optional base path. No user info, query, or fragment. A trailing slash is removed.                                                                              |
 | `api.maxDocumentBytes`     | no       | Largest OpenAPI document to load, in bytes. Integer from 1 to 67108864 (64 MiB). Default 5242880 (5 MiB). Raise it for large descriptions such as GitHub's or Stripe's. The `--max-document-bytes` option of `serve` and `validate` overrides it. |
 | `api.source.url`           | with `api.source` | The `http` or `https` URL the document was downloaded from. No user info or fragment. Only `instant-mcp refresh` contacts it; `serve` and `validate` never do. |
 | `api.source.sha256`        | no       | SHA-256 of the local document, as 64 hexadecimal characters. When set, `serve` and `validate` hash the file at `api.openapi` and stop if it differs. See [Downloading and pinning a description](#downloading-and-pinning-a-description). |
+| `api.mcp.url` | with `api.mcp` | The address of an MCP server to use as the upstream, in place of an API: `https`, a host, an optional port and path. No user info, query, or fragment. Plain `http` only with `http.allowPrivateNetwork: true`. Not with `api.openapi`, `api.baseUrl` or `api.source`. See [An MCP server as the upstream](#an-mcp-server-as-the-upstream). |
+| `api.mcp.tools` | with `api.mcp` | Path to the snapshot: the server's tool definitions as `init --mcp` or `refresh --write` saved them. URLs are rejected. Relative paths resolve from the directory of the configuration file. |
+| `api.mcp.sha256` | with `api.mcp` | The pin: SHA-256 of the snapshot file, as 64 hexadecimal characters. `serve` and `validate` stop if the file has a different hash. |
+| `api.mcp.verifySeconds` | no | How old, in seconds, the comparison of a tool's definition on the server with the pinned one may be when the tool is called. Integer from 0 to 3600; 0 compares before every call. Default 300. Read and checked by this version; nothing calls the tools of an MCP server yet. |
 | `operations`               | yes      | Mapping of operationId to options; at least one entry. An empty entry (`listPets:`) or `{}` means read access only.                                                                                                         |
 | `operations.<id>.allowWrite` | no     | `true` lets the operation use non-safe methods. Default `false`.                                                                                                                                                            |
+| `operations.<id>.access` | no | Only with `api.mcp`: `read` or `write`. Without it the tool is a write, whatever the MCP server says of it. With `api.openapi` the HTTP method decides, and the field is refused. |
+| `operations.<id>.description` | no | The description a client is given for the tool, in place of the one from the API description or the MCP server. At most 4096 characters. |
 | `operations.<id>.response.select` | no | List of paths to keep in a successful JSON result; everything else is left out. See [Response shaping](#response-shaping). |
 | `operations.<id>.response.omit` | no  | List of paths to leave out of a successful JSON result. With `select` as well, `select` applies first. |
 | `operations.<id>.response.maxBytes` | no | Cut the operation's successful JSON result to its first `maxBytes` bytes, after `select` and `omit`. Integer from 1 to 104857600. |
@@ -263,7 +269,35 @@ The log line of the call carries `responseBytes`, the size of the body the API s
 
 Values are never transformed, renamed, or summarized, and results of several calls are never joined. `serve --api`, `serve` from the environment, and `env --config` have no way to state a `response` section; it needs a configuration file.
 
-### Swagger 2.0 descriptions
+### An MCP server as the upstream
+
+`api.mcp` names an MCP server (over Streamable HTTP) in place of an API. The keys under `operations` are then the names of the server's tools, and the same allowlist applies: a tool that is not listed is not exposed.
+
+```yaml
+version: 1
+api:
+  mcp:
+    url: https://mcp.example.com/mcp # the only address requests go to
+    tools: ./mcp.example.com.tools.json # the snapshot, written by init and refresh
+    sha256: 5f2c1d3a9b8e7f60415263748596a7b8c9d0e1f2a3b4c5d6e7f8091a2b3c4d5e # the pin
+operations:
+  search_items: { access: read } # a read: you say so
+  delete_item: { allowWrite: true } # a write, allowed
+  run_report:
+    access: read
+    description: Run one of the saved reports and return its rows. # replaces the server's text
+credentials:
+  type: bearer
+  env: EXAMPLE_TOKEN
+```
+
+- **The snapshot and the pin.** `instant-mcp init --mcp <url>` asks the server for its tool list once, saves the definitions as a snapshot next to the configuration, and writes its SHA-256 as `api.mcp.sha256`. `validate` reads the snapshot and contacts nothing. A snapshot with another hash, or one that was written for another address, stops `validate` with `hash-mismatch` or `invalid-document`.
+- **Reads and writes.** A tool is a write unless its entry says `access: read`. Nothing the server says of its own tool (`readOnlyHint`) makes it a read. `init --mcp` writes `access: read` for the tools the server marks read-only, each as a comment, so that you see and approve it. A write is exposed only with `allowWrite: true`. `validate` warns when an entry says `access: read` and the server's definition says `destructiveHint: true`.
+- **What is checked.** Every definition is untrusted text. A tool cannot be listed when its name is longer than 128 characters or has a control, bidi or zero-width character, when it can only be run as a task, or when its input schema is not an object schema, is larger than 256 KiB, is nested more than 64 levels deep, has a `$ref` that does not begin with `#`, or is not valid JSON Schema 2020-12. Listing such a tool stops `validate`; one that is not listed is a warning. Titles and descriptions, also those inside a schema, are cleaned as an API description's are.
+- **Seeing what changed.** `instant-mcp refresh --config <file>` asks the server for its tool list again, with the configured credential, and prints the tools added and removed, which fields of a changed tool changed, and for each listed tool that changed its title and description before and now. `--write` saves the new snapshot and sets `api.mcp.sha256`; nothing under `operations` is changed. `instant-mcp operations --mcp <url>` lists every tool of a server without writing anything.
+- **Not yet.** This version reads and checks such a configuration and does not serve it: `serve` stops with a message, and `validate` says so in a warning. `credentials.type: person`, `server.auth.type: upstream`, `serve --api` and a configuration from environment variables alone are not available with `api.mcp`.
+
+## Swagger 2.0 descriptions
 
 `api.openapi` may point at a Swagger 2.0 (OpenAPI 2.0) document: one whose first field is `swagger: "2.0"`. Nothing else in the configuration changes. `validate` prints the format it detected (`Description format: Swagger 2.0`). The document is read into the same operations as an OpenAPI 3 document, with the same size limit, operation limit, reference limits and text sanitizing, and a tool call sends the request the OpenAPI 3 form of the document would send.
 

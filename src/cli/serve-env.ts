@@ -265,6 +265,12 @@ export async function envCommand(
     return fail(error.message);
   }
 
+  // What an MCP server lists is pinned by a snapshot file, and a host with
+  // no file has none.
+  if (config.api.mcp !== undefined)
+    return fail(
+      "a configuration with api.mcp cannot be run from environment variables alone: it needs its snapshot file and the pin in the configuration. Run it with serve --config",
+    );
   const located = await locateFile(config.api.openapi, {
     allowPrivateNetwork: config.http.allowPrivateNetwork,
     ...(config.api.maxDocumentBytes !== undefined && {

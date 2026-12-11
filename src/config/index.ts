@@ -17,7 +17,7 @@ export {
   renderConfigJsonSchema,
   yamlSchemaComment,
 } from "./json-schema.js";
-export { setSourceSha256 } from "./pin.js";
+export { setMcpSha256, setSourceSha256 } from "./pin.js";
 export {
   CONFIG_VERSION,
   credentialEnvNames,
@@ -26,6 +26,10 @@ export {
   DEFAULT_STORE_UNUSED_DAYS,
   MAX_DOCUMENT_BYTES_LIMIT,
   DEFAULT_TIMEOUT_MS,
+  DEFAULT_VERIFY_SECONDS,
+  MAX_VERIFY_SECONDS,
+  OPERATION_ACCESS,
+  openApiSettings,
   isCredentialHeaderName,
   isEnvVarName,
   isScopeName,
@@ -47,6 +51,9 @@ export {
   type CredentialsRef,
   type OAuthClientCredentialsRef,
   type HttpSettings,
+  type McpApiSettings,
+  type McpUpstreamSettings,
+  type OpenApiSettings,
   type OAuthAuthRef,
   type OperationPolicy,
   type PersonCredentialsRef,
