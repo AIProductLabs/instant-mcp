@@ -12,6 +12,7 @@ import {
   type SecretName,
 } from "../keychain/index.js";
 import { OAuthClientCredentialsProvider } from "./client-credentials.js";
+import { sameCredential } from "./credential.js";
 import type {
   AppliedCredential,
   CachedResult,
@@ -21,6 +22,7 @@ import type {
   ExecutionLogEntry,
   ExecutionLogger,
   HttpClient,
+  RefusedCredentialRequest,
 } from "./types.js";
 
 type Env = Readonly<Record<string, string | undefined>>;
@@ -152,8 +154,21 @@ export class KeychainCredentialProvider implements CredentialProvider {
       : { headers: headersFor(this.ref, value) };
   }
 
-  async invalidate(): Promise<boolean> {
+  async invalidate(
+    context?: Pick<RefusedCredentialRequest, "refused">,
+  ): Promise<boolean> {
     const refused = this.#value;
+    // The value in hand is not the one that was refused: it was read since
+    // the refused request was sent, and may work.
+    if (
+      context?.refused !== undefined &&
+      refused !== undefined &&
+      !sameCredential(
+        { headers: headersFor(this.ref, refused) },
+        context.refused,
+      )
+    )
+      return true;
     // A value read a moment ago is what the keychain holds: a server whose
     // token is refused does not start the tool again for every call.
     if (

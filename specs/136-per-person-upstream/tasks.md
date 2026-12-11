@@ -45,8 +45,9 @@ group there becomes a follow-up issue with a spec directory of its own.
 
 Each group is one follow-up issue; plan.md, "Follow-up issues", gives the order.
 
-- [ ] T015 `CredentialProvider.invalidate` is given the refused credential; a provider may renew
+- [x] T015 `CredentialProvider.invalidate` is given the refused credential; a provider may renew
   before expiry (`src/executor`)
+  ([specs/181-refused-credential](../181-refused-credential/spec.md))
 - [x] T016 `server.auth.type: upstream` and `credentials.type: person` in the schema, the JSON
   schema and the startup checks; `instant-mcp env` refuses the mode
   ([specs/182-per-person-config](../182-per-person-config/spec.md), which also settles the field

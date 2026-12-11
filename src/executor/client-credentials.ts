@@ -3,6 +3,7 @@ import type {
   OAuthClientCredentialsRef,
 } from "../config/index.js";
 import { readVersion } from "../cli/version.js";
+import { sameCredential, statedLifetimeMs, tokenTimes } from "./credential.js";
 import { NodeHttpClient } from "./node-http-client.js";
 import {
   HttpClientError,
@@ -10,6 +11,7 @@ import {
   type CredentialProvider,
   type CredentialUnavailable,
   type HttpClient,
+  type RefusedCredentialRequest,
   type TokenEndpointProblem,
 } from "./types.js";
 
@@ -22,8 +24,6 @@ const MAX_TOKEN_LENGTH = 16 * 1024;
 const TOKEN_CHARS = /^[\x21-\x7e]+$/;
 /** How long a token is used when the answer does not say (`expires_in`). */
 const DEFAULT_LIFETIME_MS = 60_000;
-/** A token is replaced this long before it expires, or a tenth of its life if that is less. */
-const MAX_RENEW_MARGIN_MS = 60_000;
 /**
  * The shortest time between two token requests that the upstream API or a
  * failing token endpoint can cause. An API that answers 401 to every token,
@@ -146,14 +146,30 @@ export class OAuthClientCredentialsProvider implements CredentialProvider {
   }
 
   /**
-   * The upstream refused the token. It is dropped and a new one is asked
-   * for, unless one was obtained moments ago: then that one is the new
-   * token, or the API refuses every token, and asking again would not help.
+   * The upstream refused a token. When it is the one held, it is dropped
+   * and a new one is asked for, unless it was obtained moments ago: an API
+   * that refuses a token that new refuses every token, and asking again
+   * would not help. When the token held is another one, the refused token
+   * has been replaced already, by a call that was refused first or shortly
+   * before it expired, and nothing is asked for.
+   *
+   * A caller that does not say which token was refused gets the guess that
+   * was made before it could: a token obtained moments ago is taken to be
+   * the replacement.
    */
-  async invalidate(): Promise<boolean> {
+  async invalidate(
+    context?: Pick<RefusedCredentialRequest, "refused">,
+  ): Promise<boolean> {
     const held = this.#token;
+    const refused = context?.refused;
     if (this.#pending === undefined && held !== undefined) {
-      if (this.#now() - held.obtainedAt < MIN_REQUEST_INTERVAL_MS) return true;
+      const isHeld =
+        refused === undefined
+          ? undefined
+          : sameCredential(applied(held), refused);
+      if (isHeld === false) return true;
+      if (this.#now() - held.obtainedAt < MIN_REQUEST_INTERVAL_MS)
+        return isHeld === undefined;
       this.#token = undefined;
     }
     return "headers" in (await this.resolve());
@@ -282,7 +298,8 @@ export class OAuthClientCredentialsProvider implements CredentialProvider {
         (typeof type !== "string" || type.toLowerCase() !== "bearer"))
     )
       return problem({ kind: "invalid-response" });
-    const lifetimeMs = lifetime(own("expires_in"));
+    const lifetimeMs =
+      statedLifetimeMs(own("expires_in")) ?? DEFAULT_LIFETIME_MS;
     const obtainedAt = this.#now();
     // A token whose life ended while the answer was on its way is not one
     // to send: the API would refuse it, and a write is not sent again.
@@ -291,22 +308,9 @@ export class OAuthClientCredentialsProvider implements CredentialProvider {
       value,
       client,
       obtainedAt,
-      renewAt:
-        askedAt + lifetimeMs - Math.min(MAX_RENEW_MARGIN_MS, lifetimeMs / 10),
-      expiresAt: askedAt + lifetimeMs,
+      ...tokenTimes(askedAt, lifetimeMs),
     };
   }
-}
-
-/** `expires_in` in milliseconds. Seconds as a number; some servers send a string. */
-function lifetime(expiresIn: unknown): number {
-  const seconds =
-    typeof expiresIn === "string" && /^\d{1,12}$/.test(expiresIn)
-      ? Number(expiresIn)
-      : expiresIn;
-  return typeof seconds === "number" && Number.isFinite(seconds) && seconds >= 0
-    ? seconds * 1000
-    : DEFAULT_LIFETIME_MS;
 }
 
 function applied(token: Token): AppliedCredential {

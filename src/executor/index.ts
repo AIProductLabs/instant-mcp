@@ -18,6 +18,12 @@ export {
 } from "./arguments.js";
 export { isBlockedAddress } from "./address.js";
 export {
+  sameCredential,
+  statedLifetimeMs,
+  tokenTimes,
+  type TokenTimes,
+} from "./credential.js";
+export {
   createStreamLogger,
   credentialProviderFor,
   EnvCredentialProvider,
@@ -58,6 +64,7 @@ export {
   type CredentialProvider,
   type CredentialRequest,
   type CredentialUnavailable,
+  type RefusedCredentialRequest,
   type ExecuteOptions,
   type ExecutionLogEntry,
   type ExecutionLogger,

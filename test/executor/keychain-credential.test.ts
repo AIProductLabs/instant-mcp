@@ -146,6 +146,39 @@ describe("KeychainCredentialProvider", () => {
   });
 });
 
+describe("KeychainCredentialProvider: told which value was refused", () => {
+  const credential = (value: string) => ({
+    headers: { Authorization: `Bearer ${value}` },
+  });
+
+  it("does not read again for a refused value it no longer holds", async () => {
+    const keychain = new MemoryKeychain({ [ENTRY]: TOKEN });
+    const { provider: p, clock } = provider(keychain);
+    await p.resolve();
+    clock.now += KEYCHAIN_CACHE_MS;
+    keychain.entries.set(ENTRY, NEXT);
+    await p.resolve();
+    expect(keychain.reads).toBe(2);
+    // A request sent with the first value is refused after the second was read.
+    expect(await p.invalidate({ refused: credential(TOKEN) })).toBe(true);
+    clock.now += KEYCHAIN_REREAD_MS;
+    expect(await p.invalidate({ refused: credential(TOKEN) })).toBe(true);
+    expect(keychain.reads).toBe(2);
+  });
+
+  it("reads again when the value it holds is the refused one", async () => {
+    const keychain = new MemoryKeychain({ [ENTRY]: TOKEN });
+    const { provider: p, clock } = provider(keychain);
+    await p.resolve();
+    expect(await p.invalidate({ refused: credential(TOKEN) })).toBe(false);
+    expect(keychain.reads).toBe(1);
+    clock.now += KEYCHAIN_REREAD_MS;
+    keychain.entries.set(ENTRY, NEXT);
+    expect(await p.invalidate({ refused: credential(TOKEN) })).toBe(true);
+    expect(keychain.reads).toBe(2);
+  });
+});
+
 describe("the executor with a keychain credential", () => {
   const read = operation({ operationId: "listItems" });
 

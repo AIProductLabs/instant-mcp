@@ -737,6 +737,10 @@ describe("the credential", () => {
     const result = await client.callTool(read("get_item", { id: "2" }));
     expect(textOf(result)).toContain('"id":"2"');
     expect(provider.invalidated).toBe(1);
+    // The provider is told which credential the refused request carried.
+    expect(provider.refused).toEqual([
+      { headers: { Authorization: "Bearer old-token-1234" } },
+    ]);
     expect(
       upstream.rpc("tools/call").map((r) => r.headers["authorization"]),
     ).toEqual([

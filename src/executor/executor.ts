@@ -80,6 +80,8 @@ interface Exchange {
   readonly response: HttpResponse;
   readonly method: HttpMethod;
   readonly url: URL;
+  /** The credential the request carried, as the provider gave it. */
+  readonly applied: AppliedCredential;
 }
 
 export interface ApiExecutorOptions {
@@ -335,7 +337,7 @@ export class ApiExecutor {
 
         const location = response.headers["location"];
         if (!REDIRECT_STATUSES.has(response.status) || location === undefined)
-          return { response, method, url };
+          return { response, method, url, applied };
 
         // Never follow a redirect off the configured origin and base path.
         let next: URL;
@@ -383,8 +385,9 @@ export class ApiExecutor {
 
     let exchange = await attempt();
     // The one place a request is sent twice. A 401 tells the provider its
-    // credential was refused, whatever the operation, so that it does not
-    // hand out the same one again. The request is repeated only when the
+    // credential was refused, and which one, whatever the operation, so that
+    // it does not hand out the same one again, and does not replace one that
+    // another call has replaced already. The request is repeated only when the
     // provider says a new credential may work, only once, and only for a
     // read: a write is never sent twice.
     if (
@@ -396,8 +399,9 @@ export class ApiExecutor {
       // waits here though it is not repeated. If the provider does not
       // answer in time, the agent is given the 401 the upstream sent.
       const invalidate = provider.invalidate.bind(provider);
+      const refused = exchange.applied;
       const renewed = await bounded((limit) =>
-        invalidate({ ...context, signal: limit }),
+        invalidate({ ...context, signal: limit, refused }),
       );
       if ("value" in renewed && renewed.value && !operation.isWrite)
         exchange = await attempt();
