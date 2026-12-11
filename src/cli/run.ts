@@ -215,6 +215,8 @@ Commands:
                    replace its key, or delete one owner's records
   secret           Store an API token in the operating system's keychain,
                    delete it, or list the names stored
+  auth             With per-person sign-in: list who has signed in, remove a
+                   person, or replace the key that signs access tokens
 
 init, presets, operations, validate, fetch and refresh take --json: stdout is then one
 JSON document, also on failure (see docs/json-output.md).
@@ -686,7 +688,9 @@ between restarts. No action prints a record's value or a key that is in use.
   delete    Delete every record of one owner. Needs no key.
 
 rotate and delete change the file, so the server that uses it must be
-stopped first.
+stopped first. With per-person sign-in (server.auth.type: upstream) they run
+beside the server, as instant-mcp auth does; a server that runs through a
+rotate needs the old key and the new one in store.keyEnv.
 
 Options:
   -c, --config <path>             Configuration file (YAML or JSON)
@@ -694,6 +698,39 @@ Options:
                                   the quotes. "" is the server itself. list
                                   prints a JSON string: where it shows \\", \\\\
                                   or \\uXXXX, give the character it stands for
+  -h, --help                      Show help
+`;
+
+const AUTH_HELP = `Usage: instant-mcp auth list --config <path>
+       instant-mcp auth remove <subject> --config <path>
+       instant-mcp auth rotate-key --config <path> [--now]
+
+Look after what per-person sign-in (server.auth.type: upstream) keeps in the
+encrypted store: each person's upstream tokens, their sign-ins, and the key
+that signs the access tokens Instant MCP issues. No action prints a token or
+a key. Each needs the store's key in the environment (store.keyEnv), and
+works with or without a server running on the same store: a running server
+sees a change at its next request.
+
+  list        Print the subject of everyone whose tokens are kept, when they
+              signed in, when their tokens were last used, and how many
+              sign-ins of theirs have not ended. Reads only.
+  remove      Delete one person's upstream tokens and end their sign-ins.
+              Their next request is refused, whatever time is left on their
+              access token. It does not stop them signing in again: take
+              them off server.auth.allow for that.
+  rotate-key  Make a new signing key. The old one stays published for one
+              access-token lifetime (server.auth.tokens.accessTokenMinutes),
+              so tokens in use work until they expire. With --now it is
+              withdrawn at once and every access token in use is refused:
+              use that when the store or its key may have been copied.
+
+One server instance uses a store. These commands beside it are not a second
+instance.
+
+Options:
+  -c, --config <path>             Configuration file (YAML or JSON)
+      --now                       rotate-key: withdraw the old key at once
   -h, --help                      Show help
 `;
 
@@ -762,7 +799,8 @@ type OptionName =
   | "log"
   | "log-file"
   | "log-max-bytes"
-  | "manage";
+  | "manage"
+  | "now";
 
 /** What `serve` takes with --api and refuses with --config. */
 const API_ONLY_OPTIONS = [
@@ -908,6 +946,13 @@ const COMMANDS: Readonly<Record<string, CommandSpec>> = {
     positional: "action",
     checksOwnArguments: true,
   },
+  auth: {
+    help: AUTH_HELP,
+    options: ["config", "now"],
+    positional: "action",
+    secondPositional: true,
+    checksOwnArguments: true,
+  },
   secret: {
     help: SECRET_HELP,
     options: [],
@@ -1007,6 +1052,7 @@ async function runCommand(
         "log-max-bytes": { type: "string" },
         owner: { type: "string" },
         manage: { type: "boolean" },
+        now: { type: "boolean" },
       },
     });
   } catch (err) {
@@ -1229,6 +1275,40 @@ async function runCommand(
         action: positional,
         ...(values.config !== undefined && { config: values.config }),
         ...(values.owner !== undefined && { owner: values.owner }),
+      },
+      io,
+      deps,
+    );
+  }
+
+  if (command === "auth") {
+    // Loaded here: no other command, and no server in another mode, reads
+    // the code of per-person sign-in.
+    const { AUTH_ACTIONS, authCommand, isAuthAction } =
+      await import("./auth.js");
+    if (positional === undefined)
+      return usage(`<action> is required: one of ${AUTH_ACTIONS.join(", ")}`);
+    if (!isAuthAction(positional))
+      return usage(
+        `unknown action '${positional}'; the actions are ${AUTH_ACTIONS.join(", ")}`,
+      );
+    const subject = rest[1];
+    if (positional === "remove") {
+      if (subject === undefined || subject === "")
+        return usage("<subject> is required, as auth list prints it");
+    } else if (subject !== undefined) {
+      return usage(`auth ${positional} takes no <subject>`);
+    }
+    if (values.now !== undefined && positional !== "rotate-key")
+      return usage("--now is only used with auth rotate-key");
+    if (values.config === undefined || values.config === "")
+      return usage("--config is required");
+    return authCommand(
+      {
+        action: positional,
+        config: values.config,
+        ...(subject !== undefined && { subject }),
+        ...(values.now !== undefined && { now: values.now }),
       },
       io,
       deps,

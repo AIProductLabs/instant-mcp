@@ -534,9 +534,15 @@ describe("the file", () => {
         store.put({ ...ALICE, name: `n${i}` }, `value-${i}`),
       ),
     );
-    expect(readdirSync(dir).sort()).toEqual(["store.db", "store.db.lock"]);
+    // The file, its change counter (specs/183-per-person-store) and, while
+    // it is open, its lock.
+    expect(readdirSync(dir).sort()).toEqual([
+      "store.db",
+      "store.db.change",
+      "store.db.lock",
+    ]);
     await store.close();
-    expect(readdirSync(dir)).toEqual(["store.db"]);
+    expect(readdirSync(dir).sort()).toEqual(["store.db", "store.db.change"]);
     // Every one of the writes that ran together is there.
     expect(readDoc(path).records).toHaveLength(40);
   });

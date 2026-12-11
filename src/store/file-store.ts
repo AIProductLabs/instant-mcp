@@ -3,8 +3,17 @@ import { constants } from "node:fs";
 import { open, rename, rm } from "node:fs/promises";
 import { dirname } from "node:path";
 import { quote } from "../openapi/sanitize.js";
+import {
+  readChangeCounter,
+  whenNotBusy,
+  writeChangeCounter,
+} from "./change.js";
 import { seal, unseal, type StoreKeys } from "./crypto.js";
-import { acquireStoreLock } from "./lock.js";
+import {
+  acquireStoreLock,
+  acquireStoreLockWaiting,
+  LOCK_WAIT_MS,
+} from "./lock.js";
 import { noteStoreRead } from "./reads.js";
 import {
   SERVER_OWNER,
@@ -14,6 +23,7 @@ import {
   type RecordInfo,
   type RecordKey,
   type SecretStore,
+  type StoreTransaction,
 } from "./types.js";
 
 const FORMAT = "instant-mcp-store";
@@ -139,8 +149,15 @@ function ioReason(error: unknown): string {
           : `${code ?? "unknown error"}`;
 }
 
-/** The records of a store document. Throws when `text` is not one. */
-function parseDocument(path: string, text: string): Map<string, StoredRecord> {
+/** A store document: its records, and the change counter it was written with. */
+interface StoreDocument {
+  readonly records: Map<string, StoredRecord>;
+  /** 0 for a file written before there was a counter. */
+  readonly change: number;
+}
+
+/** The content of a store document. Throws when `text` is not one. */
+function parseDocument(path: string, text: string): StoreDocument {
   const damaged = (what: string) =>
     new StoreError(
       "damaged",
@@ -155,7 +172,7 @@ function parseDocument(path: string, text: string): Map<string, StoredRecord> {
   }
   if (typeof doc !== "object" || doc === null || Array.isArray(doc))
     throw damaged("it is not a store document");
-  const { format, version, records } = doc as Record<string, unknown>;
+  const { format, version, records, change } = doc as Record<string, unknown>;
   if (format !== FORMAT || !Number.isSafeInteger(version))
     throw damaged("it is not a store document");
   if (version !== FORMAT_VERSION)
@@ -164,6 +181,8 @@ function parseDocument(path: string, text: string): Map<string, StoredRecord> {
       `the store file ${path} has format version ${String(version)}, and this version of instant-mcp reads version ${FORMAT_VERSION}`,
     );
   if (!Array.isArray(records)) throw damaged("it has no list of records");
+  if (change !== undefined && !isTime(change))
+    throw damaged("its change counter is not a number");
   const out = new Map<string, StoredRecord>();
   for (const [index, item] of records.entries()) {
     const bad = damaged(`record ${index + 1} is not a record`);
@@ -204,15 +223,13 @@ function parseDocument(path: string, text: string): Map<string, StoredRecord> {
       ...(expiresAt !== undefined && { expiresAt }),
     });
   }
-  return out;
+  return { records: out, change: change ?? 0 };
 }
 
-function renderDocument(records: Records): string {
-  const sorted = [...records.entries()]
-    .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
-    .map(([, record]) => record);
+function renderDocument(records: Records, change: number): string {
+  const sorted = byId(records.entries());
   return `${JSON.stringify(
-    { format: FORMAT, version: FORMAT_VERSION, records: sorted },
+    { format: FORMAT, version: FORMAT_VERSION, change, records: sorted },
     null,
     2,
   )}\n`;
@@ -223,7 +240,7 @@ async function readStoreFile(
   path: string,
   platform: NodeJS.Platform,
   maxBytes: number,
-): Promise<{ records: Map<string, StoredRecord>; existed: boolean }> {
+): Promise<StoreDocument & { readonly existed: boolean }> {
   // Not through a symbolic link: the checks below are about this file.
   const noFollow = (constants.O_NOFOLLOW as number | undefined) ?? 0;
   // Not waiting either: opening a named pipe would otherwise block until
@@ -231,10 +248,14 @@ async function readStoreFile(
   const noWait = (constants.O_NONBLOCK as number | undefined) ?? 0;
   let handle;
   try {
-    handle = await open(path, constants.O_RDONLY | noFollow | noWait);
+    handle = await whenNotBusy(
+      () => open(path, constants.O_RDONLY | noFollow | noWait),
+      platform,
+    );
   } catch (error) {
     const code = (error as NodeJS.ErrnoException).code;
-    if (code === "ENOENT") return { records: new Map(), existed: false };
+    if (code === "ENOENT")
+      return { records: new Map(), change: 0, existed: false };
     if (code === "ELOOP")
       throw new StoreError(
         "not-a-file",
@@ -279,7 +300,36 @@ async function readStoreFile(
   } finally {
     await handle.close();
   }
-  return { records: parseDocument(path, text), existed: true };
+  return { ...parseDocument(path, text), existed: true };
+}
+
+function checkValue(value: string): void {
+  if (
+    typeof value !== "string" ||
+    value === "" ||
+    // Half of a surrogate pair has no UTF-8 form: it would be stored as
+    // another character, and read back as a value that was never written.
+    Buffer.from(value, "utf8").toString("utf8") !== value ||
+    Buffer.byteLength(value, "utf8") > MAX_VALUE_BYTES
+  )
+    throw new StoreError(
+      "invalid-record",
+      `a record's value must be a string of 1 to ${MAX_VALUE_BYTES} bytes of well-formed text`,
+    );
+}
+
+function checkExpiry(expiresAt: number | undefined): void {
+  if (expiresAt !== undefined && !isTime(expiresAt))
+    throw new StoreError(
+      "invalid-record",
+      `a record's expiry must be a time in milliseconds since the epoch, at most ${MAX_TIME}`,
+    );
+}
+
+function byId<T>(entries: Iterable<[string, T]>): T[] {
+  return [...entries]
+    .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
+    .map(([, record]) => record);
 }
 
 export interface FileSecretStoreOptions {
@@ -295,6 +345,17 @@ export interface FileSecretStoreOptions {
    * list`, which may run while a server has the store open.
    */
   readonly readOnly?: boolean;
+  /**
+   * Several processes write this store: a server, and the commands run
+   * beside it. The lock is then held for one change and not for as long as
+   * the store is open, a change waits for another process's change to
+   * finish, and every read and every change first compares the store's
+   * change counter and reads the file again when another process moved it.
+   * Without it one process holds the store, and a second is refused.
+   */
+  readonly shared?: boolean;
+  /** `shared`: how long a change waits for the lock. For tests. */
+  readonly lockWaitMs?: number;
   /**
    * A record whose value was not read or written for this long is gone.
    * Absent: a record is kept until its expiry.
@@ -339,6 +400,18 @@ export class FileSecretStore implements SecretStore {
   readonly existed: boolean;
   readonly #keys: StoreKeys | undefined;
   readonly #readOnly: boolean;
+  readonly #shared: boolean;
+  readonly #lockWaitMs: number;
+  readonly #platform: NodeJS.Platform;
+  // The change counter as this process last read or wrote it. Undefined
+  // when the counter file could not be read.
+  #seen: number | undefined;
+  // The number inside the file the records in memory came from. A writer
+  // raises the counter first and then replaces the file with that number in
+  // it, so the records in memory are the store's only while the two agree.
+  #docChange: number;
+  // Raised whenever the records in memory are replaced.
+  #epoch = 0;
   readonly #unusedMs: number | undefined;
   readonly #now: () => number;
   readonly #maxBytes: number;
@@ -354,11 +427,18 @@ export class FileSecretStore implements SecretStore {
     records: Records,
     existed: boolean,
     release: (() => void) | undefined,
+    seen: number | undefined,
+    docChange: number,
   ) {
     this.path = options.path;
     this.existed = existed;
     this.#keys = options.keys;
     this.#readOnly = options.readOnly ?? false;
+    this.#shared = options.shared ?? false;
+    this.#lockWaitMs = options.lockWaitMs ?? LOCK_WAIT_MS;
+    this.#platform = options.platform ?? process.platform;
+    this.#seen = seen;
+    this.#docChange = docChange;
     this.#unusedMs = options.unusedMs;
     this.#now = options.now ?? Date.now;
     this.#maxBytes = options.maxBytes ?? MAX_STORE_BYTES;
@@ -372,19 +452,38 @@ export class FileSecretStore implements SecretStore {
    * be read by other users, or when it is not a store document.
    */
   static async open(options: FileSecretStoreOptions): Promise<FileSecretStore> {
+    const shared = options.shared ?? false;
     const release = options.readOnly
       ? undefined
-      : acquireStoreLock(options.path);
+      : shared
+        ? await acquireStoreLockWaiting(options.path, options.lockWaitMs)
+        : acquireStoreLock(options.path);
     try {
-      const { records, existed } = await readStoreFile(
+      // Before the file: the file read is then at least as new as the
+      // counter that is remembered with it.
+      const seen = await readChangeCounter(options.path);
+      const { records, existed, change } = await readStoreFile(
         options.path,
         options.platform ?? process.platform,
         options.maxBytes ?? MAX_STORE_BYTES,
       );
-      const store = new FileSecretStore(options, records, existed, release);
-      // Made now, so that a path that cannot be written stops the start
-      // and not the first sign-in.
-      if (release !== undefined && !existed) await store.#write(records);
+      const store = new FileSecretStore(
+        options,
+        records,
+        existed,
+        shared ? undefined : release,
+        seen,
+        change,
+      );
+      if (release !== undefined) {
+        // Made now, so that a path that cannot be written stops the start
+        // and not the first sign-in.
+        if (!existed) await store.#commit(records);
+        // A counter that was lost, or a write that raised it and did not
+        // reach the file: written again, so that the two agree.
+        else if (seen !== change) await store.#commit(records);
+      }
+      if (shared) release?.();
       return store;
     } catch (error) {
       release?.();
@@ -395,6 +494,7 @@ export class FileSecretStore implements SecretStore {
   async get(key: RecordKey): Promise<string | undefined> {
     this.#usable();
     const id = idOf(checkKey(key));
+    await this.#refresh();
     const record = this.#records.get(id);
     const now = this.#now();
     if (record === undefined || this.#dead(record, now)) return undefined;
@@ -403,9 +503,19 @@ export class FileSecretStore implements SecretStore {
     if (!this.#readOnly && now - record.lastUsedAt >= TOUCH_INTERVAL_MS) {
       try {
         await this.#change((draft) => {
-          // Unless it was replaced or touched while this read waited.
-          if (draft.get(id) !== record) return { changed: false, result: 0 };
-          draft.set(id, { ...record, lastUsedAt: now });
+          // Unless it was replaced or touched while this read waited. What
+          // was written is compared, not the object: a shared store reads
+          // the file before every change, which makes new objects of the
+          // same records. A nonce is new with every write of a value.
+          const kept = draft.get(id);
+          if (
+            kept === undefined ||
+            kept.nonce !== record.nonce ||
+            kept.data !== record.data ||
+            kept.lastUsedAt !== record.lastUsedAt
+          )
+            return { changed: false, result: 0 };
+          draft.set(id, { ...kept, lastUsedAt: now });
           return { changed: true, result: 0 };
         });
       } catch {
@@ -422,43 +532,11 @@ export class FileSecretStore implements SecretStore {
     options: PutOptions = {},
   ): Promise<void> {
     const checked = checkKey(key);
-    if (
-      typeof value !== "string" ||
-      value === "" ||
-      // Half of a surrogate pair has no UTF-8 form: it would be stored as
-      // another character, and read back as a value that was never written.
-      Buffer.from(value, "utf8").toString("utf8") !== value ||
-      Buffer.byteLength(value, "utf8") > MAX_VALUE_BYTES
-    )
-      throw new StoreError(
-        "invalid-record",
-        `a record's value must be a string of 1 to ${MAX_VALUE_BYTES} bytes of well-formed text`,
-      );
-    const { expiresAt } = options;
-    if (expiresAt !== undefined && !isTime(expiresAt))
-      throw new StoreError(
-        "invalid-record",
-        `a record's expiry must be a time in milliseconds since the epoch, at most ${MAX_TIME}`,
-      );
-    const keys = this.#requireKeys();
-    const id = idOf(checked);
+    checkValue(value);
+    checkExpiry(options.expiresAt);
+    this.#requireKeys();
     await this.#change((draft) => {
-      const now = this.#now();
-      const before = draft.get(id);
-      const bound = {
-        ...checked,
-        createdAt:
-          before === undefined || this.#dead(before, now)
-            ? now
-            : before.createdAt,
-        updatedAt: now,
-        ...(expiresAt !== undefined && { expiresAt }),
-      };
-      draft.set(id, {
-        ...bound,
-        ...seal(keys.primary, value, boundData(bound)),
-        lastUsedAt: now,
-      });
+      this.#seal(draft, checked, value, options.expiresAt);
       return { changed: true, result: 0 };
     });
   }
@@ -475,25 +553,94 @@ export class FileSecretStore implements SecretStore {
     });
   }
 
-  list(filter: ListFilter = {}): Promise<readonly RecordInfo[]> {
+  async list(filter: ListFilter = {}): Promise<readonly RecordInfo[]> {
     this.#usable();
-    const now = this.#now();
-    return Promise.resolve(
-      this.#sorted()
-        .filter(
-          (record) =>
-            !this.#dead(record, now) &&
-            (filter.kind === undefined || record.kind === filter.kind) &&
-            (filter.owner === undefined || record.owner === filter.owner),
-        )
-        .map(info),
-    );
+    await this.#refresh();
+    return this.#listed(this.#records, filter);
+  }
+
+  /**
+   * Runs `edit` as one change: everything it reads is what the file holds
+   * at that moment, and everything it writes reaches the file together or
+   * not at all. Between its reads and its writes no other change is made,
+   * by this process or, in a shared store, by another. When `edit` throws,
+   * nothing is written. `edit` must not wait for anything: the transaction
+   * ends when it returns.
+   */
+  transact<T>(edit: (tx: StoreTransaction) => T): Promise<T> {
+    return this.#change((draft) => {
+      let changed = false;
+      let ended = false;
+      const live = () => {
+        if (ended)
+          throw new StoreError(
+            "closed",
+            `the change to the store ${this.path} has ended`,
+          );
+      };
+      const tx: StoreTransaction = {
+        get: (key) => {
+          live();
+          const id = idOf(checkKey(key));
+          const record = draft.get(id);
+          const now = this.#now();
+          if (record === undefined || this.#dead(record, now)) return undefined;
+          const value = this.#decrypt(record);
+          noteStoreRead(value);
+          if (now - record.lastUsedAt >= TOUCH_INTERVAL_MS) {
+            draft.set(id, { ...record, lastUsedAt: now });
+            changed = true;
+          }
+          return value;
+        },
+        put: (key, value, options = {}) => {
+          live();
+          const checked = checkKey(key);
+          checkValue(value);
+          checkExpiry(options.expiresAt);
+          this.#seal(draft, checked, value, options.expiresAt);
+          changed = true;
+        },
+        delete: (key) => {
+          live();
+          const id = idOf(checkKey(key));
+          const before = draft.get(id);
+          if (!draft.delete(id)) return false;
+          changed = true;
+          return before !== undefined && !this.#dead(before, this.#now());
+        },
+        list: (filter = {}) => {
+          live();
+          return this.#listed(draft, filter);
+        },
+      };
+      try {
+        return { result: edit(tx), changed };
+      } finally {
+        ended = true;
+      }
+    });
+  }
+
+  /**
+   * In a shared store: reads the file again when another process changed it
+   * since this one last looked, and says whether it did. `get`, `list` and
+   * every change do this themselves; it is for what is derived from the
+   * records and kept beside them.
+   */
+  async refresh(): Promise<boolean> {
+    this.#usable();
+    const before = this.#epoch;
+    await this.#refresh();
+    return this.#epoch !== before;
   }
 
   /** How many records are past their expiry or unused, and not yet deleted. */
   pending(): number {
     const now = this.#now();
-    return this.#sorted().filter((record) => this.#dead(record, now)).length;
+    return byId(this.#records.entries()).filter((record) =>
+      this.#dead(record, now),
+    ).length;
   }
 
   /** Deletes the records past their expiry or unused. Returns how many. */
@@ -525,7 +672,7 @@ export class FileSecretStore implements SecretStore {
     this.#usable();
     const now = this.#now();
     const out: UnreadableRecord[] = [];
-    for (const record of this.#sorted()) {
+    for (const record of byId(this.#records.entries())) {
       if (this.#dead(record, now)) continue;
       try {
         this.#decrypt(record);
@@ -620,10 +767,105 @@ export class FileSecretStore implements SecretStore {
     return this.#keys;
   }
 
-  #sorted(): StoredRecord[] {
-    return [...this.#records.entries()]
-      .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
-      .map(([, record]) => record);
+  #listed(records: Records, filter: ListFilter): readonly RecordInfo[] {
+    const now = this.#now();
+    return byId(records.entries())
+      .filter(
+        (record) =>
+          !this.#dead(record, now) &&
+          (filter.kind === undefined || record.kind === filter.kind) &&
+          (filter.owner === undefined || record.owner === filter.owner),
+      )
+      .map(info);
+  }
+
+  /** Writes the record into `draft`, encrypted with the first key. */
+  #seal(
+    draft: Map<string, StoredRecord>,
+    key: RecordKey,
+    value: string,
+    expiresAt: number | undefined,
+  ): void {
+    const keys = this.#requireKeys();
+    const id = idOf(key);
+    const now = this.#now();
+    const before = draft.get(id);
+    const bound = {
+      ...key,
+      createdAt:
+        before === undefined || this.#dead(before, now)
+          ? now
+          : before.createdAt,
+      updatedAt: now,
+      ...(expiresAt !== undefined && { expiresAt }),
+    };
+    draft.set(id, {
+      ...bound,
+      ...seal(keys.primary, value, boundData(bound)),
+      lastUsedAt: now,
+    });
+  }
+
+  /**
+   * A shared store's copy in memory is not trusted past a change of the
+   * counter. A writer raises the counter before it replaces the file, and
+   * puts the same number in the file. So the copy is the store's while the
+   * counter is the one it was read at and is the number in the file it was
+   * read from; otherwise the file is read again. A writer that stopped
+   * between the two leaves them apart, and every read then goes to the file
+   * until the next change.
+   *
+   * `underLock`: before a change. The file is then read whatever the
+   * counter says: what is written next replaces it, and must start from it.
+   */
+  async #refresh(underLock = false): Promise<void> {
+    if (!this.#shared) return;
+    for (;;) {
+      const counter = await readChangeCounter(this.path);
+      if (
+        !underLock &&
+        counter !== undefined &&
+        counter === this.#seen &&
+        counter === this.#docChange
+      )
+        return;
+      const epoch = this.#epoch;
+      const { records, change } = await readStoreFile(
+        this.path,
+        this.#platform,
+        this.#maxBytes,
+      );
+      // A change of this process finished meanwhile: what it wrote is newer
+      // than what was read here.
+      if (epoch !== this.#epoch) continue;
+      this.#records = records;
+      this.#docChange = change;
+      this.#seen = counter;
+      this.#epoch += 1;
+      return;
+    }
+  }
+
+  /**
+   * Raises the change counter, then replaces the file with `records` and
+   * that number. In this order a process that holds a copy sees the counter
+   * move before the file changes, also when this one stops in between.
+   */
+  async #commit(records: Records): Promise<void> {
+    const change = Math.max(this.#seen ?? 0, this.#docChange) + 1;
+    try {
+      await writeChangeCounter(this.path, change);
+    } catch (error) {
+      throw new StoreError(
+        "io",
+        `cannot write the store file ${this.path}: its change counter could not be written (${ioReason(error)}), so nothing was changed`,
+      );
+    }
+    this.#seen = change;
+    await this.#write(records, change);
+    this.#records = records;
+    this.#docChange = change;
+    this.#epoch += 1;
   }
 
   #dead(record: StoredRecord, now: number): boolean {
@@ -689,13 +931,23 @@ export class FileSecretStore implements SecretStore {
       return Promise.reject(error as Error);
     }
     const run = async (): Promise<T> => {
-      const draft = new Map(this.#records);
-      const { changed, result } = edit(draft);
-      if (changed) {
-        await this.#write(draft);
-        this.#records = draft;
+      const release = this.#shared
+        ? await acquireStoreLockWaiting(this.path, this.#lockWaitMs)
+        : undefined;
+      try {
+        // Under the lock, and from the file whatever the counter says, so
+        // nothing another process wrote is undone.
+        await this.#refresh(true);
+        const draft = new Map(this.#records);
+        const { changed, result } = edit(draft);
+        // Also when the counter and the file do not agree: a counter that
+        // was lost, or a write that did not reach the file.
+        if (changed || (this.#shared && this.#seen !== this.#docChange))
+          await this.#commit(draft);
+        return result;
+      } finally {
+        release?.();
       }
-      return result;
     };
     const done = this.#queue.then(run);
     this.#queue = done.catch(() => undefined);
@@ -707,11 +959,11 @@ export class FileSecretStore implements SecretStore {
    * the owner can read, and is renamed over it once it is on disk. A reader
    * sees the old file or the new one, never a part of either.
    */
-  async #write(records: Records): Promise<void> {
+  async #write(records: Records, change: number): Promise<void> {
     // A file larger than the store reads would be refused as damaged by the
     // next start, with everything in it. So it is not written: the change
     // fails, and the file and the store keep what they had.
-    const text = renderDocument(records);
+    const text = renderDocument(records, change);
     const bytes = Buffer.byteLength(text, "utf8");
     if (bytes > this.#maxBytes)
       throw new StoreError(
@@ -728,7 +980,7 @@ export class FileSecretStore implements SecretStore {
       } finally {
         await handle.close();
       }
-      await rename(temporary, this.path);
+      await whenNotBusy(() => rename(temporary, this.path), this.#platform);
     } catch (error) {
       await rm(temporary, { force: true }).catch(() => undefined);
       throw new StoreError(
