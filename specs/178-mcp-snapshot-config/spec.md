@@ -208,7 +208,9 @@ For the release notes. All in the library entry (`docs/library.md`):
 
 - `RuntimeConfig.api` is `OpenApiSettings | McpApiSettings`. `api.openapi` and `api.baseUrl` are
   `string | undefined` in the type. A TypeScript program that reads them as always present needs
-  a check of `api.mcp === undefined`; the values for an API are unchanged.
+  a check of `api.mcp === undefined`; the values for an API are unchanged. The program that
+  `scripts/pack-smoke.mjs` type-checks against the packed library is such a program, and it
+  needed that one line: what happened to it happens to a program of a user.
 - `OperationPolicy` gains `access` and `description`, both optional.
 - `DescriptionFormat` gains `"MCP tool list"`; `LoadWarningCode` gains `unusable-tool` and
   `read-marked-destructive`.

@@ -77,6 +77,8 @@ function checkTypes(installDir) {
       'const loaded = await loadConfig("instant-mcp.yaml");',
       "if (loaded.ok) {",
       "  const config: RuntimeConfig = loaded.config;",
+      "  // api is an API or an MCP server: openapi is a string once mcp is ruled out.",
+      '  if (config.api.mcp !== undefined) throw new Error("not an API");',
       "  const description: ApiDescription = await loadApiDescription(config.api.openapi);",
       "  const names: string[] = buildCatalog(config, description).tools.map((tool) => tool.name);",
       "  const runtime: Runtime = await createRuntime(config, { env: process.env });",
