@@ -1,0 +1,62 @@
+name: Other platforms
+
+# The tests, the build and the packed tarball on macOS and on Windows, on
+# demand: for a pull request with the `macos` or `windows` label, or started
+# by hand (both platforms). CI runs on Ubuntu only. Add a label when a change
+# could behave differently on that platform: paths and file modes, processes
+# and signals, the network, the keychain, shells. See "Platforms and Node.js
+# versions" in CONTRIBUTING.md.
+#
+# Not part of the required check.
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, labeled]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# Only the newest push of a pull request matters.
+concurrency:
+  group: platforms-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  macos:
+    name: test (macos-latest, node lts/*)
+    if: ${{ github.event_name == 'workflow_dispatch' || contains(github.event.pull_request.labels.*.name, 'macos') }}
+    runs-on: macos-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: lts/*
+          cache: npm
+      - run: npm ci --ignore-scripts
+      - run: npm test
+      - run: npm run build
+      - name: Smoke test built CLI
+        run: node dist/cli/main.js --help
+      - name: Smoke test the packed tarball
+        run: npm run smoke:pack
+
+  windows:
+    name: test (windows-latest, node lts/*)
+    if: ${{ github.event_name == 'workflow_dispatch' || contains(github.event.pull_request.labels.*.name, 'windows') }}
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: lts/*
+          cache: npm
+      - run: npm ci --ignore-scripts
+      - run: npm test
+      - run: npm run build
+      - name: Smoke test built CLI
+        run: node dist/cli/main.js --help
+      - name: Smoke test the packed tarball
+        run: npm run smoke:pack
