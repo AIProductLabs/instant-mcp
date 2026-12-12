@@ -3,7 +3,7 @@
   "name": "instant-mcp",
   "display_name": "Instant MCP",
   "version": "0.0.0",
-  "description": "Turn an API you already have into a small, safe set of tools for an AI agent.",
+  "description": "Turn an OpenAPI API into an MCP server that gives AI assistants only the operations you choose.",
   "long_description": "Give Instant MCP the address of an API that publishes an OpenAPI description. It serves the API's read operations (GET, HEAD, OPTIONS) as tools. Nothing can be created, changed or deleted through it.\n\nIf the API has more than 20 read operations, list the ones you want in the Operations setting. If the API needs a key or token, enter it in the API token setting; it is kept in your operating system's secure storage.",
   "author": {
     "name": "AIProductLabs",

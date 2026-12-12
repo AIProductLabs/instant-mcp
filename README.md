@@ -3,10 +3,10 @@
 [![npm version](https://img.shields.io/npm/v/instant-mcp)](https://www.npmjs.com/package/instant-mcp)
 [![CI](https://github.com/AIProductLabs/instant-mcp/actions/workflows/ci.yml/badge.svg)](https://github.com/AIProductLabs/instant-mcp/actions/workflows/ci.yml)
 
-Instant MCP turns an API you already have into a small, safe set of tools for an AI agent. You give
-it the API's OpenAPI description and a configuration file that lists the operations the agent may
-use; it serves those operations as [MCP](https://modelcontextprotocol.io) tools. There is no server
-to write.
+Instant MCP turns an OpenAPI API into an MCP server that gives AI assistants only the operations you
+choose. You give it the API's OpenAPI description and a configuration file that lists the operations
+the agent may use; it serves those operations as [MCP](https://modelcontextprotocol.io) tools. There
+is no server to write.
 
 ![A terminal recording, about 40 seconds long: the three-operation configuration for the National Weather Service API, "validate" listing three tools, "install" adding the server to Claude Code, and Claude Code answering a forecast question with those tools.](docs/demo/nws.gif)
 
