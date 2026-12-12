@@ -39,6 +39,7 @@
     "schema": "npm run build && node scripts/generate-schema.mjs",
     "smoke:pack": "node scripts/pack-smoke.mjs",
     "presets:check": "npm run build && node scripts/check-presets.mjs",
+    "measure:tokens": "npm run build && node scripts/measure-tool-tokens.mjs",
     "smoke:extension": "node scripts/build-extension.mjs",
     "smoke:keychain": "npm run build && node scripts/keychain-smoke.mjs"
   },
