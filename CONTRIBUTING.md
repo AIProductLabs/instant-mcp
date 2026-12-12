@@ -125,20 +125,21 @@ one with no prompts, which a desktop's may not be.
 
 ### Platforms and Node.js versions
 
-CI runs the tests, the build and `npm run smoke:pack` on Ubuntu and Windows, each on three
-versions of Node.js: 22.12.0, the minimum that `engines` in `package.json` declares, pinned exactly;
-the current LTS line; and the current release line. The audit, the release metadata check, lint,
-typecheck, the coverage floors and `npm run smoke:extension` run once, on Ubuntu with the current
-LTS.
+CI runs the tests, the build and `npm run smoke:pack` on Ubuntu, on three versions of Node.js:
+22.12.0, the minimum that `engines` in `package.json` declares, pinned exactly; the current LTS
+line; and the current release line. The audit, the release metadata check, lint, typecheck, the
+coverage floors and `npm run smoke:extension` run once, on the current LTS.
 
 The job `check` passes only when all of these passed. It is the CI status check the `main`
 ruleset requires, so the matrix can change without a change to the ruleset.
 
-macOS runs on demand, in the `macOS` workflow, on the current LTS: GitHub's hosted macOS runners
-often dropped jobs before their first step, which failed `check` for no fault in the change. Add
-the `macos` label to a pull request whose change could behave differently there (paths and file
-modes, processes and signals, the network, the keychain), or start the workflow by hand. It is not
-part of `check`. The `Keychain` workflow still runs on macOS for a change to the keychain code.
+macOS and Windows run on demand, in the `Other platforms` workflow, on the current LTS. Add the
+`macos` or `windows` label to a pull request whose change could behave differently there (paths
+and file modes, processes and signals, the network, the keychain, shells), or start the workflow
+by hand to run both. It is not part of `check`. GitHub's hosted macOS runners often dropped jobs
+before their first step, and neither platform has users asking for it yet; run both before a
+release that changes any of those areas. The `Keychain` workflow still runs on all three for a
+change to the keychain code.
 
 Two things keep the code inside what Node.js 22.12 supports:
 
