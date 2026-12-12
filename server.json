@@ -2,7 +2,7 @@
   "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
   "name": "io.github.AIProductLabs/instant-mcp",
   "title": "Instant MCP",
-  "description": "Turn an API you already have into a small, safe set of tools for an AI agent.",
+  "description": "Turn an OpenAPI API into an MCP server that gives AI assistants only the operations you choose.",
   "repository": {
     "url": "https://github.com/AIProductLabs/instant-mcp",
     "source": "github"
