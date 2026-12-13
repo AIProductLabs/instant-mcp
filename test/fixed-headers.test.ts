@@ -156,6 +156,19 @@ describe("api.headers: requests", () => {
     expect(api.requests).toHaveLength(0);
   });
 
+  it("are sent by a tool that has a name of its own, without the parameter", async () => {
+    const api = await server(strict);
+    writeDocument();
+    const raw = {
+      ...doc({ baseUrl: api.origin, headers: { [CLIENT]: "my-agent" } }),
+      operations: { listItems: { name: "items" } },
+    };
+    const runtime = await createRuntime(parse(raw), { env });
+    expect(runtime.tools.map((t) => t.name)).toEqual(["items"]);
+    expect(runtime.tools[0]?.inputSchema.required).toBeUndefined();
+    expect((await runtime.callTool("items", {})).ok).toBe(true);
+  });
+
   it("follow a redirect within api.baseUrl and none that leaves it", async () => {
     const other = await server((_req, res) => res.end("{}"));
     let location = "/v1/moved";

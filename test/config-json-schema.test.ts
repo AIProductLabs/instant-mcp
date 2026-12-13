@@ -178,6 +178,9 @@ describe("the schema and the loader agree", () => {
     "an operationId with punctuation": base({
       operations: { "repos/list-for-org": null },
     }),
+    "a name for a tool": base({
+      operations: { "repos/list-for-org": { name: "list_repos" } },
+    }),
     "a pinned source": base({
       api: {
         openapi: "openapi.json",
@@ -355,6 +358,13 @@ describe("the schema and the loader agree", () => {
     }),
     "allowWrite that is not a boolean": base({
       operations: { listPets: { allowWrite: "yes" } },
+    }),
+    "a tool name with a space": base({
+      operations: { listPets: { name: "list pets" } },
+    }),
+    "an empty tool name": base({ operations: { listPets: { name: "" } } }),
+    "a tool name that is too long": base({
+      operations: { listPets: { name: "x".repeat(129) } },
     }),
     "an operation's options as a string": base({
       operations: { listPets: "read" },

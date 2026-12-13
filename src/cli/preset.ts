@@ -403,7 +403,9 @@ export async function initPresetCommand(
       .filter((op) => selected.has(op.operationId))
       .map((op) => ({
         operationId: op.operationId,
-        toolName: toolNameFor(op.operationId),
+        toolName:
+          config.operations.get(op.operationId)?.name ??
+          toolNameFor(op.operationId),
         method: op.method,
         path: op.pathTemplate,
       })),

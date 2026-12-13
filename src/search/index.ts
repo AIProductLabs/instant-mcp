@@ -89,7 +89,7 @@ export function exposeTools(
     throw new CatalogError(
       taken.map(
         (tool) =>
-          `operationId ${quote(tool.operation.operationId)} maps to tool name ${quote(tool.name)}, which tools.mode: search uses itself; remove it from the allowlist or use tools.mode: direct`,
+          `operationId ${quote(tool.operation.operationId)} maps to tool name ${quote(tool.name)}, which tools.mode: search uses itself; give it another name with operations.<id>.name, remove it from the allowlist, or use tools.mode: direct`,
       ),
     );
 

@@ -74,6 +74,21 @@ operations:
 Then restart or reload your MCP client. The server reads the configuration once, when the client
 starts it.
 
+### 4. Give a tool a better name
+
+A tool is named after its operationId. When that says nothing, such as a hash a generator wrote,
+set `name`:
+
+```yaml
+operations:
+  3f2a9c0e5b7d41868e0f6a1c2d9b4e73: # GET /orders/{id}
+    name: get_order
+```
+
+The entry is still found by its operationId, and the logs keep it; the agent sees and calls
+`get_order`. The rules are in
+[Choosing a tool's name](../configuration.md#choosing-a-tools-name).
+
 ## Check it worked
 
 ```sh

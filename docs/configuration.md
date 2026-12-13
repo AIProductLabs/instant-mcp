@@ -85,6 +85,7 @@ store:
 | `operations`               | yes      | Mapping of operationId to options; at least one entry. An empty entry (`listPets:`) or `{}` means read access only.                                                                                                         |
 | `operations.<id>.allowWrite` | no     | `true` lets the operation use non-safe methods. Default `false`.                                                                                                                                                            |
 | `operations.<id>.access` | no | Only with `api.mcp`: `read` or `write`. Without it the tool is a write, whatever the MCP server says of it. With `api.openapi` the HTTP method decides, and the field is refused. |
+| `operations.<id>.name` | no | The name a client is given for the tool, in place of the one made from the operationId. 1 to 128 characters of `A-Z a-z 0-9 _ - .`. See [Choosing a tool's name](#choosing-a-tools-name). |
 | `operations.<id>.description` | no | The description a client is given for the tool, in place of the one from the API description or the MCP server. At most 4096 characters. |
 | `operations.<id>.response.select` | no | List of paths to keep in a successful JSON result; everything else is left out. See [Response shaping](#response-shaping). |
 | `operations.<id>.response.omit` | no  | List of paths to leave out of a successful JSON result. With `select` as well, `select` applies first. |
@@ -204,9 +205,25 @@ The rules in the table are published as a JSON Schema,
 ### How the allowlist becomes tools
 
 - Each allowlisted operationId must exist in the OpenAPI document. An operationId that is missing (or that was skipped while loading the document) stops startup with an error that names it.
-- An allowlisted operation becomes one MCP tool named after its operationId. Allowlist entries use the operationId exactly as the document writes it. The tool name is the operationId with every character outside `A-Z a-z 0-9 _ - .` replaced by `_`, cut to 128 characters: `repos/list-for-org` becomes the tool `repos_list-for-org`. If two allowlisted operationIds give the same tool name, startup fails with an error naming both; allowlist only one of them. Its arguments are the operation's path, query, and header parameters, plus `body` for a JSON request body. When two parameters in different locations share a name, both are renamed `<in>.<name>` (for example `path.id` and `query.id`). There is never an argument for the upstream URL or host.
+- An allowlisted operation becomes one MCP tool named after its operationId. Allowlist entries use the operationId exactly as the document writes it. The tool name is the operationId with every character outside `A-Z a-z 0-9 _ - .` replaced by `_`, cut to 128 characters: `repos/list-for-org` becomes the tool `repos_list-for-org`. If two allowlisted operationIds give the same tool name, startup fails with an error naming both; allowlist only one of them, or [give one another name](#choosing-a-tools-name). Its arguments are the operation's path, query, and header parameters, plus `body` for a JSON request body. When two parameters in different locations share a name, both are renamed `<in>.<name>` (for example `path.id` and `query.id`). There is never an argument for the upstream URL or host.
 - Write operations (any method other than GET, HEAD, or OPTIONS) are left out unless their entry sets `allowWrite: true`. The same check runs again on every call, so a write cannot be invoked by naming it directly.
 - Tool annotations such as `readOnlyHint` and `destructiveHint` come from the HTTP method. They are hints for clients and do not grant or deny anything.
+
+### Choosing a tool's name
+
+Some API descriptions have operationIds that say nothing, such as a hash. `name` gives the tool a name an agent can choose by:
+
+```yaml
+operations:
+  3f2a9c0e5b7d41868e0f6a1c2d9b4e73:
+    name: get_order
+```
+
+- The entry is still chosen by its operationId, and so are `tools.direct` and every other setting. Only the name clients see changes, in `tools/list`, in `tools/call`, and as the operation's id in [search mode](#search-mode). The old name is then an unknown tool.
+- The name is used exactly as written. One with another character, an empty one, or one longer than 128 characters is a configuration error. So is a name that another allowlisted operation has, whether that one was set with `name` or made from its operationId; the error names both operationIds.
+- It works the same with `api.mcp`: the MCP server is still called with its own name for the tool.
+- The log and `instant-mcp stats` keep the operationId, so a new name does not split the history of an operation.
+- Clients save permissions by tool name. After a change of name, a client asks again, and instructions that mention the old name need the new one.
 
 ### Search mode
 
@@ -228,9 +245,9 @@ tools:
 - **A call is the same call.** `call_operation` runs the operation through the steps its own tool would: the policy check, the argument validation, and the same upstream request. The result is the same.
 - **Writes stay tools of their own.** An operation that is a write (any method other than GET, HEAD, or OPTIONS, with `allowWrite: true`) is listed by its own name in both modes, so a client that asks for approval per tool still asks for every write. `call_operation` refuses it, and so it is marked read-only.
 - **`tools.direct` keeps named reads as tools too**, for the few an agent uses all the time. They are not in the search results; the agent already has them.
-- **An operation's id is its tool name**: the name it has in direct mode (see above), so `repos/list-for-org` is `repos_list-for-org`.
+- **An operation's id is its tool name**: the name it has in direct mode (see above), so `repos/list-for-org` is `repos_list-for-org`, and an operation with a `name` has that name.
 - **The search is plain text matching**, done in the server with no model and no network call. The query is split into words; an operation matches when a word matches its name, summary, tags, path, or description. Operations that match more of the words come first, then those that match in the name, then in the summary or tags, the path, and the description. The same query on the same configuration always gives the same list.
-- **Reserved names.** With `mode: search`, an allowlisted operation whose tool name is `search_operations`, `describe_operation`, or `call_operation` stops startup with an error.
+- **Reserved names.** With `mode: search`, an allowlisted operation whose tool name is `search_operations`, `describe_operation`, or `call_operation` stops startup with an error. Give it another name with `operations.<id>.name`.
 
 What it costs:
 
@@ -866,7 +883,7 @@ An AWS Lambda function (the package's `instant-mcp/lambda` entry, see [Deploy to
 
 Prints, as `NAME=value` lines on stdout, the variables that make `serve` from the environment expose what a read-only configuration exposes. `INSTANT_MCP_API` is `api.source.url`, or the path of the local document when the file records no URL; `INSTANT_MCP_API_SHA256` is the hash of the local document; `INSTANT_MCP_BASE_URL` is `api.baseUrl`. No secret is read or printed: stderr names the variables to set them in.
 
-A configuration that says something no variable can say is refused with exit status 1, and nothing is printed: an operation with `allowWrite: true` or a `response` section, `api.headers`, `server.cors`, more than one `server.auth` token, OAuth `requiredScopes`, `writeScopes` or `impliedScopes`, a `resource` that differs from the audience, or `allowPrivateNetwork`, a credential of type `oauth2-client-credentials`, and a credential sent another way than the OpenAPI document declares for the selected operations. A write operation listed without `allowWrite` is not exposed by the file and is left out.
+A configuration that says something no variable can say is refused with exit status 1, and nothing is printed: an operation with `allowWrite: true`, a `response` section or a `name` other than the one made from its operationId, `api.headers`, `server.cors`, more than one `server.auth` token, OAuth `requiredScopes`, `writeScopes` or `impliedScopes`, a `resource` that differs from the audience, or `allowPrivateNetwork`, a credential of type `oauth2-client-credentials`, and a credential sent another way than the OpenAPI document declares for the selected operations. A write operation listed without `allowWrite` is not exposed by the file and is left out.
 
 ### `instant-mcp fetch <url>`
 
