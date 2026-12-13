@@ -1,9 +1,9 @@
 import { execFileSync } from "node:child_process";
-import { mkdtemp, mkdir, stat, writeFile } from "node:fs/promises";
+import { mkdtemp, mkdir, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it } from "vitest";
 import {
   DEFAULT_MAX_DOCUMENT_BYTES,
   OpenApiFileSource,
@@ -15,11 +15,23 @@ import { readBoundedBytes } from "../../src/openapi/parse.js";
 const fixture = (name: string) =>
   fileURLToPath(new URL(`./fixtures/${name}`, import.meta.url));
 
+const dirs: string[] = [];
+async function tempDir(): Promise<string> {
+  const dir = await mkdtemp(join(tmpdir(), "instant-mcp-openapi-"));
+  dirs.push(dir);
+  return dir;
+}
+
+afterEach(async () => {
+  for (const dir of dirs.splice(0))
+    await rm(dir, { recursive: true, force: true });
+});
+
 async function tempFile(
   name: string,
   content: string | Buffer,
 ): Promise<string> {
-  const dir = await mkdtemp(join(tmpdir(), "instant-mcp-openapi-"));
+  const dir = await tempDir();
   const path = join(dir, name);
   await writeFile(path, content);
   return path;
@@ -146,7 +158,7 @@ describe("OpenApiFileSource", () => {
   });
 
   it("rejects a directory", async () => {
-    const dir = await mkdtemp(join(tmpdir(), "instant-mcp-openapi-"));
+    const dir = await tempDir();
     await mkdir(join(dir, "spec.yaml"));
     expect(
       (await loadError(new OpenApiFileSource(join(dir, "spec.yaml")))).code,
@@ -157,7 +169,7 @@ describe("OpenApiFileSource", () => {
   it.skipIf(process.platform === "win32")(
     "rejects a FIFO without blocking",
     async () => {
-      const dir = await mkdtemp(join(tmpdir(), "instant-mcp-openapi-"));
+      const dir = await tempDir();
       const path = join(dir, "spec.yaml");
       execFileSync("mkfifo", [path]);
       expect((await loadError(new OpenApiFileSource(path))).code).toBe(
