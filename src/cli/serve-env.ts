@@ -11,6 +11,7 @@
 //
 // The variables are read only here, and only when no configuration file is
 // given. With --config, none of them changes anything.
+import { toolNameFor } from "../catalog/index.js";
 import {
   ConfigError,
   DEFAULT_MAX_DOCUMENT_BYTES,
@@ -311,6 +312,10 @@ export async function envCommand(
       // The file does not expose it either: a write without allowWrite.
       notes.push(
         `${JSON.stringify(id)} is a write operation without allowWrite, which the file does not expose; it is left out`,
+      );
+    } else if (policy.name !== undefined && policy.name !== toolNameFor(id)) {
+      problems.push(
+        `operations: ${JSON.stringify(id)} has the name ${JSON.stringify(policy.name)}, and a name for a tool needs a configuration file`,
       );
     } else if (id !== id.trim() || id.includes(",") || /[\r\n]/.test(id)) {
       problems.push(

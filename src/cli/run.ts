@@ -687,11 +687,11 @@ the local OpenAPI document, so the hosted server stops if the document it
 downloads is another one.
 
 A configuration that says something no variable can say is refused, and
-nothing is printed: an operation with allowWrite: true or a response section,
-server.cors, several server.auth tokens, OAuth requiredScopes, writeScopes,
-impliedScopes or resource, per-person sign-in (server.auth.type: upstream), a
-store section, or a credential sent another way than the OpenAPI document
-declares.
+nothing is printed: an operation with allowWrite: true, a response section or
+a name of its own, server.cors, several server.auth tokens, OAuth
+requiredScopes, writeScopes, impliedScopes or resource, per-person sign-in
+(server.auth.type: upstream), a store section, or a credential sent another way
+than the OpenAPI document declares.
 
 Options:
   -c, --config <path>             Configuration file (YAML or JSON)

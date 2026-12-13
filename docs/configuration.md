@@ -864,7 +864,7 @@ An AWS Lambda function (the package's `instant-mcp/lambda` entry, see [Deploy to
 
 Prints, as `NAME=value` lines on stdout, the variables that make `serve` from the environment expose what a read-only configuration exposes. `INSTANT_MCP_API` is `api.source.url`, or the path of the local document when the file records no URL; `INSTANT_MCP_API_SHA256` is the hash of the local document; `INSTANT_MCP_BASE_URL` is `api.baseUrl`. No secret is read or printed: stderr names the variables to set them in.
 
-A configuration that says something no variable can say is refused with exit status 1, and nothing is printed: an operation with `allowWrite: true` or a `response` section, `server.cors`, more than one `server.auth` token, OAuth `requiredScopes`, `writeScopes` or `impliedScopes`, a `resource` that differs from the audience, or `allowPrivateNetwork`, a credential of type `oauth2-client-credentials`, and a credential sent another way than the OpenAPI document declares for the selected operations. A write operation listed without `allowWrite` is not exposed by the file and is left out.
+A configuration that says something no variable can say is refused with exit status 1, and nothing is printed: an operation with `allowWrite: true`, a `response` section or a `name` other than the one made from its operationId, `server.cors`, more than one `server.auth` token, OAuth `requiredScopes`, `writeScopes` or `impliedScopes`, a `resource` that differs from the audience, or `allowPrivateNetwork`, a credential of type `oauth2-client-credentials`, and a credential sent another way than the OpenAPI document declares for the selected operations. A write operation listed without `allowWrite` is not exposed by the file and is left out.
 
 ### `instant-mcp fetch <url>`
 

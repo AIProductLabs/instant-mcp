@@ -53,7 +53,9 @@ test/mcp-serve.test.ts`.
 - **FR-004**: In search mode, the names of the three search tools stay reserved, for a set name
   as for a derived one.
 - **FR-005**: Log entries and `stats` identify an operation by its operationId.
-- **FR-006**: Without `name`, nothing changes.
+- **FR-006**: `env --config` refuses a name other than the derived one, for an operation it would
+  print: no variable carries a name.
+- **FR-007**: Without `name`, nothing changes.
 
 ## Success Criteria *(mandatory)*
 
