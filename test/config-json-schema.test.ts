@@ -189,6 +189,13 @@ describe("the schema and the loader agree", () => {
         },
       },
     }),
+    "fixed headers": base({
+      api: {
+        openapi: "a.yaml",
+        baseUrl: "https://a.example",
+        headers: { "X-Client-Name": "my agent/1.0" },
+      },
+    }),
     "bearer credentials": base({
       credentials: { type: "bearer", env: "API_TOKEN" },
     }),
@@ -316,6 +323,27 @@ describe("the schema and the loader agree", () => {
         openapi: "a.yaml",
         baseUrl: "https://a.example",
         source: { url: "https://a.example/o.json", sha256: "abc" },
+      },
+    }),
+    "a fixed header with a line break": base({
+      api: {
+        openapi: "a.yaml",
+        baseUrl: "https://a.example",
+        headers: { "X-Client-Name": "a\nb" },
+      },
+    }),
+    "a fixed header that is a number": base({
+      api: {
+        openapi: "a.yaml",
+        baseUrl: "https://a.example",
+        headers: { "X-Api-Version": 2 },
+      },
+    }),
+    "a fixed header with a name that is not one": base({
+      api: {
+        openapi: "a.yaml",
+        baseUrl: "https://a.example",
+        headers: { "X Client": "a" },
       },
     }),
     "missing operations": without("operations"),

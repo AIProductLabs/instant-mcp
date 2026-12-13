@@ -148,6 +148,7 @@ import {
 import { CONFIG_FILE_NAME, URL_SCHEME } from "./init.js";
 import { DEFAULT_SERVER_TOKEN_ENV } from "./connect.js";
 import { modeCosts, summaryJson, summaryLines } from "./summary.js";
+import { missingHeaderWarnings } from "./header-check.js";
 import { responsePathWarnings } from "./response-check.js";
 import { readVersion } from "./version.js";
 
@@ -2194,6 +2195,10 @@ async function validate(
   }
   for (const line of responsePathWarnings(config, runtime.description)) {
     out.warn({ code: "response-path-unmatched", message: line });
+    io.stderr(`instant-mcp validate: warning: ${line}\n`);
+  }
+  for (const line of missingHeaderWarnings(config, runtime.catalog)) {
+    out.warn({ code: "header-not-configured", message: line });
     io.stderr(`instant-mcp validate: warning: ${line}\n`);
   }
   return out.end(0);

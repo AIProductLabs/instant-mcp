@@ -12,6 +12,7 @@ import {
   type SchemaBudget,
 } from "./refs.js";
 import { documentedResponse } from "./response-schema.js";
+import { documentedSecurity } from "./security.js";
 import {
   hasUnsafeNameChars,
   MAX_DESCRIPTION_LENGTH,
@@ -443,6 +444,7 @@ function normalizeOperation(ctx: OperationContext): NormalizedOperation {
 
   const tags = normalizeTags(operation["tags"]);
   const response = documentedResponse(root, operation, ctx.swagger2);
+  const security = documentedSecurity(root, operation, ctx.swagger2);
 
   return {
     operationId,
@@ -456,6 +458,7 @@ function normalizeOperation(ctx: OperationContext): NormalizedOperation {
     ...(requestBody !== undefined && { requestBody }),
     isWrite: !READ_METHODS.has(method),
     ...(response !== undefined && { documentedResponse: response }),
+    ...(security !== undefined && { documentedSecurity: security }),
   };
 }
 

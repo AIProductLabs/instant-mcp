@@ -323,6 +323,11 @@ export async function envCommand(
   if (operations.length === 0 && problems.length === 0)
     problems.push("operations: the file exposes no read operation");
 
+  if (config.api.headers !== undefined)
+    problems.push(
+      "api.headers: no variable states headers to send with every request",
+    );
+
   if (config.tools?.mode === "search")
     problems.push(
       "tools.mode: no variable selects search mode; from the environment every operation is a tool of its own",

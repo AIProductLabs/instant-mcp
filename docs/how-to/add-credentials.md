@@ -38,6 +38,21 @@ operation.
 Do not put the secret itself in the file. A field such as `token` or `value` is rejected as an
 unknown field.
 
+If the API also needs a header that is not a secret, such as the name of the client or the version
+of the API, add it under `api.headers`:
+
+```yaml
+api:
+  openapi: ./openapi.json
+  baseUrl: https://api.example.com
+  headers:
+    X-Client-Name: my-agent
+```
+
+The value is in the file as it is, so never put a key or token there. `validate` warns when the
+description asks for a second header that the configuration does not send. See
+[Fixed headers](../configuration.md#fixed-headers).
+
 ### 2. Pass the variable from your client
 
 Most clients do not forward your shell environment to the servers they start, so setting the

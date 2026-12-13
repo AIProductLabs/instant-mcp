@@ -138,7 +138,7 @@ export function parseConfig(
     });
   }
 
-  // The same for the two mappings of the sign-in mode. A claim that
+  // The same for the other mappings with free keys. A claim that
   // disappeared from `allow.claims` would admit people it was meant to keep
   // out.
   for (const path of PROTO_GUARDED) {
@@ -176,6 +176,21 @@ export function parseConfig(
           "must use https; plain http is accepted only with http.allowPrivateNetwork: true",
       },
     ]);
+  }
+  if (credentials?.type === "header") {
+    const used = credentials.header.toLowerCase();
+    const same = Object.keys(parsed.api.headers ?? {}).filter(
+      (name) => name.toLowerCase() === used,
+    );
+    if (same.length > 0)
+      throw new ConfigError(
+        source,
+        same.map((name) => ({
+          path: formatPath(["api", "headers", name]),
+          message:
+            "must not be the header named by credentials.header, which carries the credential",
+        })),
+      );
   }
   // First: with an MCP server, per-person sign-in is not half configured,
   // it is not available.
@@ -240,6 +255,9 @@ export function parseConfig(
             // apiShapeIssues stopped a document that has neither.
             openapi: resolve(dirname(source), parsed.api.openapi ?? ""),
             baseUrl: parsed.api.baseUrl ?? "",
+            ...(parsed.api.headers !== undefined && {
+              headers: parsed.api.headers,
+            }),
             maxDocumentBytes: parsed.api.maxDocumentBytes,
             ...(parsed.api.source !== undefined && {
               source: {
@@ -267,6 +285,7 @@ export function parseConfig(
 
 /** Mappings whose keys Zod's record parser would drop without a message. */
 const PROTO_GUARDED: readonly (readonly string[])[] = [
+  ["api", "headers"],
   ["server", "auth", "allow", "claims"],
   ["server", "auth", "provider", "authorizationParams"],
 ];
@@ -322,7 +341,7 @@ function apiShapeIssues(doc: unknown): ConfigIssue[] {
     return ["openapi", "baseUrl"]
       .filter((key) => !has(key))
       .map((key) => ({ path: `api.${key}`, message: "is required" }));
-  return ["openapi", "baseUrl", "source"]
+  return ["openapi", "baseUrl", "headers", "source"]
     .filter((key) => has(key))
     .map((key) => ({
       path: `api.${key}`,

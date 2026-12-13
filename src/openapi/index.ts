@@ -29,6 +29,7 @@ export {
   type DocumentedResponse,
   type PathMatch,
 } from "./response-schema.js";
+export type { SecurityAlternative } from "./security.js";
 export { detectFormat, isSwagger2, openApi3View } from "./swagger2.js";
 export { DEFAULT_RESOLVE_LIMITS, type ResolveLimits } from "./refs.js";
 export {

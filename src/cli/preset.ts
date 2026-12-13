@@ -330,7 +330,13 @@ export async function initPresetCommand(
     );
   let catalog: ToolCatalog;
   try {
-    catalog = buildToolCatalog({ description, operations: config.operations });
+    catalog = buildToolCatalog({
+      description,
+      operations: config.operations,
+      ...(config.api.headers !== undefined && {
+        fixedHeaders: config.api.headers,
+      }),
+    });
   } catch (error) {
     if (!(error instanceof CatalogError)) throw error;
     return outOfDate(error.issues);

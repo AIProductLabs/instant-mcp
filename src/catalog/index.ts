@@ -158,6 +158,11 @@ export interface BuildToolCatalogOptions<
   readonly description: ApiDescription<O>;
   /** The validated allowlist (`RuntimeConfig.operations`). */
   readonly operations: ReadonlyMap<string, OperationPolicy>;
+  /**
+   * `api.headers`: what the server sends by itself with every request. A
+   * header parameter of the same name is not an argument of any tool.
+   */
+  readonly fixedHeaders?: Readonly<Record<string, string>>;
   /** Defaults to an `AllowlistPolicyProvider` over `operations`. */
   readonly policy?: PolicyProvider;
 }
@@ -174,6 +179,9 @@ export function buildToolCatalog<O extends Operation = NormalizedOperation>(
   const { description, operations } = options;
   const policy = options.policy ?? new AllowlistPolicyProvider(operations);
   const issues: string[] = [];
+  const fixed = new Set(
+    Object.keys(options.fixedHeaders ?? {}).map((name) => name.toLowerCase()),
+  );
 
   const byId = new Map<string, O>();
   for (const operation of description.operations) {
@@ -224,7 +232,8 @@ export function buildToolCatalog<O extends Operation = NormalizedOperation>(
       continue;
     }
     // A tool is of the kind of its operation, which `O` names.
-    const tool = buildTool(operation, issues) as CatalogTool<O> | undefined;
+    const tool = buildTool(withoutFixedHeaders(operation, fixed), issues) as
+      CatalogTool<O> | undefined;
     if (tool === undefined) continue;
     // The operator's own text for the tool, in place of the upstream's. It
     // was cleaned when the configuration was read.
@@ -254,6 +263,24 @@ export function buildToolCatalog<O extends Operation = NormalizedOperation>(
     excluded: Object.freeze(excluded),
     get: (name: string) => index.get(name),
   });
+}
+
+/**
+ * The operation without the header parameters whose value is fixed. The tool
+ * keeps this operation, so neither its schema nor the check of its arguments
+ * knows them, also when the description says they are required.
+ */
+function withoutFixedHeaders(
+  operation: Operation,
+  fixed: ReadonlySet<string>,
+): Operation {
+  if (operation.kind === "mcp") return operation;
+  const parameters = operation.parameters.filter(
+    (p) => p.in !== "header" || !fixed.has(p.name.toLowerCase()),
+  );
+  return parameters.length === operation.parameters.length
+    ? operation
+    : { ...operation, parameters };
 }
 
 /**

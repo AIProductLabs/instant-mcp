@@ -89,6 +89,11 @@ export interface ApiExecutorOptions {
   readonly baseUrl: string;
   readonly http: HttpSettings;
   /**
+   * Validated `api.headers`: sent with every request to `baseUrl`, in place
+   * of a header parameter of the same name. Not secret, so not redacted.
+   */
+  readonly headers?: Readonly<Record<string, string>>;
+  /**
    * The `response` section of each operation that has one, by operationId.
    * It shapes that operation's successful JSON results.
    */
@@ -296,9 +301,12 @@ export class ApiExecutor {
       if (prepared.body !== undefined)
         headers["content-type"] = "application/json";
 
+      for (const [name, value] of Object.entries(this.options.headers ?? {}))
+        setOwn(headers, name.toLowerCase(), value);
+
       const applied = await credential();
       if ("refused" in applied) return applied;
-      // The credential wins over a header parameter of the same name.
+      // The credential wins over any other header of the same name.
       for (const [name, value] of Object.entries(applied.headers))
         setOwn(headers, name.toLowerCase(), value);
 

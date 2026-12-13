@@ -37,6 +37,18 @@ const RESERVED_HEADERS = new Set([
   "proxy-authorization",
   "cookie",
 ]);
+// Headers `api.headers` must not set besides those: Instant MCP sends its own
+// value, or reads the answer in the one form it asked for.
+const OWN_HEADERS = new Set([
+  "accept",
+  "accept-encoding",
+  "content-type",
+  "expect",
+  "user-agent",
+]);
+// Visible ASCII with spaces and tabs inside, and not at either end.
+const FIXED_HEADER_VALUE = /^[\x21-\x7e]([\t\x20-\x7e]*[\x21-\x7e])?$/;
+const MAX_HEADER_NAME_LENGTH = 128;
 const URL_SCHEME = /^[A-Za-z][A-Za-z0-9+.-]*:\/\//;
 
 /** True when `credentials.env` accepts this name. */
@@ -363,6 +375,47 @@ const headerName = z
   .regex(HEADER_NAME, { error: "must be a valid HTTP header name" })
   .refine((v) => !RESERVED_HEADERS.has(v.toLowerCase()), {
     error: "must not be a header managed by the HTTP client",
+  });
+
+/**
+ * Headers sent with every API request. The name is the key, so an error names
+ * the header by its path and never quotes the value. That a name is not the
+ * one `credentials` uses is checked by the loader, which sees both sections.
+ */
+const fixedHeaders = z
+  .record(
+    z
+      .string()
+      .regex(HEADER_NAME, { error: "must be a valid HTTP header name" })
+      .max(MAX_HEADER_NAME_LENGTH, { error: "is too long" }),
+    z
+      .string({ error: "must be a string; write a number or a date in quotes" })
+      .max(2048, { error: "is too long" })
+      .regex(FIXED_HEADER_VALUE, {
+        error:
+          "must be printable ASCII without line breaks, not empty, and with no space at either end",
+      })
+      .describe(
+        "The value sent in the header named by the key. It is not a secret: use credentials for one.",
+      ),
+    { error: "must be a mapping of header names to strings" },
+  )
+  .superRefine((value, ctx) => {
+    const seen = new Set<string>();
+    for (const name of Object.keys(value)) {
+      const lower = name.toLowerCase();
+      const message =
+        lower === "authorization"
+          ? "must not be set here; use the credentials section, which keeps the secret out of this file"
+          : RESERVED_HEADERS.has(lower) || OWN_HEADERS.has(lower)
+            ? "must not be a header managed by the HTTP client"
+            : seen.has(lower)
+              ? "is given twice; header names do not differ by case"
+              : undefined;
+      seen.add(lower);
+      if (message !== undefined)
+        ctx.addIssue({ code: "custom", path: [name], message });
+    }
   });
 
 /** The `credentials.type` that obtains its token from a token endpoint. */
@@ -1641,6 +1694,11 @@ export const configDocumentSchema = z.strictObject({
           .describe(
             "The only upstream destination: an absolute http or https URL with an optional port and base path. No user info, query, or fragment. Tool arguments cannot change it. Required unless api.mcp is set.",
           ),
+        headers: fixedHeaders.optional().meta({
+          title: "api.headers",
+          description:
+            "Headers sent with every request to api.baseUrl, next to the credential, such as the client name or the API version an API asks for. The values are not secret: they are in this file as they are, and are not redacted. Use credentials for a secret. Not Authorization, the header credentials uses, or a header the HTTP client manages (Host, Content-Type, Accept, User-Agent, and similar). Not with api.mcp.",
+        }),
         maxDocumentBytes: positiveInt(MAX_DOCUMENT_BYTES_LIMIT, "bytes")
           .optional()
           .default(DEFAULT_MAX_DOCUMENT_BYTES)
@@ -1655,7 +1713,7 @@ export const configDocumentSchema = z.strictObject({
         mcp: apiMcp.optional().meta({
           title: "api.mcp",
           description:
-            "An MCP server as the upstream, in place of an API: its address, the snapshot of its tool definitions, and the hash the snapshot is pinned to. Written by 'instant-mcp init --mcp', and updated by 'instant-mcp refresh --write'. Not with openapi, baseUrl or source.",
+            "An MCP server as the upstream, in place of an API: its address, the snapshot of its tool definitions, and the hash the snapshot is pinned to. Written by 'instant-mcp init --mcp', and updated by 'instant-mcp refresh --write'. Not with openapi, baseUrl, headers or source.",
         }),
       },
       { error: "must be a mapping with openapi and baseUrl, or with mcp" },
@@ -1678,6 +1736,7 @@ export const configDocumentSchema = z.strictObject({
                 mcp: {},
                 openapi: false,
                 baseUrl: false,
+                headers: false,
                 source: false,
               },
               required: ["mcp"],
@@ -1980,6 +2039,11 @@ export interface OpenApiSettings {
   readonly openapi: string;
   /** Normalized upstream origin plus optional base path, without trailing slash. */
   readonly baseUrl: string;
+  /**
+   * Headers sent with every request to `baseUrl`, by name as written. Not
+   * secret, and never one the credential uses.
+   */
+  readonly headers?: Readonly<Record<string, string>>;
   /** Largest OpenAPI document accepted, in bytes. Defaults to 5 MiB. */
   readonly maxDocumentBytes?: number;
   /** Download origin and pinned hash of the document, when recorded. */
@@ -2006,6 +2070,7 @@ export interface McpApiSettings {
   readonly maxDocumentBytes?: number;
   readonly openapi?: undefined;
   readonly baseUrl?: undefined;
+  readonly headers?: undefined;
   readonly source?: undefined;
 }
 
