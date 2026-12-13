@@ -3,6 +3,7 @@
  * "Provider boundaries" -> "API descriptions").
  */
 import type { DocumentedResponse } from "./response-schema.js";
+import type { SecurityAlternative } from "./security.js";
 
 /** A JSON Schema value as it will appear in generated tool metadata. */
 export type JsonSchema = boolean | { readonly [keyword: string]: unknown };
@@ -80,6 +81,12 @@ export interface NormalizedOperation {
    * it gives any. Only `validate` reads them, to check response paths.
    */
   readonly documentedResponse?: DocumentedResponse;
+  /**
+   * The headers the description's `security` asks for, one entry for each
+   * alternative. Absent when a call needs none. Only `validate` reads it, to
+   * say which header the configuration does not send.
+   */
+  readonly documentedSecurity?: readonly SecurityAlternative[];
 }
 
 /**

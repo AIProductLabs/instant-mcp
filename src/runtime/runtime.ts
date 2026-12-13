@@ -430,6 +430,9 @@ export async function createRuntime(options: RuntimeOptions): Promise<Runtime> {
     description,
     operations: config.operations,
     policy,
+    ...(config.api.headers !== undefined && {
+      fixedHeaders: config.api.headers,
+    }),
   });
   const responses = new Map(
     [...config.operations].flatMap(([id, policy]) =>
@@ -456,6 +459,9 @@ export async function createRuntime(options: RuntimeOptions): Promise<Runtime> {
             http: new ApiExecutor({
               baseUrl: config.api.baseUrl,
               http: config.http,
+              ...(config.api.headers !== undefined && {
+                headers: config.api.headers,
+              }),
               ...(responses.size > 0 && { responses }),
               ...(options.httpClient !== undefined && {
                 httpClient: options.httpClient,

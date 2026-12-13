@@ -51,6 +51,10 @@ These follow `Invalid configuration in <file>:`, one per line, each starting wit
 | `unknown field '...'`                                      | The field is not part of the schema: a typo, wrong indentation, a secret written in the file (`credentials: unknown field 'token'`), or a field from a newer version than the one you run. Compare with the [field list](../configuration.md#fields). |
 | `api.openapi: must be a local file path, not a URL`        | Download the description and give the path of the file.                                                                                                                                                 |
 | `api.baseUrl: must be an absolute URL`, `must use http or https`, `must not contain a query`, `must not contain a fragment` | Write the base URL as scheme, host, optional port, and optional base path, for example `https://api.example.com/v1`. The same messages appear when `INSTANT_MCP_BASE_URL` is set to a bad value. |
+| `api.headers.Authorization: must not be set here; ...` | The value would be a secret in the file. Use a [`credentials` section](add-credentials.md). |
+| `api.headers["..."]: must not be the header named by credentials.header, ...` | The credential is sent in that header. Remove it from `api.headers`. |
+| `api.headers["..."]: must not be a header managed by the HTTP client` | Instant MCP sets that header itself. Remove it. |
+| `api.headers["..."]: must be a string; ...`, `must be printable ASCII without line breaks, ...` | Write the value on one line, and a number in quotes: `X-Api-Version: "2"`. |
 | `operations: no operations selected; list at least one operationId`            | List at least one operationId. In a file written by `init`, remove the `# ` in front of the operations you want: [Start from an API URL](start-from-an-api-url.md#when-the-api-has-many-operations).     |
 | `operations.<id>.allowWrite: must be true or false`        | Write `true` or `false`, without quotes.                                                                                                                                                                |
 | `operations.<id>.name: must be 1 to 128 letters (A-Z, a-z), digits, '_', '-' or '.'` | A tool name cannot have a space, a slash or any other character. See [Choosing a tool's name](../configuration.md#choosing-a-tools-name). |
@@ -243,6 +247,10 @@ These follow `Cannot build the tool catalog:`.
   path is valid, but the description has no such field in a successful JSON response of that
   operation, so the path will probably keep (or drop) nothing. See
   [Return only the fields an agent needs](shape-a-response.md#3-check-the-paths).
+- `warning: operation "..." needs the headers ... together, ..., and the configuration does not send
+  ...` comes from `validate`. The description asks for more than one header in a request. Add the
+  one that is missing under [`api.headers`](../configuration.md#fixed-headers) if its value is not
+  a secret. Until then the API will probably refuse the call.
 - `warning: the tool "..." changed at the MCP server since it was pinned (description)` comes
   from `serve` with [`api.mcp`](../configuration.md#an-mcp-server-as-the-upstream). The MCP
   server now defines the tool otherwise than you approved it, and calls to it are answered with

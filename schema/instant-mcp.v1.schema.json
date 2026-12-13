@@ -25,6 +25,22 @@
           "description": "The only upstream destination: an absolute http or https URL with an optional port and base path. No user info, query, or fragment. Tool arguments cannot change it. Required unless api.mcp is set.",
           "type": "string"
         },
+        "headers": {
+          "title": "api.headers",
+          "description": "Headers sent with every request to api.baseUrl, next to the credential, such as the client name or the API version an API asks for. The values are not secret: they are in this file as they are, and are not redacted. Use credentials for a secret. Not Authorization, the header credentials uses, or a header the HTTP client manages (Host, Content-Type, Accept, User-Agent, and similar). Not with api.mcp.",
+          "type": "object",
+          "propertyNames": {
+            "type": "string",
+            "maxLength": 128,
+            "pattern": "^[!#$%&'*+.^_`|~0-9A-Za-z-]+$"
+          },
+          "additionalProperties": {
+            "type": "string",
+            "maxLength": 2048,
+            "pattern": "^[\\x21-\\x7e]([\\t\\x20-\\x7e]*[\\x21-\\x7e])?$",
+            "description": "The value sent in the header named by the key. It is not a secret: use credentials for one."
+          }
+        },
         "maxDocumentBytes": {
           "default": 5242880,
           "description": "Largest OpenAPI document to load, in bytes. Raise it for large descriptions such as GitHub's or Stripe's. With api.mcp: the largest snapshot, and the largest tool list 'refresh' reads.",
@@ -54,7 +70,7 @@
         },
         "mcp": {
           "title": "api.mcp",
-          "description": "An MCP server as the upstream, in place of an API: its address, the snapshot of its tool definitions, and the hash the snapshot is pinned to. Written by 'instant-mcp init --mcp', and updated by 'instant-mcp refresh --write'. Not with openapi, baseUrl or source.",
+          "description": "An MCP server as the upstream, in place of an API: its address, the snapshot of its tool definitions, and the hash the snapshot is pinned to. Written by 'instant-mcp init --mcp', and updated by 'instant-mcp refresh --write'. Not with openapi, baseUrl, headers or source.",
           "type": "object",
           "properties": {
             "url": {
@@ -112,6 +128,7 @@
                 "mcp": {},
                 "openapi": false,
                 "baseUrl": false,
+                "headers": false,
                 "source": false
               },
               "required": [

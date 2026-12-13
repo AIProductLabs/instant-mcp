@@ -73,6 +73,8 @@ store:
 | `version`                  | yes      | Must be `1`.                                                                                                                                                                                                                |
 | `api.openapi`              | unless `api.mcp` | Path to a local OpenAPI 3.0 or 3.1 or [Swagger 2.0](#swagger-20-descriptions) document. URLs are rejected. Relative paths resolve from the directory of the configuration file.                                                                                                   |
 | `api.baseUrl`              | unless `api.mcp` | Absolute `http` or `https` URL: scheme, host, optional port, optional base path. No user info, query, or fragment. A trailing slash is removed.                                                                              |
+| `api.headers` | no | Map of headers sent with every request to `api.baseUrl`, next to the credential. The values are **not secret**: use `credentials` for a secret. Not with `api.mcp`. See [Fixed headers](#fixed-headers). |
+| `api.headers.<id>` | no | `<id>` is here the header's name. The value is a string of 1 to 2048 printable ASCII characters, without a line break and without a space at either end; write a number in quotes. Rejected: `Authorization`, the header `credentials` uses, the headers the HTTP client manages (`Host`, `Content-Length`, `Connection`, `Cookie`, `Content-Type`, `Accept`, `Accept-Encoding`, `User-Agent`, and similar), and a name given twice. |
 | `api.maxDocumentBytes`     | no       | Largest OpenAPI document to load, in bytes. Integer from 1 to 67108864 (64 MiB). Default 5242880 (5 MiB). Raise it for large descriptions such as GitHub's or Stripe's. The `--max-document-bytes` option of `serve` and `validate` overrides it. |
 | `api.source.url`           | with `api.source` | The `http` or `https` URL the document was downloaded from. No user info or fragment. Only `instant-mcp refresh` contacts it; `serve` and `validate` never do. |
 | `api.source.sha256`        | no       | SHA-256 of the local document, as 64 hexadecimal characters. When set, `serve` and `validate` hash the file at `api.openapi` and stop if it differs. See [Downloading and pinning a description](#downloading-and-pinning-a-description). |
@@ -144,6 +146,23 @@ store:
 | `store.deleteUnusedAfterDays` | no    | A record that nothing read or wrote for this many days is deleted, whatever its own expiry. A whole number from 1 to 3650. Default `90`. |
 
 Fields not listed above are rejected. Because of that, a secret placed inline (for example `credentials.value` or `token`) causes an error instead of being ignored.
+
+### Fixed headers
+
+Some APIs need a header on every request that is not a secret: the name of the client, the version of the app, or the version of the API. In an OpenAPI document this is often a `security` requirement with two schemes that apply together. `api.headers` states such headers:
+
+```yaml
+api:
+  openapi: ./openapi.json
+  baseUrl: https://api.example.com
+  headers:
+    X-Client-Name: my-agent
+```
+
+- **The values are not secret.** They are in the file as they are, and they are not redacted from a tool result. Put a secret in `credentials`. One configuration sends one secret; an API that needs two in one request is not supported.
+- **Where they go.** With every request to `api.baseUrl`, for reads and writes, and to no other address: a redirect that leaves `api.baseUrl` is refused, and `credentials.tokenUrl` does not get them.
+- **They replace a parameter.** When an operation has a header parameter with the same name (in any case), the fixed value is sent and the tool does not offer the parameter.
+- **`validate` says when one is missing.** It warns (`header-not-configured` with `--json`) when an exposed operation needs several headers together and the configuration does not send all of them.
 
 ### OAuth client credentials
 
@@ -864,7 +883,7 @@ An AWS Lambda function (the package's `instant-mcp/lambda` entry, see [Deploy to
 
 Prints, as `NAME=value` lines on stdout, the variables that make `serve` from the environment expose what a read-only configuration exposes. `INSTANT_MCP_API` is `api.source.url`, or the path of the local document when the file records no URL; `INSTANT_MCP_API_SHA256` is the hash of the local document; `INSTANT_MCP_BASE_URL` is `api.baseUrl`. No secret is read or printed: stderr names the variables to set them in.
 
-A configuration that says something no variable can say is refused with exit status 1, and nothing is printed: an operation with `allowWrite: true`, a `response` section or a `name` other than the one made from its operationId, `server.cors`, more than one `server.auth` token, OAuth `requiredScopes`, `writeScopes` or `impliedScopes`, a `resource` that differs from the audience, or `allowPrivateNetwork`, a credential of type `oauth2-client-credentials`, and a credential sent another way than the OpenAPI document declares for the selected operations. A write operation listed without `allowWrite` is not exposed by the file and is left out.
+A configuration that says something no variable can say is refused with exit status 1, and nothing is printed: an operation with `allowWrite: true`, a `response` section or a `name` other than the one made from its operationId, `api.headers`, `server.cors`, more than one `server.auth` token, OAuth `requiredScopes`, `writeScopes` or `impliedScopes`, a `resource` that differs from the audience, or `allowPrivateNetwork`, a credential of type `oauth2-client-credentials`, and a credential sent another way than the OpenAPI document declares for the selected operations. A write operation listed without `allowWrite` is not exposed by the file and is left out.
 
 ### `instant-mcp fetch <url>`
 
