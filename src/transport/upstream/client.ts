@@ -246,6 +246,7 @@ export class McpUpstreamClient implements UpstreamClient {
       secrets: [...(options.secrets ?? [])],
       onDispatch: options.onDispatch,
       beforeDispatch: options.beforeDispatch,
+      beforeRepeat: options.beforeRepeat,
     };
     // Every value read from the store while the request ran is redacted too,
     // whether or not the provider lists it.
@@ -285,6 +286,7 @@ export class McpUpstreamClient implements UpstreamClient {
             `the upstream MCP server answered HTTP ${failure.status}`,
             failure.status,
           );
+        context.beforeRepeat?.();
       }
     }
   }

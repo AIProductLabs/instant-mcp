@@ -94,6 +94,11 @@ export class DefinitionCheck {
     return this.#pinned.has(name);
   }
 
+  /** What was found changed in the tool, when that is known already. */
+  refusal(name: string): ChangedDefinition | undefined {
+    return this.#refused.get(name);
+  }
+
   /** The tools found changed or gone so far. */
   get refused(): readonly ChangedDefinition[] {
     return [...this.#refused.values()];

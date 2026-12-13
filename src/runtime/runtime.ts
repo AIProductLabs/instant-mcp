@@ -13,6 +13,7 @@ import type {
 } from "../config/index.js";
 import {
   ApiExecutor,
+  CallLimiter,
   credentialProviderFor,
   errorResult,
   noopLogger,
@@ -449,12 +450,23 @@ export async function createRuntime(options: RuntimeOptions): Promise<Runtime> {
             httpClient: options.httpClient,
           }),
         }));
+  // One for the runtime, and so for every caller of the process.
+  const callLimiter =
+    config.http.maxCallsPerMinute === undefined
+      ? undefined
+      : new CallLimiter(config.http.maxCallsPerMinute);
   const executor =
     options.executor ??
     executorByKind(
       // A configuration names an API or an MCP server.
       config.api.mcp !== undefined
-        ? await mcpExecutors(config.api.mcp, catalog, responses, options)
+        ? await mcpExecutors(
+            config.api.mcp,
+            catalog,
+            responses,
+            options,
+            callLimiter,
+          )
         : {
             http: new ApiExecutor({
               baseUrl: config.api.baseUrl,
@@ -463,6 +475,7 @@ export async function createRuntime(options: RuntimeOptions): Promise<Runtime> {
                 headers: config.api.headers,
               }),
               ...(responses.size > 0 && { responses }),
+              ...(callLimiter !== undefined && { callLimiter }),
               ...(options.httpClient !== undefined && {
                 httpClient: options.httpClient,
               }),
@@ -492,6 +505,7 @@ async function mcpExecutors(
   catalog: ToolCatalog<Operation>,
   responses: ReadonlyMap<string, ResponseOptions>,
   options: RuntimeOptions,
+  callLimiter: CallLimiter | undefined,
 ): Promise<KindExecutors> {
   const client = options.upstreamClient;
   if (client === undefined) return {};
@@ -505,6 +519,7 @@ async function mcpExecutors(
         operation.kind === "mcp" ? [operation] : [],
       ),
       ...(responses.size > 0 && { responses }),
+      ...(callLimiter !== undefined && { callLimiter }),
       ...(options.logger !== undefined && { logger: options.logger }),
       ...(options.notify !== undefined && { notify: options.notify }),
     }),

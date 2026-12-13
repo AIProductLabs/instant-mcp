@@ -413,6 +413,12 @@
           "exclusiveMinimum": 0,
           "maximum": 104857600
         },
+        "maxCallsPerMinute": {
+          "description": "Most calls sent to the API, or to the MCP server of api.mcp, in any 60 seconds, for all callers of this process together. A call above the limit sends no request, and the agent is told in how many seconds it can try again. Default: no limit.",
+          "type": "integer",
+          "exclusiveMinimum": 0,
+          "maximum": 10000
+        },
         "allowPrivateNetwork": {
           "default": false,
           "description": "Set true only for a legitimate private API. It allows upstream addresses that are private, loopback, or link-local.",

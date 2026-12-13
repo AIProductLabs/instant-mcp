@@ -24,6 +24,8 @@ export const DEFAULT_TIMEOUT_MS = 30_000;
 export const MAX_TIMEOUT_MS = 300_000;
 export const DEFAULT_MAX_RESPONSE_BYTES = 5 * 1024 * 1024;
 export const MAX_RESPONSE_BYTES_LIMIT = 100 * 1024 * 1024;
+/** The highest `http.maxCallsPerMinute`. */
+const MAX_CALLS_PER_MINUTE_LIMIT = 10_000;
 
 const ENV_VAR_NAME = /^[A-Za-z_][A-Za-z0-9_]*$/;
 // RFC 9110 token characters.
@@ -651,6 +653,11 @@ const http = z
       .default(DEFAULT_MAX_RESPONSE_BYTES)
       .describe(
         "Largest upstream response body returned to the agent, in bytes. A longer body is cut off.",
+      ),
+    maxCallsPerMinute: positiveInt(MAX_CALLS_PER_MINUTE_LIMIT, "calls")
+      .optional()
+      .describe(
+        "Most calls sent to the API, or to the MCP server of api.mcp, in any 60 seconds, for all callers of this process together. A call above the limit sends no request, and the agent is told in how many seconds it can try again. Default: no limit.",
       ),
     allowPrivateNetwork: z
       .boolean({ error: "must be true or false" })
@@ -1883,6 +1890,8 @@ export function credentialEnvNames(ref: CredentialsRef): readonly string[] {
 export interface HttpSettings {
   readonly timeoutMs: number;
   readonly maxResponseBytes: number;
+  /** Most calls in any 60 seconds. Absent: no limit. */
+  readonly maxCallsPerMinute?: number | undefined;
   readonly allowPrivateNetwork: boolean;
 }
 

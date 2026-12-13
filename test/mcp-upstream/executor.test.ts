@@ -1087,3 +1087,70 @@ describe("the executor on its own", () => {
     await bare.close?.();
   });
 });
+
+describe("http.maxCallsPerMinute (specs/219-call-limit)", () => {
+  it("refuses a call above it before anything is sent, the comparison included", async () => {
+    // A comparison before every call, so that one more would be seen.
+    const { upstream, runtime, log } = await setup({
+      verifySeconds: 0,
+      http: { maxCallsPerMinute: 3 },
+    });
+    const results = await Promise.all(
+      [1, 2, 3, 4, 5].map((id) =>
+        runtime.callTool("get_item", { id: String(id) }),
+      ),
+    );
+    expect(results.filter((r) => r.ok)).toHaveLength(3);
+    expect(upstream.calls).toHaveLength(3);
+
+    const before = upstream.requests.length;
+    const refused = await runtime.callTool("get_item", { id: "6" });
+    expect(refused.errorCode).toBe("call-limit");
+    expect(refused.body).toMatch(/try again in \d+ seconds$/);
+    expect(upstream.requests).toHaveLength(before);
+    expect(log.at(-1)).toMatchObject({
+      operationId: "get_item",
+      outcome: "rejected",
+      errorCode: "call-limit",
+    });
+  });
+
+  it("counts a read that is sent again in a new session", async () => {
+    const { upstream, runtime } = await setup({
+      http: { maxCallsPerMinute: 4 },
+    });
+    expect((await runtime.callTool("get_item", { id: "1" })).ok).toBe(true);
+    upstream.forgetSessions();
+    // Sent twice: three calls so far.
+    expect((await runtime.callTool("get_item", { id: "2" })).ok).toBe(true);
+    upstream.forgetSessions();
+    // The fourth is refused by the upstream, and there is no room to repeat it.
+    const result = await runtime.callTool("get_item", { id: "3" });
+    expect(result.errorCode).toBe("call-limit");
+    expect(upstream.rpc("tools/call")).toHaveLength(4);
+    expect(upstream.calls).toHaveLength(2);
+  });
+
+  it("does not count a call to a tool that is known to have changed, or one without a credential", async () => {
+    const { upstream, runtime, env } = await setup({
+      upstream: { token: TOKEN },
+      http: { maxCallsPerMinute: 2 },
+    });
+    delete env["UPSTREAM_TOKEN"];
+    for (let i = 0; i < 3; i++)
+      expect((await runtime.callTool("get_item", { id: "1" })).errorCode).toBe(
+        "credential-unavailable",
+      );
+    env["UPSTREAM_TOKEN"] = TOKEN;
+    upstream.changeTool("whoami", { description: "Something else." });
+    // The first made the comparison, so it counts. The others sent nothing.
+    for (let i = 0; i < 4; i++)
+      expect((await runtime.callTool("whoami", {})).errorCode).toBe(
+        "definition-changed",
+      );
+    expect((await runtime.callTool("get_item", { id: "1" })).ok).toBe(true);
+    expect((await runtime.callTool("get_item", { id: "1" })).errorCode).toBe(
+      "call-limit",
+    );
+  });
+});

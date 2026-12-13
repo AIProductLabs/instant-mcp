@@ -192,6 +192,7 @@ describe("the schema and the loader agree", () => {
         },
       },
     }),
+    "a limit of calls": base({ http: { maxCallsPerMinute: 60 } }),
     "fixed headers": base({
       api: {
         openapi: "a.yaml",

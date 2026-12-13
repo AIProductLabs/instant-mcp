@@ -30,6 +30,8 @@ export type UpstreamErrorCode =
   | "redirect-refused"
   | "too-many-redirects"
   | "network"
+  /** `http.maxCallsPerMinute` has no room to send the request again. */
+  | "call-limit"
   | "cancelled";
 
 /**
@@ -79,6 +81,13 @@ export interface UpstreamRequestOptions {
    * fails with that error.
    */
   readonly beforeDispatch?: () => void;
+  /**
+   * Called when this call is about to be sent a second time: after a 401
+   * with a renewed credential, or in a new session. Not for a redirect.
+   * When it throws an {@link UpstreamError} the call is not sent again and
+   * fails with that error.
+   */
+  readonly beforeRepeat?: () => void;
 }
 
 /**

@@ -16,6 +16,7 @@ export {
   type ArgumentCheck,
   type ToolArguments,
 } from "./arguments.js";
+export { CallLimiter, type CallSlot } from "./call-limit.js";
 export { isBlockedAddress } from "./address.js";
 export {
   sameCredential,
