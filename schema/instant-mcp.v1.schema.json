@@ -186,6 +186,11 @@
                   "write"
                 ]
               },
+              "name": {
+                "description": "The name a client is given for this tool, in place of the one made from the operationId: 1 to 128 letters, digits, '_', '-' or '.'. Two tools cannot have the same name. Logs and usage reports keep the operationId.",
+                "type": "string",
+                "pattern": "^[A-Za-z0-9_.-]{1,128}$"
+              },
               "description": {
                 "description": "The description a client is given for this tool, in place of the one from the API description or the MCP server.",
                 "minLength": 1,

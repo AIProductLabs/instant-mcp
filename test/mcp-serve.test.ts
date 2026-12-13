@@ -346,6 +346,52 @@ describe("serve, with an MCP server as the upstream", () => {
   });
 });
 
+describe("serve, with a name for a tool of an MCP server", () => {
+  it("is called by the new name, and the upstream, the log and stats have the old one", async () => {
+    const { upstream, config, dir } = await configured([
+      "get_item: { access: read, name: fetch_thing }",
+    ]);
+    const log = join(dir, "calls.log");
+    const { url, stop } = await serving(config, ["--log-file", log]);
+    const client = await connect(url);
+    const { tools } = await client.listTools();
+    expect(tools.map((tool) => tool.name)).toEqual(["fetch_thing"]);
+    const result = await client.callTool({
+      name: "fetch_thing",
+      arguments: { id: "1" },
+    });
+    expect(result.isError).not.toBe(true);
+    expect(upstream.calls).toHaveLength(1);
+    expect(JSON.stringify(upstream.calls)).toContain("get_item");
+    expect(JSON.stringify(upstream.calls)).not.toContain("fetch_thing");
+    await stop();
+
+    const line = readFileSync(log, "utf8");
+    expect(line).toContain('"operationId":"get_item"');
+    expect(line).not.toContain("fetch_thing");
+    const report = await cli(["stats", "--config", config, "--log", log]);
+    expect(report.out).toMatch(/^get_item +1 +1 /m);
+  });
+
+  it.each([
+    ["not allowed", "get_item: { name: get item }", "operations.get_item.name"],
+    [
+      "used twice",
+      "get_item: { access: read, name: tool_01 }",
+      'allowlisted operationIds "get_item", "tool_01"',
+    ],
+  ])("does not start with a name that is %s", async (_case, entry, message) => {
+    const { config } = await configured([entry, "tool_01: { access: read }"], {
+      fillers: 1,
+    });
+    for (const command of ["serve", "validate"]) {
+      const { status, err } = await cli([command, "--config", config]);
+      expect(status).toBe(1);
+      expect(err).toContain(message);
+    }
+  });
+});
+
 describe("serve --manage, with an MCP server as the upstream", () => {
   it("does not start, and asks the upstream nothing", async () => {
     const { upstream, config } = await configured(THREE, { fillers: 1 });

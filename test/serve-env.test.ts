@@ -882,6 +882,19 @@ describe("env --config", () => {
     expect(started.tools).toEqual(["listPets", "showPetById"]);
   });
 
+  it("accepts a name that is the one the operation has without it", async () => {
+    const config = writeConfig(
+      petstoreConfig("https://api.example.com/v1").flatMap((line) =>
+        /^ {2}listPets:/.test(line)
+          ? ["  listPets:", "    name: listPets"]
+          : [line],
+      ),
+    );
+    const { code, vars } = await env(config);
+    expect(code).toBe(0);
+    expect(vars["INSTANT_MCP_OPERATIONS"]).toContain("listPets");
+  });
+
   it("prints OAuth settings and non-default limits", async () => {
     const config = writeConfig([
       ...petstoreConfig("https://api.example.com/v1"),
@@ -918,6 +931,11 @@ describe("env --config", () => {
       "an operation with a response section",
       ["operations:", "  listPets:", "    response:", "      maxBytes: 4000"],
       '"listPets" has a response section',
+    ],
+    [
+      "an operation with a name",
+      ["operations:", "  listPets:", "    name: all_pets"],
+      '"listPets" has the name "all_pets"',
     ],
     [
       "server.cors",

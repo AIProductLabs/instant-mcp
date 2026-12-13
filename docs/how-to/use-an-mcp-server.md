@@ -134,7 +134,8 @@ operations:
     description: Search Microsoft's documentation. Returns up to ten excerpts.
 ```
 
-The descriptions inside the input schema stay the server's.
+The descriptions inside the input schema stay the server's. A `name` in the entry gives the tool
+another name in the same way; the server is still called with its own.
 
 ### 4. Decide what is a read
 

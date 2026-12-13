@@ -1,5 +1,9 @@
 import { z } from "zod";
 import {
+  MAX_TOOL_NAME_LENGTH,
+  TOOL_NAME_PATTERN,
+} from "../catalog/tool-name.js";
+import {
   DEFAULT_MAX_DOCUMENT_BYTES,
   MAX_DOCUMENT_BYTES_LIMIT,
 } from "../openapi/parse.js";
@@ -289,6 +293,15 @@ const operationPolicy = z
       .describe(
         "Only with api.mcp: whether the tool of the MCP server is a read or a write. Without it the tool is a write, whatever the server says of it, and needs allowWrite: true. With api.openapi the HTTP method decides, and access is refused.",
       ),
+    name: z
+      .string({ error: "must be a string" })
+      .regex(TOOL_NAME_PATTERN, {
+        error: `must be 1 to ${MAX_TOOL_NAME_LENGTH} letters (A-Z, a-z), digits, '_', '-' or '.'`,
+      })
+      .optional()
+      .describe(
+        "The name a client is given for this tool, in place of the one made from the operationId: 1 to 128 letters, digits, '_', '-' or '.'. Two tools cannot have the same name. Logs and usage reports keep the operationId.",
+      ),
     description: z
       .string({ error: "must be a string" })
       .max(MAX_DESCRIPTION_LENGTH, {
@@ -315,6 +328,7 @@ const operationPolicy = z
     return {
       allowWrite: v?.allowWrite ?? false,
       ...(v?.access !== undefined && { access: v.access }),
+      ...(v?.name !== undefined && { name: v.name }),
       ...(v?.description !== undefined && { description: v.description }),
       ...(shaped && {
         response: {
@@ -1725,6 +1739,11 @@ export interface OperationPolicy {
    * write: nothing the MCP server says of its own tool makes it a read.
    */
   readonly access?: (typeof OPERATION_ACCESS)[number];
+  /**
+   * The tool name a client is given, in place of the one made from the
+   * operationId. A valid MCP tool name.
+   */
+  readonly name?: string;
   /** The description a client is given, in place of the upstream's. Cleaned text. */
   readonly description?: string;
   /** How the operation's successful JSON results are cut down, when set. */

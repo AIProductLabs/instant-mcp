@@ -185,6 +185,68 @@ describe("buildToolCatalog: tool names", () => {
   });
 });
 
+describe("buildToolCatalog: a name in the configuration", () => {
+  const named = (entries: Record<string, string | undefined>) =>
+    new Map<string, OperationPolicy>(
+      Object.entries(entries).map(([id, name]) => [
+        id,
+        { allowWrite: false, ...(name !== undefined && { name }) },
+      ]),
+    );
+
+  it("is the tool's name, and the operation keeps its id", () => {
+    const catalog = buildToolCatalog({
+      description: petstore,
+      operations: named({ listPets: "all_pets", showPetById: undefined }),
+    });
+    expect(names(catalog)).toEqual(["all_pets", "showPetById"]);
+    expect(mustGet(catalog, "all_pets").operation.operationId).toBe("listPets");
+    expect(catalog.get("listPets")).toBeUndefined();
+  });
+
+  it.each([
+    ["two set names", { listPets: "pets", showPetById: "pets" }],
+    [
+      "a set and a derived name",
+      { listPets: "showPetById", showPetById: undefined },
+    ],
+    // createPet is a write that is not allowed: the names clash all the same.
+    [
+      "an operation policy keeps out",
+      { listPets: "createPet", createPet: undefined },
+    ],
+  ])("stops on a name used twice: %s", (_case, entries) => {
+    const error = catalogError(() =>
+      buildToolCatalog({ description: petstore, operations: named(entries) }),
+    );
+    expect(error.issues).toHaveLength(1);
+    for (const id of Object.keys(entries))
+      expect(error.issues[0]).toContain(`"${id}"`);
+    expect(error.issues[0]).toContain("operations.<id>.name");
+  });
+
+  it("tells apart two operationIds that derive the same name", () => {
+    const catalog = buildToolCatalog({
+      description: describeDoc({
+        "/a": { get: { operationId: "repos/get" } },
+        "/b": { get: { operationId: "repos_get" } },
+      }),
+      operations: named({ "repos/get": "get_repo", repos_get: undefined }),
+    });
+    expect(names(catalog)).toEqual(["get_repo", "repos_get"]);
+  });
+
+  it("lets two operations trade names", () => {
+    const catalog = buildToolCatalog({
+      description: petstore,
+      operations: named({ listPets: "showPetById", showPetById: "listPets" }),
+    });
+    expect(mustGet(catalog, "listPets").operation.operationId).toBe(
+      "showPetById",
+    );
+  });
+});
+
 describe("buildToolCatalog: write policy", () => {
   it("excludes write operations by default", () => {
     const catalog = buildToolCatalog({
