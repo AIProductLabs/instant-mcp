@@ -27,11 +27,9 @@ import {
   type PolicyDenialReason,
   type PolicyProvider,
 } from "../policy/index.js";
+import { MAX_TOOL_NAME_LENGTH, TOOL_NAME_PATTERN } from "./tool-name.js";
 
-/** MCP tool names: 1-128 of A-Z a-z 0-9 _ - . (case-sensitive). */
-export const TOOL_NAME_PATTERN = /^[A-Za-z0-9_.-]{1,128}$/;
-/** Longest MCP tool name. */
-export const MAX_TOOL_NAME_LENGTH = 128;
+export { MAX_TOOL_NAME_LENGTH, TOOL_NAME_PATTERN };
 
 /**
  * Derive the MCP tool name for an operationId: every character outside
@@ -79,7 +77,10 @@ export type ArgumentBinding =
   | { readonly argument: string; readonly in: "body" };
 
 interface CatalogToolBase {
-  /** MCP tool name, derived from the operationId by {@link toolNameFor}. */
+  /**
+   * MCP tool name: `operations.<id>.name` when the operator set one, else
+   * derived from the operationId by {@link toolNameFor}.
+   */
   readonly name: string;
   readonly title?: string;
   readonly description: string;
@@ -164,8 +165,8 @@ export interface BuildToolCatalogOptions<
 
 /**
  * Build the tool catalog. Throws `CatalogError` when an allowlisted
- * operationId is not in the description, two allowlisted operationIds derive
- * the same tool name, or an allowlisted operation cannot be turned into a
+ * operationId is not in the description, two allowlisted operations have the
+ * same tool name, or an allowlisted operation cannot be turned into a
  * tool.
  */
 export function buildToolCatalog<O extends Operation = NormalizedOperation>(
@@ -194,14 +195,15 @@ export function buildToolCatalog<O extends Operation = NormalizedOperation>(
     );
   }
 
-  // Two allowlisted operationIds that derive the same tool name are a
-  // configuration error. Checked before policy, so the outcome never depends
+  // Two allowlisted operations with the same tool name, derived or set by the
+  // operator, are a configuration error. Checked before policy, so the outcome never depends
   // on allowWrite, and never resolved with a suffix, so names stay stable as
   // the API description grows.
+  const nameOf = (id: string) => operations.get(id)?.name ?? toolNameFor(id);
   const byName = new Map<string, string[]>();
   for (const id of [...operations.keys()].sort()) {
     if (!byId.has(id)) continue;
-    const name = toolNameFor(id);
+    const name = nameOf(id);
     const ids = byName.get(name);
     if (ids === undefined) byName.set(name, [id]);
     else ids.push(id);
@@ -209,7 +211,7 @@ export function buildToolCatalog<O extends Operation = NormalizedOperation>(
   for (const [name, ids] of byName) {
     if (ids.length > 1)
       issues.push(
-        `allowlisted operationIds ${ids.map((id) => quote(id)).join(", ")} all map to tool name ${quote(name)}; allowlist only one of them`,
+        `allowlisted operationIds ${ids.map((id) => quote(id)).join(", ")} all map to tool name ${quote(name)}; allowlist only one of them, or give one another name with operations.<id>.name`,
       );
   }
 
@@ -224,7 +226,8 @@ export function buildToolCatalog<O extends Operation = NormalizedOperation>(
       continue;
     }
     // A tool is of the kind of its operation, which `O` names.
-    const tool = buildTool(operation, issues) as CatalogTool<O> | undefined;
+    const tool = buildTool(operation, nameOf(id), issues) as
+      CatalogTool<O> | undefined;
     if (tool === undefined) continue;
     // The operator's own text for the tool, in place of the upstream's. It
     // was cleaned when the configuration was read.
@@ -265,15 +268,19 @@ export function toolForOperation<O extends Operation>(
   operation: O,
 ): { readonly tool: CatalogTool<O> } | { readonly issues: readonly string[] } {
   const issues: string[] = [];
-  const tool = buildTool(operation, issues) as CatalogTool<O> | undefined;
+  const tool = buildTool(
+    operation,
+    toolNameFor(operation.operationId),
+    issues,
+  ) as CatalogTool<O> | undefined;
   return tool === undefined ? { issues } : { tool };
 }
 
 function buildTool(
   operation: Operation,
+  name: string,
   issues: string[],
 ): CatalogTool<Operation> | undefined {
-  const name = toolNameFor(operation.operationId);
   if (!TOOL_NAME_PATTERN.test(name)) {
     issues.push(
       `operationId ${quote(operation.operationId)} does not yield a valid MCP tool name`,

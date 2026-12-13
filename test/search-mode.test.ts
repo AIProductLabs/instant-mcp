@@ -53,7 +53,7 @@ const PETSTORE = resolve(__dirname, "openapi/fixtures/petstore.yaml");
 const SEARCH: ToolSettings = { mode: "search", direct: [] };
 
 function config(
-  operations: Record<string, { allowWrite: boolean }>,
+  operations: Record<string, { allowWrite: boolean; name?: string }>,
   tools?: ToolSettings,
   baseUrl = "https://api.example.com/v1",
 ): RuntimeConfig {
@@ -568,6 +568,102 @@ describe("describe_operation and call_operation", () => {
         errorCode: "invalid-arguments",
       },
     ]);
+  });
+});
+
+describe("a tool with a name in the configuration", () => {
+  const NAMED = {
+    showPetById: { allowWrite: false, name: "fetch_animal" },
+    createPet: { allowWrite: true, name: "add_animal" },
+  };
+
+  async function connected(tools?: ToolSettings) {
+    const executor = new RecordingExecutor();
+    const entries: ExecutionLogEntry[] = [];
+    const runtime = await createRuntime({
+      config: config(NAMED, tools),
+      executor,
+      logger: { log: (entry) => void entries.push(entry) },
+    });
+    const [near, far] = InMemoryTransport.createLinkedPair();
+    const client = new Client({ name: "test", version: "1" });
+    await Promise.all([
+      createMcpServer(runtime, { version: "1" }).connect(far),
+      client.connect(near),
+    ]);
+    const listed = (await client.listTools()).tools.map((tool) => tool.name);
+    return { client, runtime, executor, entries, listed };
+  }
+
+  it("is listed and called by it in direct mode, and not by its old name", async () => {
+    const { client, executor, listed } = await connected();
+    expect(listed).toEqual(["add_animal", "fetch_animal"]);
+    await client.callTool({ name: "fetch_animal", arguments: { petId: "1" } });
+    expect(executor.calls.map((call) => call.operationId)).toEqual([
+      "showPetById",
+    ]);
+    await expect(
+      client.callTool({ name: "showPetById", arguments: { petId: "1" } }),
+    ).rejects.toThrow(/unknown tool/);
+    expect(executor.calls).toHaveLength(1);
+  });
+
+  it("is found, described and called by it in search mode", async () => {
+    const { client, executor, listed } = await connected(SEARCH);
+    expect(listed).toEqual([
+      SEARCH_TOOL,
+      DESCRIBE_TOOL,
+      CALL_TOOL,
+      "add_animal",
+    ]);
+    const call = async (name: string, args: Record<string, unknown>) =>
+      (await client.callTool({ name, arguments: args })) as CallToolResult;
+    const result = json(await call(SEARCH_TOOL, { query: "animal" }));
+    expect(result.operations.map((op) => op.id)).toEqual(["fetch_animal"]);
+    expect(
+      textOf(await call(DESCRIBE_TOOL, { operation: "fetch_animal" })),
+    ).toContain('"id":"fetch_animal"');
+    await call(CALL_TOOL, {
+      operation: "fetch_animal",
+      arguments: { petId: "1" },
+    });
+    expect(executor.calls.map((c) => c.operationId)).toEqual(["showPetById"]);
+    await expect(
+      call(CALL_TOOL, { operation: "showPetById", arguments: { petId: "1" } }),
+    ).rejects.toThrow(/unknown tool/);
+  });
+
+  it("is still chosen for tools.direct by its operationId", async () => {
+    const { listed } = await connected({
+      mode: "search",
+      direct: ["showPetById"],
+    });
+    expect(listed).toContain("fetch_animal");
+  });
+
+  it("refuses a write by it for a caller that may not write, and logs the operationId", async () => {
+    const { runtime, entries } = await connected();
+    expect(runtime.refuseWrite("add_animal")).toBe(true);
+    expect(entries).toMatchObject([
+      { operationId: "createPet", errorCode: "insufficient-scope" },
+    ]);
+  });
+
+  it("cannot have the name of a search tool in search mode, and can stop having one", () => {
+    const build = (operationId: string, name: string) =>
+      buildToolCatalog({
+        description: {
+          ...wideApi(1),
+          operations: [operation({ operationId })],
+        },
+        operations: new Map([[operationId, { allowWrite: false, name }]]),
+      });
+    expect(() => exposeTools(build("run", CALL_TOOL), SEARCH)).toThrow(
+      /operationId "run" maps to tool name "call_operation"/,
+    );
+    expect(
+      exposeTools(build(CALL_TOOL, "run"), SEARCH).searchable,
+    ).toHaveLength(1);
   });
 });
 

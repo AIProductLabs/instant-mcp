@@ -241,6 +241,18 @@ describe("an entry", () => {
       "operations.get_item.description: must be at most 4096 characters",
     ],
     [{ description: 5 }, "operations.get_item.description: must be a string"],
+    [{ name: 5 }, "operations.get_item.name: must be a string"],
+    ...[
+      "",
+      "get order",
+      "get/order",
+      "caf\u00e9",
+      "get_order\n",
+      "x".repeat(129),
+    ].map((name): [object, string] => [
+      { name },
+      "operations.get_item.name: must be 1 to 128 letters (A-Z, a-z), digits, '_', '-' or '.'",
+    ]),
   ])("refuses %j", (entry, message) => {
     expect(issues(doc({ operations: { get_item: entry } }))).toEqual([message]);
   });
@@ -265,6 +277,22 @@ describe("an entry", () => {
       "operations.createPet.access: is only used with api.mcp; for an API the HTTP method decides what is a write",
       'operations["pets.list"].access: is only used with api.mcp; for an API the HTTP method decides what is a write',
     ]);
+  });
+
+  it("has a name, for a tool of an MCP server and for an API operation", () => {
+    const name = "x".repeat(128);
+    expect(
+      load(doc({ operations: { get_item: { name } } })).operations.get(
+        "get_item",
+      ),
+    ).toEqual({ allowWrite: false, name });
+    expect(
+      load({
+        version: 1,
+        api: API,
+        operations: { showPet: { name: "Get.one-pet_1" } },
+      }).operations.get("showPet"),
+    ).toEqual({ allowWrite: false, name: "Get.one-pet_1" });
   });
 
   it("has a description for an API operation too", () => {
