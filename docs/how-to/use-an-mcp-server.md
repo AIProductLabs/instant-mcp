@@ -407,6 +407,7 @@ The codes an agent and the log can show, beside those of an API call
 | `upstream-protocol`, `invalid-response` | The server answered something that is not an MCP answer. |
 | `upstream-unsupported` | The result is a task or asks for input. |
 | `response-too-large`, `timeout` | The limits of `http.maxResponseBytes` and `http.timeoutMs`. For a write, a timeout says whether the tool may have run. |
+| `call-limit` | The limit of [`http.maxCallsPerMinute`](../configuration.md#a-limit-of-calls-per-minute) is reached. The message says in how many seconds to try again. |
 
 A result with the outcome `tool-error` in the log is not one of these: the tool ran and said that
 it failed, and the agent has its text. No message holds the body of a refusal or a credential.

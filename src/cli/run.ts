@@ -689,10 +689,10 @@ downloads is another one.
 
 A configuration that says something no variable can say is refused, and
 nothing is printed: an operation with allowWrite: true, a response section or
-a name of its own, api.headers, server.cors, several server.auth tokens, OAuth
-requiredScopes, writeScopes, impliedScopes or resource, per-person sign-in
-(server.auth.type: upstream), a store section, or a credential sent another way
-than the OpenAPI document declares.
+a name of its own, api.headers, http.maxCallsPerMinute, server.cors, several
+server.auth tokens, OAuth requiredScopes, writeScopes, impliedScopes or
+resource, per-person sign-in (server.auth.type: upstream), a store section, or
+a credential sent another way than the OpenAPI document declares.
 
 Options:
   -c, --config <path>             Configuration file (YAML or JSON)
@@ -703,10 +703,10 @@ const STATS_HELP = `Usage: instant-mcp stats --config <path> --log <file> [--log
                          [--json]
 
 Report what a server's log says about each operation in the allowlist: calls,
-errors by kind (HTTP error, invalid arguments, timeout, other), median
-duration, and median response size. Operations with no call are listed as
-unused. Names the agent asked for that are not tools of the server are listed
-too: they show what it looked for and did not find.
+errors by kind (HTTP error, invalid arguments, timeout, call limit,
+other), median duration, and median response size. Operations with no call are
+listed as unused. Names the agent asked for that are not tools of the server
+are listed too: they show what it looked for and did not find.
 
 The log is what "serve" writes to stderr, or to the file --log-file names.
 Lines that are not tool calls are skipped. A rotated file is read by naming

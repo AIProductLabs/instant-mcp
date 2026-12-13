@@ -120,6 +120,8 @@ export interface OperationUsage {
     readonly toolError: number;
     readonly invalidArguments: number;
     readonly timeout: number;
+    /** Refused by `http.maxCallsPerMinute`. */
+    readonly callLimit: number;
     /** Every other `rejected` or `failed` call. */
     readonly other: number;
   };
@@ -183,6 +185,7 @@ interface Tally {
   toolError: number;
   invalidArguments: number;
   timeout: number;
+  callLimit: number;
   other: number;
   readonly errorCodes: Map<string, number>;
   /** Absent for an operation that is not allowlisted: only its calls count. */
@@ -201,6 +204,7 @@ function emptyTally(medians: boolean): Tally {
     toolError: 0,
     invalidArguments: 0,
     timeout: 0,
+    callLimit: 0,
     other: 0,
     errorCodes: new Map(),
     ...(medians && {
@@ -232,6 +236,7 @@ function usage(operationId: string, tally: Tally): OperationUsage {
       toolError: tally.toolError,
       invalidArguments: tally.invalidArguments,
       timeout: tally.timeout,
+      callLimit: tally.callLimit,
       other: tally.other,
     },
     errorCodes: Object.fromEntries(shownCodes),
@@ -376,7 +381,8 @@ export class UsageCollector {
       this.#operations.filter((op) => op.shaped).map((op) => op.operationId),
     );
     for (const op of operations) {
-      if (op.ok === 0)
+      // A call the limit refused says nothing about the operation.
+      if (op.ok === 0 && op.errors.callLimit < op.calls)
         suggestions.push(
           `Every call to ${op.operationId} ended in an error (${op.calls} call(s)). ` +
             "Check its arguments and the API, or remove it if the agent cannot use it.",
@@ -401,6 +407,7 @@ function count(tally: Tally, record: ToolCallRecord): void {
   else if (outcome === "tool-error") tally.toolError += 1;
   else if (errorCode === "invalid-arguments") tally.invalidArguments += 1;
   else if (errorCode === "timeout") tally.timeout += 1;
+  else if (errorCode === "call-limit") tally.callLimit += 1;
   else tally.other += 1;
   if (
     errorCode !== undefined &&

@@ -53,6 +53,8 @@ export interface PostContext {
    * What it throws ends the call, and that request is not sent.
    */
   readonly beforeDispatch?: (() => void) | undefined;
+  /** Called before the call is sent again. What it throws ends the call. */
+  readonly beforeRepeat?: (() => void) | undefined;
   /** Told the first time `dispatched` becomes true. */
   readonly onDispatch?: (() => void) | undefined;
   /**
@@ -149,7 +151,10 @@ export class UpstreamPoster {
         // The provider is told whatever the call is, so that it does not
         // hand out the refused credential again. Only a read is repeated.
         const renewed = await this.invalidate(context);
-        if (renewed && !signIn && !context.isWrite && !repeated) continue;
+        if (renewed && !signIn && !context.isWrite && !repeated) {
+          context.beforeRepeat?.();
+          continue;
+        }
         throw new UpstreamError(
           "upstream-refused",
           signIn

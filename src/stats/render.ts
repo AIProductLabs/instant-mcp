@@ -5,12 +5,15 @@ import {
   type UsageReport,
 } from "./report.js";
 
-/**
- * `toolErrors`: the log has a tool of an MCP server that reported a failure.
- * The column is left out of a report that has none, which is every report
- * on an API.
- */
-function columns(toolErrors: boolean): string[] {
+/** Columns that are left out of a report where they would be all zero. */
+interface Shown {
+  /** A tool of an MCP server reported a failure. Never in a report on an API. */
+  readonly toolErrors: boolean;
+  /** `http.maxCallsPerMinute` refused a call. */
+  readonly callLimit: boolean;
+}
+
+function columns({ toolErrors, callLimit }: Shown): string[] {
   return [
     "Operation",
     "Calls",
@@ -19,13 +22,14 @@ function columns(toolErrors: boolean): string[] {
     ...(toolErrors ? ["Tool error"] : []),
     "Invalid arguments",
     "Timeout",
+    ...(callLimit ? ["Call limit"] : []),
     "Other error",
     "Median ms",
     "Median bytes",
   ];
 }
 
-function row(op: OperationUsage, toolErrors: boolean): string[] {
+function row(op: OperationUsage, { toolErrors, callLimit }: Shown): string[] {
   return [
     op.operationId,
     `${op.calls}`,
@@ -34,6 +38,7 @@ function row(op: OperationUsage, toolErrors: boolean): string[] {
     ...(toolErrors ? [`${op.errors.toolError}`] : []),
     `${op.errors.invalidArguments}`,
     `${op.errors.timeout}`,
+    ...(callLimit ? [`${op.errors.callLimit}`] : []),
     `${op.errors.other}`,
     op.medianDurationMs === undefined ? "-" : `${op.medianDurationMs}`,
     op.medianResponseBytes === undefined ? "-" : `${op.medianResponseBytes}`,
@@ -42,9 +47,12 @@ function row(op: OperationUsage, toolErrors: boolean): string[] {
 
 /** The name column to the left, the numbers to the right. */
 function table(operations: readonly OperationUsage[]): string[] {
-  const toolErrors = operations.some((op) => op.errors.toolError > 0);
-  const head = columns(toolErrors);
-  const rows = [head, ...operations.map((op) => row(op, toolErrors))];
+  const shown: Shown = {
+    toolErrors: operations.some((op) => op.errors.toolError > 0),
+    callLimit: operations.some((op) => op.errors.callLimit > 0),
+  };
+  const head = columns(shown);
+  const rows = [head, ...operations.map((op) => row(op, shown))];
   const widths = head.map((_, column) =>
     Math.max(...rows.map((cells) => (cells[column] ?? "").length)),
   );
@@ -87,7 +95,10 @@ export function reportLines(
   for (const op of [...report.operations, ...report.notInConfiguration]) {
     if (op.errors.other === 0) continue;
     const codes = Object.entries(op.errorCodes)
-      .filter(([code]) => code !== "invalid-arguments" && code !== "timeout")
+      .filter(
+        ([code]) =>
+          !["invalid-arguments", "timeout", "call-limit"].includes(code),
+      )
       .map(([code, calls]) => `${code} (${calls})`);
     if (codes.length > 0)
       lines.push(`Other errors of ${op.operationId}: ${codes.join(", ")}`);

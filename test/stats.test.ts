@@ -579,6 +579,7 @@ describe("UsageCollector", () => {
           toolError: 0,
           invalidArguments: 1,
           timeout: 1,
+          callLimit: 0,
           other: 2,
         },
         errorCodes: {
@@ -663,6 +664,7 @@ describe("UsageCollector", () => {
           toolError: 0,
           invalidArguments: 0,
           timeout: 0,
+          callLimit: 0,
           other: 0,
         },
         errorCodes: {},
@@ -674,6 +676,7 @@ describe("UsageCollector", () => {
       toolError: 0,
       invalidArguments: 0,
       timeout: 1,
+      callLimit: 0,
       other: 3,
     });
     expect(Object.entries(report.operations[0]?.errorCodes ?? {})).toEqual([

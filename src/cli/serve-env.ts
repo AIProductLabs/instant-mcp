@@ -333,6 +333,11 @@ export async function envCommand(
       "api.headers: no variable states headers to send with every request",
     );
 
+  if (config.http.maxCallsPerMinute !== undefined)
+    problems.push(
+      "http.maxCallsPerMinute: no variable states a limit of calls, and without it the server would have none",
+    );
+
   if (config.tools?.mode === "search")
     problems.push(
       "tools.mode: no variable selects search mode; from the environment every operation is a tool of its own",

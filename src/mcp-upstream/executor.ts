@@ -4,6 +4,7 @@
 import { Ajv2020, type ValidateFunction } from "ajv/dist/2020.js";
 import type { HttpSettings, ResponseOptions } from "../config/index.js";
 import { describeErrors } from "../executor/arguments.js";
+import type { CallLimiter, CallSlot } from "../executor/call-limit.js";
 import { noopLogger } from "../executor/defaults.js";
 import {
   errorResult,
@@ -41,6 +42,8 @@ export interface McpExecutorOptions {
   readonly operations: readonly McpOperation[];
   /** The `response` section of each operation that has one, by operationId. */
   readonly responses?: ReadonlyMap<string, ResponseOptions>;
+  /** The limit of `http.maxCallsPerMinute`. Default: none. */
+  readonly callLimiter?: CallLimiter;
   /** Default: no logging. */
   readonly logger?: ExecutionLogger;
   /**
@@ -84,6 +87,7 @@ const EXPIRED =
 export class McpExecutor {
   readonly #client: UpstreamClient;
   readonly #http: Pick<HttpSettings, "timeoutMs" | "maxResponseBytes">;
+  readonly #limiter: CallLimiter | undefined;
   readonly #logger: ExecutionLogger;
   readonly #notify: (message: string) => void;
   readonly #check: DefinitionCheck;
@@ -93,6 +97,7 @@ export class McpExecutor {
   constructor(options: McpExecutorOptions) {
     this.#client = options.client;
     this.#http = options.http;
+    this.#limiter = options.callLimiter;
     this.#logger = options.logger ?? noopLogger;
     this.#notify = options.notify ?? (() => undefined);
     this.#check = new DefinitionCheck({
@@ -154,7 +159,10 @@ export class McpExecutor {
       });
     const fail = (code: ExecutorErrorCode, message: string) => {
       log({
-        outcome: code === "invalid-arguments" ? "rejected" : "failed",
+        outcome:
+          code === "invalid-arguments" || code === "call-limit"
+            ? "rejected"
+            : "failed",
         errorCode: code,
       });
       return errorResult(code, message);
@@ -180,6 +188,20 @@ export class McpExecutor {
         : (args as Record<string, unknown>);
     if (!validate(value))
       return fail("invalid-arguments", describeErrors(validate.errors ?? []));
+
+    // Known already: refused without a request, so it does not count.
+    const known = this.#check.refusal(operationId);
+    if (known !== undefined)
+      return fail("definition-changed", changedMessage(operationId, known));
+
+    // Taken before the comparison, which is a request too: a call above the
+    // limit sends nothing at all. From here on the call counts, also when
+    // it ends before its `tools/call`, because the comparison or a handshake
+    // may have been sent for it. The one exception is a missing credential.
+    const taken = this.#limiter?.take();
+    if (taken !== undefined && "refused" in taken)
+      return fail("call-limit", taken.refused);
+    let slot: CallSlot | undefined = taken;
 
     // One time limit covers the comparison, if one is needed, and the call.
     const { timeoutMs } = this.#http;
@@ -216,9 +238,20 @@ export class McpExecutor {
               // Asked by the client where the request leaves: that wait may
               // have outlasted the comparison.
               beforeDispatch: () => {
-                if (this.#check.allows(operationId)) return;
+                if (this.#check.allows(operationId)) {
+                  slot?.use();
+                  return;
+                }
                 expired = true;
                 throw new UpstreamError("timeout", EXPIRED);
+              },
+              // Sent a second time, the call counts a second time.
+              beforeRepeat: () => {
+                const next = this.#limiter?.take();
+                if (next !== undefined && "refused" in next)
+                  throw new UpstreamError("call-limit", next.refused);
+                slot?.use();
+                slot = next;
               },
             },
           );
@@ -246,6 +279,7 @@ export class McpExecutor {
       return rendered.result;
     } catch (error) {
       if (!(error instanceof UpstreamError)) throw error;
+      if (error.code === "credential-unavailable") slot?.release();
       // The client was told to stop by the time limit of the call, which
       // it reports as a cancelled request.
       if (
@@ -259,6 +293,8 @@ export class McpExecutor {
             (isWrite && sent ? "; the tool may have run" : ""),
         );
       return fail(error.code, error.message);
+    } finally {
+      slot?.use();
     }
   }
 

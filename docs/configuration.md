@@ -101,6 +101,7 @@ store:
 | `credentials.header`       | with `type: header` | Header name, for example `X-API-Key`. Headers the HTTP client manages (`Host`, `Content-Length`, `Connection`, `Cookie`, and similar) are rejected.                                                       |
 | `http.timeoutMs`           | no       | Integer from 1 to 300000. Default 30000.                                                                                                                                                                                    |
 | `http.maxResponseBytes`    | no       | Integer from 1 to 104857600 (100 MiB). Default 5242880 (5 MiB).                                                                                                                                                             |
+| `http.maxCallsPerMinute` | no | Integer from 1 to 10000. The most calls sent to the API, or to the MCP server of `api.mcp`, in any 60 seconds, for all callers of this process together. Default: no limit. See [A limit of calls per minute](#a-limit-of-calls-per-minute). |
 | `http.allowPrivateNetwork` | no       | Default `false`. Set `true` only for a legitimate private API. It allows upstream addresses that are private, loopback, or link-local.                                                                                      |
 | `server.name` | no | The name the server gives itself when a client connects (`serverInfo.name` in MCP). 1 to 64 letters, digits, `-` or `_`, starting with a letter or digit. Default `instant-mcp`. The `INSTANT_MCP_NAME` environment variable overrides it. See [The server's name](#the-servers-name). |
 | `server.transport`         | no       | `stdio` (default) or `http`. The `--transport` option of `serve` overrides it. See [Serving over HTTP](#serving-over-http).                                                                                                  |
@@ -402,8 +403,25 @@ So to see `weather` in a client's list, name the entry: `instant-mcp install <cl
 - `http.timeoutMs` covers the whole exchange, including reading the body. A body longer than `http.maxResponseBytes` is cut off and the tool result says so.
 - Before connecting, the runtime resolves the host name and refuses private, loopback, link-local, cloud-metadata, and other reserved addresses unless `http.allowPrivateNetwork` is `true`. This is checked for every connection, including after a redirect.
 - Redirects are followed (at most 5) only when they stay on the same origin and under the base path. Any other redirect is refused.
-- Requests are never retried.
+- A request is sent a second time in one case only: a read that the API answered with `401`, once, when a new credential could be obtained. Nothing else is retried.
 - Non-2xx responses are returned to the agent as tool errors. Credentials, request headers, and bodies are not logged.
+
+### A limit of calls per minute
+
+An agent in a loop can send many calls in a short time. `http.maxCallsPerMinute` limits how many reach the API:
+
+```yaml
+http:
+  maxCallsPerMinute: 60
+```
+
+- **Without it there is no limit.** Many APIs answer `429` themselves; an internal API often does not.
+- **The window slides.** A call is sent only when fewer than the limit were sent in the 60 seconds before it. So no 60 seconds, wherever they begin, have more calls than the limit. The whole limit may be used at once, and each call makes room again 60 seconds after it was sent.
+- **A call above the limit sends no request**, also not for a token or a tool list. The agent gets the tool error `Error (call-limit): the limit of 60 calls per minute (http.maxCallsPerMinute) is reached; try again in 12 seconds`. The connection stays open. Nothing is queued or sent later: the agent or the person decides. After that time there is room for one call, which another caller may take first.
+- **What counts**: a call whose request is sent, whatever the answer. When Instant MCP sends the call again itself (after a `401` with a new credential, or to an MCP server that ended the session), that counts again; without room for it, the call ends with the same error. A redirect that is followed does not count again.
+- **What does not count**: `tools/list`, `search_operations` and `describe_operation`, and a call that is refused before a request, such as one with invalid arguments. With `api.mcp`, the handshake and the comparison with the pin are not calls, but they are made for a call only when the limit has room for it. A call they were made for counts, also when it is then not sent.
+- **It is for one process**, and all its callers share it, over stdio and HTTP. Two processes count apart: two clients that each start the server over stdio, several containers, or the instances of a function. A restart begins at zero.
+- **The log** has the refused call with the outcome `rejected` and the errorCode `call-limit`, and [`stats`](#usage-report) counts it in a column of its own.
 
 ## Serving over HTTP
 
@@ -779,7 +797,7 @@ A line that would take the file past the limit moves the file to `<path>.1` firs
 
 ### `instant-mcp stats --config <path> --log <file>`
 
-Prints, for each operation in `operations`, what the log says: calls, calls that succeeded, errors by kind (HTTP error, invalid arguments, timeout, other), the median duration, and the median response size. Operations with no call are listed as unused. Names that were called and are not tools of the server are listed with their counts, and so are operations the log has and the configuration does not. In search mode, the searches and descriptions are counted apart.
+Prints, for each operation in `operations`, what the log says: calls, calls that succeeded, errors by kind (HTTP error, invalid arguments, timeout, call limit, other), the median duration, and the median response size. Operations with no call are listed as unused. Names that were called and are not tools of the server are listed with their counts, and so are operations the log has and the configuration does not. In search mode, the searches and descriptions are counted apart.
 
 | Option          | Meaning                                                                                    |
 | --------------- | ------------------------------------------------------------------------------------------ |
@@ -883,7 +901,7 @@ An AWS Lambda function (the package's `instant-mcp/lambda` entry, see [Deploy to
 
 Prints, as `NAME=value` lines on stdout, the variables that make `serve` from the environment expose what a read-only configuration exposes. `INSTANT_MCP_API` is `api.source.url`, or the path of the local document when the file records no URL; `INSTANT_MCP_API_SHA256` is the hash of the local document; `INSTANT_MCP_BASE_URL` is `api.baseUrl`. No secret is read or printed: stderr names the variables to set them in.
 
-A configuration that says something no variable can say is refused with exit status 1, and nothing is printed: an operation with `allowWrite: true`, a `response` section or a `name` other than the one made from its operationId, `api.headers`, `server.cors`, more than one `server.auth` token, OAuth `requiredScopes`, `writeScopes` or `impliedScopes`, a `resource` that differs from the audience, or `allowPrivateNetwork`, a credential of type `oauth2-client-credentials`, and a credential sent another way than the OpenAPI document declares for the selected operations. A write operation listed without `allowWrite` is not exposed by the file and is left out.
+A configuration that says something no variable can say is refused with exit status 1, and nothing is printed: an operation with `allowWrite: true`, a `response` section or a `name` other than the one made from its operationId, `api.headers`, `http.maxCallsPerMinute`, `server.cors`, more than one `server.auth` token, OAuth `requiredScopes`, `writeScopes` or `impliedScopes`, a `resource` that differs from the audience, or `allowPrivateNetwork`, a credential of type `oauth2-client-credentials`, and a credential sent another way than the OpenAPI document declares for the selected operations. A write operation listed without `allowWrite` is not exposed by the file and is left out.
 
 ### `instant-mcp fetch <url>`
 

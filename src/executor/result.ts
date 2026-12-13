@@ -9,6 +9,8 @@ const TEXT_TYPE =
 export type ExecutorErrorCode =
   | "invalid-arguments"
   | "credential-unavailable"
+  /** `http.maxCallsPerMinute` is reached. Not the API's own limit (429). */
+  | "call-limit"
   | "request-rejected"
   | "redirect-refused"
   | "too-many-redirects"

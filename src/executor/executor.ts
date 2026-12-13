@@ -4,6 +4,7 @@ import { readVersion } from "../cli/version.js";
 import { ResponseShaper } from "../response/index.js";
 import { collectStoreReads } from "../store/index.js";
 import { ArgumentValidator } from "./arguments.js";
+import type { CallLimiter, CallSlot } from "./call-limit.js";
 import { noopLogger } from "./defaults.js";
 import { NodeHttpClient } from "./node-http-client.js";
 import {
@@ -98,6 +99,11 @@ export interface ApiExecutorOptions {
    * It shapes that operation's successful JSON results.
    */
   readonly responses?: ReadonlyMap<string, ResponseOptions>;
+  /**
+   * The limit of `http.maxCallsPerMinute`, shared by every executor of the
+   * process. Default: none.
+   */
+  readonly callLimiter?: CallLimiter;
   /** Default: {@link NodeHttpClient} honoring `http.allowPrivateNetwork`. */
   readonly httpClient?: HttpClient;
   /**
@@ -190,7 +196,10 @@ export class ApiExecutor {
       log({
         method: operation.method,
         ...(path !== undefined && { path }),
-        outcome: code === "invalid-arguments" ? "rejected" : "failed",
+        outcome:
+          code === "invalid-arguments" || code === "call-limit"
+            ? "rejected"
+            : "failed",
         errorCode: code,
       });
       return errorResult(code, message);
@@ -292,7 +301,9 @@ export class ApiExecutor {
     };
 
     /** One request with the current credential, following its redirects. */
-    const attempt = async (): Promise<Exchange | Refused> => {
+    const attempt = async (
+      slot: CallSlot | undefined,
+    ): Promise<Exchange | Refused> => {
       // No prototype, so no header name can shadow an Object.prototype member.
       const headers = Object.assign(emptyRecord<string>(), prepared.headers, {
         "user-agent": this.userAgent,
@@ -321,6 +332,7 @@ export class ApiExecutor {
         const remainingMs = deadline - Date.now();
         if (remainingMs <= 0) return { refused: timedOut(url.pathname) };
         let response: HttpResponse;
+        slot?.use();
         try {
           response = await this.httpClient.send({
             method,
@@ -391,7 +403,24 @@ export class ApiExecutor {
       }
     };
 
-    let exchange = await attempt();
+    /**
+     * One attempt, if `http.maxCallsPerMinute` has room for it. The room is
+     * taken before the credential is asked for, so that a call above the
+     * limit sends nothing to the token endpoint either, and is given back
+     * when the attempt ends before its request.
+     */
+    const limited = async (path?: string): Promise<Exchange | Refused> => {
+      const slot = this.options.callLimiter?.take();
+      if (slot !== undefined && "refused" in slot)
+        return refuse("call-limit", slot.refused, path);
+      try {
+        return await attempt(slot);
+      } finally {
+        slot?.release();
+      }
+    };
+
+    let exchange = await limited();
     // The one place a request is sent twice. A 401 tells the provider its
     // credential was refused, and which one, whatever the operation, so that
     // it does not hand out the same one again, and does not replace one that
@@ -412,7 +441,7 @@ export class ApiExecutor {
         invalidate({ ...context, signal: limit, refused }),
       );
       if ("value" in renewed && renewed.value && !operation.isWrite)
-        exchange = await attempt();
+        exchange = await limited(exchange.url.pathname);
     }
     if ("refused" in exchange) return exchange.refused;
     const { response, method, url } = exchange;

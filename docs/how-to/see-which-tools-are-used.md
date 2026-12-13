@@ -90,6 +90,7 @@ Suggestions (nothing was changed):
 | `HTTP error`        | The API answered with another status.                                                                    |
 | `Invalid arguments` | The call was refused before any request, because of its arguments.                                       |
 | `Timeout`           | No answer within `http.timeoutMs`.                                                                       |
+| `Call limit`        | Only when there is one: the call was above [`http.maxCallsPerMinute`](../configuration.md#a-limit-of-calls-per-minute) and was not sent. |
 | `Other error`       | Every other failure. A line under the table names the codes, such as `network`.                          |
 | `Median ms`         | Median `durationMs` of the calls.                                                                        |
 | `Median bytes`      | Median `responseBytes`: the size of what the API sent, before a [`response` section](shape-a-response.md). |
