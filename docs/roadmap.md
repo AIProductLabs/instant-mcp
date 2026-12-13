@@ -60,7 +60,7 @@ The first release includes the execution MCP server. An agent-facing builder MCP
 
 Not built: the formats below.
 
-- Evaluate GraphQL introspection, Postman collections, and other structured API descriptions
+- **Specified, awaiting a decision:** Google Discovery documents first, then GraphQL with queries and mutations the operator wrote, then an import of Postman collections ([#209](https://github.com/AIProductLabs/instant-mcp/issues/209)). [`specs/209-more-sources`](../specs/209-more-sources/spec.md) has the design of the first two and the order for OData, Arazzo, gRPC and others.
 - Add a format when it can be validated, represented in the common configuration model, and maintained without weakening safety controls
 
 ## First milestone
