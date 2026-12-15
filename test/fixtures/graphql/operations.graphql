@@ -1,0 +1,62 @@
+# Open issues of one team, newest first.
+query TeamIssues($team: ID!, $first: Int = 20) {
+  team(id: $team) {
+    name
+    issues(first: $first) {
+      nodes {
+        ...IssueFields
+      }
+    }
+  }
+}
+
+query FilteredIssues($filter: IssueFilter) {
+  issues(filter: $filter) {
+    nodes {
+      ...IssueFields
+    }
+  }
+}
+
+query Search($term: String!, $kinds: [Kind!]) {
+  search(term: $term, kinds: $kinds) {
+    identifier
+  }
+}
+
+# Creates an issue.
+mutation CreateIssue($input: IssueCreateInput!) {
+  issueCreate(input: $input) {
+    success
+    issue {
+      ...IssueFields
+    }
+  }
+}
+
+mutation DeleteAndChoose($id: ID!, $by: Lookup!) {
+  issueDelete(id: $id) {
+    success
+  }
+  choose(by: $by) {
+    id
+  }
+}
+
+query Broken {
+  team {
+    nope
+  }
+}
+
+subscription Changes($team: ID!) {
+  issueChanged(team: $team) {
+    id
+  }
+}
+
+fragment IssueFields on Issue {
+  identifier
+  title
+  createdAt
+}

@@ -234,6 +234,35 @@ const apiMcp = z.strictObject(
   { error: "must be a mapping with url, tools and sha256" },
 );
 
+/**
+ * The address of a GraphQL endpoint: the same rule as an MCP server's, which
+ * the loader completes with `http.allowPrivateNetwork`. Kept as written.
+ */
+const graphqlUrl = mcpUrl;
+
+const apiGraphql = z.strictObject(
+  {
+    url: graphqlUrl.describe(
+      "The GraphQL endpoint: the only address requests go to. https, with an optional port and path; no user info, query, or fragment. Plain http only with http.allowPrivateNetwork: true. init and refresh send it the introspection query, with the credential, unless schemaUrl is set.",
+    ),
+    schema: snapshotPath.describe(
+      "Path to the snapshot of the schema, as SDL sorted by name, written by init and 'refresh --write'. A relative path resolves from the directory of the configuration file. serve and validate read it and contact nothing.",
+    ),
+    sha256: sha256.describe(
+      "The pin: SHA-256 of the schema snapshot, as 64 hexadecimal characters. Required. serve and validate stop if the file has a different hash.",
+    ),
+    documents: snapshotPath.describe(
+      "Path to your GraphQL document: the named queries and mutations that can be listed under operations, and the fragments they use. It is your own file: it is not pinned and refresh never writes it. Each operation is checked against the snapshot when the configuration is loaded.",
+    ),
+    schemaUrl: sourceUrl
+      .optional()
+      .describe(
+        "Where a published copy of the schema (SDL or an introspection result in JSON) is downloaded from by init and refresh, without a credential, in place of introspecting url. For a server that publishes one, or that has introspection switched off.",
+      ),
+  },
+  { error: "must be a mapping with url, schema, sha256 and documents" },
+);
+
 const positiveInt = (max: number, label: string) =>
   z
     .number({ error: "must be a number" })
@@ -305,7 +334,7 @@ const operationPolicy = z
       .enum(OPERATION_ACCESS, { error: "must be read or write" })
       .optional()
       .describe(
-        "Only with api.mcp: whether the tool of the MCP server is a read or a write. Without it the tool is a write, whatever the server says of it, and needs allowWrite: true. With api.openapi the HTTP method decides, and access is refused.",
+        "With api.mcp: whether the tool of the MCP server is a read or a write. Without it the tool is a write, whatever the server says of it, and needs allowWrite: true. With api.graphql: write makes a query a write; a mutation is always one, and read is refused for it. With api.openapi the HTTP method decides, and access is refused.",
       ),
     name: z
       .string({ error: "must be a string" })
@@ -1736,20 +1765,33 @@ export const configDocumentSchema = z.strictObject({
           description:
             "An MCP server as the upstream, in place of an API: its address, the snapshot of its tool definitions, and the hash the snapshot is pinned to. Written by 'instant-mcp init --mcp', and updated by 'instant-mcp refresh --write'. Not with openapi, baseUrl, headers or source.",
         }),
+        graphql: apiGraphql.optional().meta({
+          title: "api.graphql",
+          description:
+            "A GraphQL endpoint as the upstream, in place of an API: its address, the snapshot of its schema and the hash it is pinned to, and your document of named queries and mutations. Written by 'instant-mcp init --graphql'; the snapshot and its hash are updated by 'instant-mcp refresh --write'. Not with openapi, baseUrl, headers, source or mcp.",
+        }),
       },
-      { error: "must be a mapping with openapi and baseUrl, or with mcp" },
+      {
+        error:
+          "must be a mapping with openapi and baseUrl, with mcp, or with graphql",
+      },
     )
     .meta({
       title: "api",
       description:
-        "What is exposed: an API (its OpenAPI document and the one address requests go to), or an MCP server (api.mcp).",
+        "What is exposed: an API (its OpenAPI document and the one address requests go to), an MCP server (api.mcp), or a GraphQL endpoint (api.graphql).",
       // The rule the loader checks, in a form a strict validator takes: a
       // property a branch refuses is `false` there.
       allOf: [
         {
           oneOf: [
             {
-              properties: { openapi: {}, baseUrl: {}, mcp: false },
+              properties: {
+                openapi: {},
+                baseUrl: {},
+                mcp: false,
+                graphql: false,
+              },
               required: ["openapi", "baseUrl"],
             },
             {
@@ -1759,8 +1801,20 @@ export const configDocumentSchema = z.strictObject({
                 baseUrl: false,
                 headers: false,
                 source: false,
+                graphql: false,
               },
               required: ["mcp"],
+            },
+            {
+              properties: {
+                graphql: {},
+                openapi: false,
+                baseUrl: false,
+                headers: false,
+                source: false,
+                mcp: false,
+              },
+              required: ["graphql"],
             },
           ],
         },
@@ -1769,7 +1823,7 @@ export const configDocumentSchema = z.strictObject({
   operations: operations.meta({
     title: "operations",
     description:
-      "Allowlist keyed by operationId, exactly as the OpenAPI document writes it; at least one entry. Operations not listed here are never exposed. With api.mcp the keys are the names of the MCP server's tools.",
+      "Allowlist keyed by operationId, exactly as the OpenAPI document writes it; at least one entry. Operations not listed here are never exposed. With api.mcp the keys are the names of the MCP server's tools; with api.graphql, the names of the operations in api.graphql.documents.",
   }),
   credentials: credentials.optional().meta({
     title: "credentials",
@@ -1801,8 +1855,10 @@ export interface OperationPolicy {
   /** True only when the operator opted this operation in to non-safe methods. */
   readonly allowWrite: boolean;
   /**
-   * With `api.mcp` only: what the operator says the tool is. Absent means a
+   * With `api.mcp`: what the operator says the tool is. Absent means a
    * write: nothing the MCP server says of its own tool makes it a read.
+   * With `api.graphql`: `write` makes a query a write; `read` is refused
+   * for a mutation.
    */
   readonly access?: (typeof OPERATION_ACCESS)[number];
   /**
@@ -2077,6 +2133,7 @@ export interface OpenApiSettings {
   /** Download origin and pinned hash of the document, when recorded. */
   readonly source?: ApiSourcePin;
   readonly mcp?: undefined;
+  readonly graphql?: undefined;
 }
 
 /** `api.mcp`: an MCP server as the upstream. */
@@ -2100,7 +2157,37 @@ export interface McpApiSettings {
   readonly baseUrl?: undefined;
   readonly headers?: undefined;
   readonly source?: undefined;
+  readonly graphql?: undefined;
 }
+
+/** `api.graphql`: a GraphQL endpoint as the upstream. */
+export interface GraphqlUpstreamSettings {
+  /** The only address requests go to, as it was written. */
+  readonly url: string;
+  /** Absolute path of the schema snapshot (SDL). */
+  readonly schema: string;
+  /** The pin: lower-case hex SHA-256 the snapshot file must have. */
+  readonly sha256: string;
+  /** Absolute path of the operator's document of named operations. */
+  readonly documents: string;
+  /** Where init and refresh download a published schema from, when set. */
+  readonly schemaUrl?: string;
+}
+
+/** `api` for a GraphQL endpoint. It has no OpenAPI document and no base URL. */
+export interface GraphqlApiSettings {
+  readonly graphql: GraphqlUpstreamSettings;
+  /** Largest snapshot, and largest document, accepted, in bytes. Defaults to 5 MiB. */
+  readonly maxDocumentBytes?: number;
+  readonly openapi?: undefined;
+  readonly baseUrl?: undefined;
+  readonly headers?: undefined;
+  readonly source?: undefined;
+  readonly mcp?: undefined;
+}
+
+/** What a configuration's `api` can name. */
+export type ApiSettings = OpenApiSettings | McpApiSettings | GraphqlApiSettings;
 
 /**
  * The `api` of a configuration that names an API. Throws for one that names
@@ -2108,11 +2195,15 @@ export interface McpApiSettings {
  * meaning for anything else.
  */
 export function openApiSettings(config: {
-  readonly api: OpenApiSettings | McpApiSettings;
+  readonly api: ApiSettings;
 }): OpenApiSettings {
   if (config.api.mcp !== undefined)
     throw new TypeError(
       "this configuration names an MCP server (api.mcp), not an API",
+    );
+  if (config.api.graphql !== undefined)
+    throw new TypeError(
+      "this configuration names a GraphQL endpoint (api.graphql), not an API",
     );
   return config.api;
 }
@@ -2122,8 +2213,11 @@ export interface RuntimeConfig {
   readonly version: typeof CONFIG_VERSION;
   /** Absolute path of the configuration file this was loaded from. */
   readonly source: string;
-  /** An API (`openapi` with `baseUrl`), or an MCP server (`mcp`): never both. */
-  readonly api: OpenApiSettings | McpApiSettings;
+  /**
+   * An API (`openapi` with `baseUrl`), an MCP server (`mcp`), or a GraphQL
+   * endpoint (`graphql`): one of them.
+   */
+  readonly api: ApiSettings;
   /** Allowlist keyed by operationId. Operations not present are not exposed. */
   readonly operations: ReadonlyMap<string, OperationPolicy>;
   /** Reference to where the upstream credential comes from; never the value. */

@@ -166,6 +166,18 @@ export async function refreshCommand(
   // An MCP server as the upstream: its tool list is read again, with the
   // credential, and compared with the snapshot. The code for it is loaded
   // only here.
+  // A GraphQL endpoint: its schema is obtained again, and each listed
+  // operation of the document is checked against it.
+  if (config.api.graphql !== undefined) {
+    const { refreshGraphqlCommand } = await import("./graphql.js");
+    return refreshGraphqlCommand(
+      { ...config, api: config.api },
+      args,
+      output,
+      io,
+      deps,
+    );
+  }
   if (config.api.mcp !== undefined) {
     const { refreshMcpCommand } = await import("./mcp.js");
     return refreshMcpCommand(

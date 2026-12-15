@@ -10,7 +10,13 @@ import {
   readSecuritySchemes,
   type SecurityScheme,
 } from "../init/index.js";
-import { sha256Hex, type Operation } from "../openapi/index.js";
+import {
+  isHttpOperation,
+  isMcpOperation,
+  operationKind,
+  sha256Hex,
+  type Operation,
+} from "../openapi/index.js";
 import { MAX_SUMMARY_LENGTH, sanitizeLine } from "../openapi/sanitize.js";
 import { toolListSize } from "../transport/index.js";
 import {
@@ -39,9 +45,12 @@ export interface ListedOperation {
   readonly operationId: string;
   /** The MCP tool name the operation gets when it is exposed. */
   readonly toolName: string;
-  /** `mcp` for a tool of an MCP server. Absent for an API operation. */
-  readonly kind?: "mcp";
-  /** Absent with `kind: "mcp"`: such an operation has no method and no path. */
+  /**
+   * `mcp` for a tool of an MCP server, `graphql` for a GraphQL operation.
+   * Absent for an API operation.
+   */
+  readonly kind?: "mcp" | "graphql" | "unknown";
+  /** Absent with a `kind`: such an operation has no method and no path. */
   readonly method?: string;
   readonly path?: string;
   readonly tags: readonly string[];
@@ -79,14 +88,23 @@ export function listOperations(
     return {
       operationId: op.operationId,
       toolName,
-      ...(op.kind === "mcp"
-        ? { kind: "mcp" as const }
-        : { method: op.method, path: op.pathTemplate }),
-      tags: op.kind === "mcp" ? [] : (op.tags ?? []),
+      ...(isHttpOperation(op)
+        ? { method: op.method, path: op.pathTemplate }
+        : {
+            kind: (operationKind(op) ?? "unknown") as Exclude<
+              ListedOperation["kind"],
+              undefined
+            >,
+          }),
+      tags: isHttpOperation(op) ? (op.tags ?? []) : [],
       // The line the tool's title would be: sanitized the same way.
       summary:
         sanitizeLine(
-          op.kind === "mcp" ? op.title : op.summary,
+          isHttpOperation(op)
+            ? op.summary
+            : isMcpOperation(op)
+              ? op.title
+              : op.description,
           MAX_SUMMARY_LENGTH,
         ) ?? null,
       access: op.isWrite ? "write" : "read",
@@ -229,7 +247,7 @@ export async function operationsCommand(
       (
         `  ${op.operationId.padEnd(idWidth)}  ${op.access.padEnd(5)}  ` +
         `${String(op.approxTokens ?? "").padStart(tokenWidth)}  ` +
-        (op.kind === "mcp" ? "" : `${op.method ?? ""} ${op.path ?? ""}`) +
+        (op.kind !== undefined ? "" : `${op.method ?? ""} ${op.path ?? ""}`) +
         (notes.length > 0 ? `  (${notes.join("; ")})` : "")
       ).trimEnd(),
     );

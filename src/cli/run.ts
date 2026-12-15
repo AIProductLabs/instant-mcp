@@ -198,16 +198,17 @@ Turn an API you already have into a small, safe set of tools for an AI agent.
 Commands:
   init             Create a configuration from an API URL, an OpenAPI document,
                    a preset (a ready-made configuration for a common API),
-                   or an MCP server (--mcp)
+                   an MCP server (--mcp), or a GraphQL endpoint (--graphql)
   presets          List the presets "init <name>" takes
   serve            Run the MCP server for a configuration, straight from
                    an API URL (--api), or from environment variables alone
-  operations       List every operation of an API, or every tool of an MCP
-                   server (--mcp), to choose from; writes nothing
+  operations       List every operation of an API, every tool of an MCP
+                   server (--mcp), or the operations of a GraphQL document
+                   (--graphql), to choose from; writes nothing
   validate         Check a configuration and list the tools it exposes
   fetch            Download an OpenAPI document, check it, and print its SHA-256
   refresh          Download api.source.url again, or read an MCP server's
-                   tool list again, and show what changed
+                   tool list or a GraphQL schema again, and show what changed
   token            Print a new random token for server.auth
   install          Add a configuration to an MCP client (Claude Desktop,
                    Claude Code, Cursor, VS Code)
@@ -355,7 +356,9 @@ const VALIDATE_HELP = `Usage: instant-mcp validate --config <path> [--json] [--m
 Load a configuration and its OpenAPI document, then list the tools it exposes.
 Exits non-zero if anything is invalid. For a configuration with api.mcp, the
 snapshot of the MCP server's tools is read in place of an OpenAPI document,
-and the server is not contacted.
+and the server is not contacted. For one with api.graphql, the schema
+snapshot and your document are read, each operation is validated against the
+snapshot, and the endpoint is not contacted.
 
 Each tool is listed with the size of its entry in the tools/list result an MCP
 client receives, in bytes, and the approximate number of tokens that takes in
@@ -395,6 +398,10 @@ const INIT_HELP = `Usage: instant-mcp init <url-or-file> [--out <dir>] [--base-u
                         [--operations <name>,<name>...] [--force]
                         [--allow-private-network] [--max-document-bytes <n>]
                         [--dry-run] [--json]
+       instant-mcp init --graphql <url> [--schema-url <url>] [--out <dir>]
+                        [--token-env <NAME>] [--force]
+                        [--allow-private-network] [--max-document-bytes <n>]
+                        [--dry-run] [--json]
 
 Create instant-mcp.yaml from an API. The argument is a local OpenAPI file, the
 URL of an OpenAPI document, or an API base URL; for a base URL the document is
@@ -432,11 +439,27 @@ marks read-only, so that you see and approve it. The token named by
 With --mcp, init takes --out, --token-env, --keychain, --operations, --force,
 --allow-private-network, --max-document-bytes, --dry-run and --json.
 
+With --graphql <url>, the upstream is a GraphQL endpoint. init obtains its
+schema, by the introspection query sent to that address with the token named
+by --token-env or --keychain, or, with --schema-url, by downloading a
+published schema without a credential. It saves the schema next to the
+configuration as a snapshot (SDL, sorted by name), pins it by its SHA-256, and
+writes an empty document for your queries and mutations, with one commented
+example (an existing one is kept). No operation is listed: you write each one,
+and list its name under operations. A query is a read; a mutation is a write.
+With --graphql, init takes --schema-url, --out, --token-env, --keychain,
+--force, --allow-private-network, --max-document-bytes, --dry-run and --json.
+
 Options:
   -o, --out <dir>                 Directory to write to (default: the current
                                   directory)
       --mcp <url>                 The address of an MCP server to use as the
                                   upstream, in place of <url-or-file>
+      --graphql <url>             The address of a GraphQL endpoint to use as
+                                  the upstream, in place of <url-or-file>
+      --schema-url <url>          With --graphql: download the schema from
+                                  this published file, without a credential,
+                                  in place of introspection
       --base-url <url>            Where the API is served. Default: the
                                   document's first absolute servers entry,
                                   then the URL argument
@@ -483,6 +506,12 @@ const OPERATIONS_HELP = `Usage: instant-mcp operations <url-or-file> [--json] [-
                               [--keychain <service>/<account>]
                               [--allow-private-network]
                               [--max-document-bytes <n>]
+       instant-mcp operations --graphql <url> [--documents <file>]
+                              [--schema-url <url>] [--json]
+                              [--token-env <NAME>]
+                              [--keychain <service>/<account>]
+                              [--allow-private-network]
+                              [--max-document-bytes <n>]
 
 List every operation of an API, to choose which to expose. The argument is
 what init takes: a local OpenAPI file, the URL of an OpenAPI document, or an
@@ -504,6 +533,13 @@ approximate number of tokens, and its title. A tool that cannot be listed in
 a configuration is shown with the reason. The server is asked for its tool
 list and for nothing else.
 
+With --graphql <url>, the endpoint's schema is obtained as init --graphql
+obtains it. With --documents <file>, every named operation of that document
+is checked against the schema and listed: its name, read (a query) or write
+(a mutation), and the approximate number of tokens; one that cannot be listed
+is shown with the reason. Without it, the root fields of the schema are
+listed, to write operations from.
+
 Options:
       --mcp <url>                 The address of an MCP server, in place of
                                   <url-or-file>
@@ -512,6 +548,13 @@ Options:
       --keychain <service>/<account>
                                   With --mcp: read that token from this
                                   entry of the operating system's keychain
+      --graphql <url>             The address of a GraphQL endpoint, in place
+                                  of <url-or-file>; --token-env and
+                                  --keychain name its token, as with --mcp
+      --documents <file>          With --graphql: the document of operations
+                                  to check and list
+      --schema-url <url>          With --graphql: download the schema from
+                                  this published file, without a credential
       --json                      Print the result as one JSON document
       --base-url <url>            Where the API is served. Default: the
                                   document's first absolute servers entry,
@@ -560,6 +603,14 @@ Prints the tools that were added and removed, which fields of a changed tool
 changed, and for each listed tool that changed, its title and description
 before and now. --write saves the new snapshot and sets api.mcp.sha256;
 nothing under operations is changed.
+
+For a configuration with api.graphql, the schema is obtained again: by
+introspection at api.graphql.url, with the configured credential, or from
+api.graphql.schemaUrl without one. Prints, for each listed operation, whether
+it still validates, which of its variables' types changed, and which fields
+it selects became deprecated or changed type; other changes are counted.
+--write saves the new snapshot and sets api.graphql.sha256; your document
+and the operations are never changed.
 
 Options:
   -c, --config <path>             Configuration file (YAML or JSON)
@@ -833,6 +884,9 @@ type OptionName =
   | "allow-private-network"
   | "base-url"
   | "mcp"
+  | "graphql"
+  | "schema-url"
+  | "documents"
   | "token-env"
   | "keychain"
   | "operations"
@@ -874,6 +928,18 @@ const MCP_REFUSED_OPTIONS = [
   "base-url",
   "tag",
   "max-operations",
+] as const satisfies readonly OptionName[];
+
+/**
+ * What `init` and `operations` take for an API and refuse with --graphql:
+ * an endpoint has no base URL but its own address, no tags, and init lists
+ * no operation, since you write them.
+ */
+const GRAPHQL_REFUSED_OPTIONS = [
+  "base-url",
+  "tag",
+  "max-operations",
+  "operations",
 ] as const satisfies readonly OptionName[];
 
 /** What `init` takes for a URL or a file and refuses for a preset. */
@@ -924,6 +990,8 @@ const COMMANDS: Readonly<Record<string, CommandSpec>> = {
       "dry-run",
       "json",
       "mcp",
+      "graphql",
+      "schema-url",
     ],
     positional: "url-or-file",
   },
@@ -938,6 +1006,9 @@ const COMMANDS: Readonly<Record<string, CommandSpec>> = {
       "mcp",
       "token-env",
       "keychain",
+      "graphql",
+      "schema-url",
+      "documents",
     ],
     positional: "url-or-file",
   },
@@ -1096,6 +1167,9 @@ async function runCommand(
         port: { type: "string" },
         "base-url": { type: "string" },
         mcp: { type: "string" },
+        graphql: { type: "string" },
+        "schema-url": { type: "string" },
+        documents: { type: "string" },
         "token-env": { type: "string" },
         keychain: { type: "string" },
         operations: { type: "string", multiple: true },
@@ -1180,9 +1254,37 @@ async function runCommand(
     ];
   if (extra !== undefined) return usage(`unexpected argument '${extra}'`);
   const positional = rest[0];
-  // --mcp <url> stands in the place of the URL or the file.
+  // --mcp <url> and --graphql <url> stand in the place of the URL or the file.
   const mcpUrl = values.mcp;
-  if (mcpUrl !== undefined) {
+  const graphqlUrl = values.graphql;
+  if (mcpUrl !== undefined && graphqlUrl !== undefined)
+    return usage(
+      "--mcp and --graphql cannot be used together: each names the upstream",
+    );
+  if (graphqlUrl === undefined) {
+    for (const name of ["schema-url", "documents"] as const) {
+      if (values[name] !== undefined)
+        return usage(`--${name} is only used with --graphql`);
+    }
+  }
+  if (graphqlUrl !== undefined) {
+    if (graphqlUrl === "") return usage("--graphql must not be empty");
+    if (positional !== undefined)
+      return usage(
+        `--graphql names the upstream, so <${spec.positional ?? "argument"}> is not used with it`,
+      );
+    for (const name of GRAPHQL_REFUSED_OPTIONS) {
+      if (values[name] !== undefined)
+        return usage(
+          name === "operations"
+            ? "--operations is not used with --graphql: the operations are the ones you write in the document, and you list them in the configuration"
+            : `--${name} is not used with --graphql: a GraphQL endpoint has no ${name === "base-url" ? "base URL but its own address" : "tags, and init lists no operation"}`,
+        );
+    }
+    const schemaUrl = values["schema-url"];
+    if (schemaUrl !== undefined && !/^https?:\/\/[^\s]+$/i.test(schemaUrl))
+      return usage("--schema-url must be an http(s) URL");
+  } else if (mcpUrl !== undefined) {
     if (mcpUrl === "") return usage("--mcp must not be empty");
     if (positional !== undefined)
       return usage(
@@ -1198,7 +1300,7 @@ async function runCommand(
     for (const name of ["token-env", "keychain"] as const) {
       if (values[name] !== undefined)
         return usage(
-          `--${name} is only used with --mcp: no credential is sent to read an API description`,
+          `--${name} is only used with --mcp or --graphql: no credential is sent to read an API description`,
         );
     }
   }
@@ -1206,6 +1308,7 @@ async function runCommand(
     spec.positional !== undefined &&
     positional === undefined &&
     mcpUrl === undefined &&
+    graphqlUrl === undefined &&
     !spec.checksOwnArguments
   )
     return usage(`<${spec.positional}> is required`);
@@ -1597,6 +1700,43 @@ async function runCommand(
     tags,
     maxOperations,
   };
+  if (graphqlUrl !== undefined) {
+    // Loaded here, with the GraphQL library: no other command reads them.
+    const { initGraphqlCommand, operationsGraphqlCommand } =
+      await import("./graphql.js");
+    const schemaUrl = values["schema-url"];
+    const source = {
+      url: graphqlUrl,
+      ...(schemaUrl !== undefined && { schemaUrl }),
+      allowPrivateNetwork,
+      ...(maxDocumentBytes !== undefined && { maxDocumentBytes }),
+      ...(tokenEnv !== undefined && { tokenEnv }),
+      ...(keychainEntry !== undefined && { keychain: keychainEntry }),
+    };
+    return command === "init"
+      ? initGraphqlCommand(
+          {
+            ...source,
+            ...(values.out !== undefined && { out: values.out }),
+            force: values.force ?? false,
+            dryRun: values["dry-run"] ?? false,
+            json,
+          },
+          io,
+          deps,
+        )
+      : operationsGraphqlCommand(
+          {
+            ...source,
+            json,
+            ...(values.documents !== undefined && {
+              documents: values.documents,
+            }),
+          },
+          io,
+          deps,
+        );
+  }
   if (mcpUrl !== undefined) {
     // Loaded here: no other command reads the code that talks to an MCP
     // server.
@@ -2027,11 +2167,13 @@ async function load(
   manage = false,
 ): Promise<Loaded | { readonly failed: readonly OutputIssue[] }> {
   let mcpUpstream = false;
+  let graphqlUpstream = false;
   try {
     const read = await readConfig();
     if (!read.ok) throw new ConfigError(read.source, read.issues);
     const loaded = read.config;
     mcpUpstream = loaded.api.mcp !== undefined;
+    graphqlUpstream = loaded.api.graphql !== undefined;
     // The command-line flag wins over the configuration file.
     const config: RuntimeConfig =
       maxDocumentBytes === undefined
@@ -2045,6 +2187,14 @@ async function load(
         "a configuration with api.mcp cannot be served with --manage: the manager sets up an API from its description. Run it with serve --config";
       io.stderr(`instant-mcp ${command}: ${message}\n`);
       return { failed: [{ code: "mcp-upstream-not-managed", message }] };
+    }
+    // Nor is a GraphQL endpoint: its operations are a document the operator
+    // wrote, and a builder must not write one.
+    if (manage && config.api.graphql !== undefined) {
+      const message =
+        "a configuration with api.graphql cannot be served with --manage: its operations are the document you wrote, which the manager does not write. Run it with serve --config";
+      io.stderr(`instant-mcp ${command}: ${message}\n`);
+      return { failed: [{ code: "graphql-upstream-not-managed", message }] };
     }
     // A keychain entry is looked for now, as a credential's variable is
     // when the file is read: a server that cannot call the API does not
@@ -2092,7 +2242,13 @@ async function load(
       };
     }
     if (error instanceof OpenApiLoadError) {
-      const message = `cannot load the ${mcpUpstream ? "snapshot of the MCP server's tools" : "OpenAPI document"}: ${error.message}`;
+      const message = `cannot load the ${
+        graphqlUpstream
+          ? "GraphQL schema snapshot or document"
+          : mcpUpstream
+            ? "snapshot of the MCP server's tools"
+            : "OpenAPI document"
+      }: ${error.message}`;
       io.stderr(`instant-mcp ${command}: ${message}\n`);
       return { failed: [{ code: error.code, message }] };
     }
@@ -2159,7 +2315,11 @@ async function validate(
     source: config.source,
     description: runtime.description,
     baseUrl:
-      config.api.mcp !== undefined ? config.api.mcp.url : config.api.baseUrl,
+      config.api.graphql !== undefined
+        ? config.api.graphql.url
+        : config.api.mcp !== undefined
+          ? config.api.mcp.url
+          : config.api.baseUrl,
     catalog: runtime.catalog,
     size,
     exposure: runtime.exposure,

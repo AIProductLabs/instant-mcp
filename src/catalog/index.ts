@@ -3,17 +3,21 @@
 // definitions. Only allowlisted operations that policy allows become tools;
 // policy is checked again at invocation (see src/policy).
 import type { OperationPolicy } from "../config/index.js";
-import type {
-  ApiDescription,
-  HttpMethod,
-  JsonSchema,
-  McpInputSchema,
-  McpOperation,
-  NormalizedOperation,
-  NormalizedParameter,
-  Operation,
-  ParameterLocation,
-} from "../openapi/index.js";
+import {
+  isHttpOperation,
+  operationKind,
+  type ApiDescription,
+  type GraphqlInputSchema,
+  type GraphqlOperation,
+  type HttpMethod,
+  type JsonSchema,
+  type McpInputSchema,
+  type McpOperation,
+  type NormalizedOperation,
+  type NormalizedParameter,
+  type Operation,
+  type ParameterLocation,
+} from "../openapi/types.js";
 import { requestSchema } from "../openapi/request-schema.js";
 import {
   MAX_DESCRIPTION_LENGTH,
@@ -107,18 +111,36 @@ export interface McpCatalogTool extends CatalogToolBase {
 }
 
 /**
+ * The tool of a GraphQL operation. Its arguments are the operation's
+ * variables, sent as they are, so it has no bindings; its input schema is
+ * made from the variables when the document is read.
+ */
+export interface GraphqlCatalogTool extends CatalogToolBase {
+  readonly inputSchema: GraphqlInputSchema;
+  /** The operation this tool invokes. */
+  readonly operation: GraphqlOperation;
+}
+
+/**
  * A tool of the catalog, for operations of kind `O`. The default is the tool
  * of an API operation, which is what a catalog built from an OpenAPI
- * description holds; `CatalogTool<Operation>` is a tool of either kind.
+ * description holds; `CatalogTool<Operation>` is a tool of any kind.
  */
 export type CatalogTool<O extends Operation = NormalizedOperation> =
-  O extends McpOperation ? McpCatalogTool : HttpCatalogTool;
+  O extends McpOperation
+    ? McpCatalogTool
+    : O extends GraphqlOperation
+      ? GraphqlCatalogTool
+      : HttpCatalogTool;
 
-/** True for the tool of an API operation: it has bindings, a method and a path. */
+/**
+ * True for the tool of an API operation only: it has bindings, a method and
+ * a path. A tool of any other kind, known or not, is not one.
+ */
 export function isHttpTool(
   tool: CatalogTool<Operation>,
 ): tool is HttpCatalogTool {
-  return tool.operation.kind !== "mcp";
+  return isHttpOperation(tool.operation);
 }
 
 /** What `tools/list` reports for a tool: a catalog tool, or one of the search tools. */
@@ -279,7 +301,7 @@ function withoutFixedHeaders(
   operation: Operation,
   fixed: ReadonlySet<string>,
 ): Operation {
-  if (operation.kind === "mcp") return operation;
+  if (!isHttpOperation(operation)) return operation;
   const parameters = operation.parameters.filter(
     (p) => p.in !== "header" || !fixed.has(p.name.toLowerCase()),
   );
@@ -316,7 +338,27 @@ function buildTool(
     );
     return undefined;
   }
-  if (operation.kind === "mcp") return buildMcpTool(operation, name, issues);
+  switch (operationKind(operation)) {
+    case "mcp":
+      return buildMcpTool(operation as McpOperation, name, issues);
+    case "graphql":
+      return buildGraphqlTool(operation as GraphqlOperation, name, issues);
+    case "http":
+      return buildHttpTool(operation as NormalizedOperation, name, issues);
+    default:
+      // Never taken for an API operation: that would send a request.
+      issues.push(
+        `operation ${quote(operation.operationId)} is of a kind this server does not know`,
+      );
+      return undefined;
+  }
+}
+
+function buildHttpTool(
+  operation: NormalizedOperation,
+  name: string,
+  issues: string[],
+): HttpCatalogTool | undefined {
   const bindings = bindArguments(operation, issues);
   if (bindings === undefined) return undefined;
 
@@ -370,6 +412,46 @@ function buildMcpTool(
       readOnlyHint: !isWrite,
       destructiveHint: isWrite && operation.destructive !== false,
       idempotentHint: !isWrite || operation.idempotent === true,
+      openWorldHint: true,
+    }),
+    operation,
+  });
+}
+
+/**
+ * The tool of a `graphql` operation. Its input schema is made from the
+ * operation's variables, and whether it is a write comes from the word the
+ * operator wrote (`query` or `mutation`) and the entry's `access`.
+ */
+function buildGraphqlTool(
+  operation: GraphqlOperation,
+  name: string,
+  issues: string[],
+): GraphqlCatalogTool | undefined {
+  const schema: unknown = operation.inputSchema;
+  if (
+    typeof schema !== "object" ||
+    schema === null ||
+    (schema as { type?: unknown }).type !== "object"
+  ) {
+    issues.push(
+      `operation ${quote(operation.operationId)} does not have an object as its input schema`,
+    );
+    return undefined;
+  }
+  const { isWrite } = operation;
+  const fallback = `GraphQL ${operation.operationType} ${operation.operationId}: ${operation.rootFields.join(", ")}`;
+  return Object.freeze({
+    name,
+    description:
+      sanitizeText(operation.description, MAX_TOOL_DESCRIPTION_LENGTH) ??
+      sanitizeText(fallback, MAX_TOOL_DESCRIPTION_LENGTH) ??
+      name,
+    inputSchema: deepFreeze(structuredClone(operation.inputSchema)),
+    annotations: Object.freeze({
+      readOnlyHint: !isWrite,
+      destructiveHint: isWrite,
+      idempotentHint: !isWrite,
       openWorldHint: true,
     }),
     operation,

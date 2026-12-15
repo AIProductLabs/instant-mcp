@@ -14,6 +14,7 @@ Available after 0.5.0. The library needs Node.js 22.12 or later and is an ES mod
 | [`loadConfig(source)`](#loadconfig) | Reads and checks a configuration file, or the text of one. |
 | [`loadApiDescription(source, options)`](#loadapidescription) | Loads an OpenAPI or Swagger document from a file, a URL or a string. |
 | [`loadToolSnapshot(config)`](#loadtoolsnapshot) | For a configuration with `api.mcp`: the tools of the MCP server, from the pinned snapshot on disk. |
+| [`loadGraphqlOperations(config)`](#loadgraphqloperations) | For a configuration with `api.graphql`: the operations of your GraphQL document, validated against the pinned schema snapshot on disk. |
 | [`buildCatalog(config, description)`](#buildcatalog) | The tools a configuration would expose, and what it leaves out. |
 | [`createRuntime(config, options)`](#createruntime) | The part of `serve` that runs tools. |
 | [`createMcpServer(runtime, options)`](#createmcpserver) | An MCP server for a transport of your own. |
@@ -133,7 +134,27 @@ const catalog = buildCatalog(loaded.config, description);
 
 `createRuntime` reads the snapshot itself when it is given no description. A runtime for such a configuration lists the tools without a request, and a call sends one `tools/call` to `api.mcp.url` once the tool's definition there was found equal to the pinned one ([configuration](configuration.md#an-mcp-server-as-the-upstream)). Call `runtime.close()` when the runtime is no longer used: it ends the session the MCP server may have assigned.
 
-`config.api` is one of two shapes: `openapi` with `baseUrl`, or `mcp`. In TypeScript, `config.api.openapi` and `config.api.baseUrl` are therefore `string | undefined`; check `config.api.mcp === undefined` first.
+`config.api` is one of three shapes: `openapi` with `baseUrl`, `mcp`, or `graphql`. In TypeScript, `config.api.openapi` and `config.api.baseUrl` are therefore `string | undefined`; check `config.api.mcp === undefined && config.api.graphql === undefined` first.
+
+## `loadGraphqlOperations`
+
+For a configuration whose upstream is a GraphQL endpoint ([`api.graphql`](configuration.md#a-graphql-endpoint-as-the-upstream)): reads the schema snapshot and your document, validates each operation against the snapshot, and returns them as operations of the `graphql` kind, with the warnings about those that cannot be listed.
+
+```ts
+import { buildCatalog, loadConfig, loadGraphqlOperations } from "instant-mcp";
+
+const loaded = await loadConfig("instant-mcp.yaml");
+if (!loaded.ok) throw new Error("not valid");
+const description = await loadGraphqlOperations(loaded.config);
+const catalog = buildCatalog(loaded.config, description);
+```
+
+- Nothing is requested. Both files are the local ones the configuration names, and the snapshot must have the hash `api.graphql.sha256` pins.
+- A mutation is a write; a query is one when its entry says `access: write`.
+- It rejects with `OpenApiLoadError` when a file cannot be read, the snapshot has another hash or is not a schema, or the document cannot be used as a whole; with `CatalogError` when the configuration lists an operation that cannot be one, or a mutation with `access: read`; and with a `TypeError` for a configuration without `api.graphql`.
+- The GraphQL library is loaded by this function, and by `createRuntime` for such a configuration, and by nothing else.
+
+A runtime for such a configuration lists the tools, but does not call them yet: a call is refused with `request-rejected` and nothing is sent.
 
 ## `buildCatalog`
 

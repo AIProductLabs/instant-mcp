@@ -274,8 +274,8 @@ describe("an entry", () => {
         },
       }),
     ).toEqual([
-      "operations.createPet.access: is only used with api.mcp; for an API the HTTP method decides what is a write",
-      'operations["pets.list"].access: is only used with api.mcp; for an API the HTTP method decides what is a write',
+      "operations.createPet.access: is only used with api.mcp or api.graphql; for an API the HTTP method decides what is a write",
+      'operations["pets.list"].access: is only used with api.mcp or api.graphql; for an API the HTTP method decides what is a write',
     ]);
   });
 

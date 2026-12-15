@@ -4,7 +4,13 @@ import {
   type ToolMode,
   type ToolSettings,
 } from "../config/index.js";
-import type { ApiDescription, Operation } from "../openapi/index.js";
+import {
+  isGraphqlOperation,
+  isHttpOperation,
+  operationKind,
+  type ApiDescription,
+  type Operation,
+} from "../openapi/index.js";
 import {
   CALL_TOOL,
   DESCRIBE_TOOL,
@@ -85,17 +91,27 @@ const SEARCH_TOOL_ROLES: Readonly<Record<string, string>> = {
 /**
  * The method and path of an API operation, as the summary prints them. An
  * operation of the `mcp` kind has neither, and nothing stands in for them.
+ * A GraphQL operation has its type and the root fields it selects, so that
+ * the operator sees what one allowlist entry allows.
  */
 const where = (operation: Operation): string =>
-  operation.kind === "mcp"
-    ? ""
-    : `${operation.method} ${operation.pathTemplate}`;
+  isHttpOperation(operation)
+    ? `${operation.method} ${operation.pathTemplate}`
+    : isGraphqlOperation(operation)
+      ? `${operation.operationType} ${operation.rootFields.join(", ")}`
+      : "";
 
-/** The same for `--json`: `kind` is written only when it is `mcp`. */
+/** The same for `--json`: `kind` is written for every kind but `http`. */
 const whereJson = (operation: Operation): Record<string, unknown> =>
-  operation.kind === "mcp"
-    ? { kind: "mcp" }
-    : { method: operation.method, path: operation.pathTemplate };
+  isHttpOperation(operation)
+    ? { method: operation.method, path: operation.pathTemplate }
+    : isGraphqlOperation(operation)
+      ? {
+          kind: "graphql",
+          operationType: operation.operationType,
+          rootFields: operation.rootFields,
+        }
+      : { kind: operationKind(operation) ?? "unknown" };
 
 const TOKENS_HEADING = "approx. tokens";
 const BYTES_HEADING = "bytes";

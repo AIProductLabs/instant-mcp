@@ -241,33 +241,46 @@ export function parseConfig(
     version: parsed.version,
     source,
     api:
-      parsed.api.mcp !== undefined
+      parsed.api.graphql !== undefined
         ? {
-            mcp: {
-              url: parsed.api.mcp.url,
-              tools: resolve(dirname(source), parsed.api.mcp.tools),
-              sha256: parsed.api.mcp.sha256,
-              verifySeconds: parsed.api.mcp.verifySeconds,
+            graphql: {
+              url: parsed.api.graphql.url,
+              schema: resolve(dirname(source), parsed.api.graphql.schema),
+              sha256: parsed.api.graphql.sha256,
+              documents: resolve(dirname(source), parsed.api.graphql.documents),
+              ...(parsed.api.graphql.schemaUrl !== undefined && {
+                schemaUrl: parsed.api.graphql.schemaUrl,
+              }),
             },
             maxDocumentBytes: parsed.api.maxDocumentBytes,
           }
-        : {
-            // apiShapeIssues stopped a document that has neither.
-            openapi: resolve(dirname(source), parsed.api.openapi ?? ""),
-            baseUrl: parsed.api.baseUrl ?? "",
-            ...(parsed.api.headers !== undefined && {
-              headers: parsed.api.headers,
-            }),
-            maxDocumentBytes: parsed.api.maxDocumentBytes,
-            ...(parsed.api.source !== undefined && {
-              source: {
-                url: parsed.api.source.url,
-                ...(parsed.api.source.sha256 !== undefined && {
-                  sha256: parsed.api.source.sha256,
-                }),
+        : parsed.api.mcp !== undefined
+          ? {
+              mcp: {
+                url: parsed.api.mcp.url,
+                tools: resolve(dirname(source), parsed.api.mcp.tools),
+                sha256: parsed.api.mcp.sha256,
+                verifySeconds: parsed.api.mcp.verifySeconds,
               },
-            }),
-          },
+              maxDocumentBytes: parsed.api.maxDocumentBytes,
+            }
+          : {
+              // apiShapeIssues stopped a document that has neither.
+              openapi: resolve(dirname(source), parsed.api.openapi ?? ""),
+              baseUrl: parsed.api.baseUrl ?? "",
+              ...(parsed.api.headers !== undefined && {
+                headers: parsed.api.headers,
+              }),
+              maxDocumentBytes: parsed.api.maxDocumentBytes,
+              ...(parsed.api.source !== undefined && {
+                source: {
+                  url: parsed.api.source.url,
+                  ...(parsed.api.source.sha256 !== undefined && {
+                    sha256: parsed.api.source.sha256,
+                  }),
+                },
+              }),
+            },
     operations: parsed.operations,
     http: parsed.http,
     server: parsed.server,
@@ -329,14 +342,23 @@ function personSignInIssues(
 }
 
 /**
- * `api` names an API (`openapi` with `baseUrl`) or an MCP server (`mcp`),
- * never both. Read from the document as it was written, so that a missing
- * field is reported whatever else is wrong with the section.
+ * `api` names an API (`openapi` with `baseUrl`), an MCP server (`mcp`) or a
+ * GraphQL endpoint (`graphql`): one of them. Read from the document as it
+ * was written, so that a missing field is reported whatever else is wrong
+ * with the section.
  */
 function apiShapeIssues(doc: unknown): ConfigIssue[] {
   const api = isPlainObject(doc) ? doc["api"] : undefined;
   if (!isPlainObject(api)) return [];
   const has = (key: string) => Object.hasOwn(api, key) && api[key] != null;
+  if (has("graphql"))
+    return ["openapi", "baseUrl", "headers", "source", "mcp"]
+      .filter((key) => has(key))
+      .map((key) => ({
+        path: `api.${key}`,
+        message:
+          "is not used with api.graphql: a configuration names an API, an MCP server or a GraphQL endpoint, one of them",
+      }));
   if (!has("mcp"))
     return ["openapi", "baseUrl"]
       .filter((key) => !has(key))
@@ -358,6 +380,31 @@ function mcpUpstreamIssues(
   parsed: z.output<typeof configDocumentSchema>,
 ): ConfigIssue[] {
   const issues: ConfigIssue[] = [];
+  const graphql = parsed.api.graphql;
+  if (graphql !== undefined) {
+    // Whether `access: read` names a mutation is known once the document is
+    // read; the source refuses it then.
+    if (
+      new URL(graphql.url).protocol !== "https:" &&
+      !parsed.http.allowPrivateNetwork
+    )
+      issues.push({
+        path: "api.graphql.url",
+        message:
+          "must use https; plain http is accepted only with http.allowPrivateNetwork: true",
+      });
+    if (parsed.credentials?.type === PERSON_CREDENTIALS)
+      issues.push({
+        path: "credentials.type",
+        message: `${PERSON_CREDENTIALS} is not supported with api.graphql yet: a GraphQL endpoint is called with one credential for the deployment`,
+      });
+    if (parsed.server.auth?.type === UPSTREAM_AUTH)
+      issues.push({
+        path: "server.auth.type",
+        message: `${UPSTREAM_AUTH} is not supported with api.graphql yet: a GraphQL endpoint is called with one credential for the deployment`,
+      });
+    return issues;
+  }
   const mcp = parsed.api.mcp;
   if (mcp === undefined) {
     // An API operation is a read or a write by its method. An entry that
@@ -367,7 +414,7 @@ function mcpUpstreamIssues(
         issues.push({
           path: `${formatPath(["operations", id])}.access`,
           message:
-            "is only used with api.mcp; for an API the HTTP method decides what is a write",
+            "is only used with api.mcp or api.graphql; for an API the HTTP method decides what is a write",
         });
     return issues;
   }
@@ -458,6 +505,18 @@ function applyEnvOverrides(raw: unknown, env: Env, issues: ConfigIssue[]) {
     }
     // The address of an MCP server is api.mcp.url, which no variable
     // changes: said, so that the variable is not taken to have moved it.
+    if (
+      name === "INSTANT_MCP_BASE_URL" &&
+      isPlainObject(doc["api"]) &&
+      doc["api"]["graphql"] != null
+    ) {
+      issues.push({
+        path: name,
+        message:
+          "is not used with api.graphql: the endpoint's address is api.graphql.url. Unset it",
+      });
+      continue;
+    }
     if (
       name === "INSTANT_MCP_BASE_URL" &&
       isPlainObject(doc["api"]) &&

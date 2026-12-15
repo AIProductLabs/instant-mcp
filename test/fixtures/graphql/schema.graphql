@@ -1,0 +1,100 @@
+"""
+A small issue tracker, for the tests of the graphql kind.
+"""
+schema {
+  query: Query
+  mutation: Mutation
+  subscription: Subscription
+}
+
+type Query {
+  "One team, by its id."
+  team(id: ID!): Team
+  issues(filter: IssueFilter, first: Int = 20): IssueConnection!
+  node(id: ID!): Node
+  search(term: String!, kinds: [Kind!]): [Issue!]!
+  legacyCount: Int @deprecated(reason: "Use issues.")
+}
+
+type Mutation {
+  issueCreate(input: IssueCreateInput!): IssuePayload!
+  issueDelete(id: ID!): IssuePayload!
+  choose(by: Lookup!): Issue
+}
+
+type Subscription {
+  issueChanged(team: ID!): Issue
+}
+
+interface Node {
+  id: ID!
+}
+
+"""
+What kind of issue it is.
+"""
+enum Kind {
+  BUG
+  FEATURE
+}
+
+scalar DateTime
+
+type Team implements Node {
+  id: ID!
+  name: String!
+  issues(first: Int): IssueConnection!
+}
+
+type Issue implements Node {
+  id: ID!
+  identifier: String!
+  title: String!
+  kind: Kind!
+  createdAt: DateTime!
+  estimate: Float
+  done: Boolean!
+}
+
+type IssueConnection {
+  nodes: [Issue!]!
+}
+
+type IssuePayload {
+  success: Boolean!
+  issue: Issue
+}
+
+"""
+Filters issues. Recursive, as filters in real schemas are.
+"""
+input IssueFilter {
+  team: IDComparator
+  title: StringComparator
+  and: [IssueFilter!]
+  or: [IssueFilter!]
+}
+
+input IDComparator {
+  eq: ID
+}
+
+input StringComparator {
+  eq: String
+  contains: String
+}
+
+input IssueCreateInput {
+  "The team the issue belongs to."
+  teamId: ID!
+  title: String!
+  kind: Kind = BUG
+  estimate: Float
+  dueAt: DateTime
+  labels: [String!]
+}
+
+input Lookup @oneOf {
+  id: ID
+  identifier: String
+}

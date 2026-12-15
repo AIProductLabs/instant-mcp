@@ -272,6 +272,12 @@ export async function envCommand(
     return fail(
       "a configuration with api.mcp cannot be run from environment variables alone: it needs its snapshot file and the pin in the configuration. Run it with serve --config",
     );
+  // The same for a GraphQL endpoint, whose operations are in a document the
+  // operator wrote, which no variable can be.
+  if (config.api.graphql !== undefined)
+    return fail(
+      "a configuration with api.graphql cannot be run from environment variables alone: it needs its schema snapshot, the pin, and the document of operations you wrote. Run it with serve --config",
+    );
   const located = await locateFile(config.api.openapi, {
     allowPrivateNetwork: config.http.allowPrivateNetwork,
     ...(config.api.maxDocumentBytes !== undefined && {

@@ -12,6 +12,11 @@ export {
   type SecurityScheme,
 } from "./document.js";
 export {
+  renderGraphqlConfig,
+  renderGraphqlDocument,
+  type GraphqlRenderInput,
+} from "./render-graphql.js";
+export {
   renderMcpConfig,
   type McpRenderInput,
   type McpToolLine,

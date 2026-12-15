@@ -1,6 +1,10 @@
 import type { ToolCatalog } from "../catalog/index.js";
 import type { RuntimeConfig } from "../config/index.js";
-import type { Operation, SecurityAlternative } from "../openapi/index.js";
+import {
+  isHttpOperation,
+  type Operation,
+  type SecurityAlternative,
+} from "../openapi/index.js";
 import { quote } from "../openapi/sanitize.js";
 
 const MAX_NAMED_OPERATIONS = 5;
@@ -15,7 +19,8 @@ export function missingHeaderWarnings(
   config: RuntimeConfig,
   catalog: ToolCatalog<Operation>,
 ): string[] {
-  if (config.api.mcp !== undefined) return [];
+  if (config.api.mcp !== undefined || config.api.graphql !== undefined)
+    return [];
   const { credentials } = config;
   const sent = new Set(
     Object.keys(config.api.headers ?? {}).map((name) => name.toLowerCase()),
@@ -32,7 +37,7 @@ export function missingHeaderWarnings(
     { needed: readonly string[]; missing: readonly string[]; ids: string[] }
   >();
   for (const { operation } of catalog.tools) {
-    if (operation.kind === "mcp") continue;
+    if (!isHttpOperation(operation)) continue;
     const found = closest(operation.documentedSecurity ?? [], sent);
     if (found === undefined) continue;
     const key = JSON.stringify([found.needed, found.missing]);

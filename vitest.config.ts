@@ -47,6 +47,15 @@ export default defineConfig({
           functions: 99,
           lines: 98,
         },
+        // The GraphQL source: the pinned schema snapshot, the operator's
+        // document and what of it can be a tool, and the one request
+        // (introspection) that carries the credential.
+        "src/graphql/**": {
+          statements: 93,
+          branches: 81,
+          functions: 98,
+          lines: 96,
+        },
         // What per-person sign-in keeps, and the store it is kept in: the
         // encryption of stored credentials, and what makes a removed person
         // stay removed. Also the OAuth client of the upstream provider and

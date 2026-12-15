@@ -71,8 +71,8 @@ store:
 | Field                      | Required | Rules                                                                                                                                                                                                                       |
 | -------------------------- | -------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `version`                  | yes      | Must be `1`.                                                                                                                                                                                                                |
-| `api.openapi`              | unless `api.mcp` | Path to a local OpenAPI 3.0 or 3.1 or [Swagger 2.0](#swagger-20-descriptions) document. URLs are rejected. Relative paths resolve from the directory of the configuration file.                                                                                                   |
-| `api.baseUrl`              | unless `api.mcp` | Absolute `http` or `https` URL: scheme, host, optional port, optional base path. No user info, query, or fragment. A trailing slash is removed.                                                                              |
+| `api.openapi`              | unless `api.mcp` or `api.graphql` | Path to a local OpenAPI 3.0 or 3.1 or [Swagger 2.0](#swagger-20-descriptions) document. URLs are rejected. Relative paths resolve from the directory of the configuration file.                                                                                                   |
+| `api.baseUrl`              | unless `api.mcp` or `api.graphql` | Absolute `http` or `https` URL: scheme, host, optional port, optional base path. No user info, query, or fragment. A trailing slash is removed.                                                                              |
 | `api.headers` | no | Map of headers sent with every request to `api.baseUrl`, next to the credential. The values are **not secret**: use `credentials` for a secret. Not with `api.mcp`. See [Fixed headers](#fixed-headers). |
 | `api.headers.<id>` | no | `<id>` is here the header's name. The value is a string of 1 to 2048 printable ASCII characters, without a line break and without a space at either end; write a number in quotes. Rejected: `Authorization`, the header `credentials` uses, the headers the HTTP client manages (`Host`, `Content-Length`, `Connection`, `Cookie`, `Content-Type`, `Accept`, `Accept-Encoding`, `User-Agent`, and similar), and a name given twice. |
 | `api.maxDocumentBytes`     | no       | Largest OpenAPI document to load, in bytes. Integer from 1 to 67108864 (64 MiB). Default 5242880 (5 MiB). Raise it for large descriptions such as GitHub's or Stripe's. The `--max-document-bytes` option of `serve` and `validate` overrides it. |
@@ -82,9 +82,14 @@ store:
 | `api.mcp.tools` | with `api.mcp` | Path to the snapshot: the server's tool definitions as `init --mcp` or `refresh --write` saved them. URLs are rejected. Relative paths resolve from the directory of the configuration file. |
 | `api.mcp.sha256` | with `api.mcp` | The pin: SHA-256 of the snapshot file, as 64 hexadecimal characters. `serve` and `validate` stop if the file has a different hash. |
 | `api.mcp.verifySeconds` | no | How old, in seconds, the comparison of a tool's definition on the server with the pinned one may be when the tool is called. Integer from 0 to 3600; 0 compares before every call. Default 300. See [the check before a call](#an-mcp-server-as-the-upstream). |
+| `api.graphql.url` | with `api.graphql` | The GraphQL endpoint to use as the upstream, in place of an API: `https`, a host, an optional port and path. No user info, query, or fragment. Plain `http` only with `http.allowPrivateNetwork: true`. Not with `api.openapi`, `api.baseUrl`, `api.headers`, `api.source` or `api.mcp`. See [A GraphQL endpoint as the upstream](#a-graphql-endpoint-as-the-upstream). |
+| `api.graphql.schema` | with `api.graphql` | Path to the schema snapshot: SDL, sorted by name, as `init --graphql` or `refresh --write` saved it. URLs are rejected. Relative paths resolve from the directory of the configuration file. |
+| `api.graphql.sha256` | with `api.graphql` | The pin: SHA-256 of the snapshot file, as 64 hexadecimal characters. `serve` and `validate` stop if the file has a different hash. |
+| `api.graphql.documents` | with `api.graphql` | Path to your document of named queries and mutations, and the fragments they use. It is your own file: it is not pinned, and `refresh` never writes it. URLs are rejected. |
+| `api.graphql.schemaUrl` | no | An `http` or `https` URL of a published schema (SDL, or an introspection result in JSON). `init` and `refresh` download it without a credential, in place of sending the introspection query to `api.graphql.url`. |
 | `operations`               | yes      | Mapping of operationId to options; at least one entry. An empty entry (`listPets:`) or `{}` means read access only.                                                                                                         |
 | `operations.<id>.allowWrite` | no     | `true` lets the operation use non-safe methods. Default `false`.                                                                                                                                                            |
-| `operations.<id>.access` | no | Only with `api.mcp`: `read` or `write`. Without it the tool is a write, whatever the MCP server says of it. With `api.openapi` the HTTP method decides, and the field is refused. |
+| `operations.<id>.access` | no | With `api.mcp`: `read` or `write`. Without it the tool is a write, whatever the MCP server says of it. With `api.graphql`: `write` makes a query a write; a mutation is always one, and `read` is refused for it. With `api.openapi` the HTTP method decides, and the field is refused. |
 | `operations.<id>.name` | no | The name a client is given for the tool, in place of the one made from the operationId. 1 to 128 characters of `A-Z a-z 0-9 _ - .`. See [Choosing a tool's name](#choosing-a-tools-name). |
 | `operations.<id>.description` | no | The description a client is given for the tool, in place of the one from the API description or the MCP server. At most 4096 characters. |
 | `operations.<id>.response.select` | no | List of paths to keep in a successful JSON result; everything else is left out. See [Response shaping](#response-shaping). |
@@ -340,6 +345,56 @@ credentials:
 - **What is not passed on.** Tools only. Resources, prompts, sampling, elicitation, tasks, progress and log notifications, the server's `instructions`, and a tool's output schema do not reach the client. Instant MCP declares no client capabilities to the MCP server, so a tool that needs to ask the person something fails.
 - **Results are untrusted text**, as an API response is. The pin covers definitions, not results.
 - **Not available with `api.mcp`.** More than one MCP server in a configuration, an MCP server that runs as a local program (stdio) or speaks only HTTP+SSE, one that asks each person to sign in with OAuth, `credentials.type: person`, `server.auth.type: upstream`, `serve --api`, `serve --manage` and a configuration from environment variables alone.
+
+### A GraphQL endpoint as the upstream
+
+`api.graphql` names a GraphQL endpoint in place of an API. The operations are the named queries and mutations **you** write in a document of your own; the keys under `operations` are their names, and the same allowlist applies. An agent supplies variables and nothing else: it never supplies, extends or sees the query text.
+
+```yaml
+version: 1
+api:
+  graphql:
+    url: https://api.example.com/graphql # the only address requests go to
+    schema: ./api.example.com.schema.graphql # the snapshot, written by init and refresh
+    sha256: 9ab1c3d5e7f9a1b3c5d7e9f1a3b5c7d9e1f3a5b7c9d1e3f5a7b9c1d3e5f7a9b1 # the pin
+    documents: ./api.example.com.graphql # your queries and mutations
+operations:
+  TeamIssues: {} # a query: a read
+  CreateIssue: { allowWrite: true } # a mutation: a write, allowed
+credentials:
+  type: header
+  header: Authorization
+  env: EXAMPLE_API_KEY
+```
+
+```graphql
+# Open issues of one team.
+query TeamIssues($team: ID!, $first: Int = 20) {
+  team(id: $team) {
+    issues(first: $first) {
+      nodes {
+        identifier
+        title
+      }
+    }
+  }
+}
+
+mutation CreateIssue($input: IssueCreateInput!) {
+  issueCreate(input: $input) {
+    success
+  }
+}
+```
+
+- **The snapshot and the pin.** `instant-mcp init --graphql <url>` obtains the schema once, by the introspection query sent to that address with the token named by `--token-env` or `--keychain`, or with `--schema-url <url>` by downloading a published schema without a credential. It saves the schema as SDL sorted by name, so the same schema always gives the same bytes, writes its SHA-256 as `api.graphql.sha256`, and writes an empty document with one commented example (a document that exists is kept). It lists no operation: you write them. A redirect of the introspection query is not followed, so the credential goes to `api.graphql.url` only.
+- **The document.** Every operation has a name, which is its operationId, and names are unique. Fragments in the same file can be used; nothing is imported. When the configuration is loaded, each operation is validated against the snapshot with the standard GraphQL rules. A listed operation that does not validate stops `validate` and `serve`, with the rule, the line and the column; one that is not listed is a warning. A subscription, and an operation that uses `@defer` or `@stream`, cannot be listed.
+- **Reads and writes.** A `query` is a read and a `mutation` is a write, which needs `allowWrite: true`. The word is in your file, not in something the endpoint said. A query that has an effect can say `access: write`; `access: read` on a mutation is refused. One mutation can select several root fields: it is still one tool and one `allowWrite`, and `validate` prints its root fields so that you see what is allowed.
+- **Variables become the input schema.** `String` and `ID` are strings, `Int` an integer within 32 bits, `Float` a number, `Boolean` a boolean, an enum the list of its names, a list an array, and an input object an object with no other properties (a `@oneOf` one with exactly one). A custom scalar (`DateTime`, `JSON`) takes any value, with its name in the description. A non-null variable without a default is required; a nullable one may also be `null`. An input type used more than once, or recursively, is placed in `$defs`. An input schema over 256 KiB or 64 levels cannot be listed. A recursive filter type is costly in the tool list: ask for `$team: ID!` rather than a whole filter object, and read the token estimate `validate` prints.
+- **The tool's description** is the entry's `description`, else the comment lines directly above the operation, else the operation's type, name and root fields.
+- **Seeing what changed.** `instant-mcp refresh --config <file>` obtains the schema again and prints, for each listed operation, whether it still validates, which of its variables' types changed, and which fields it selects became deprecated or changed type. Other changes to the schema are counted. `--write` saves the new snapshot and sets `api.graphql.sha256`; your document and `operations` are never changed. `instant-mcp operations --graphql <url> --documents <file>` checks a document against the endpoint's schema, and lists each operation with its class and cost, without writing anything.
+- **Calls are not made yet.** This release reads, validates and lists GraphQL operations, and `serve` lists them as tools, but a call is refused with `request-rejected` and nothing is sent. Calls come in the next release.
+- **Not available with `api.graphql`.** `serve --api`, `serve --manage`, a configuration from environment variables alone, `api.headers`, `credentials.type: person` and `server.auth.type: upstream`.
 
 ## Swagger 2.0 descriptions
 
