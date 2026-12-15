@@ -572,7 +572,7 @@ describe("refresh, for a GraphQL endpoint", () => {
 });
 
 describe("the library, for a GraphQL endpoint", () => {
-  it("builds the catalog with no request, and refuses a call: calls come next", async () => {
+  it("builds the catalog with no request, and calls the endpoint through the runtime", async () => {
     const server = await upstream();
     const { config } = await initialized(
       server,
@@ -598,11 +598,11 @@ describe("the library, for a GraphQL endpoint", () => {
     const filtered = catalog.tools.find((t) => t.name === "FilteredIssues");
     expect(filtered?.inputSchema).toHaveProperty("$defs.IssueFilter");
     const runtime = await createRuntime(loaded.config);
-    const result = await runtime.callTool("TeamIssues", { team: "t1" });
-    expect(result.ok).toBe(false);
-    expect(result.errorCode).toBe("request-rejected");
-    expect(JSON.stringify(result)).toContain("cannot call yet");
     expect(server.requests).toHaveLength(before);
+    const result = await runtime.callTool("TeamIssues", { team: "t1" });
+    expect(result).toMatchObject({ ok: true, status: 200 });
+    expect(JSON.parse(result.body)).toHaveProperty("team");
+    expect(server.requests).toHaveLength(before + 1);
     await expect(
       loadGraphqlOperations({
         ...loaded.config,

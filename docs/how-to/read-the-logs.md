@@ -81,7 +81,7 @@ Then follow it with `tail -f /path/to/instant-mcp.log`.
 | `http-error` | The API answered with another status. The agent received it as a tool error.                                    |
 | `tool-error` | With an MCP server as the upstream: the tool ran and marked its result as an error. The agent received its text as a tool error. |
 | `rejected`   | The call was refused before any request: an unknown tool (`unknown-tool`), bad arguments (`invalid-arguments`), a call above [`http.maxCallsPerMinute`](../configuration.md#a-limit-of-calls-per-minute) (`call-limit`, also when only the repeat of a call after a `401` was refused), or with OAuth a write tool called without a write scope (`insufficient-scope`). |
-| `failed`     | A request could not be made or completed: `timeout`, `network`, `blocked-destination`, and similar.             |
+| `failed`     | A request could not be made or completed: `timeout`, `network`, `blocked-destination`, and similar. With a GraphQL endpoint also `graphql-error`: it answered with `errors`. |
 
 Each `errorCode` is explained in [Fix common errors](fix-common-errors.md#tool-errors).
 

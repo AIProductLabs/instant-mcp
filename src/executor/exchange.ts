@@ -1,0 +1,345 @@
+// One upstream exchange, shared by the executors that send HTTP requests
+// (`http` and `graphql` operations): the credential, the call limit, the
+// time budget, the redirects, and the one retry after a 401. The request
+// itself, what a redirect may do, and what the answer means are the
+// executor's.
+import type { HttpSettings } from "../config/index.js";
+import type { HttpMethod } from "../openapi/index.js";
+import type { CallLimiter, CallSlot } from "./call-limit.js";
+import type { ExecutorErrorCode, OperationResult } from "./result.js";
+import { emptyRecord, setOwn } from "./own.js";
+import {
+  HttpClientError,
+  type AppliedCredential,
+  type CredentialContext,
+  type CredentialProvider,
+  type CredentialUnavailable,
+  type HttpClient,
+  type HttpResponse,
+} from "./types.js";
+
+export const DEFAULT_MAX_REDIRECTS = 5;
+
+export const REDIRECT_STATUSES = new Set([301, 302, 303, 307, 308]);
+
+/**
+ * The message for each reason a credential is unavailable. Fixed text plus,
+ * at most, a name from the configuration or a status code: never anything a
+ * provider or a token endpoint said.
+ */
+export function unavailableMessage(reason: CredentialUnavailable): string {
+  switch (reason.unavailable) {
+    case "env-unset":
+      return `the upstream credential is not available (environment variable ${reason.env} is unset or empty)`;
+    case "keychain-missing":
+      return `the upstream credential is not available (the keychain has no entry named ${reason.keychain}; store it with: instant-mcp secret set ${reason.keychain})`;
+    case "not-obtained":
+      return "the upstream credential could not be obtained";
+    case "token-endpoint": {
+      const { problem } = reason;
+      const why =
+        problem.kind === "status"
+          ? `the token endpoint answered ${problem.status}`
+          : problem.kind === "invalid-response"
+            ? "the token endpoint's answer was not a bearer access token"
+            : problem.kind === "expired"
+              ? "the token endpoint's token had already expired when it arrived"
+              : problem.code === "blocked-destination"
+                ? "the token endpoint's address is private, loopback, link-local, or reserved; set http.allowPrivateNetwork to allow it"
+                : problem.code === "timeout"
+                  ? "the token endpoint did not answer in time"
+                  : `the token endpoint could not be reached (${problem.code})`;
+      return `the upstream credential could not be obtained: ${why}`;
+    }
+  }
+}
+
+/** A call that ends without a response: the error result to return. */
+export interface Refused {
+  readonly refused: OperationResult;
+}
+
+/** One upstream exchange, after its redirects. */
+export interface Exchange {
+  readonly response: HttpResponse;
+  readonly method: HttpMethod;
+  readonly url: URL;
+  /** The credential the request carried, as the provider gave it. */
+  readonly applied: AppliedCredential;
+}
+
+/** The request as it leaves first, before the credential is added. */
+export interface FirstRequest {
+  readonly method: HttpMethod;
+  readonly url: URL;
+  /**
+   * Lower-case names. The credential's headers are set over these on every
+   * attempt.
+   */
+  readonly headers: Readonly<Record<string, string>>;
+  readonly body?: Uint8Array;
+}
+
+/**
+ * What a redirect does: the method to send to the next address, with or
+ * without the body; or the message of a `redirect-refused`.
+ */
+export type RedirectStep =
+  | { readonly method: HttpMethod; readonly dropBody: boolean }
+  | { readonly refuse: string };
+
+export interface ExchangeOptions {
+  readonly request: FirstRequest;
+  readonly http: Pick<HttpSettings, "timeoutMs" | "maxResponseBytes">;
+  readonly httpClient: HttpClient;
+  readonly credentialProvider: CredentialProvider | undefined;
+  readonly callLimiter: CallLimiter | undefined;
+  readonly maxRedirects: number;
+  readonly context: CredentialContext;
+  readonly signal: AbortSignal | undefined;
+  /**
+   * Filled with what is to be redacted from the answer and the log: every
+   * value the provider gave or listed for this call.
+   */
+  readonly secrets: string[];
+  /** A write is never sent twice: after a 401 it is not repeated. */
+  readonly isWrite: boolean;
+  /**
+   * Whether to follow a redirect with `status` from `from` to `to`, and
+   * how. Called before the redirect limit is checked.
+   */
+  readonly redirect: (
+    status: number,
+    method: HttpMethod,
+    from: URL,
+    to: URL,
+  ) => RedirectStep;
+  /** Logs a call that ends without a response, and gives its result. */
+  readonly reject: (
+    code: ExecutorErrorCode,
+    message: string,
+    path?: string,
+  ) => OperationResult;
+}
+
+/**
+ * Sends one request within the call's limits, following the redirects the
+ * executor allows, and repeats it once after a 401, only for a read and
+ * only when the provider says a new credential may work. Gives the last
+ * response, or the refusal, already logged, to return.
+ */
+export async function exchange(
+  options: ExchangeOptions,
+): Promise<Exchange | Refused> {
+  const {
+    request: prepared,
+    http,
+    httpClient,
+    credentialProvider: provider,
+    callLimiter,
+    maxRedirects,
+    context,
+    signal,
+    secrets,
+    reject,
+  } = options;
+
+  // One timeout budget covers obtaining the credential, the whole redirect
+  // chain, and a retry.
+  const deadline = Date.now() + http.timeoutMs;
+  const timedOut = (path?: string) =>
+    reject("timeout", `no complete response within ${http.timeoutMs} ms`, path);
+
+  const refuse = (...args: Parameters<typeof reject>): Refused => ({
+    refused: reject(...args),
+  });
+
+  /**
+   * Waits for the credential provider, for no longer than the call may
+   * last: until it is cancelled or its time budget is spent. A provider is
+   * given the signal to stop its own work, and the wait ends with the
+   * signal whether or not the provider honors it. What a provider throws
+   * is not kept: it may quote a secret.
+   */
+  const bounded = async <T>(
+    ask: (limit: AbortSignal) => Promise<T>,
+  ): Promise<
+    | { readonly value: T }
+    | { readonly stopped: "cancelled" | "timeout" | "failed" }
+  > => {
+    const budget = AbortSignal.timeout(Math.max(0, deadline - Date.now()));
+    const limit =
+      signal === undefined ? budget : AbortSignal.any([signal, budget]);
+    const why = () =>
+      signal?.aborted ? "cancelled" : budget.aborted ? "timeout" : "failed";
+    if (limit.aborted || Date.now() >= deadline)
+      return { stopped: signal?.aborted ? "cancelled" : "timeout" };
+    const over = new Promise<never>((_resolve, reject) => {
+      limit.addEventListener("abort", () => reject(new Error("over")), {
+        once: true,
+      });
+    });
+    try {
+      // Started inside the promise chain, so a provider that throws
+      // instead of rejecting is handled the same way.
+      const asked = Promise.resolve().then(() => ask(limit));
+      return { value: await Promise.race([asked, over]) };
+    } catch {
+      return { stopped: why() };
+    }
+  };
+
+  /** What the provider adds to the next request, or the refusal to return. */
+  const credential = async (): Promise<AppliedCredential | Refused> => {
+    if (provider === undefined) return { headers: {} };
+    const path = prepared.url.pathname;
+    const answer = await bounded(async (limit) => {
+      const resolved = await provider.resolve({ ...context, signal: limit });
+      return { resolved, listed: provider.secrets(context) };
+    });
+    let resolved: AppliedCredential | CredentialUnavailable;
+    if ("value" in answer) {
+      resolved = answer.value.resolved;
+      secrets.push(...answer.value.listed);
+    } else if (answer.stopped === "cancelled") {
+      return refuse("cancelled", "the request was cancelled", path);
+    } else if (answer.stopped === "timeout") {
+      return { refused: timedOut(path) };
+    } else {
+      resolved = { unavailable: "not-obtained" };
+    }
+    if ("unavailable" in resolved) {
+      return refuse("credential-unavailable", unavailableMessage(resolved));
+    }
+    // The values sent are redacted whatever the provider lists.
+    for (const value of Object.values(resolved.headers)) {
+      secrets.push(value);
+      // A bearer token can be echoed without its scheme prefix.
+      const scheme = /^bearer\s+/i.exec(value);
+      if (scheme) secrets.push(value.slice(scheme[0].length));
+    }
+    return resolved;
+  };
+
+  /** One request with the current credential, following its redirects. */
+  const attempt = async (
+    slot: CallSlot | undefined,
+  ): Promise<Exchange | Refused> => {
+    // No prototype, so no header name can shadow an Object.prototype member.
+    const headers = Object.assign(emptyRecord<string>(), prepared.headers);
+
+    const applied = await credential();
+    if ("refused" in applied) return applied;
+    // The credential wins over any other header of the same name.
+    for (const [name, value] of Object.entries(applied.headers))
+      setOwn(headers, name.toLowerCase(), value);
+
+    let method: HttpMethod = prepared.method;
+    let url = prepared.url;
+    let body = prepared.body;
+    for (let redirects = 0; ; redirects++) {
+      // Checked before every request, so a cancelled call sends nothing more.
+      if (signal?.aborted) {
+        return refuse("cancelled", "the request was cancelled", url.pathname);
+      }
+      const remainingMs = deadline - Date.now();
+      if (remainingMs <= 0) return { refused: timedOut(url.pathname) };
+      let response: HttpResponse;
+      slot?.use();
+      try {
+        response = await httpClient.send({
+          method,
+          url,
+          headers,
+          ...(body !== undefined && { body }),
+          timeoutMs: remainingMs,
+          maxResponseBytes: http.maxResponseBytes,
+          ...(signal !== undefined && { signal }),
+        });
+      } catch (error) {
+        if (error instanceof HttpClientError) {
+          // The client only saw the remaining budget; report the configured one.
+          const message =
+            error.code === "timeout"
+              ? `no complete response within ${http.timeoutMs} ms`
+              : error.message;
+          return refuse(error.code, message, url.pathname);
+        }
+        throw error;
+      }
+
+      const location = response.headers["location"];
+      if (!REDIRECT_STATUSES.has(response.status) || location === undefined)
+        return { response, method, url, applied };
+
+      let next: URL;
+      try {
+        next = new URL(location, url);
+      } catch {
+        return refuse(
+          "redirect-refused",
+          "the upstream redirected to an invalid URL",
+          url.pathname,
+        );
+      }
+      const step = options.redirect(response.status, method, url, next);
+      if ("refuse" in step)
+        return refuse("redirect-refused", step.refuse, url.pathname);
+      if (redirects >= maxRedirects) {
+        return refuse(
+          "too-many-redirects",
+          `more than ${maxRedirects} redirects`,
+          url.pathname,
+        );
+      }
+      method = step.method;
+      if (step.dropBody) {
+        body = undefined;
+        delete headers["content-type"];
+      }
+      url = next;
+    }
+  };
+
+  /**
+   * One attempt, if `http.maxCallsPerMinute` has room for it. The room is
+   * taken before the credential is asked for, so that a call above the
+   * limit sends nothing to the token endpoint either, and is given back
+   * when the attempt ends before its request.
+   */
+  const limited = async (path?: string): Promise<Exchange | Refused> => {
+    const slot = callLimiter?.take();
+    if (slot !== undefined && "refused" in slot)
+      return refuse("call-limit", slot.refused, path);
+    try {
+      return await attempt(slot);
+    } finally {
+      slot?.release();
+    }
+  };
+
+  let result = await limited();
+  // The one place a request is sent twice. A 401 tells the provider its
+  // credential was refused, and which one, whatever the operation, so that
+  // it does not hand out the same one again, and does not replace one that
+  // another call has replaced already. The request is repeated only when the
+  // provider says a new credential may work, only once, and only for a
+  // read: a write is never sent twice.
+  if (
+    !("refused" in result) &&
+    result.response.status === 401 &&
+    provider?.invalidate !== undefined
+  ) {
+    // Bounded like every other wait of the call, also for a write, which
+    // waits here though it is not repeated. If the provider does not
+    // answer in time, the agent is given the 401 the upstream sent.
+    const invalidate = provider.invalidate.bind(provider);
+    const refused = result.applied;
+    const renewed = await bounded((limit) =>
+      invalidate({ ...context, signal: limit, refused }),
+    );
+    if ("value" in renewed && renewed.value && !options.isWrite)
+      result = await limited(result.url.pathname);
+  }
+  return result;
+}

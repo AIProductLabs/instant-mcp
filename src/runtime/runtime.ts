@@ -6,6 +6,7 @@ import {
   type ToolCatalog,
 } from "../catalog/index.js";
 import type {
+  GraphqlUpstreamSettings,
   McpUpstreamSettings,
   ResponseOptions,
   RuntimeConfig,
@@ -98,7 +99,7 @@ export interface KindExecutors {
 const NO_EXECUTOR: Readonly<Record<string, string>> = {
   http: "is an operation of an API, which this server has none of",
   mcp: "is a tool of an MCP server, which this server cannot call",
-  graphql: "is a GraphQL operation, which this server cannot call yet",
+  graphql: "is a GraphQL operation, which this server has no endpoint for",
 };
 
 /**
@@ -497,9 +498,14 @@ export async function createRuntime(options: RuntimeOptions): Promise<Runtime> {
     options.executor ??
     executorByKind(
       // A configuration names an API, an MCP server or a GraphQL endpoint.
-      // GraphQL operations are not called yet: they have no executor.
       config.api.graphql !== undefined
-        ? {}
+        ? await graphqlExecutors(
+            config.api.graphql,
+            responses,
+            options,
+            credentialProvider,
+            callLimiter,
+          )
         : config.api.mcp !== undefined
           ? await mcpExecutors(
               config.api.mcp,
@@ -563,6 +569,33 @@ async function mcpExecutors(
       ...(callLimiter !== undefined && { callLimiter }),
       ...(options.logger !== undefined && { logger: options.logger }),
       ...(options.notify !== undefined && { notify: options.notify }),
+    }),
+  };
+}
+
+/**
+ * The executor for the operations of a configuration's GraphQL endpoint.
+ * Its code is loaded only for a configuration that has `api.graphql`.
+ */
+async function graphqlExecutors(
+  graphql: GraphqlUpstreamSettings,
+  responses: ReadonlyMap<string, ResponseOptions>,
+  options: RuntimeOptions,
+  credentialProvider: CredentialProvider | undefined,
+  callLimiter: CallLimiter | undefined,
+): Promise<KindExecutors> {
+  const { GraphqlExecutor } = await import("../graphql/executor.js");
+  return {
+    graphql: new GraphqlExecutor({
+      url: graphql.url,
+      http: options.config.http,
+      ...(responses.size > 0 && { responses }),
+      ...(callLimiter !== undefined && { callLimiter }),
+      ...(options.httpClient !== undefined && {
+        httpClient: options.httpClient,
+      }),
+      ...(credentialProvider !== undefined && { credentialProvider }),
+      ...(options.logger !== undefined && { logger: options.logger }),
     }),
   };
 }

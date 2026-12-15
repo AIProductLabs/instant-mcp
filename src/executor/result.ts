@@ -34,7 +34,10 @@ export type ExecutorErrorCode =
   /** The MCP server speaks no protocol revision this server speaks. */
   | "upstream-protocol"
   /** The result asks for input or is a task, which is not proxied. */
-  | "upstream-unsupported";
+  | "upstream-unsupported"
+  // Calls to a GraphQL operation (`api.graphql`) only.
+  /** The GraphQL endpoint answered with `errors`, with or without `data`. */
+  | "graphql-error";
 
 /**
  * What a call gave, in no protocol's terms. A front end (the MCP transport

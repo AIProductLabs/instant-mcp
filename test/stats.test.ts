@@ -577,6 +577,7 @@ describe("UsageCollector", () => {
         errors: {
           httpError: 1,
           toolError: 0,
+          graphqlError: 0,
           invalidArguments: 1,
           timeout: 1,
           callLimit: 0,
@@ -662,6 +663,7 @@ describe("UsageCollector", () => {
         errors: {
           httpError: 0,
           toolError: 0,
+          graphqlError: 0,
           invalidArguments: 0,
           timeout: 0,
           callLimit: 0,
@@ -674,6 +676,7 @@ describe("UsageCollector", () => {
     expect(report.operations[0]?.errors).toEqual({
       httpError: 0,
       toolError: 0,
+      graphqlError: 0,
       invalidArguments: 0,
       timeout: 1,
       callLimit: 0,
