@@ -66,15 +66,23 @@ function selectedFields(
   return fields;
 }
 
-/** Without descriptions: a change of text is not a change of type. */
-function withoutText(value: unknown): unknown {
-  if (Array.isArray(value)) return value.map(withoutText);
+/**
+ * Without descriptions: a change of text is not a change of type. Only the
+ * `description` annotation of a schema is left out; in a map of names to
+ * schemas (`properties`, `$defs`) a key is a name, and an input field
+ * called `description` is kept.
+ */
+function withoutText(value: unknown, names = false): unknown {
+  if (Array.isArray(value)) return value.map((member) => withoutText(member));
   if (typeof value !== "object" || value === null) return value;
   const out: Record<string, unknown> = {};
   for (const [key, member] of Object.entries(value))
-    if (key !== "description")
+    if (names || key !== "description")
       Object.defineProperty(out, key, {
-        value: withoutText(member),
+        value: withoutText(
+          member,
+          !names && (key === "properties" || key === "$defs"),
+        ),
         enumerable: true,
       });
   return out;

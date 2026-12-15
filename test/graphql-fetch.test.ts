@@ -145,6 +145,27 @@ describe("introspection", () => {
     }
   });
 
+  it("redacts a credential that a 200 answer's error cuts in two", async () => {
+    const token = "tok-SECRET-0123456789";
+    const base = await answering(() => ({
+      status: 200,
+      body: JSON.stringify({
+        errors: [{ message: `${"x".repeat(110)}${token}` }],
+      }),
+    }));
+    const got = await fetchSchema({
+      url: `${base}/graphql`,
+      http: http(),
+      maxBytes: 1_000_000,
+      credentialProvider: bearer(token),
+    });
+    expect(got).toMatchObject({ ok: false, code: "invalid-schema" });
+    if (!got.ok) {
+      expect(got.message).not.toContain("tok-SECRE");
+      expect(got.message).toContain("[REDACTED]");
+    }
+  });
+
   it("says when the credential is not available, and sends nothing", async () => {
     const server = await startGraphqlUpstream({ sdl: SDL });
     closers.push(() => server.close());

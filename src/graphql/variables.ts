@@ -108,6 +108,17 @@ class Converter {
     return orNull(this.base(type));
   }
 
+  /** The schema of a type where null is not accepted, whatever the type says. */
+  private nonNull(type: GraphQLInputType): Schema {
+    const schema = this.base(
+      isNonNullType(type) ? (type.ofType as GraphQLInputType) : type,
+    );
+    // A custom scalar's schema accepts any value; null is taken out of it.
+    return Object.hasOwn(schema, "type") || Object.hasOwn(schema, "$ref")
+      ? schema
+      : { ...schema, not: { type: "null" } };
+  }
+
   private base(type: GraphQLInputType): Schema {
     if (isListType(type))
       return { type: "array", items: this.type(type.ofType) };
@@ -158,7 +169,14 @@ class Converter {
     const properties: Schema = {};
     const required: string[] = [];
     for (const field of Object.values(type.getFields())) {
-      const schema = described({ ...this.type(field.type) }, field.description);
+      // A field of a `@oneOf` input is written nullable, but the one that is
+      // given must not be null: its schema is the type's own, without null.
+      const schema = described(
+        {
+          ...(type.isOneOf ? this.nonNull(field.type) : this.type(field.type)),
+        },
+        field.description,
+      );
       if (field.deprecationReason != null) define(schema, "deprecated", true);
       define(properties, field.name, schema);
       if (isNonNullType(field.type) && field.defaultValue === undefined)

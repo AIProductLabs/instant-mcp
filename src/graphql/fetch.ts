@@ -184,6 +184,18 @@ async function introspect(options: FetchSchemaOptions): Promise<FetchedSchema> {
       "invalid-response",
       "the answer to the introspection query is not JSON",
     );
+  // An error in a 200 answer is redacted here, from the server's whole
+  // text, before it is shortened: a credential cut in two by the
+  // shortening would no longer match the secret it is redacted by.
+  const errors =
+    typeof body === "object" && body !== null
+      ? (body as { errors?: unknown }).errors
+      : undefined;
+  if (Array.isArray(errors) && errors.length > 0)
+    return failed(
+      "invalid-schema",
+      `the answer to the introspection query cannot be used: the server answered the introspection query with an error${firstError(body, secrets)}`,
+    );
   try {
     return { ok: true, schema: schemaFromIntrospection(body) };
   } catch (error) {

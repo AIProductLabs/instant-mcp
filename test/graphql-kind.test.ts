@@ -26,6 +26,7 @@ import type {
   HttpClient,
   HttpRequest,
 } from "../src/executor/index.js";
+import { compareOperations } from "../src/graphql/diff.js";
 import { readDocument } from "../src/graphql/documents.js";
 import { describeGraphql, graphqlOperation } from "../src/graphql/source.js";
 import {
@@ -623,10 +624,56 @@ describe("variables become the input schema", () => {
     });
   });
 
-  it("gives a @oneOf input exactly one property", () => {
+  it("gives a @oneOf input exactly one property, which is not null", () => {
+    const by = byName("DeleteAndChoose").inputSchema.properties["by"];
+    expect(by).toMatchObject({
+      type: "object",
+      minProperties: 1,
+      maxProperties: 1,
+      properties: { id: { type: "string" }, identifier: { type: "string" } },
+    });
+    // A custom scalar field: any value but null. The input object itself
+    // keeps its own nullability.
+    const custom = schemaFromSdl(
+      [
+        "scalar JSON",
+        "input Pick @oneOf { raw: JSON, n: Int }",
+        "type Query { find(by: Pick): Int }",
+      ].join("\n"),
+    );
+    const op = readDocument("query Find($by: Pick) { find(by: $by) }", custom)
+      .operations[0];
+    expect(op?.inputSchema.properties["by"]).toMatchObject({
+      type: ["object", "null"],
+      properties: {
+        raw: { description: "GraphQL scalar JSON.", not: { type: "null" } },
+        n: { type: "integer", minimum: -2147483648, maximum: 2147483647 },
+      },
+    });
+  });
+
+  it("sees a changed type of an input field called description", () => {
+    const sdl = (type: string) =>
+      schemaFromSdl(
+        `input Filter { description: ${type} }\ntype Query { find(f: Filter): Int }`,
+      );
+    const text = "query Find($f: Filter) { find(f: $f) }";
+    const changes = compareOperations(
+      sdl("String"),
+      sdl("Int"),
+      text,
+      new Set(["Find"]),
+    );
+    expect(changes).toMatchObject([
+      { operationId: "Find", validates: true, variables: ["f"] },
+    ]);
+    // A change of the text of a description is still no change.
+    const described = schemaFromSdl(
+      `input Filter { "new words" description: String }\ntype Query { find(f: Filter): Int }`,
+    );
     expect(
-      byName("DeleteAndChoose").inputSchema.properties["by"],
-    ).toMatchObject({ type: "object", minProperties: 1, maxProperties: 1 });
+      compareOperations(sdl("String"), described, text, new Set(["Find"])),
+    ).toEqual([]);
   });
 
   it("places a recursive input type in $defs, with local references", () => {
