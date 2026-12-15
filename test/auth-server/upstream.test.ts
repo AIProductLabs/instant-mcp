@@ -590,6 +590,34 @@ describe("an OpenID provider", () => {
     expect(jwks()).toBe(2);
   });
 
+  it("shares one download of the keys between sign-ins that need them at the same time", async () => {
+    const p = await provider({ oidc: true });
+    const { NodeHttpClient } =
+      await import("../../src/executor/node-http-client.js");
+    const http = new NodeHttpClient({ allowPrivateNetwork: true });
+    // The keys are held back until the second sign-in has its tokens. From
+    // there to asking for the keys it does no input or output, so a timer
+    // fires only after it has joined the first one's download.
+    let release!: () => void;
+    const released = new Promise<void>((resolve) => (release = resolve));
+    let exchanges = 0;
+    const client = new UpstreamClient(p.auth(), p.env, {
+      httpClient: {
+        send: async (request) => {
+          if (request.url.pathname === "/jwks") await released;
+          const response = await http.send(request);
+          if (request.url.pathname === "/token" && ++exchanges === 2)
+            setTimeout(release, 10);
+          return response;
+        },
+      },
+    });
+    const [a, b] = await Promise.all([signIn(p, client), signIn(p, client)]);
+    signedIn(a.result);
+    signedIn(b.result);
+    expect(p.server.requests.filter((r) => r.url === "/jwks")).toHaveLength(1);
+  });
+
   it("downloads keys older than a quarter of an hour again, so a key replaced under the same key id is found", async () => {
     const p = await provider({ oidc: true });
     let now = 0;
