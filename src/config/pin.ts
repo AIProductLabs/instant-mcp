@@ -36,29 +36,48 @@ export function setMcpSha256(
   format: "json" | "yaml",
   sha256: string,
 ): string {
+  return setUpstreamSha256(text, format, sha256, "mcp", "url");
+}
+
+/** The same for `api.graphql.sha256`, the pin of a GraphQL schema snapshot. */
+export function setGraphqlSha256(
+  text: string,
+  format: "json" | "yaml",
+  sha256: string,
+): string {
+  return setUpstreamSha256(text, format, sha256, "graphql", "url");
+}
+
+function setUpstreamSha256(
+  text: string,
+  format: "json" | "yaml",
+  sha256: string,
+  section: "mcp" | "graphql",
+  required: string,
+): string {
   if (format === "json") {
     const doc = JSON.parse(text) as unknown;
     const api = isObject(doc) ? doc["api"] : undefined;
-    const mcp = isObject(api) ? api["mcp"] : undefined;
-    if (!isObject(mcp)) throw new Error("api.mcp is not a mapping");
-    mcp["sha256"] = sha256;
+    const upstream = isObject(api) ? api[section] : undefined;
+    if (!isObject(upstream)) throw new Error(`api.${section} is not a mapping`);
+    upstream["sha256"] = sha256;
     return `${JSON.stringify(doc, null, 2)}\n`;
   }
   const doc = parseDocument(text, { prettyErrors: false });
   if (doc.errors.length > 0) throw new Error("the file is not valid YAML");
-  if (!doc.hasIn(["api", "mcp", "url"]))
-    throw new Error("api.mcp is not a mapping");
+  if (!doc.hasIn(["api", section, required]))
+    throw new Error(`api.${section} is not a mapping`);
   // The hash that is there is replaced where it stands, so that not one
-  // other character of the file changes: every tool `init --mcp` wrote as
-  // a comment stays as it was.
-  const node = doc.getIn(["api", "mcp", "sha256"], true);
+  // other character of the file changes: every entry init wrote as a
+  // comment stays as it was.
+  const node = doc.getIn(["api", section, "sha256"], true);
   if (isScalar(node) && node.range != null) {
     const [start, end] = node.range;
     // A hash with no letter but "e" would read as a number.
     const written = /[a-df]/.test(sha256) ? sha256 : JSON.stringify(sha256);
     return text.slice(0, start) + written + text.slice(end);
   }
-  doc.setIn(["api", "mcp", "sha256"], sha256);
+  doc.setIn(["api", section, "sha256"], sha256);
   return doc.toString({ lineWidth: 0 });
 }
 

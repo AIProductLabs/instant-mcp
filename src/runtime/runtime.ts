@@ -29,9 +29,13 @@ import type {
   OperationResult,
 } from "../executor/index.js";
 import {
+  isHttpOperation,
+  isMcpOperation,
   OpenApiFileSource,
+  operationKind,
   type ApiDescription,
   type ApiDescriptionSource,
+  type GraphqlOperation,
   type McpOperation,
   type NormalizedOperation,
   type Operation,
@@ -86,19 +90,29 @@ export interface KindExecutors {
   readonly http?: OperationExecutor<NormalizedOperation>;
   /** Absent: an `mcp` operation is refused and nothing is sent. */
   readonly mcp?: OperationExecutor<McpOperation>;
+  /** Absent: a `graphql` operation is refused and nothing is sent. */
+  readonly graphql?: OperationExecutor<GraphqlOperation>;
 }
+
+/** Why an operation of each kind cannot be called when its kind has no executor. */
+const NO_EXECUTOR: Readonly<Record<string, string>> = {
+  http: "is an operation of an API, which this server has none of",
+  mcp: "is a tool of an MCP server, which this server cannot call",
+  graphql: "is a GraphQL operation, which this server cannot call yet",
+};
 
 /**
  * An executor that hands each operation to the executor for its kind. The
- * kind is the operation's, so one catalog may hold both. An operation whose
- * kind has no executor is refused with `request-rejected` and logged once,
- * as an executor logs a call it refuses.
+ * kind is the operation's, so one catalog may hold several. An operation
+ * whose kind has no executor, or whose kind this code does not know, is
+ * refused with `request-rejected` and logged once, as an executor logs a
+ * call it refuses: an unknown kind is never sent as an HTTP request.
  */
 export function executorByKind(
   executors: KindExecutors,
   logger: ExecutionLogger = noopLogger,
 ): OperationExecutor {
-  const each = [executors.http, executors.mcp] as readonly (
+  const each = [executors.http, executors.mcp, executors.graphql] as readonly (
     OperationExecutor<never> | undefined
   )[];
   return {
@@ -109,11 +123,34 @@ export function executorByKind(
       await Promise.all(each.map((executor) => executor?.close?.()));
     },
     execute(operation, args, options) {
-      if (operation.kind !== "mcp") {
-        if (executors.http !== undefined)
-          return executors.http.execute(operation, args, options);
-      } else if (executors.mcp !== undefined) {
-        return executors.mcp.execute(operation, args, options);
+      const kind = operationKind(operation);
+      switch (kind) {
+        case "http":
+          if (executors.http !== undefined)
+            return executors.http.execute(
+              operation as NormalizedOperation,
+              args,
+              options,
+            );
+          break;
+        case "mcp":
+          if (executors.mcp !== undefined)
+            return executors.mcp.execute(
+              operation as McpOperation,
+              args,
+              options,
+            );
+          break;
+        case "graphql":
+          if (executors.graphql !== undefined)
+            return executors.graphql.execute(
+              operation as GraphqlOperation,
+              args,
+              options,
+            );
+          break;
+        default:
+          break;
       }
       logger.log({
         operationId: operation.operationId,
@@ -124,9 +161,10 @@ export function executorByKind(
       return Promise.resolve(
         errorResult(
           "request-rejected",
-          operation.kind === "mcp"
-            ? `operation ${quote(operation.operationId)} is a tool of an MCP server, which this server cannot call`
-            : `operation ${quote(operation.operationId)} is an operation of an API, which this server has none of`,
+          `operation ${quote(operation.operationId)} ${
+            (kind === undefined ? undefined : NO_EXECUTOR[kind]) ??
+            "is of a kind this server does not know"
+          }`,
         ),
       );
     },
@@ -414,7 +452,7 @@ export class Runtime {
 
 /** The method of an API operation, for a log entry. An `mcp` operation has none. */
 function methodOf(operation: Operation): Pick<ExecutionLogEntry, "method"> {
-  return operation.kind === "mcp" ? {} : { method: operation.method };
+  return isHttpOperation(operation) ? { method: operation.method } : {};
 }
 
 /**
@@ -458,31 +496,34 @@ export async function createRuntime(options: RuntimeOptions): Promise<Runtime> {
   const executor =
     options.executor ??
     executorByKind(
-      // A configuration names an API or an MCP server.
-      config.api.mcp !== undefined
-        ? await mcpExecutors(
-            config.api.mcp,
-            catalog,
-            responses,
-            options,
-            callLimiter,
-          )
-        : {
-            http: new ApiExecutor({
-              baseUrl: config.api.baseUrl,
-              http: config.http,
-              ...(config.api.headers !== undefined && {
-                headers: config.api.headers,
+      // A configuration names an API, an MCP server or a GraphQL endpoint.
+      // GraphQL operations are not called yet: they have no executor.
+      config.api.graphql !== undefined
+        ? {}
+        : config.api.mcp !== undefined
+          ? await mcpExecutors(
+              config.api.mcp,
+              catalog,
+              responses,
+              options,
+              callLimiter,
+            )
+          : {
+              http: new ApiExecutor({
+                baseUrl: config.api.baseUrl,
+                http: config.http,
+                ...(config.api.headers !== undefined && {
+                  headers: config.api.headers,
+                }),
+                ...(responses.size > 0 && { responses }),
+                ...(callLimiter !== undefined && { callLimiter }),
+                ...(options.httpClient !== undefined && {
+                  httpClient: options.httpClient,
+                }),
+                ...(credentialProvider !== undefined && { credentialProvider }),
+                ...(options.logger !== undefined && { logger: options.logger }),
               }),
-              ...(responses.size > 0 && { responses }),
-              ...(callLimiter !== undefined && { callLimiter }),
-              ...(options.httpClient !== undefined && {
-                httpClient: options.httpClient,
-              }),
-              ...(credentialProvider !== undefined && { credentialProvider }),
-              ...(options.logger !== undefined && { logger: options.logger }),
-            }),
-          },
+            },
       options.logger,
     );
   return new Runtime(
@@ -516,7 +557,7 @@ async function mcpExecutors(
       http: options.config.http,
       verifySeconds: mcp.verifySeconds,
       operations: catalog.tools.flatMap(({ operation }) =>
-        operation.kind === "mcp" ? [operation] : [],
+        isMcpOperation(operation) ? [operation] : [],
       ),
       ...(responses.size > 0 && { responses }),
       ...(callLimiter !== undefined && { callLimiter }),
@@ -528,13 +569,23 @@ async function mcpExecutors(
 
 /**
  * Where the operations of a configuration come from: its OpenAPI document,
- * or the snapshot of its MCP server. The code for the second is loaded only
- * for a configuration that has `api.mcp`.
+ * the snapshot of its MCP server, or its GraphQL schema snapshot and
+ * documents. The code for the last two, and the GraphQL library, is loaded
+ * only for a configuration that has `api.mcp` or `api.graphql`.
  */
 async function defaultSource(
   config: RuntimeConfig,
 ): Promise<ApiDescriptionSource> {
   const { api } = config;
+  if (api.graphql !== undefined) {
+    const { GraphqlSource } = await import("../graphql/source.js");
+    return new GraphqlSource(api.graphql, {
+      operations: config.operations,
+      ...(api.maxDocumentBytes !== undefined && {
+        maxBytes: api.maxDocumentBytes,
+      }),
+    });
+  }
   if (api.mcp !== undefined) {
     const { McpSnapshotSource } = await import("../mcp-upstream/source.js");
     return new McpSnapshotSource(api.mcp.tools, {

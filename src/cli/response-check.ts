@@ -1,5 +1,7 @@
 import type { RuntimeConfig } from "../config/index.js";
 import {
+  isHttpOperation,
+  isMcpOperation,
   matchResponsePath,
   type ApiDescription,
   type Operation,
@@ -29,9 +31,11 @@ export function responsePathWarnings(
     const documented =
       operation === undefined
         ? undefined
-        : operation.kind !== "mcp"
+        : isHttpOperation(operation)
           ? operation.documentedResponse
-          : typeof operation.outputSchema === "object"
+          : // A GraphQL operation's answer is checked once calls are made.
+            isMcpOperation(operation) &&
+              typeof operation.outputSchema === "object"
             ? {
                 document: operation.outputSchema as Json,
                 schemas: [operation.outputSchema as Json],

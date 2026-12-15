@@ -45,7 +45,8 @@ export interface CreateRuntimeOptions {
   /** Default: nothing is logged. Nothing is written to stdout or stderr. */
   readonly logger?: ToolCallLogger;
   /**
-   * A description `loadApiDescription` or `loadToolSnapshot` returned, to
+   * A description `loadApiDescription`, `loadToolSnapshot` or
+   * `loadGraphqlOperations` returned, to
    * use in place of the file `config.api.openapi` or `config.api.mcp.tools`
    * names. That file is then not read, and `api.source.sha256` is not
    * checked: pass `sha256` to `loadApiDescription` for that.

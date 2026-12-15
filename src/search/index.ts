@@ -11,7 +11,11 @@ import {
   type ToolCatalog,
 } from "../catalog/index.js";
 import type { ToolMode, ToolSettings } from "../config/index.js";
-import type { Operation } from "../openapi/index.js";
+import {
+  isHttpOperation,
+  isMcpOperation,
+  type Operation,
+} from "../openapi/index.js";
 import {
   MAX_SUMMARY_LENGTH,
   quote,
@@ -240,7 +244,7 @@ export function operationMatch(tool: CatalogTool): OperationMatch {
   const summary =
     tool.title ?? sanitizeLine(operation.description, MAX_SUMMARY_LENGTH);
   const base = { id: tool.name, ...(summary !== undefined && { summary }) };
-  if (operation.kind === "mcp") return base;
+  if (!isHttpOperation(operation)) return base;
   const { method, pathTemplate, tags } = operation;
   return {
     ...base,
@@ -284,9 +288,12 @@ function indexTool(tool: CatalogTool): IndexedTool {
   const { operation } = tool;
   // An `mcp` operation has a title where an API operation has a summary,
   // and no tags and no path: those two fields are then empty.
-  const http = operation.kind === "mcp" ? undefined : operation;
-  const summary =
-    operation.kind === "mcp" ? operation.title : operation.summary;
+  const http = isHttpOperation(operation) ? operation : undefined;
+  const summary = isHttpOperation(operation)
+    ? operation.summary
+    : isMcpOperation(operation)
+      ? operation.title
+      : undefined;
   return {
     tool,
     id: tool.name.toLowerCase(),

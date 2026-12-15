@@ -272,6 +272,8 @@ export async function initPresetCommand(
   }
   if (config.api.mcp !== undefined)
     return broken("it names an MCP server, which a preset does not");
+  if (config.api.graphql !== undefined)
+    return broken("it names a GraphQL endpoint, which a preset does not");
   const pin = config.api.source;
   if (pin?.sha256 === undefined)
     return broken("it does not say where its description is downloaded from");

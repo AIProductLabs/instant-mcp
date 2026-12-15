@@ -23,6 +23,8 @@ export type {
   BearerAuthRef,
   ConfigIssue,
   CredentialsRef,
+  GraphqlApiSettings,
+  GraphqlUpstreamSettings,
   HttpSettings,
   McpApiSettings,
   McpUpstreamSettings,
@@ -42,6 +44,7 @@ export type {
 // API descriptions.
 export {
   loadApiDescription,
+  loadGraphqlOperations,
   loadToolSnapshot,
   type DescriptionSource,
   type DescriptionText,
@@ -50,6 +53,9 @@ export {
 export type {
   ApiDescription,
   DescriptionFormat,
+  GraphqlInputSchema,
+  GraphqlOperation,
+  GraphqlOperationType,
   HttpMethod,
   JsonSchema,
   LoadWarning,

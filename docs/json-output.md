@@ -207,6 +207,35 @@ The same commands, for an MCP server in place of an API ([configuration](configu
 | `changedTools` | `{ "operationId", "fields", "listed" }`: which of `name`, `title`, `description`, `inputSchema`, `outputSchema`, `annotations` and `execution` changed, and whether the configuration lists the tool. |
 | `affected` | The listed tools among them. `effect` is `removed`; `unusable`, with `reason`; or `changed`, with `fields`, `title` and `description` (each `{ "old", "new", "hiddenOnly" }`, cleaned text, when that field changed), `inputSchemaChanged`, `access` (what the entry says) and `readOnlyHint` (`old` and `new`: what the server says). |
 
+## A GraphQL endpoint as the upstream
+
+The same commands, for a GraphQL endpoint ([configuration](configuration.md#a-graphql-endpoint-as-the-upstream)). An operation of your document is listed with `kind: "graphql"` and without `method` and `path`; `validate --json` gives each tool `operationType` (`query` or `mutation`) and `rootFields` as well.
+
+### `operations --graphql <url> --json`
+
+| Field | Meaning |
+| ----- | ------- |
+| `graphql` | `url`, and `schemaUrl` when the schema was downloaded from one. |
+| `snapshot` | `sha256` and `bytes` of the snapshot `init --graphql` would write for this schema. |
+| `schema` | `types`, `queryFields` and `mutationFields`: the counts, and the names of the root fields. |
+| `documents` | The document that was checked, with `--documents`. |
+| `counts` | `operations`, `read` (queries), `write` (mutations and the operations that cannot be listed), and `unusable`. |
+| `operations` | One entry per operation of the document, with the fields of `operations <url-or-file> --json`. `exposable` is `false`, with `reason`, for one that cannot be listed. Empty without `--documents`. |
+
+### `init --graphql <url> --json`
+
+`dryRun`, `graphql` and `schema` (the counts) as above; `snapshot` with its `path`, `sha256` and `bytes`; `credential` as for `init --mcp`; `files` (`kind` is `snapshot`, `documents` or `configuration`; `written` is `false` for a document that existed and was kept); and `configuration`, the text of the file. No operation is listed, and that is not a failure: `ok` is `true`.
+
+### `refresh --config <file> --json`, with `api.graphql`
+
+| Field | Meaning |
+| ----- | ------- |
+| `configuration`, `graphql`, `local`, `documents` | The configuration file, the endpoint (as above), the snapshot file and your document. |
+| `changed`, `pinChanged`, `sha256`, `compared`, `written` | As for an API, for the snapshot and `api.graphql.sha256`. |
+| `operations` | One entry per listed operation that is affected: `operationId`; `validates`, with `problem` when it is `false` (it no longer validates, or is not in the document); `variables`, those whose type changed; and `fields`, `{ "field", "change" }` with `change` `deprecated`, or `type` with `from` and `to`. |
+| `affected` | Their operationIds. |
+| `otherChanges` | `breaking` and `dangerous`: how many changes of the schema can break a client and how many may change what one gets. `null` when the schemas were not compared. |
+
 ## Error codes
 
 | Code | Commands | Meaning |

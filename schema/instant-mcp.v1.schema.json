@@ -104,11 +104,54 @@
             "sha256"
           ],
           "additionalProperties": false
+        },
+        "graphql": {
+          "title": "api.graphql",
+          "description": "A GraphQL endpoint as the upstream, in place of an API: its address, the snapshot of its schema and the hash it is pinned to, and your document of named queries and mutations. Written by 'instant-mcp init --graphql'; the snapshot and its hash are updated by 'instant-mcp refresh --write'. Not with openapi, baseUrl, headers, source or mcp.",
+          "type": "object",
+          "properties": {
+            "url": {
+              "type": "string",
+              "description": "The GraphQL endpoint: the only address requests go to. https, with an optional port and path; no user info, query, or fragment. Plain http only with http.allowPrivateNetwork: true. init and refresh send it the introspection query, with the credential, unless schemaUrl is set."
+            },
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "not": {
+                "pattern": "^[A-Za-z][A-Za-z0-9+.-]*:\\/\\/"
+              },
+              "description": "Path to the snapshot of the schema, as SDL sorted by name, written by init and 'refresh --write'. A relative path resolves from the directory of the configuration file. serve and validate read it and contact nothing."
+            },
+            "sha256": {
+              "description": "The pin: SHA-256 of the schema snapshot, as 64 hexadecimal characters. Required. serve and validate stop if the file has a different hash.",
+              "type": "string",
+              "pattern": "^[0-9a-fA-F]{64}$"
+            },
+            "documents": {
+              "type": "string",
+              "minLength": 1,
+              "not": {
+                "pattern": "^[A-Za-z][A-Za-z0-9+.-]*:\\/\\/"
+              },
+              "description": "Path to your GraphQL document: the named queries and mutations that can be listed under operations, and the fragments they use. It is your own file: it is not pinned and refresh never writes it. Each operation is checked against the snapshot when the configuration is loaded."
+            },
+            "schemaUrl": {
+              "description": "Where a published copy of the schema (SDL or an introspection result in JSON) is downloaded from by init and refresh, without a credential, in place of introspecting url. For a server that publishes one, or that has introspection switched off.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "url",
+            "schema",
+            "sha256",
+            "documents"
+          ],
+          "additionalProperties": false
         }
       },
       "additionalProperties": false,
       "title": "api",
-      "description": "What is exposed: an API (its OpenAPI document and the one address requests go to), or an MCP server (api.mcp).",
+      "description": "What is exposed: an API (its OpenAPI document and the one address requests go to), an MCP server (api.mcp), or a GraphQL endpoint (api.graphql).",
       "allOf": [
         {
           "oneOf": [
@@ -116,7 +159,8 @@
               "properties": {
                 "openapi": {},
                 "baseUrl": {},
-                "mcp": false
+                "mcp": false,
+                "graphql": false
               },
               "required": [
                 "openapi",
@@ -129,10 +173,24 @@
                 "openapi": false,
                 "baseUrl": false,
                 "headers": false,
-                "source": false
+                "source": false,
+                "graphql": false
               },
               "required": [
                 "mcp"
+              ]
+            },
+            {
+              "properties": {
+                "graphql": {},
+                "openapi": false,
+                "baseUrl": false,
+                "headers": false,
+                "source": false,
+                "mcp": false
+              },
+              "required": [
+                "graphql"
               ]
             }
           ]
@@ -141,7 +199,7 @@
     },
     "operations": {
       "title": "operations",
-      "description": "Allowlist keyed by operationId, exactly as the OpenAPI document writes it; at least one entry. Operations not listed here are never exposed. With api.mcp the keys are the names of the MCP server's tools.",
+      "description": "Allowlist keyed by operationId, exactly as the OpenAPI document writes it; at least one entry. Operations not listed here are never exposed. With api.mcp the keys are the names of the MCP server's tools; with api.graphql, the names of the operations in api.graphql.documents.",
       "minProperties": 1,
       "type": "object",
       "propertyNames": {
@@ -196,7 +254,7 @@
                 "additionalProperties": false
               },
               "access": {
-                "description": "Only with api.mcp: whether the tool of the MCP server is a read or a write. Without it the tool is a write, whatever the server says of it, and needs allowWrite: true. With api.openapi the HTTP method decides, and access is refused.",
+                "description": "With api.mcp: whether the tool of the MCP server is a read or a write. Without it the tool is a write, whatever the server says of it, and needs allowWrite: true. With api.graphql: write makes a query a write; a mutation is always one, and read is refused for it. With api.openapi the HTTP method decides, and access is refused.",
                 "type": "string",
                 "enum": [
                   "read",

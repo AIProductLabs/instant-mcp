@@ -52,9 +52,17 @@ export interface NormalizedRequestBody {
 
 /**
  * What an operation is run as: `http` is one request to an API, `mcp` is one
- * `tools/call` to an MCP server.
+ * `tools/call` to an MCP server, and `graphql` is one operation the operator
+ * wrote, sent to a GraphQL endpoint.
  */
-export type OperationKind = "http" | "mcp";
+export type OperationKind = "http" | "mcp" | "graphql";
+
+/** Every kind this code knows. An operation of any other kind is refused. */
+export const OPERATION_KINDS: readonly OperationKind[] = Object.freeze([
+  "http",
+  "mcp",
+  "graphql",
+]);
 
 /**
  * An operation of an API: one HTTP request. It is the `http` kind of
@@ -145,19 +153,90 @@ export interface McpOperation {
   readonly pinned?: PinnedDefinition;
 }
 
-/** One thing the upstream can do: an API operation, or a tool of an MCP server. */
-export type Operation = NormalizedOperation | McpOperation;
-
-/** The kind of an operation; one without a `kind` is `http`. */
-export function operationKind(operation: Operation): OperationKind {
-  return operation.kind === "mcp" ? "mcp" : "http";
+/**
+ * The input schema of a GraphQL operation, made from its variables: an
+ * object schema with a property for each variable, and no other property.
+ */
+export interface GraphqlInputSchema {
+  readonly type: "object";
+  readonly properties: { readonly [variable: string]: JsonSchema };
+  readonly required?: readonly string[];
+  readonly additionalProperties: false;
+  /** Input types used more than once, or recursively. */
+  readonly $defs?: { readonly [type: string]: JsonSchema };
 }
 
-/** True for the `http` kind: the operation has a method and a path. */
+/** A GraphQL operation is a `query` or a `mutation`; nothing else is accepted. */
+export type GraphqlOperationType = "query" | "mutation";
+
+/**
+ * A named operation from the operator's GraphQL document: one `POST` to the
+ * configured endpoint. It is the `graphql` kind of {@link Operation}. Its
+ * text is fixed when the document is read; a call supplies variables only.
+ */
+export interface GraphqlOperation {
+  readonly kind: "graphql";
+  /** The operation's name, as the document writes it. */
+  readonly operationId: string;
+  readonly operationType: GraphqlOperationType;
+  /**
+   * The text sent as `query`: the operation and the fragments it uses,
+   * printed from the parsed document, without comments.
+   */
+  readonly document: string;
+  /** The root fields it selects, in the document's order. */
+  readonly rootFields: readonly string[];
+  /**
+   * The comment lines directly above the operation in the document, the
+   * operator's own text. Not yet sanitized.
+   */
+  readonly description?: string;
+  readonly inputSchema: GraphqlInputSchema;
+  /** A mutation, or a query whose entry says `access: write`. */
+  readonly isWrite: boolean;
+}
+
+/**
+ * One thing the upstream can do: an API operation, a tool of an MCP server,
+ * or a GraphQL operation.
+ */
+export type Operation = NormalizedOperation | McpOperation | GraphqlOperation;
+
+/**
+ * The kind of an operation; one without a `kind` is `http`. Undefined for a
+ * kind this code does not know: such an operation is refused, never taken
+ * for one that is sent as an HTTP request.
+ */
+export function operationKind(operation: Operation): OperationKind | undefined {
+  const kind = (operation as { readonly kind?: unknown }).kind;
+  if (kind === undefined) return "http";
+  return (OPERATION_KINDS as readonly unknown[]).includes(kind)
+    ? (kind as OperationKind)
+    : undefined;
+}
+
+/**
+ * True for the `http` kind only: the operation has a method and a path. An
+ * operation of an unknown kind is not one.
+ */
 export function isHttpOperation(
   operation: Operation,
 ): operation is NormalizedOperation {
-  return operation.kind !== "mcp";
+  return operationKind(operation) === "http";
+}
+
+/** True for the `mcp` kind only. */
+export function isMcpOperation(
+  operation: Operation,
+): operation is McpOperation {
+  return operationKind(operation) === "mcp";
+}
+
+/** True for the `graphql` kind only. */
+export function isGraphqlOperation(
+  operation: Operation,
+): operation is GraphqlOperation {
+  return operationKind(operation) === "graphql";
 }
 
 export type LoadWarningCode =
@@ -172,7 +251,9 @@ export type LoadWarningCode =
   /** A tool of an MCP server that cannot be listed, and is not. */
   | "unusable-tool"
   /** `access: read` for a tool whose own definition says it may destroy. */
-  | "read-marked-destructive";
+  | "read-marked-destructive"
+  /** An operation of the GraphQL document that cannot be listed, and is not. */
+  | "invalid-graphql-operation";
 
 export interface LoadWarning {
   readonly code: LoadWarningCode;
@@ -192,7 +273,9 @@ export type DescriptionFormat =
   /** A Google Discovery document, converted to OpenAPI 3.1 in memory. */
   | "Google Discovery"
   /** The snapshot of an MCP server's tool definitions (`api.mcp`). */
-  | "MCP tool list";
+  | "MCP tool list"
+  /** A GraphQL schema snapshot and the operator's documents (`api.graphql`). */
+  | "GraphQL";
 
 /**
  * What a source gives. `O` is the kind of its operations: an OpenAPI

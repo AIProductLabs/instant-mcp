@@ -61,6 +61,7 @@ The first release includes the execution MCP server. An agent-facing builder MCP
 Not built: the formats below.
 
 - **Specified, awaiting a decision:** Google Discovery documents first, then GraphQL with queries and mutations the operator wrote, then an import of Postman collections ([#209](https://github.com/AIProductLabs/instant-mcp/issues/209)). [`specs/209-more-sources`](../specs/209-more-sources/spec.md) has the design of the first two and the order for OData, Arazzo, gRPC and others.
+- **Being built:** GraphQL with named operations. The kind, `api.graphql`, the pinned schema snapshot and the operator's document, validated at load, with `init --graphql`, `operations --graphql`, `refresh` and `validate` ([#228](https://github.com/AIProductLabs/instant-mcp/issues/228), [`specs/228-graphql-kind`](../specs/228-graphql-kind/spec.md)). Calls come next.
 - Add a format when it can be validated, represented in the common configuration model, and maintained without weakening safety controls
 
 ## First milestone

@@ -18,6 +18,7 @@ import {
   sha256Hex,
   type ApiDescription,
   type DocumentFormat,
+  type GraphqlOperation,
   type McpOperation,
   type Operation,
 } from "../openapi/index.js";
@@ -66,13 +67,13 @@ export interface LoadApiDescriptionOptions {
 const loaded = new WeakSet<ApiDescription<Operation>>();
 
 /**
- * Throws unless `description` came from {@link loadApiDescription} or
- * {@link loadToolSnapshot}.
+ * Throws unless `description` came from {@link loadApiDescription},
+ * {@link loadToolSnapshot} or {@link loadGraphqlOperations}.
  */
 export function assertLoaded(description: ApiDescription<Operation>): void {
   if (!loaded.has(description))
     throw new TypeError(
-      "the description must be the object loadApiDescription or loadToolSnapshot returned: " +
+      "the description must be the object loadApiDescription, loadToolSnapshot or loadGraphqlOperations returned: " +
         "a description is validated when it is loaded, and a copy or a hand-made one was not",
     );
 }
@@ -115,6 +116,42 @@ export async function loadToolSnapshot(
   const description = await new McpSnapshotSource(api.mcp.tools, {
     url: api.mcp.url,
     expectedSha256: api.mcp.sha256,
+    operations: config.operations,
+    ...(api.maxDocumentBytes !== undefined && {
+      maxBytes: api.maxDocumentBytes,
+    }),
+  }).load();
+  return markLoaded(description);
+}
+
+/**
+ * For a configuration with `api.graphql`: read the schema snapshot and the
+ * document of operations, validate each operation against the snapshot, and
+ * return them as operations, with the warnings about those that cannot be
+ * listed. Nothing is requested: both are the local files the configuration
+ * names, and the snapshot must have the hash `api.graphql.sha256` pins.
+ *
+ * A mutation is a write, and a query is one when its entry says
+ * `access: write`.
+ *
+ * Rejects with `OpenApiLoadError` when a file cannot be read, the snapshot
+ * has another hash or is not a schema, or the document cannot be used; with
+ * `CatalogError` when the configuration lists an operation that cannot be
+ * one, or a mutation with `access: read`; and with a `TypeError` for a
+ * configuration without `api.graphql`.
+ */
+export async function loadGraphqlOperations(
+  config: RuntimeConfig,
+): Promise<ApiDescription<GraphqlOperation>> {
+  const { api } = config;
+  if (api.graphql === undefined)
+    throw new TypeError(
+      "the configuration has no api.graphql: loadApiDescription or loadToolSnapshot reads its description",
+    );
+  // Loaded here, so that a program that never names a GraphQL endpoint
+  // does not load the GraphQL library.
+  const { GraphqlSource } = await import("../graphql/source.js");
+  const description = await new GraphqlSource(api.graphql, {
     operations: config.operations,
     ...(api.maxDocumentBytes !== undefined && {
       maxBytes: api.maxDocumentBytes,
