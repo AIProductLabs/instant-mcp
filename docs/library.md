@@ -165,7 +165,8 @@ import { buildCatalog, loadApiDescription, loadConfig } from "instant-mcp";
 
 const loaded = await loadConfig("examples/nws/instant-mcp.yaml");
 if (!loaded.ok) throw new Error("not valid");
-if (loaded.config.api.mcp !== undefined) throw new Error("not an API");
+if (loaded.config.api.mcp !== undefined || loaded.config.api.graphql !== undefined)
+  throw new Error("not an API");
 const description = await loadApiDescription(loaded.config.api.openapi);
 
 const catalog = buildCatalog(loaded.config, description);
