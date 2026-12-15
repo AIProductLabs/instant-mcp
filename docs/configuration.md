@@ -437,7 +437,7 @@ instant-mcp init 'https://www.googleapis.com/discovery/v1/apis/calendar/v3/rest'
 | `request`, `response` | The JSON request body; the documented response. |
 | `schemas` | Schemas, inlined as for OpenAPI 3. `type: any` accepts any value. `default`, `minimum` and `maximum`, which Discovery writes as text, take the schema's type; a 64-bit integer stays a string. `annotations.required` is added to the description, not enforced. `enumDescriptions` are left out. |
 | Resources, nested to any depth | Tags (`projects.topics`), which `init --tag` selects by. |
-| `scopes` | An OAuth 2.0 requirement, so `init` proposes a bearer token. Getting the token is up to you. |
+| `scopes` | An OAuth 2.0 requirement, so `init` proposes a bearer token. Getting the token is up to you: see [Use a Google API](how-to/use-a-google-api.md#3-get-an-access-token). |
 | `deprecated` | Deprecated. |
 
 Parameters that apply to the whole API: `fields` is offered on every method as an optional query parameter. All the others are dropped: `key`, `access_token`, `oauth_token` and `bearer_token` are credentials, which an agent must not supply; `alt`, `callback`, `prettyPrint`, `pp`, `$.xgafv`, `uploadType` and `upload_protocol` change the form of the exchange; `quotaUser` and `userIp` speak for someone else. A global parameter not in this list is dropped with a warning.

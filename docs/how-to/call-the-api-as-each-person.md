@@ -360,43 +360,26 @@ This example reads each person's own calendar.
    when the client is created. It is `GOOGLE_CLIENT_SECRET`. Google says a change to these
    settings can take from five minutes to a few hours to apply.
 
-**Describe the API.** Google publishes no OpenAPI description of the Calendar API. This small
-one describes the one operation used here. Save it as `calendar.openapi.yaml`:
+**Describe the API.** Google publishes a Discovery document for the Calendar API, and Instant MCP
+reads it as it is ([Use a Google API](use-a-google-api.md)). Download it and pin it:
 
-```yaml
-openapi: 3.0.3
-info:
-  title: Google Calendar
-  version: v3
-servers:
-  - url: https://www.googleapis.com/calendar/v3
-paths:
-  /calendars/{calendarId}/events:
-    get:
-      operationId: listEvents
-      summary: List the events of a calendar. "primary" is the calendar of the person who signed in.
-      parameters:
-        - { name: calendarId, in: path, required: true, schema: { type: string } }
-        - { name: timeMin, in: query, schema: { type: string, format: date-time } }
-        - { name: timeMax, in: query, schema: { type: string, format: date-time } }
-        - { name: singleEvents, in: query, schema: { type: boolean } }
-        - { name: orderBy, in: query, schema: { type: string, enum: [startTime, updated] } }
-        - { name: maxResults, in: query, schema: { type: integer, minimum: 1, maximum: 2500 } }
-        - { name: q, in: query, schema: { type: string } }
-      responses:
-        "200":
-          description: The events.
+```sh
+npx instant-mcp fetch https://www.googleapis.com/discovery/v1/apis/calendar/v3/rest
 ```
 
-Write `instant-mcp.yaml` next to it:
+It is saved as `calendar.discovery.json`, and the command prints the `source` lines below with
+the hash of the copy you downloaded. Write `instant-mcp.yaml` next to it:
 
 ```yaml
 version: 1
 api:
-  openapi: ./calendar.openapi.yaml
+  openapi: ./calendar.discovery.json
+  source:
+    url: https://www.googleapis.com/discovery/v1/apis/calendar/v3/rest
+    sha256: 41159e3edd1b9ddc143ebe07161b8c3b00de03b6c7e800294db3104757b3b8f1 # yours is the one fetch printed
   baseUrl: https://www.googleapis.com/calendar/v3
 operations:
-  listEvents: # GET /calendars/{calendarId}/events
+  calendar.events.list: # GET /calendars/{calendarId}/events
 credentials:
   type: person
 server:
@@ -591,7 +574,8 @@ Every other message and page is in
 | `validate` and `serve` with the GitHub configuration on this page (a made-up client id and secret, a listener on `127.0.0.1`) | The real `api.github.com.json` | 2026-12-11 | Three tools; the startup lines in step 5 |
 | The consent page, Allow, and the address the browser is sent to | `github.com/login/oauth/authorize` | 2026-12-11 | GitHub answered the request with a redirect to its sign-in page |
 | The callback with a made-up code | `github.com/login/oauth/access_token`, the secret in the body | 2026-12-11 | GitHub answered `404`; the person got the page "could not be completed" and stderr the line above. Nothing was stored. |
-| `validate` and `serve` with the Google configuration and the description on this page (a made-up client id and secret) | `accounts.google.com`'s discovery document, read by the server | 2026-12-11 | One tool; the endpoints were found |
+| `validate` and `serve` with the Google configuration and a hand-written description of one operation (a made-up client id and secret) | `accounts.google.com`'s discovery document, read by the server | 2026-12-11 | One tool; the endpoints were found |
+| `validate` with the Google configuration on this page, Google's own Calendar description (a made-up client id and secret) | `calendar.discovery.json` from `fetch` | 2026-12-14 | `Description format: Google Discovery`; one tool, `calendar.events.list` |
 | The consent page, Allow, and the address the browser is sent to | `accounts.google.com/o/oauth2/v2/auth` | 2026-12-11 | Google answered with its error page for a client it does not know |
 | The callback with a made-up code, without and with `iss` | `oauth2.googleapis.com/token`, the secret in a Basic header | 2026-12-11 | Without `iss`: refused before anything was sent. With it: Google answered `invalid_client`. Nothing was stored. |
 | `auth list`, `auth remove`, `auth rotate-key` beside the running server | The store of that trial | 2026-12-11 | As described above |
