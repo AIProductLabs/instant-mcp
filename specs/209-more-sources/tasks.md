@@ -36,7 +36,7 @@ issue with a spec directory of its own.
 
 - [ ] T012 Google Discovery documents as an API description
 - [ ] T013 Guide for a Google API, with the run by hand
-- [ ] T014 GraphQL: the kind, the configuration, the snapshot and the documents
+- [x] T014 GraphQL: the kind, the configuration, the snapshot and the documents ([#228](../228-graphql-kind/spec.md))
 - [ ] T015 GraphQL: calls
 - [ ] T016 GraphQL guide, with the run by hand
 - [ ] T017 `import postman`

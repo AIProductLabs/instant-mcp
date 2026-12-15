@@ -10,8 +10,10 @@ import {
 } from "../catalog/index.js";
 import type { RuntimeConfig, ToolMode } from "../config/index.js";
 import {
+  isHttpOperation,
   operationKind,
   type ApiDescription,
+  type GraphqlInputSchema,
   type HttpMethod,
   type McpInputSchema,
   type Operation,
@@ -28,9 +30,10 @@ export interface ExposedTool {
   /**
    * The JSON Schema of the tool's arguments. For an operation of the `mcp`
    * kind it is that operation's own object schema, with whatever keywords
-   * it has.
+   * it has. For the `graphql` kind it is made from the operation's
+   * variables.
    */
-  readonly inputSchema: ToolInputSchema | McpInputSchema;
+  readonly inputSchema: ToolInputSchema | McpInputSchema | GraphqlInputSchema;
   /** MCP annotations. Hints for a client; nothing is enforced with them. */
   readonly annotations: ToolAnnotations;
   /**
@@ -39,13 +42,16 @@ export interface ExposedTool {
    */
   readonly operation?: {
     readonly operationId: string;
-    /** `http`: a request to an API. `mcp`: a call to a tool of an MCP server. */
+    /**
+     * `http`: a request to an API. `mcp`: a call to a tool of an MCP server.
+     * `graphql`: an operation of the configuration's GraphQL document.
+     */
     readonly kind: OperationKind;
-    /** Absent for the `mcp` kind, which has no method. */
+    /** Absent for the `mcp` and `graphql` kinds, which have no method. */
     readonly method?: HttpMethod;
     /**
      * The path template, as the description writes it. Absent for the `mcp`
-     * kind, which has no path.
+     * and `graphql` kinds, which have no path.
      */
     readonly path?: string;
     readonly isWrite: boolean;
@@ -82,8 +88,9 @@ export function exposed(tool: ListedTool): ExposedTool {
     ...(isOperation(operation) && {
       operation: {
         operationId: operation.operationId,
-        kind: operationKind(operation),
-        ...(operation.kind !== "mcp" && {
+        // The catalog makes no tool of a kind it does not know.
+        kind: operationKind(operation) as OperationKind,
+        ...(isHttpOperation(operation) && {
           method: operation.method,
           path: operation.pathTemplate,
         }),
@@ -103,7 +110,8 @@ function isOperation(value: unknown): value is Operation {
  * each. Nothing is started and no request is made.
  *
  * `description` must be the object `loadApiDescription` returned or, for a
- * configuration with `api.mcp`, the one `loadToolSnapshot` returned. Throws
+ * configuration with `api.mcp`, the one `loadToolSnapshot` returned (with
+ * `api.graphql`, `loadGraphqlOperations`). Throws
  * `CatalogError` (code `invalid-catalog`, one line per problem in `issues`)
  * when the configuration cannot be applied to the description: an operationId
  * that is not in it, two operations with one tool name, or an operation no

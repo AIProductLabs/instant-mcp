@@ -33,13 +33,19 @@ export type { SecurityAlternative } from "./security.js";
 export { detectFormat, isSwagger2, openApi3View } from "./swagger2.js";
 export { DEFAULT_RESOLVE_LIMITS, type ResolveLimits } from "./refs.js";
 export {
+  isGraphqlOperation,
   isHttpOperation,
+  isMcpOperation,
+  OPERATION_KINDS,
   OpenApiLoadError,
   operationKind,
   READ_METHODS,
   type ApiDescription,
   type ApiDescriptionSource,
   type DescriptionFormat,
+  type GraphqlInputSchema,
+  type GraphqlOperation,
+  type GraphqlOperationType,
   type HttpMethod,
   type JsonSchema,
   type LoadWarning,

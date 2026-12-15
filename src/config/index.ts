@@ -17,7 +17,7 @@ export {
   renderConfigJsonSchema,
   yamlSchemaComment,
 } from "./json-schema.js";
-export { setMcpSha256, setSourceSha256 } from "./pin.js";
+export { setGraphqlSha256, setMcpSha256, setSourceSha256 } from "./pin.js";
 export {
   CONFIG_VERSION,
   credentialEnvNames,
@@ -44,12 +44,15 @@ export {
   TOOL_MODES,
   tokenUrlProblem,
   UPSTREAM_AUTH,
+  type ApiSettings,
   type ApiSourcePin,
   type BearerAuthRef,
   type ClaimValue,
   type CredentialSource,
   type CredentialsRef,
   type OAuthClientCredentialsRef,
+  type GraphqlApiSettings,
+  type GraphqlUpstreamSettings,
   type HttpSettings,
   type McpApiSettings,
   type McpUpstreamSettings,
