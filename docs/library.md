@@ -85,7 +85,7 @@ Options are `env` and `requireCredentialEnv` as above, and `cwd`, from which a r
 
 ## `loadApiDescription`
 
-Loads an OpenAPI 3.0 or 3.1 or Swagger 2.0 document, in JSON or YAML, and returns its operations and the warnings about what was left out.
+Loads an OpenAPI 3.0 or 3.1, Swagger 2.0 or Google Discovery document, in JSON or YAML, and returns its operations and the warnings about what was left out.
 
 ```ts
 import { loadApiDescription } from "instant-mcp";
@@ -103,7 +103,7 @@ for (const warning of fromFile.warnings) console.log(warning.code, warning.messa
 | `maxDocumentBytes` | Largest document accepted. Default 5 MiB, at most 64 MiB. A download stops once it is longer. |
 | `allowPrivateNetwork` | For a URL: allow plain `http:` and a private, loopback or link-local address. Default false. |
 | `timeoutMs` | For a URL: the time for the whole download. Default 30 seconds. |
-| `sha256` | The SHA-256 the document must have, as `api.source.sha256` pins it. |
+| `sha256` | The SHA-256 the document must have, as `api.source.sha256` pins it. A Google Discovery document downloaded from a URL is hashed in canonical form, as `fetch` saves it. |
 | `cwd` | Where a relative file path is resolved from. |
 
 - The limits and the network rules are the CLI's. A URL is downloaded with no credentials; every address that is connected to is checked, also after a redirect.

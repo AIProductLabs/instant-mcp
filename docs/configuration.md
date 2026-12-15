@@ -71,7 +71,7 @@ store:
 | Field                      | Required | Rules                                                                                                                                                                                                                       |
 | -------------------------- | -------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `version`                  | yes      | Must be `1`.                                                                                                                                                                                                                |
-| `api.openapi`              | unless `api.mcp` | Path to a local OpenAPI 3.0 or 3.1 or [Swagger 2.0](#swagger-20-descriptions) document. URLs are rejected. Relative paths resolve from the directory of the configuration file.                                                                                                   |
+| `api.openapi`              | unless `api.mcp` | Path to a local OpenAPI 3.0 or 3.1, [Swagger 2.0](#swagger-20-descriptions) or [Google Discovery](#google-discovery-documents) document. URLs are rejected. Relative paths resolve from the directory of the configuration file.                                                                                                   |
 | `api.baseUrl`              | unless `api.mcp` | Absolute `http` or `https` URL: scheme, host, optional port, optional base path. No user info, query, or fragment. A trailing slash is removed.                                                                              |
 | `api.headers` | no | Map of headers sent with every request to `api.baseUrl`, next to the credential. The values are **not secret**: use `credentials` for a secret. Not with `api.mcp`. See [Fixed headers](#fixed-headers). |
 | `api.headers.<id>` | no | `<id>` is here the header's name. The value is a string of 1 to 2048 printable ASCII characters, without a line break and without a space at either end; write a number in quotes. Rejected: `Authorization`, the header `credentials` uses, the headers the HTTP client manages (`Host`, `Content-Length`, `Connection`, `Cookie`, `Content-Type`, `Accept`, `Accept-Encoding`, `User-Agent`, and similar), and a name given twice. |
@@ -362,6 +362,39 @@ What cannot be sent is not guessed. Each case is reported by `validate` as a war
 - **Form bodies and file uploads (`in: formData`)**: optional form fields are left out (`ignored-request-body`); an operation with a required one is skipped (`unsupported-construct`).
 - **XML and other non-JSON bodies** (`consumes` without `application/json`): an optional body is left out; an operation that requires it is skipped.
 - **Operations without an `operationId`** are skipped, as for OpenAPI 3. Many Swagger 2.0 documents have none; such a document loads with no usable operations.
+
+## Google Discovery documents
+
+`api.openapi` may point at a Google Discovery document: one whose `kind` is `discovery#restDescription`. Google publishes one for most of its APIs and no OpenAPI description. Nothing else in the configuration changes. `validate` prints `Description format: Google Discovery`. The document is converted in memory to OpenAPI 3.1 and read like one, with the same size limit, operation limit, reference limits and text sanitizing. Its `protocol` must be `rest`.
+
+```sh
+instant-mcp init 'https://www.googleapis.com/discovery/v1/apis/calendar/v3/rest'
+```
+
+| Discovery | Read as |
+| --- | --- |
+| A method's `id` (`calendar.events.list`) | The operationId, unchanged. |
+| `rootUrl` + `servicePath` | The server URL `init` proposes for `api.baseUrl`. Requests always go to `api.baseUrl`. |
+| `httpMethod`, `path` | Method and path. `GET` is a read; every other method is a write, including the many Google methods that read with `POST` (`testIamPermissions`, BigQuery's `jobs.query`). |
+| A `{+name}` path variable | The method's `flatPath`, with one string argument per segment: `v1/projects/{projectsId}/topics/{topicsId}`. The tool takes ids, not the full resource name, and refuses a value with a `/`, as for any path value. The last argument's description gives the original one and its pattern. |
+| `parameters` | Path and query parameters. `repeated: true` is an array, sent as the name repeated once per value. A pattern is shown in the description, not enforced. |
+| `request`, `response` | The JSON request body; the documented response. |
+| `schemas` | Schemas, inlined as for OpenAPI 3. `type: any` accepts any value. `default`, `minimum` and `maximum`, which Discovery writes as text, take the schema's type; a 64-bit integer stays a string. `annotations.required` is added to the description, not enforced. `enumDescriptions` are left out. |
+| Resources, nested to any depth | Tags (`projects.topics`), which `init --tag` selects by. |
+| `scopes` | An OAuth 2.0 requirement, so `init` proposes a bearer token. Getting the token is up to you. |
+| `deprecated` | Deprecated. |
+
+Parameters that apply to the whole API: `fields` is offered on every method as an optional query parameter. All the others are dropped: `key`, `access_token`, `oauth_token` and `bearer_token` are credentials, which an agent must not supply; `alt`, `callback`, `prettyPrint`, `pp`, `$.xgafv`, `uploadType` and `upload_protocol` change the form of the exchange; `quotaUser` and `userIp` speak for someone else. A global parameter not in this list is dropped with a warning.
+
+**Pinning.** Google sends the same document with its members in another order on each request. `fetch`, `init`, `refresh` and `serve --api` therefore save a Discovery document in canonical form (members sorted, indented by two spaces, one final newline), and `api.source.sha256` is the hash of those bytes, so `refresh` reports no change when only the order changed. A new `revision` is a change. A Discovery document saved by hand loads as it is; the first `refresh --write` rewrites it. OpenAPI and Swagger 2.0 documents are still saved exactly as received.
+
+What cannot be sent is not guessed. Each method below is skipped with a warning that names its id, and listing one in `operations` is an error:
+
+- **A `{+name}` path with no `flatPath`**, or a `flatPath` that has a `{+name}` variable itself.
+- **A recursive request schema**, such as Gmail's `MessagePart` in `messages.send`, or one over the schema size limit, such as Sheets' `spreadsheets.batchUpdate`.
+- **A reference to a schema the document does not define**, a path variable with no parameter, a parameter outside the path and the query, or two methods with the same method and path.
+
+Not supported: media upload (a method that supports it is called with its JSON metadata only), media download (`alt=media`), batch requests and push subscriptions.
 
 ## Environment-variable overrides
 

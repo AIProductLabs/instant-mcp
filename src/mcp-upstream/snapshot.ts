@@ -6,6 +6,11 @@ import { createHash } from "node:crypto";
 import { OpenApiLoadError } from "../openapi/types.js";
 import { quote } from "../openapi/sanitize.js";
 import {
+  byText,
+  canonicalJson as sharedCanonicalJson,
+  sortedJson,
+} from "../openapi/canonical.js";
+import {
   DEFINITION_FIELDS,
   MAX_LIST_TOOLS,
   type UpstreamToolDefinition,
@@ -35,27 +40,12 @@ export type DefinitionField = (typeof DEFINITION_FIELDS)[number];
 const isObject = (value: unknown): value is Record<string, unknown> =>
   typeof value === "object" && value !== null && !Array.isArray(value);
 
-/** By code unit, so that the order does not depend on a locale. */
-const byText = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
-
 /**
  * A JSON value with the members of every object in the order of their
- * names. Two values that differ only in the order of members give the same
- * result. Deeper than `maxDepth` it throws a `RangeError`.
+ * names. Deeper than {@link MAX_SNAPSHOT_DEPTH} it throws a `RangeError`.
  */
 function sorted(value: unknown, depth: number): unknown {
-  if (depth > MAX_SNAPSHOT_DEPTH)
-    throw new RangeError("the value is nested too deeply");
-  if (Array.isArray(value)) return value.map((item) => sorted(item, depth + 1));
-  if (!isObject(value)) return value;
-  // A null prototype: a member named "__proto__" is a member like any other.
-  const out = Object.create(null) as Record<string, unknown>;
-  for (const key of Object.keys(value).sort(byText)) {
-    const member = value[key];
-    // What JSON does not write is not there.
-    if (member !== undefined) out[key] = sorted(member, depth + 1);
-  }
-  return out;
+  return sortedJson(value, MAX_SNAPSHOT_DEPTH, depth);
 }
 
 /**
@@ -63,7 +53,7 @@ function sorted(value: unknown, depth: number): unknown {
  * white space. The same value always gives the same text.
  */
 export function canonicalJson(value: unknown): string {
-  return JSON.stringify(sorted(value, 0));
+  return sharedCanonicalJson(value, MAX_SNAPSHOT_DEPTH);
 }
 
 function sha256(text: string): string {

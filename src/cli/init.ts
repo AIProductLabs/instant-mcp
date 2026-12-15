@@ -33,6 +33,7 @@ import {
   type RuntimeConfig,
   openApiSettings,
 } from "../config/index.js";
+import { savedDescriptionBytes } from "../discovery/index.js";
 import { DescriptionFetchError, downloadDescription } from "../fetch/index.js";
 import {
   firstAbsoluteServer,
@@ -270,6 +271,8 @@ export async function locateByUrl(
       );
       continue;
     }
+    // A Discovery document is saved and hashed in canonical form.
+    bytes = savedDescriptionBytes(bytes);
     // The description must not land on the configuration's own path.
     const named = defaultFileName(attempt.url, bytes);
     const fileName =
