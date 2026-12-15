@@ -1,5 +1,6 @@
 import type { RuntimeConfig } from "../config/index.js";
 import {
+  isGraphqlOperation,
   isHttpOperation,
   isMcpOperation,
   matchResponsePath,
@@ -16,7 +17,9 @@ import { parsePath } from "../response/index.js";
  * operation whose response is not described, or not described far enough to
  * tell, gives no warning. For an operation of the `mcp` kind the description
  * of a result is the output schema of the pinned definition, when it has
- * one: it describes the structured content, which is what is shaped.
+ * one: it describes the structured content, which is what is shaped. For
+ * an operation of the `graphql` kind it is what the operation selects, the
+ * keys of its `data`, which is what is shaped.
  */
 export function responsePathWarnings(
   config: RuntimeConfig,
@@ -33,18 +36,26 @@ export function responsePathWarnings(
         ? undefined
         : isHttpOperation(operation)
           ? operation.documentedResponse
-          : // A GraphQL operation's answer is checked once calls are made.
-            isMcpOperation(operation) &&
+          : isMcpOperation(operation) &&
               typeof operation.outputSchema === "object"
             ? {
                 document: operation.outputSchema as Json,
                 schemas: [operation.outputSchema as Json],
               }
-            : undefined;
+            : // A GraphQL operation's paths start inside `data`.
+              isGraphqlOperation(operation) &&
+                typeof operation.dataSchema === "object"
+              ? {
+                  document: operation.dataSchema as Json,
+                  schemas: [operation.dataSchema as Json],
+                }
+              : undefined;
     const where =
       operation?.kind === "mcp"
         ? "the output schema the MCP server gives for this tool"
-        : "the response the OpenAPI document describes for this operation";
+        : operation?.kind === "graphql"
+          ? "the data this GraphQL operation selects"
+          : "the response the OpenAPI document describes for this operation";
     if (policy.response === undefined || documented === undefined) continue;
     for (const list of ["select", "omit"] as const) {
       (policy.response[list] ?? []).forEach((path, index) => {
