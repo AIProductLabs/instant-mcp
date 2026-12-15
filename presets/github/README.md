@@ -4,11 +4,11 @@
 npx instant-mcp init github --out github
 ```
 
-Last verified: 2026-12-09, by the Instant MCP maintainers, against API version 1.1.4
-(description SHA-256 `b256445d4feaf9e3357d7017d66207c23c09a5f7099f437901adc18351c9dab9`). Verified
-means: `init github` and `validate` were run against GitHub's published description. No request
-was made to api.github.com with a token for this check; the four operations this preset shares
-with [`examples/github`](../../examples/github) were called there.
+Last verified: 2026-12-14, by the Instant MCP maintainers, against API version 1.1.4
+(description SHA-256 `a55b57fcffc39630cf31a4f16f9b61dac3a2377af7e8a4ae57a721b4cd279d6d`). Verified
+means: `init github` and `validate` were run against GitHub's published description, and each of
+the eight tools was called once against api.github.com with a token, on a public repository; every
+call returned HTTP 200.
 
 The REST API of github.com at <https://api.github.com>. GitHub's description has about 1,300
 operations, more than 600 of them writes. This preset is not affiliated with or endorsed by GitHub.
