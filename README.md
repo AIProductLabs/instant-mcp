@@ -242,6 +242,7 @@ Until 1.0 the configuration schema may still change, in a minor version and with
 | `serve`: MCP server over stdio                                           | Available                                                               |
 | OpenAPI 3.0 and 3.1 descriptions, from a local JSON or YAML file         | Available                                                               |
 | Swagger 2.0 (OpenAPI 2.0) descriptions                                   | Available since 0.4.0; see [Swagger 2.0 descriptions](docs/configuration.md#swagger-20-descriptions) |
+| Google Discovery documents, for Google APIs that publish no OpenAPI description | Available after 0.10.0; see [Google Discovery documents](docs/configuration.md#google-discovery-documents) |
 | Bearer and header credentials                                            | Available                                                               |
 | `fetch` and `refresh`: download a description and pin it by hash         | Available                                                               |
 | `init`: create a configuration from an API URL                           | Available                                                               |

@@ -246,7 +246,7 @@ The same commands, for a GraphQL endpoint ([configuration](configuration.md#a-gr
 | `description-not-found` | `init`, `operations` | No OpenAPI or Swagger 2.0 document was found at the URL or at the common paths under it. The message lists each path tried and why it failed, which covers a host that cannot be reached. |
 | `too-large` | all | The document is larger than `--max-document-bytes`. |
 | `file-not-found`, `not-a-file` | `init`, `operations`, `validate` | The local document is not there, or is not a file. |
-| `parse-error`, `invalid-document`, `unsupported-version`, `limit-exceeded` | all | The document is not JSON or YAML; is not a valid description; is not OpenAPI 3.0, 3.1 or Swagger 2.0; or is beyond a limit of the loader. |
+| `parse-error`, `invalid-document`, `unsupported-version`, `limit-exceeded` | all | The document is not JSON or YAML; is not a valid description; is not OpenAPI 3.0, 3.1, Swagger 2.0 or a Google Discovery document with `protocol: rest`; or is beyond a limit of the loader. |
 | `hash-mismatch` | `validate` | The local document is not the one `api.source.sha256` pins. |
 | `invalid-config` | `validate`, `refresh` | A problem in the configuration file. One error per problem, with `path`, the field. |
 | `credential-unavailable` | `validate --check-credentials` | The token endpoint gave no token. The message has its status code, or says that it could not be reached. |

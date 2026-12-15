@@ -39,6 +39,15 @@ export default defineConfig({
           functions: 98,
           lines: 97,
         },
+        // The Google Discovery converter: what keeps an untrusted document's
+        // paths to one segment per variable, and its credentials out of the
+        // tool arguments.
+        "src/discovery/**": {
+          statements: 94,
+          branches: 88,
+          functions: 99,
+          lines: 97,
+        },
         // The connection to an MCP upstream: the one place a request to it
         // is made, and the client that keeps its session.
         "src/mcp-upstream/**": {

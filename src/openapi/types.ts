@@ -262,11 +262,16 @@ export interface LoadWarning {
   readonly operation?: string;
 }
 
+/** Upper bound on operations in one document, unless configured otherwise. */
+export const DEFAULT_MAX_OPERATIONS = 5_000;
+
 /** The description format a document declares, as shown to an operator. */
 export type DescriptionFormat =
   | "OpenAPI 3.0"
   | "OpenAPI 3.1"
   | "Swagger 2.0"
+  /** A Google Discovery document, converted to OpenAPI 3.1 in memory. */
+  | "Google Discovery"
   /** The snapshot of an MCP server's tool definitions (`api.mcp`). */
   | "MCP tool list"
   /** A GraphQL schema snapshot and the operator's documents (`api.graphql`). */

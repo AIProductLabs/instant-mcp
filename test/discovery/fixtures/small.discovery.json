@@ -1,0 +1,338 @@
+{
+  "kind": "discovery#restDescription",
+  "discoveryVersion": "v1",
+  "id": "small:v1",
+  "name": "small",
+  "version": "v1",
+  "revision": "20261212",
+  "title": "Small API",
+  "description": "One case for each row of Mapping and Paths.",
+  "protocol": "rest",
+  "rootUrl": "https://small.example.com/",
+  "servicePath": "",
+  "baseUrl": "https://small.example.com/",
+  "auth": {
+    "oauth2": {
+      "scopes": {
+        "https://www.example.com/auth/small": { "description": "Everything" },
+        "https://www.example.com/auth/small.readonly": {
+          "description": "Read only"
+        }
+      }
+    }
+  },
+  "parameters": {
+    "fields": {
+      "type": "string",
+      "location": "query",
+      "description": "Selector specifying which fields to include in a partial response."
+    },
+    "key": {
+      "type": "string",
+      "location": "query",
+      "description": "API key."
+    },
+    "access_token": { "type": "string", "location": "query" },
+    "oauth_token": { "type": "string", "location": "query" },
+    "alt": {
+      "type": "string",
+      "location": "query",
+      "default": "json",
+      "enum": ["json", "media", "proto"]
+    },
+    "callback": { "type": "string", "location": "query" },
+    "prettyPrint": {
+      "type": "boolean",
+      "location": "query",
+      "default": "true"
+    },
+    "$.xgafv": { "type": "string", "location": "query", "enum": ["1", "2"] },
+    "upload_protocol": { "type": "string", "location": "query" },
+    "uploadType": { "type": "string", "location": "query" },
+    "quotaUser": { "type": "string", "location": "query" },
+    "userIp": { "type": "string", "location": "query" },
+    "mysteryParam": { "type": "string", "location": "query" }
+  },
+  "schemas": {
+    "Topic": {
+      "id": "Topic",
+      "type": "object",
+      "description": "A topic.",
+      "properties": {
+        "name": {
+          "type": "string",
+          "description": "Resource name.",
+          "annotations": {
+            "required": ["small.projects.topics.create"]
+          }
+        },
+        "size": {
+          "type": "string",
+          "format": "int64",
+          "default": "10",
+          "minimum": "0",
+          "maximum": "100"
+        },
+        "count": {
+          "type": "integer",
+          "format": "int32",
+          "default": "5",
+          "minimum": "1",
+          "maximum": "500"
+        },
+        "ratio": { "type": "number", "default": "0.5" },
+        "enabled": { "type": "boolean", "default": "true" },
+        "payload": { "type": "any", "description": "Anything." },
+        "state": {
+          "type": "string",
+          "enum": ["ACTIVE", "DELETED"],
+          "enumDescriptions": ["It is active.", "It is gone."]
+        },
+        "labels": {
+          "type": "object",
+          "additionalProperties": { "type": "string" }
+        },
+        "tags": { "type": "array", "items": { "type": "string" } },
+        "old": {
+          "type": "string",
+          "deprecated": true,
+          "readOnly": true
+        }
+      }
+    },
+    "ListTopicsResponse": {
+      "id": "ListTopicsResponse",
+      "type": "object",
+      "properties": {
+        "topics": { "type": "array", "items": { "$ref": "Topic" } },
+        "nextPageToken": { "type": "string" }
+      }
+    },
+    "Node": {
+      "id": "Node",
+      "type": "object",
+      "properties": {
+        "children": { "type": "array", "items": { "$ref": "Node" } }
+      }
+    },
+    "Empty": { "id": "Empty", "type": "object", "properties": {} }
+  },
+  "methods": {
+    "ping": {
+      "id": "small.ping",
+      "path": "v1/ping",
+      "flatPath": "v1/ping",
+      "httpMethod": "GET",
+      "description": "A method of the API itself, outside any resource.",
+      "response": { "$ref": "Empty" }
+    }
+  },
+  "resources": {
+    "projects": {
+      "resources": {
+        "topics": {
+          "methods": {
+            "get": {
+              "id": "small.projects.topics.get",
+              "path": "v1/{+topic}",
+              "flatPath": "v1/projects/{projectsId}/topics/{topicsId}",
+              "httpMethod": "GET",
+              "description": "Gets a topic.",
+              "parameters": {
+                "topic": {
+                  "type": "string",
+                  "location": "path",
+                  "required": true,
+                  "pattern": "^projects/[^/]+/topics/[^/]+$",
+                  "description": "The name of the topic."
+                }
+              },
+              "parameterOrder": ["topic"],
+              "response": { "$ref": "Topic" },
+              "scopes": [
+                "https://www.example.com/auth/small",
+                "https://www.example.com/auth/small.readonly"
+              ]
+            },
+            "list": {
+              "id": "small.projects.topics.list",
+              "path": "v1/{+project}/topics",
+              "flatPath": "v1/projects/{projectsId}/topics",
+              "httpMethod": "GET",
+              "parameters": {
+                "project": {
+                  "type": "string",
+                  "location": "path",
+                  "required": true,
+                  "pattern": "^projects/[^/]+$"
+                },
+                "pageSize": {
+                  "type": "integer",
+                  "format": "int32",
+                  "location": "query",
+                  "minimum": "1",
+                  "maximum": "1000",
+                  "default": "50"
+                },
+                "label": {
+                  "type": "string",
+                  "location": "query",
+                  "repeated": true
+                },
+                "fields": {
+                  "type": "string",
+                  "location": "query",
+                  "description": "The method's own fields."
+                }
+              },
+              "response": { "$ref": "ListTopicsResponse" },
+              "scopes": ["https://www.example.com/auth/small.readonly"]
+            },
+            "create": {
+              "id": "small.projects.topics.create",
+              "path": "v1/{+parent}/topics",
+              "flatPath": "v1/projects/{projectsId}/topics",
+              "httpMethod": "POST",
+              "parameters": {
+                "parent": {
+                  "type": "string",
+                  "location": "path",
+                  "required": true,
+                  "pattern": "^projects/[^/]+$"
+                }
+              },
+              "request": { "$ref": "Topic" },
+              "response": { "$ref": "Topic" },
+              "scopes": ["https://www.example.com/auth/small"]
+            },
+            "testIamPermissions": {
+              "id": "small.projects.topics.testIamPermissions",
+              "path": "v1/{+resource}:testIamPermissions",
+              "flatPath": "v1/projects/{projectsId}/topics/{topicsId}:testIamPermissions",
+              "httpMethod": "POST",
+              "parameters": {
+                "resource": {
+                  "type": "string",
+                  "location": "path",
+                  "required": true,
+                  "pattern": "^projects/[^/]+/topics/[^/]+$"
+                }
+              },
+              "request": { "$ref": "Empty" },
+              "response": { "$ref": "Empty" }
+            },
+            "delete": {
+              "id": "small.projects.topics.delete",
+              "path": "v1/{+topic}",
+              "flatPath": "v1/projects/{projectsId}/topics/{topicsId}",
+              "httpMethod": "DELETE",
+              "deprecated": true,
+              "parameters": {
+                "topic": {
+                  "type": "string",
+                  "location": "path",
+                  "required": true,
+                  "pattern": "^projects/[^/]+/topics/[^/]+$"
+                }
+              },
+              "response": { "$ref": "Empty" }
+            }
+          }
+        },
+        "objects": {
+          "methods": {
+            "get": {
+              "id": "small.projects.objects.get",
+              "path": "v1/{+name}",
+              "flatPath": "v1/projects/{projectsId}/objects/{objectsId}",
+              "httpMethod": "GET",
+              "description": "The name may span any number of segments.",
+              "parameters": {
+                "name": {
+                  "type": "string",
+                  "location": "path",
+                  "required": true,
+                  "pattern": "^projects/[^/]+/objects/.*$"
+                }
+              }
+            },
+            "noFlatPath": {
+              "id": "small.projects.objects.noFlatPath",
+              "path": "v1/{+name}:touch",
+              "httpMethod": "POST",
+              "parameters": {
+                "name": {
+                  "type": "string",
+                  "location": "path",
+                  "required": true
+                }
+              }
+            },
+            "reservedFlatPath": {
+              "id": "small.projects.objects.reservedFlatPath",
+              "path": "v1/{+name}:poke",
+              "flatPath": "v1/{+name}:poke",
+              "httpMethod": "POST",
+              "parameters": {
+                "name": {
+                  "type": "string",
+                  "location": "path",
+                  "required": true
+                }
+              }
+            },
+            "graft": {
+              "id": "small.projects.objects.graft",
+              "path": "v1/objects:graft",
+              "flatPath": "v1/objects:graft",
+              "httpMethod": "POST",
+              "request": { "$ref": "Node" }
+            },
+            "lookup": {
+              "id": "small.projects.objects.lookup",
+              "path": "v1/objects:lookup",
+              "flatPath": "v1/objects:lookup",
+              "httpMethod": "POST",
+              "request": { "$ref": "NotDefined" }
+            },
+            "subscribe": {
+              "id": "small.projects.objects.subscribe",
+              "path": "v1/objects:subscribe",
+              "flatPath": "v1/objects:subscribe",
+              "httpMethod": "SUBSCRIBE"
+            }
+          }
+        }
+      }
+    },
+    "calendars": {
+      "methods": {
+        "get": {
+          "id": "small.calendars.get",
+          "path": "calendars/{calendarId}",
+          "httpMethod": "GET",
+          "parameters": {
+            "calendarId": {
+              "type": "string",
+              "location": "path",
+              "required": true,
+              "description": "Calendar identifier."
+            }
+          }
+        },
+        "getAgain": {
+          "id": "small.calendars.getAgain",
+          "path": "calendars/{calendarId}",
+          "httpMethod": "GET",
+          "parameters": {
+            "calendarId": {
+              "type": "string",
+              "location": "path",
+              "required": true
+            }
+          }
+        }
+      }
+    }
+  }
+}

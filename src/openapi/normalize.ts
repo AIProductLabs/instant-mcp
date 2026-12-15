@@ -27,7 +27,9 @@ import {
   detectFormat,
   isSwagger2,
 } from "./swagger2.js";
+import { convertDiscovery, isDiscovery } from "../discovery/convert.js";
 import {
+  DEFAULT_MAX_OPERATIONS,
   OpenApiLoadError,
   READ_METHODS,
   type ApiDescription,
@@ -99,7 +101,7 @@ export interface NormalizeOptions {
   readonly maxOperations?: number;
 }
 
-export const DEFAULT_MAX_OPERATIONS = 5_000;
+export { DEFAULT_MAX_OPERATIONS };
 
 class OperationSkip extends Error {
   constructor(
@@ -135,6 +137,7 @@ export function normalizeOpenApiDocument(
   const maxOperations = options.maxOperations ?? DEFAULT_MAX_OPERATIONS;
 
   const root = requireObject(document, "OpenAPI document");
+  if (isDiscovery(root)) return normalizeDiscovery(root, options);
   const format = detectFormat(root);
   if (format === undefined) {
     const version = root["openapi"];
@@ -288,6 +291,35 @@ export function normalizeOpenApiDocument(
   );
 
   return { format, title, version: apiVersion, operations: unique, warnings };
+}
+
+/**
+ * A Google Discovery document: converted to OpenAPI 3.1, then read as one.
+ * The normalizer's warnings name an operation as `METHOD /path`; the method
+ * id is added so that the operator can find it in Google's document.
+ */
+function normalizeDiscovery(
+  root: JsonObject,
+  options: NormalizeOptions,
+): ApiDescription {
+  const converted = convertDiscovery(root, {
+    maxOperations: options.maxOperations ?? DEFAULT_MAX_OPERATIONS,
+  });
+  const description = normalizeOpenApiDocument(converted.document, options);
+  const warnings = description.warnings.map((warning) => {
+    const id =
+      warning.operation === undefined
+        ? undefined
+        : converted.methodIds.get(warning.operation);
+    return id === undefined
+      ? warning
+      : { ...warning, message: `${id}: ${warning.message}` };
+  });
+  return {
+    ...description,
+    format: "Google Discovery",
+    warnings: [...converted.warnings, ...warnings],
+  };
 }
 
 interface OperationContext {

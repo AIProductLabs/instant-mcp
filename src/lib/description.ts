@@ -8,6 +8,7 @@ import {
   MAX_DOCUMENT_BYTES_LIMIT,
 } from "../config/index.js";
 import type { RuntimeConfig } from "../config/index.js";
+import { savedDescriptionBytes } from "../discovery/index.js";
 import { downloadDescription } from "../fetch/index.js";
 import {
   formatForPath,
@@ -210,7 +211,9 @@ export async function loadApiDescription(
         allowPrivateNetwork: options.allowPrivateNetwork ?? false,
       },
     );
-    bytes = body;
+    // A Discovery document in canonical form, as `fetch` saves it, so that
+    // a pin taken from `fetch` holds here too.
+    bytes = savedDescriptionBytes(body);
     format = sniff(bytes);
     // Without the query string, which may carry a token.
     what = `${finalUrl.origin}${finalUrl.pathname}`;

@@ -28,6 +28,10 @@ import {
   sha256Hex,
   type ApiDescription,
 } from "../openapi/index.js";
+import {
+  discoveryFileName,
+  savedDescriptionBytes,
+} from "../discovery/index.js";
 import { isCachedDescription } from "./description-cache.js";
 import { apiFields, CommandOutput, configIssues } from "./output.js";
 import type { CliDeps, CliIo } from "./run.js";
@@ -90,6 +94,8 @@ export async function fetchCommand(
       return fail(error.code, error.message);
     throw error;
   }
+  // A Discovery document is saved and hashed in canonical form.
+  bytes = savedDescriptionBytes(bytes);
 
   const out = resolve(cwd, args.out ?? defaultFileName(args.url, bytes));
   let description: ApiDescription;
@@ -223,6 +229,9 @@ export async function refreshCommand(
       return fail(error.code, error.message);
     throw error;
   }
+  // In canonical form for a Discovery document, so that the same content in
+  // another order is no change.
+  bytes = savedDescriptionBytes(bytes);
   let next: ApiDescription;
   try {
     next = loadOpenApiBytes(bytes, format);
@@ -509,6 +518,8 @@ export function defaultFileName(rawUrl: string, bytes: Uint8Array): string {
     // downloadDescription already rejected an invalid URL.
   }
   if (/^[A-Za-z0-9][A-Za-z0-9._-]*\.(json|ya?ml)$/i.test(name)) return name;
+  const discovery = discoveryFileName(bytes);
+  if (discovery !== undefined) return discovery;
   // JSON documents start with "{", after an optional BOM and whitespace.
   let i = 0;
   if (bytes[0] === 0xef && bytes[1] === 0xbb && bytes[2] === 0xbf) i = 3;

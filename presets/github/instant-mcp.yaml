@@ -14,7 +14,7 @@ api:
   # not match the hash. "instant-mcp refresh" shows what changed upstream.
   source:
     url: https://raw.githubusercontent.com/github/rest-api-description/main/descriptions/api.github.com/api.github.com.json
-    sha256: b256445d4feaf9e3357d7017d66207c23c09a5f7099f437901adc18351c9dab9
+    sha256: a55b57fcffc39630cf31a4f16f9b61dac3a2377af7e8a4ae57a721b4cd279d6d
   baseUrl: https://api.github.com
   # The default limit is 5 MiB. This allows 20 MiB.
   maxDocumentBytes: 20971520
