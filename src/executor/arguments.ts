@@ -150,7 +150,7 @@ export class ArgumentValidator {
 const PROTO = "__proto__";
 const PROTO_SENTINEL = "\u0001__proto__";
 
-function renameProto(
+export function renameProto(
   value: Readonly<Record<string, unknown>>,
 ): Record<string, unknown> {
   return Object.fromEntries(
@@ -163,6 +163,27 @@ function renameProto(
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+/**
+ * An object schema whose property `__proto__` (and its place in `required`)
+ * is renamed as {@link renameProto} renames it in the value, for
+ * validation only. A schema without one is returned as it is.
+ */
+export function escapeProtoObjectSchema(
+  schema: Readonly<Record<string, unknown>>,
+): Readonly<Record<string, unknown>> {
+  const properties = schema["properties"];
+  if (!isRecord(properties) || !Object.hasOwn(properties, PROTO)) return schema;
+  return {
+    ...schema,
+    properties: renameProto(properties),
+    ...(Array.isArray(schema["required"]) && {
+      required: schema["required"].map((n: unknown) =>
+        n === PROTO ? PROTO_SENTINEL : n,
+      ),
+    }),
+  };
 }
 
 function escapeProtoSchema(

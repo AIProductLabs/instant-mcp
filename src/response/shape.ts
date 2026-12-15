@@ -76,7 +76,7 @@ const hasRawJson =
  * wrote it. A number a double cannot hold exactly (a 64-bit id, `1.0`) is
  * kept as its source text instead of being rounded.
  */
-function parseJson(text: string): unknown {
+export function parseJsonExact(text: string): unknown {
   if (!hasRawJson) return JSON.parse(text) as unknown;
   const reviver = (
     _key: string,
@@ -92,6 +92,11 @@ function parseJson(text: string): unknown {
     text,
     reviver as (key: string, value: unknown) => unknown,
   ) as unknown;
+}
+
+/** A number {@link parseJsonExact} kept as its source text. */
+export function isRawJson(value: unknown): boolean {
+  return hasRawJson && rawJson.isRawJSON?.(value) === true;
 }
 
 function isObject(value: unknown): value is Record<string, unknown> {
@@ -220,7 +225,7 @@ export class ResponseShaper {
     if (this.#select !== undefined || this.#omit !== undefined) {
       let value: unknown = NOTHING;
       try {
-        value = parseJson(body);
+        value = parseJsonExact(body);
       } catch {
         notJson = true;
       }

@@ -9,6 +9,8 @@ export {
   type PathStep,
 } from "./path.js";
 export {
+  isRawJson,
+  parseJsonExact,
   ResponseShaper,
   shapingNote,
   type ResponseOptions,

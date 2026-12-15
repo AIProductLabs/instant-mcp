@@ -25,7 +25,31 @@ import type { JsonSchema } from "../openapi/types.js";
 /** A JSON Schema object under construction: properties by response key. */
 interface ObjectShape {
   readonly properties: Map<string, Shape>;
+  /**
+   * The fragments already spread into this object. A fragment spread twice
+   * in one object adds nothing the second time, and is not expanded again:
+   * fragments that each spread the one before twice would otherwise take
+   * time exponential in their number.
+   */
+  readonly spread: Set<string>;
 }
+
+/** Selections visited for one operation before {@link dataSchema} gives up. */
+export const MAX_SELECTIONS = 20_000;
+
+/** What one call of {@link dataSchema} reads, and the work it has left. */
+interface Context {
+  readonly schema: GraphQLSchema;
+  readonly fragments: ReadonlyMap<string, FragmentDefinitionNode>;
+  left: number;
+}
+
+class GaveUp extends Error {}
+
+const newObject = (): ObjectShape => ({
+  properties: new Map(),
+  spread: new Set(),
+});
 
 type Shape =
   | { readonly kind: "object"; readonly object: ObjectShape }
@@ -43,31 +67,40 @@ const SCALARS: Readonly<Record<string, JsonSchema>> = {
 /**
  * The schema of an operation's `data`: an object with a property for each
  * key the answer can have, made from its selection set, its fragments and
- * the schema's types. A custom scalar is any value.
+ * the schema's types. A custom scalar is any value. Undefined when the
+ * operation selects more than {@link MAX_SELECTIONS} times, counting each
+ * place a fragment is spread: its paths are then not checked.
  */
 export function dataSchema(
   schema: GraphQLSchema,
   operation: OperationDefinitionNode,
   fragments: ReadonlyMap<string, FragmentDefinitionNode>,
-): JsonSchema {
+): JsonSchema | undefined {
   const root =
     operation.operation === "mutation"
       ? schema.getMutationType()
       : schema.getQueryType();
-  const object: ObjectShape = { properties: new Map() };
-  if (root !== null && root !== undefined)
-    collect(schema, root, operation.selectionSet, fragments, object);
+  const object = newObject();
+  const context: Context = { schema, fragments, left: MAX_SELECTIONS };
+  try {
+    if (root !== null && root !== undefined)
+      collect(context, root, operation.selectionSet, object);
+  } catch (error) {
+    if (error instanceof GaveUp) return undefined;
+    throw error;
+  }
   return toJson({ kind: "object", object });
 }
 
 function collect(
-  schema: GraphQLSchema,
+  context: Context,
   parent: GraphQLCompositeType,
   selections: SelectionSetNode,
-  fragments: ReadonlyMap<string, FragmentDefinitionNode>,
   into: ObjectShape,
 ): void {
+  const { schema, fragments } = context;
   for (const selection of selections.selections) {
+    if (--context.left < 0) throw new GaveUp();
     if (selection.kind === Kind.FIELD) {
       const key = selection.alias?.value ?? selection.name.value;
       const name = selection.name.value;
@@ -81,7 +114,7 @@ function collect(
             : undefined;
         // Validated already: a field the type does not have is not reached.
         if (field === undefined) continue;
-        shape = shapeOf(schema, field.type, selection.selectionSet, fragments);
+        shape = shapeOf(context, field.type, selection.selectionSet);
       }
       merge(into, key, shape);
       continue;
@@ -90,33 +123,35 @@ function collect(
       const condition = selection.typeCondition?.name.value;
       const type = condition === undefined ? parent : schema.getType(condition);
       if (type !== undefined && type !== null && isCompositeType(type))
-        collect(schema, type, selection.selectionSet, fragments, into);
+        collect(context, type, selection.selectionSet, into);
       continue;
     }
-    const fragment = fragments.get(selection.name.value);
+    const name = selection.name.value;
+    if (into.spread.has(name)) continue;
+    into.spread.add(name);
+    const fragment = fragments.get(name);
     if (fragment === undefined) continue;
     const type = schema.getType(fragment.typeCondition.name.value);
     if (type !== undefined && type !== null && isCompositeType(type))
-      collect(schema, type, fragment.selectionSet, fragments, into);
+      collect(context, type, fragment.selectionSet, into);
   }
 }
 
 function shapeOf(
-  schema: GraphQLSchema,
+  context: Context,
   type: GraphQLOutputType,
   selections: SelectionSetNode | undefined,
-  fragments: ReadonlyMap<string, FragmentDefinitionNode>,
 ): Shape {
   const nullable = getNullableType(type);
   if (isListType(nullable))
     return {
       kind: "array",
-      items: shapeOf(schema, nullable.ofType, selections, fragments),
+      items: shapeOf(context, nullable.ofType, selections),
     };
   const named = getNamedType(nullable);
   if (selections !== undefined && isCompositeType(named)) {
-    const object: ObjectShape = { properties: new Map() };
-    collect(schema, named, selections, fragments, object);
+    const object = newObject();
+    collect(context, named, selections, object);
     return { kind: "object", object };
   }
   if (isEnumType(named)) return { kind: "leaf", schema: { type: "string" } };
@@ -139,6 +174,7 @@ function merge(into: ObjectShape, key: string, shape: Shape): void {
 function mergeShapes(a: Shape, b: Shape): Shape {
   if (a.kind === "object" && b.kind === "object") {
     for (const [key, shape] of b.object.properties) merge(a.object, key, shape);
+    for (const name of b.object.spread) a.object.spread.add(name);
     return a;
   }
   if (a.kind === "array" && b.kind === "array")

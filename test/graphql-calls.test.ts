@@ -780,3 +780,144 @@ describe("against a local GraphQL server", () => {
     expect(server.requests.every((r) => r.method === "POST")).toBe(true);
   });
 });
+
+describe("review fixes (#236)", () => {
+  it("expands a fragment once in one object: fragments that each spread the one before twice", () => {
+    const sdl = "type Query { n: N }\ntype N { id: ID, a: N, b: N }";
+    const recursive = schemaFromSdl(sdl);
+    const fragments = ["fragment F0 on N { id }"];
+    for (let k = 1; k <= 60; k++)
+      fragments.push(`fragment F${k} on N { ...F${k - 1} ...F${k - 1} }`);
+    const started = Date.now();
+    const doc = readDocument(
+      `query Q { n { ...F60 } }\n${fragments.join("\n")}`,
+      recursive,
+    );
+    expect(Date.now() - started).toBeLessThan(2_000);
+    expect(doc.operations[0]?.dataSchema).toEqual({
+      type: "object",
+      additionalProperties: false,
+      properties: {
+        n: {
+          type: "object",
+          additionalProperties: false,
+          properties: { id: { type: "string" } },
+        },
+      },
+    });
+  });
+
+  it("gives up on the data schema, and still reads the operation, when it would be too large", () => {
+    const sdl = "type Query { n: N }\ntype N { id: ID, a: N, b: N }";
+    const recursive = schemaFromSdl(sdl);
+    const fragments = ["fragment F0 on N { id }"];
+    for (let k = 1; k <= 30; k++)
+      fragments.push(
+        `fragment F${k} on N { a { ...F${k - 1} } b { ...F${k - 1} } }`,
+      );
+    const started = Date.now();
+    const doc = readDocument(
+      `query Q { n { ...F30 } }\n${fragments.join("\n")}`,
+      recursive,
+    );
+    expect(Date.now() - started).toBeLessThan(2_000);
+    expect(doc.operations.map((op) => op.name)).toEqual(["Q"]);
+    const [q] = doc.operations;
+    if (q === undefined) throw new Error("no operation");
+    expect(q.dataSchema).toBeUndefined();
+    expect(graphqlOperation(q, undefined)).not.toHaveProperty("dataSchema");
+  });
+
+  it("keeps a number the endpoint wrote that a double cannot hold, in data and beside errors", async () => {
+    const big = "12345678901234567890";
+    const client = new Scripted((_r, i) =>
+      i === 0
+        ? json(200, `{"data":{"search":[{"identifier":"x","n":${big}}]}}`)
+        : json(
+            200,
+            `{"data":{"search":[{"n":${big}}]},"errors":[{"message":"m"}]}`,
+          ),
+    );
+    const { executor: run } = executor(client);
+    const answered = await run.execute(search, { term: "x" });
+    expect(answered.body).toContain(big);
+    const failed = await run.execute(search, { term: "x" });
+    expect(failed.body).toContain(big);
+    const shaping = executor(
+      new Scripted(() =>
+        json(200, `{"data":{"search":[{"identifier":"x","n":${big}}]}}`),
+      ),
+      { responses: new Map([["Search", { select: ["search[].n"] }]]) },
+    );
+    expect(
+      (await shaping.executor.execute(search, { term: "x" })).body,
+    ).toContain(big);
+  });
+
+  it("validates and sends a variable named $__proto__", async () => {
+    const [found] = readDocument(
+      "query P($__proto__: String!) { search(term: $__proto__) { identifier } }",
+      schema,
+    ).operations;
+    if (found === undefined) throw new Error("no operation");
+    const proto = graphqlOperation(found, undefined);
+    const client = new Scripted(() => json(200, { data: { search: [] } }));
+    const { executor: run } = executor(client);
+    const args = JSON.parse('{"__proto__": "term"}') as unknown;
+    expect((await run.execute(proto, args)).ok).toBe(true);
+    expect(new TextDecoder().decode(client.requests[0]?.body)).toContain(
+      '"variables":{"__proto__":"term"}',
+    );
+    // Still required, and still checked.
+    expect(await run.execute(proto, {})).toMatchObject({
+      errorCode: "invalid-arguments",
+    });
+    expect(
+      await run.execute(proto, JSON.parse('{"__proto__": 5}')),
+    ).toMatchObject({ errorCode: "invalid-arguments" });
+    expect(client.requests).toHaveLength(1);
+  });
+});
+
+describe("the data schema, for a key selected twice", () => {
+  it("merges objects and lists of objects selected in two places", () => {
+    const [q] = readDocument(
+      `query M {
+        search(term: "a") { identifier }
+        search(term: "a") { title }
+        team(id: "1") { name }
+        team(id: "1") { id __typename }
+        legacyCount
+        legacyCount
+      }`,
+      schema,
+    ).operations;
+    expect(q?.dataSchema).toEqual({
+      type: "object",
+      additionalProperties: false,
+      properties: {
+        search: {
+          type: "array",
+          items: {
+            type: "object",
+            additionalProperties: false,
+            properties: {
+              identifier: { type: "string" },
+              title: { type: "string" },
+            },
+          },
+        },
+        team: {
+          type: "object",
+          additionalProperties: false,
+          properties: {
+            name: { type: "string" },
+            id: { type: "string" },
+            __typename: { type: "string" },
+          },
+        },
+        legacyCount: { type: "integer" },
+      },
+    });
+  });
+});

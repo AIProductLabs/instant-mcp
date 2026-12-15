@@ -8,7 +8,11 @@
 import { Ajv2020, type ValidateFunction } from "ajv/dist/2020.js";
 import type { HttpSettings, ResponseOptions } from "../config/index.js";
 import { readVersion } from "../cli/version.js";
-import { describeErrors } from "../executor/arguments.js";
+import {
+  describeErrors,
+  escapeProtoObjectSchema,
+  renameProto,
+} from "../executor/arguments.js";
 import type { CallLimiter } from "../executor/call-limit.js";
 import { noopLogger } from "../executor/defaults.js";
 import {
@@ -38,7 +42,12 @@ import type {
 } from "../executor/types.js";
 import type { GraphqlOperation, HttpMethod } from "../openapi/index.js";
 import { quote, sanitizeLine } from "../openapi/sanitize.js";
-import { ResponseShaper, shapingNote } from "../response/index.js";
+import {
+  isRawJson,
+  parseJsonExact,
+  ResponseShaper,
+  shapingNote,
+} from "../response/index.js";
 import { collectStoreReads } from "../store/index.js";
 
 /** What a GraphQL request asks for (GraphQL over HTTP, "Accept"). */
@@ -67,7 +76,10 @@ export interface GraphqlExecutorOptions {
 }
 
 const isObject = (value: unknown): value is Record<string, unknown> =>
-  typeof value === "object" && value !== null && !Array.isArray(value);
+  typeof value === "object" &&
+  value !== null &&
+  !Array.isArray(value) &&
+  !isRawJson(value);
 
 /** A GraphQL response, as far as this executor reads one. */
 type GraphqlAnswer =
@@ -81,7 +93,11 @@ type GraphqlAnswer =
 export function readGraphqlAnswer(body: Uint8Array): GraphqlAnswer | undefined {
   let value: unknown;
   try {
-    value = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(body));
+    // Numbers are kept as the endpoint wrote them: a 64-bit id is not
+    // rounded on its way back to JSON text.
+    value = parseJsonExact(
+      new TextDecoder("utf-8", { fatal: true }).decode(body),
+    );
   } catch {
     return undefined;
   }
@@ -216,7 +232,12 @@ export class GraphqlExecutor {
       );
     const variables =
       args === undefined || args === null ? emptyRecord<unknown>() : args;
-    if (!validate(variables))
+    // Validated with `__proto__` renamed, as the schema was; sent as given.
+    const checked =
+      typeof variables === "object" && !Array.isArray(variables)
+        ? renameProto(variables as Record<string, unknown>)
+        : variables;
+    if (!validate(checked))
       return reject("invalid-arguments", describeErrors(validate.errors ?? []));
 
     // The query is the operation's printed text; the arguments are only
@@ -380,7 +401,12 @@ export class GraphqlExecutor {
           validateFormats: false,
           addUsedSchema: false,
           logger: false,
-        }).compile(operation.inputSchema as object);
+        }).compile(
+          // Ajv drops a property named `__proto__`, a legal variable name.
+          escapeProtoObjectSchema(
+            operation.inputSchema as unknown as Record<string, unknown>,
+          ) as object,
+        );
       } catch (error) {
         entry = error instanceof Error ? error : new Error(String(error));
       }
