@@ -192,6 +192,12 @@ export interface GraphqlOperation {
    */
   readonly description?: string;
   readonly inputSchema: GraphqlInputSchema;
+  /**
+   * What the answer's `data` can hold, made from what the operation
+   * selects: an object schema with a property for each response key. Used
+   * to check the paths of its `response` section; never to check an answer.
+   */
+  readonly dataSchema?: JsonSchema;
   /** A mutation, or a query whose entry says `access: write`. */
   readonly isWrite: boolean;
 }

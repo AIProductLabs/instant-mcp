@@ -20,7 +20,9 @@ import { quote, sanitizeLine } from "../openapi/sanitize.js";
 import type {
   GraphqlInputSchema,
   GraphqlOperationType,
+  JsonSchema,
 } from "../openapi/types.js";
+import { dataSchema } from "./selection.js";
 import { MAX_GRAPHQL_TOKENS, problemOf, where } from "./snapshot.js";
 import { variablesSchema } from "./variables.js";
 
@@ -39,6 +41,8 @@ export interface DocumentOperation {
   /** The comment lines directly above the operation, when there are any. */
   readonly comment?: string;
   readonly inputSchema: GraphqlInputSchema;
+  /** What its `data` can hold: see {@link dataSchema}. */
+  readonly dataSchema: JsonSchema;
   /** Where the operation starts in the document. */
   readonly line: number;
 }
@@ -259,6 +263,7 @@ export function readDocument(
       rootFields: rootFields(node.selectionSet, fragments),
       ...(comment !== undefined && { comment }),
       inputSchema: input.schema,
+      dataSchema: dataSchema(schema, node, fragments),
       line,
     });
   }

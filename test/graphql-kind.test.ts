@@ -102,12 +102,18 @@ class RecordingExecutor implements OperationExecutor {
   }
 }
 
-/** Fails the test if anything is sent. */
-class NoRequests implements HttpClient {
+/** Answers every request with `{"data":{"team":null}}`. */
+class Answering implements HttpClient {
   readonly requests: HttpRequest[] = [];
-  send(request: HttpRequest): Promise<never> {
+  send(request: HttpRequest) {
     this.requests.push(request);
-    return Promise.reject(new Error("a request was sent"));
+    return Promise.resolve({
+      status: 200,
+      statusText: "OK",
+      headers: { "content-type": "application/json" },
+      body: new TextEncoder().encode('{"data":{"team":null}}'),
+      truncated: false,
+    });
   }
 }
 
@@ -268,8 +274,8 @@ describe("the catalog, for graphql operations", () => {
 });
 
 describe("the runtime, for a graphql configuration", () => {
-  it("calls nothing yet: the call is refused, and no request is made", async () => {
-    const client = new NoRequests();
+  it("hands a graphql operation to the GraphQL executor: one POST to api.graphql.url", async () => {
+    const client = new Answering();
     const runtime = await createRuntime({
       config: {
         version: 1,
@@ -291,8 +297,17 @@ describe("the runtime, for a graphql configuration", () => {
     });
     expect(runtime.tools.map((t) => t.name)).toEqual(["TeamIssues"]);
     const result = await runtime.callTool("TeamIssues", { team: "t1" });
-    expect(result).toMatchObject({ ok: false, errorCode: "request-rejected" });
-    expect(client.requests).toEqual([]);
+    expect(result).toMatchObject({ ok: true, body: '{"team":null}' });
+    expect(client.requests).toHaveLength(1);
+    expect(client.requests[0]?.method).toBe("POST");
+    expect(client.requests[0]?.url.href).toBe("https://g.example/graphql");
+    expect(
+      JSON.parse(new TextDecoder().decode(client.requests[0]?.body)),
+    ).toEqual({
+      query: teamIssues.document,
+      operationName: "TeamIssues",
+      variables: { team: "t1" },
+    });
   });
 });
 

@@ -53,6 +53,7 @@ export function graphqlOperation(
       description: operation.comment,
     }),
     inputSchema: operation.inputSchema,
+    dataSchema: operation.dataSchema,
     isWrite: operation.type === "mutation" || access === "write",
   });
 }

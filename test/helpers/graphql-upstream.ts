@@ -2,7 +2,8 @@
 // (specs/228-graphql-kind). It answers the introspection query from a schema
 // it is given, can ask for a token, answer with a status or a redirect, and
 // serves the same schema as a published SDL file at /schema.graphql. It
-// records each request it received.
+// runs the operations it is sent, with their variables, against a root value
+// it is given. It records each request it received.
 import { createServer, type IncomingMessage, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { buildSchema, graphqlSync, printSchema } from "graphql";
@@ -16,6 +17,8 @@ export interface GraphqlUpstreamOptions {
   readonly status?: number;
   /** Answer every POST with a 307 to this path. */
   readonly redirectTo?: string;
+  /** The root value queries and mutations are run against. */
+  readonly rootValue?: Record<string, unknown>;
 }
 
 export interface RecordedRequest {
@@ -81,7 +84,11 @@ export async function startGraphqlUpstream(
         reply(options.status, { errors: [{ message: "Server says no" }] });
         return;
       }
-      let parsed: { query?: string; operationName?: string };
+      let parsed: {
+        query?: string;
+        operationName?: string;
+        variables?: Record<string, unknown>;
+      };
       try {
         parsed = JSON.parse(body) as typeof parsed;
       } catch {
@@ -93,6 +100,12 @@ export async function startGraphqlUpstream(
         graphqlSync({
           schema,
           source: parsed.query ?? "",
+          ...(parsed.variables !== undefined && {
+            variableValues: parsed.variables,
+          }),
+          ...(options.rootValue !== undefined && {
+            rootValue: options.rootValue,
+          }),
           ...(parsed.operationName !== undefined && {
             operationName: parsed.operationName,
           }),

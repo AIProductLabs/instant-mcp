@@ -12,6 +12,7 @@ import {
 } from "../catalog/index.js";
 import type { ToolMode, ToolSettings } from "../config/index.js";
 import {
+  isGraphqlOperation,
   isHttpOperation,
   isMcpOperation,
   type Operation,
@@ -304,7 +305,16 @@ function indexTool(tool: CatalogTool): IndexedTool {
       },
       { weight: SUMMARY_WEIGHT, words: new Set(words(summary ?? "")) },
       { weight: TAG_WEIGHT, words: new Set((http?.tags ?? []).flatMap(words)) },
-      { weight: PATH_WEIGHT, words: new Set(words(http?.pathTemplate ?? "")) },
+      {
+        weight: PATH_WEIGHT,
+        // A GraphQL operation has no path; the root fields it selects say
+        // what it reaches.
+        words: new Set(
+          isGraphqlOperation(operation)
+            ? operation.rootFields.flatMap(words)
+            : words(http?.pathTemplate ?? ""),
+        ),
+      },
       {
         weight: DESCRIPTION_WEIGHT,
         words: new Set(words(operation.description ?? "")),
