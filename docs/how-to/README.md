@@ -13,6 +13,7 @@ with [Getting started](../getting-started.md). Every field is described in the
 | Give an agent a few tools of an MCP server that already exists | [Use an MCP server as the upstream](use-an-mcp-server.md) |
 | Pick the operations an agent may use                | [Choose which operations to expose](choose-operations.md) |
 | Give an agent hundreds of operations without filling its context | [Serve a large API through three tools](serve-a-large-api.md) |
+| Use Google Calendar, Drive, Gmail or another Google API | [Use a Google API](use-a-google-api.md) |
 | Call an API that needs a key or token               | [Add an API key or token](add-credentials.md)            |
 | Keep that key out of my client's configuration file | [Keep an API token in the keychain](keep-a-token-in-the-keychain.md) |
 | Call an API whose tokens expire within the hour     | [Call an API that issues short-lived tokens](use-oauth-client-credentials.md) |
