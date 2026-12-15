@@ -118,8 +118,12 @@ A key in the query (`?key=`) is not supported, so the key is never in a URL or a
 
 ### 4. Check it, then call one tool
 
+Put the token in the environment of the shell you run the next commands in (with an API key,
+`GOOGLE_API_KEY` instead):
+
 ```sh
-GOOGLE_ACCESS_TOKEN=... npx instant-mcp validate --config instant-mcp.yaml
+export GOOGLE_ACCESS_TOKEN=... # the access token from step 3
+npx instant-mcp validate --config instant-mcp.yaml
 ```
 
 Then call a read by hand, as in
@@ -167,9 +171,11 @@ with `GOOGLE_ACCESS_TOKEN` in its `env`.
   see [Allow a write operation safely](allow-a-write.md).
 - **`fields`** is offered on every method. An agent can ask for only some fields
   (`items(summary,start)`), which makes the answer smaller.
-- **Large documents.** Compute Engine's and one of Vertex AI's are over the default 5 MiB. Give
-  `init` and `refresh` a larger `--max-document-bytes`, or [serve a large API through three
-  tools](serve-a-large-api.md).
+- **Large documents.** Compute Engine's and one of Vertex AI's are over the default 5 MiB, and
+  are not loaded until the limit is raised: give `init` a larger `--max-document-bytes`, and set
+  `api.maxDocumentBytes` in the configuration so that `validate`, `serve` and `refresh` load it
+  too. Such an API also has many methods; to keep the tool list small as well, [serve it
+  through three tools](serve-a-large-api.md).
 
 ## Methods that cannot be used yet
 
