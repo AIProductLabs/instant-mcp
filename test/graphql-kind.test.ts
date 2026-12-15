@@ -616,7 +616,7 @@ describe("variables become the input schema", () => {
     });
     expect(input.properties["dueAt"]).toEqual({
       description: "GraphQL scalar DateTime.",
-      anyOf: [{}, { type: "null" }],
+      anyOf: [{ not: { type: "null" } }, { type: "null" }],
     });
     expect(input.properties["labels"]).toEqual({
       type: ["array", "null"],
@@ -674,6 +674,38 @@ describe("variables become the input schema", () => {
     expect(
       compareOperations(sdl("String"), described, text, new Set(["Find"])),
     ).toEqual([]);
+  });
+
+  it("refuses null for a non-null custom scalar: variable, field and list item", () => {
+    const custom = schemaFromSdl(
+      [
+        "scalar DateTime",
+        "input Window { from: DateTime!, to: DateTime }",
+        "type Query { find(at: DateTime!, w: Window, days: [DateTime!]): Int }",
+      ].join("\n"),
+    );
+    const op = readDocument(
+      "query Find($at: DateTime!, $w: Window, $days: [DateTime!]) { find(at: $at, w: $w, days: $days) }",
+      custom,
+    ).operations[0];
+    const notNull = {
+      description: "GraphQL scalar DateTime.",
+      not: { type: "null" },
+    };
+    expect(op?.inputSchema.properties["at"]).toEqual(notNull);
+    expect(op?.inputSchema.properties["w"]).toMatchObject({
+      properties: {
+        from: notNull,
+        to: {
+          description: "GraphQL scalar DateTime.",
+          anyOf: [{ not: { type: "null" } }, { type: "null" }],
+        },
+      },
+    });
+    expect(op?.inputSchema.properties["days"]).toEqual({
+      type: ["array", "null"],
+      items: notNull,
+    });
   });
 
   it("places a recursive input type in $defs, with local references", () => {

@@ -45,7 +45,7 @@ one. Where the two disagree, 209 is the design and this is the record of what wa
    mutation is a `CatalogError`.
 7. **Variables to JSON Schema**, by the table of 209. `ID` and `String` are strings; `Int` an
    integer within 32 bits; enum names; lists; input objects closed; `@oneOf` with one property;
-   a custom scalar any value, named in the description. Non-null without a default is required;
+   a custom scalar any value but `null`, named in the description. Non-null without a default is required;
    nullable adds `null`. A variable's default is the property's `default`. An input object
    referred to more than once from the variables, which includes every recursive one, is in
    `$defs` with a local `$ref`.

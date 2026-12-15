@@ -110,13 +110,10 @@ class Converter {
 
   /** The schema of a type where null is not accepted, whatever the type says. */
   private nonNull(type: GraphQLInputType): Schema {
-    const schema = this.base(
+    // Every base schema excludes null; only `type` adds it back.
+    return this.base(
       isNonNullType(type) ? (type.ofType as GraphQLInputType) : type,
     );
-    // A custom scalar's schema accepts any value; null is taken out of it.
-    return Object.hasOwn(schema, "type") || Object.hasOwn(schema, "$ref")
-      ? schema
-      : { ...schema, not: { type: "null" } };
   }
 
   private base(type: GraphQLInputType): Schema {
@@ -138,9 +135,10 @@ class Converter {
         default:
           break;
       }
-      // A custom scalar accepts what the server says it does: any value.
+      // A custom scalar accepts what the server says it does: any value
+      // but null, which `type` adds back where the type is nullable.
       return described(
-        {},
+        { not: { type: "null" } },
         [`GraphQL scalar ${type.name}.`, type.description ?? ""]
           .join(" ")
           .trim(),
