@@ -19,3 +19,5 @@ schema/
 test/openapi/fixtures/swagger2-petstore-published.json
 # The MCP Registry's published schema, committed as downloaded.
 test/fixtures/mcp-registry/
+# Google's Calendar Discovery document, committed as downloaded.
+test/discovery/fixtures/calendar-v3.discovery.json

@@ -4,9 +4,14 @@
 // form, and everything after that is the 3.x code path. Nothing here reads a
 // file or follows a reference; the document is untrusted.
 
+import { convertDiscovery, isDiscovery } from "../discovery/convert.js";
 import { isObject, type Json, type JsonObject } from "./refs.js";
 import { quote } from "./sanitize.js";
-import type { DescriptionFormat, LoadWarningCode } from "./types.js";
+import {
+  DEFAULT_MAX_OPERATIONS,
+  type DescriptionFormat,
+  type LoadWarningCode,
+} from "./types.js";
 
 /** True for a document that declares `swagger: "2.0"` and no `openapi` version. */
 export function isSwagger2(document: Json): document is JsonObject {
@@ -18,11 +23,13 @@ export function isSwagger2(document: Json): document is JsonObject {
 }
 
 /**
- * Which description format a parsed document declares. Undefined when it
+ * Which description format a parsed document declares. A Google Discovery
+ * document is recognized by its `kind`. Undefined when it
  * declares none this loader reads.
  */
 export function detectFormat(document: Json): DescriptionFormat | undefined {
   if (!isObject(document)) return undefined;
+  if (isDiscovery(document)) return "Google Discovery";
   const version = document["openapi"];
   if (typeof version === "string") {
     const match = /^3\.([01])\.\d+$/.exec(version);
@@ -332,6 +339,11 @@ function convertSecurityScheme(raw: Json): Json {
  * Swagger 2.0 document with a `basePath` and no `host` is served there.
  */
 export function openApi3View(document: Json, sourceUrl?: string): Json {
+  // A Discovery document is seen as the OpenAPI 3.1 document it becomes.
+  if (isDiscovery(document))
+    return convertDiscovery(document as JsonObject, {
+      maxOperations: DEFAULT_MAX_OPERATIONS,
+    }).document;
   if (!isSwagger2(document)) return document;
   const view: JsonObject = { ...document };
   const url = serverUrl(document, sourceUrl);
