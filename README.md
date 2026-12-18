@@ -280,3 +280,8 @@ Until 1.0 the configuration schema may still change, in a minor version and with
 - [Contributing](CONTRIBUTING.md) and the [code of conduct](CODE_OF_CONDUCT.md)
 - [Security policy](SECURITY.md)
 - License: [Apache License 2.0](LICENSE)
+
+## MCP registries and directories
+
+- [Official MCP Registry](https://registry.modelcontextprotocol.io/v0.1/servers/io.github.AIProductLabs%2Finstant-mcp/versions/latest)
+- [Glama](https://glama.ai/mcp/servers/AIProductLabs/instant-mcp)
