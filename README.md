@@ -285,3 +285,4 @@ Until 1.0 the configuration schema may still change, in a minor version and with
 
 - [Official MCP Registry](https://registry.modelcontextprotocol.io/v0.1/servers/io.github.AIProductLabs%2Finstant-mcp/versions/latest)
 - [Glama](https://glama.ai/mcp/servers/AIProductLabs/instant-mcp)
+- [MCPServers.org](https://mcpservers.org/servers/aiproductlabs/instant-mcp)
