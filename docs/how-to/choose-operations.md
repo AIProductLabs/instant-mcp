@@ -89,6 +89,10 @@ The entry is still found by its operationId, and the logs keep it; the agent see
 `get_order`. The rules are in
 [Choosing a tool's name](../configuration.md#choosing-a-tools-name).
 
+If your client refuses names with a dot or longer than 64 characters, set
+[`tools.names: strict`](../configuration.md#names-for-strict-clients) instead of naming each
+operation by hand.
+
 ## Check it worked
 
 ```sh

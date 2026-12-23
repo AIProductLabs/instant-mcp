@@ -895,6 +895,39 @@ describe("env --config", () => {
     expect(vars["INSTANT_MCP_OPERATIONS"]).toContain("listPets");
   });
 
+  it("refuses tools.names: strict only where it changes a name", async () => {
+    const lines = petstoreConfig("https://api.example.com/v1");
+    const same = await env(
+      writeConfig([...lines, "tools:", "  names: strict"]),
+    );
+    expect(same.code).toBe(0);
+
+    const document = join(tempDir(), "dotted.yaml");
+    writeFileSync(
+      document,
+      readFileSync(PETSTORE_PATH, "utf8").replace(
+        "operationId: listPets",
+        "operationId: pets.list",
+      ),
+    );
+    const dotted = await env(
+      writeConfig([
+        ...lines.map((line) =>
+          line
+            .replace(PETSTORE_PATH, document)
+            .replace(/^ {2}listPets:/, "  pets.list:"),
+        ),
+        "tools:",
+        "  names: strict",
+      ]),
+    );
+    expect(dotted.code).toBe(1);
+    expect(dotted.io.out).toBe("");
+    expect(dotted.io.err).toContain(
+      '"pets_list" because of tools.names: strict',
+    );
+  });
+
   it("prints OAuth settings and non-default limits", async () => {
     const config = writeConfig([
       ...petstoreConfig("https://api.example.com/v1"),

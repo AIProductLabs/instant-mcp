@@ -965,6 +965,11 @@
             "minLength": 1
           },
           "uniqueItems": true
+        },
+        "names": {
+          "description": "strict: a tool name made from an operationId has only letters, digits, '_' and '-', and at most 64 characters, for clients that refuse a dot or a longer name; two names that differ only in case are an error. Without it a dot is kept and the limit is 128. A name set with operations.<id>.name is used as written.",
+          "type": "string",
+          "const": "strict"
         }
       },
       "additionalProperties": false

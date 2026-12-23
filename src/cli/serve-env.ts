@@ -323,6 +323,13 @@ export async function envCommand(
       problems.push(
         `operations: ${JSON.stringify(id)} has the name ${JSON.stringify(policy.name)}, and a name for a tool needs a configuration file`,
       );
+    } else if (
+      policy.name === undefined &&
+      toolNameFor(id, config.tools?.names) !== toolNameFor(id)
+    ) {
+      problems.push(
+        `operations: ${JSON.stringify(id)} has the name ${JSON.stringify(toolNameFor(id, config.tools?.names))} because of tools.names: strict, which needs a configuration file`,
+      );
     } else if (id !== id.trim() || id.includes(",") || /[\r\n]/.test(id)) {
       problems.push(
         `operations: ${JSON.stringify(id)} contains a comma, a line break, or a space at either end, which ${OPERATIONS_ENV} cannot carry`,

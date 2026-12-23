@@ -171,6 +171,7 @@ describe("configurations in the repository", () => {
 
 describe("the schema and the loader agree", () => {
   const accepted: Record<string, unknown> = {
+    "strict tool names": base({ tools: { names: "strict" } }),
     "the smallest document": base(),
     "an empty mapping as an operation's options": base({
       operations: { listPets: {}, createPet: { allowWrite: true } },
@@ -290,6 +291,7 @@ describe("the schema and the loader agree", () => {
   const without = (field: string) =>
     Object.fromEntries(Object.entries(base()).filter(([k]) => k !== field));
   const rejected: Record<string, unknown> = {
+    "an unknown kind of tool names": base({ tools: { names: "loose" } }),
     "a document that is not a mapping": ["version"],
     "a missing version": without("version"),
     "another version": base({ version: 2 }),

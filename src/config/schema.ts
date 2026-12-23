@@ -1662,13 +1662,22 @@ const tools = z
         .describe(
           "With mode: search, operationIds from operations that stay tools of their own beside the three search tools. With mode: direct every operation is already its own tool and the list has no effect.",
         ),
+      names: z
+        .literal("strict", {
+          error: "must be 'strict'; leave it out for the default names",
+        })
+        .optional()
+        .describe(
+          "strict: a tool name made from an operationId has only letters, digits, '_' and '-', and at most 64 characters, for clients that refuse a dot or a longer name; two names that differ only in case are an error. Without it a dot is kept and the limit is 128. A name set with operations.<id>.name is used as written.",
+        ),
     },
-    { error: "must be a mapping with mode and, optionally, direct" },
+    { error: "must be a mapping with mode, direct or names" },
   )
   .optional()
   .transform((v): ToolSettings => ({
     mode: v?.mode ?? "direct",
     direct: v?.direct ?? [],
+    ...(v?.names !== undefined && { names: v.names }),
   }));
 
 export const DEFAULT_STORE_UNUSED_DAYS = 90;
@@ -1883,6 +1892,11 @@ export interface ToolSettings {
   readonly mode: ToolMode;
   /** operationIds that stay tools of their own in `search` mode. */
   readonly direct: readonly string[];
+  /**
+   * `strict`: names made from operationIds have no dot and at most 64
+   * characters, and names are compared without case.
+   */
+  readonly names?: "strict";
 }
 
 export type { ResponseOptions };

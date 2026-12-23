@@ -664,6 +664,43 @@ describe("a tool with a name in the configuration", () => {
     expect(
       exposeTools(build(CALL_TOOL, "run"), SEARCH).searchable,
     ).toHaveLength(1);
+    // Names are compared without case only with tools.names: strict.
+    const upper = build("run", CALL_TOOL.toUpperCase());
+    expect(exposeTools(upper, SEARCH).searchable).toHaveLength(1);
+    expect(() => exposeTools(upper, { ...SEARCH, names: "strict" })).toThrow(
+      CatalogError,
+    );
+  });
+
+  it("is derived by tools.names, from the configuration to the tool list and the search", async () => {
+    const description = {
+      ...wideApi(1),
+      operations: [
+        operation({ operationId: "videos.get", summary: "Get a video" }),
+        operation({ operationId: "videos.list", summary: "List videos" }),
+      ],
+    };
+    for (const [names, listed, found] of [
+      [undefined, "videos.get", "videos.list"],
+      ["strict", "videos_get", "videos_list"],
+    ] as const) {
+      const runtime = await createRuntime({
+        config: parseConfig(
+          {
+            version: 1,
+            api: { openapi: PETSTORE, baseUrl: "https://api.example.com" },
+            operations: { "videos.get": null, "videos.list": null },
+            tools: { mode: "search", direct: ["videos.get"], names },
+          },
+          { source: "/test/config.yaml", env: {} },
+        ),
+        source: { load: () => Promise.resolve(description) },
+        executor: new RecordingExecutor(),
+      });
+      expect(runtime.tools.map((tool) => tool.name)).toContain(listed);
+      const result = await runtime.callTool(SEARCH_TOOL, { query: "list" });
+      expect(JSON.stringify(result)).toContain(found);
+    }
   });
 });
 

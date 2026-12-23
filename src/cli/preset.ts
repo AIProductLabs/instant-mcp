@@ -338,6 +338,7 @@ export async function initPresetCommand(
       ...(config.api.headers !== undefined && {
         fixedHeaders: config.api.headers,
       }),
+      ...(config.tools?.names !== undefined && { names: config.tools.names }),
     });
   } catch (error) {
     if (!(error instanceof CatalogError)) throw error;
@@ -407,7 +408,7 @@ export async function initPresetCommand(
         operationId: op.operationId,
         toolName:
           config.operations.get(op.operationId)?.name ??
-          toolNameFor(op.operationId),
+          toolNameFor(op.operationId, config.tools?.names),
         method: op.method,
         path: op.pathTemplate,
       })),

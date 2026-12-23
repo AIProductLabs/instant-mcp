@@ -147,6 +147,7 @@ store:
 | `server.cors.allowedOrigins` | no     | Origins of the web pages that may call `/mcp` from a browser, for example `https://inspector.example.com`. Each is matched exactly; `*` is rejected. Default: none. See [Clients in a browser page](#clients-in-a-browser-page-cors). |
 | `tools.mode`               | no       | `direct` (default): one tool per allowlisted operation. `search`: read operations are reached through three fixed tools, so the tool list stays small for a large allowlist. See [Search mode](#search-mode). |
 | `tools.direct`             | no       | With `mode: search`: a list of operationIds that stay tools of their own beside the three search tools. Each must be listed under `operations`, and none twice. Default: none. With `mode: direct` it has no effect. |
+| `tools.names`              | no       | `strict`: names made from operationIds have only `A-Z a-z 0-9 _ -` and at most 64 characters, for clients that refuse a dot or a longer name. Without it, dots are kept and the limit is 128. See [Names for strict clients](#names-for-strict-clients). |
 | `store.path`               | with `store` | The file of the [encrypted store](#the-encrypted-store). Instant MCP creates it, readable by its owner only. A relative path resolves from the directory of the configuration file. URLs are rejected. |
 | `store.keyEnv`             | with `store` | Name of the environment variable that holds the key, or a list of names, none twice. The first encrypts and must be set; every one that is set decrypts. A key is 32 random bytes in base64url (43 characters): `instant-mcp store key` prints one. The key itself never goes in this file. |
 | `store.deleteUnusedAfterDays` | no    | A record that nothing read or wrote for this many days is deleted, whatever its own expiry. A whole number from 1 to 3650. Default `90`. |
@@ -230,6 +231,22 @@ operations:
 - It works the same with `api.mcp`: the MCP server is still called with its own name for the tool.
 - The log and `instant-mcp stats` keep the operationId, so a new name does not split the history of an operation.
 - Clients save permissions by tool name. After a change of name, a client asks again, and instructions that mention the old name need the new one.
+
+### Names for strict clients
+
+Some clients refuse a tool name with a dot, or one longer than 64 characters. The method ids of a Google Discovery document (`youtube.videos.list`) all have dots, and so do the operationIds of some OpenAPI descriptions. `tools.names: strict` makes every name fit:
+
+```yaml
+tools:
+  names: strict
+```
+
+- A name made from an operationId has `_` in place of each character outside `A-Z a-z 0-9 _ -`, and is cut to 64 characters: `youtube.videos.list` becomes the tool `youtube_videos_list`.
+- `operations.<id>.name` still wins, and is used as written: with a dot or more than 64 characters, it is the name such a client refuses.
+- Two allowlisted operations whose names are the same, compared without case, stop startup with an error that names both operationIds. That includes names set with `name`, and in [search mode](#search-mode) the names of the three search tools. Give one another name with `operations.<id>.name`.
+- Operations are still chosen by their operationId, under `operations` and in `tools.direct`, and the log keeps it.
+- `init` and `operations` show the names made without this setting; `validate` shows the ones in use.
+- Without `tools.names`, names are as described above and are compared with case. Adding it to a server in use renames the tools whose names change, so clients ask for permission again.
 
 ### Search mode
 

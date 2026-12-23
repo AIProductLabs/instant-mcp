@@ -128,6 +128,7 @@ export function buildCatalog(
     ...(config.api.headers !== undefined && {
       fixedHeaders: config.api.headers,
     }),
+    ...(config.tools?.names !== undefined && { names: config.tools.names }),
   });
   const exposure = exposeTools(catalog, config.tools);
   return {
