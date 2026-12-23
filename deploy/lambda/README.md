@@ -40,10 +40,10 @@ npx instant-mcp fetch https://api.weather.gov/openapi.json --out function/openap
 ```
 
 ```text
-Saved: /home/you/instant-mcp/deploy/lambda/function/openapi.json (122897 bytes)
-API: weather.gov API 3.12.2
-Operations: 69
-SHA-256: ae478b69cdac6449e3b834dca636300f830dde552ac6abc180b1d5e82e2f1d35
+Saved: /home/you/instant-mcp/deploy/lambda/function/openapi.json (125225 bytes)
+API: weather.gov API 3.15.0
+Operations: 71
+SHA-256: 0e2f7a9579e26062da8011de3a93d431beb57acfa611b986963ea522660d06d8
 ```
 
 Keep the hash from your own output:

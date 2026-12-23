@@ -21,10 +21,10 @@ A program that drives Instant MCP (a setup script, a CI job, a web page that let
   "command": "fetch",
   "path": "/work/openapi.json",
   "url": "https://api.weather.gov/openapi.json",
-  "sha256": "ae478b69cdac6449e3b834dca636300f830dde552ac6abc180b1d5e82e2f1d35",
-  "bytes": 122897,
-  "api": { "title": "weather.gov API", "version": "3.12.2", "format": "OpenAPI 3.1" },
-  "operations": 69,
+  "sha256": "0e2f7a9579e26062da8011de3a93d431beb57acfa611b986963ea522660d06d8",
+  "bytes": 125225,
+  "api": { "title": "weather.gov API", "version": "3.15.0", "format": "OpenAPI 3.1" },
+  "operations": 71,
   "warnings": [],
   "errors": []
 }
@@ -63,11 +63,11 @@ npx instant-mcp operations https://api.weather.gov --json
 {
   "ok": true,
   "command": "operations",
-  "api": { "title": "weather.gov API", "version": "3.12.2", "format": "OpenAPI 3.1" },
+  "api": { "title": "weather.gov API", "version": "3.15.0", "format": "OpenAPI 3.1" },
   "document": {
     "url": "https://api.weather.gov/openapi.json",
-    "sha256": "ae478b69cdac6449e3b834dca636300f830dde552ac6abc180b1d5e82e2f1d35",
-    "bytes": 122897
+    "sha256": "0e2f7a9579e26062da8011de3a93d431beb57acfa611b986963ea522660d06d8",
+    "bytes": 125225
   },
   "baseUrl": "https://api.weather.gov",
   "baseUrlFrom": "servers",
@@ -81,7 +81,7 @@ npx instant-mcp operations https://api.weather.gov --json
   "securitySchemes": [
     { "name": "apiKeyAuth", "kind": "API key in the API-Key header", "supported": true }
   ],
-  "counts": { "operations": 69, "read": 69, "write": 0 },
+  "counts": { "operations": 71, "read": 71, "write": 0 },
   "operations": [
     {
       "operationId": "alerts_query",
@@ -101,7 +101,7 @@ npx instant-mcp operations https://api.weather.gov --json
 }
 ```
 
-(The example shows one of the 69 operations.)
+(The example shows one of the 71 operations.)
 
 | Field | Meaning |
 | ----- | ------- |

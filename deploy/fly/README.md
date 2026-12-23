@@ -109,7 +109,7 @@ fly logs --app "$APP" --no-tail
 ```
 
 ```text
-instant-mcp serve: the description is not pinned: it is downloaded at every start. Set INSTANT_MCP_API_SHA256=ae478b69cdac6449e3b834dca636300f830dde552ac6abc180b1d5e82e2f1d35 to stop startup when it changes
+instant-mcp serve: the description is not pinned: it is downloaded at every start. Set INSTANT_MCP_API_SHA256=0e2f7a9579e26062da8011de3a93d431beb57acfa611b986963ea522660d06d8 to stop startup when it changes
 ```
 
 Remove the `#` from the `INSTANT_MCP_API_SHA256` line in `fly.toml`, put the hash from your own

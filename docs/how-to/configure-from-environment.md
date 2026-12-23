@@ -55,8 +55,8 @@ npx instant-mcp serve
 ```
 
 ```text
-instant-mcp serve: API description: https://api.weather.gov/openapi.json (SHA-256 ae478b69cdac6449e3b834dca636300f830dde552ac6abc180b1d5e82e2f1d35; downloaded now and saved in /home/you/.cache/instant-mcp/71fe12e79284edb4c44df73697425d62)
-instant-mcp serve: the description is not pinned: it is downloaded at every start. Set INSTANT_MCP_API_SHA256=ae478b69cdac6449e3b834dca636300f830dde552ac6abc180b1d5e82e2f1d35 to stop startup when it changes
+instant-mcp serve: API description: https://api.weather.gov/openapi.json (SHA-256 0e2f7a9579e26062da8011de3a93d431beb57acfa611b986963ea522660d06d8; downloaded now and saved in /home/you/.cache/instant-mcp/71fe12e79284edb4c44df73697425d62)
+instant-mcp serve: the description is not pinned: it is downloaded at every start. Set INSTANT_MCP_API_SHA256=0e2f7a9579e26062da8011de3a93d431beb57acfa611b986963ea522660d06d8 to stop startup when it changes
 instant-mcp serve: no credential is sent: the description offers apiKeyAuth (API key in the API-Key header) without requiring it for these operations. Set INSTANT_MCP_TOKEN to send one
 instant-mcp serve: serving 3 tool(s) over http at http://127.0.0.1:3000/mcp
 instant-mcp serve: for the steps to add it to a client, run: instant-mcp connect --url http://127.0.0.1:3000/mcp --auth bearer
@@ -93,7 +93,7 @@ Copy the hash from the log into `INSTANT_MCP_API_SHA256`. From then on, a descri
 other hash stops startup, and the log shows both:
 
 ```text
-instant-mcp serve: the API description does not match INSTANT_MCP_API_SHA256: expected SHA-256 0000000000000000000000000000000000000000000000000000000000000000, actual ae478b69cdac6449e3b834dca636300f830dde552ac6abc180b1d5e82e2f1d35. If the API's description changed and you have reviewed it, set INSTANT_MCP_API_SHA256 to the actual hash
+instant-mcp serve: the API description does not match INSTANT_MCP_API_SHA256: expected SHA-256 0000000000000000000000000000000000000000000000000000000000000000, actual 0e2f7a9579e26062da8011de3a93d431beb57acfa611b986963ea522660d06d8. If the API's description changed and you have reviewed it, set INSTANT_MCP_API_SHA256 to the actual hash
 ```
 
 When the API publishes a new description, review what changed (`instant-mcp fetch <url>` prints
@@ -110,7 +110,7 @@ npx instant-mcp env --config instant-mcp.yaml
 
 ```text
 INSTANT_MCP_API=https://api.weather.gov/openapi.json
-INSTANT_MCP_API_SHA256=ae478b69cdac6449e3b834dca636300f830dde552ac6abc180b1d5e82e2f1d35
+INSTANT_MCP_API_SHA256=0e2f7a9579e26062da8011de3a93d431beb57acfa611b986963ea522660d06d8
 INSTANT_MCP_BASE_URL=https://api.weather.gov
 INSTANT_MCP_OPERATIONS=alerts_active_area,gridpoint_forecast,point
 ```

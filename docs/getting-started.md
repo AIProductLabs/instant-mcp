@@ -57,7 +57,7 @@ api:
   openapi: ./openapi.json # relative to this file
   source: # where the file came from, and the hash it must have
     url: https://api.weather.gov/openapi.json
-    sha256: ae478b69cdac6449e3b834dca636300f830dde552ac6abc180b1d5e82e2f1d35
+    sha256: 0e2f7a9579e26062da8011de3a93d431beb57acfa611b986963ea522660d06d8
   baseUrl: https://api.weather.gov
 
 operations:
@@ -75,7 +75,7 @@ operations:
   the hash; `npx instant-mcp refresh --config <file>` downloads it again later and shows what
   changed. See
   [Downloading and pinning a description](configuration.md#downloading-and-pinning-a-description).
-- The NWS description has 69 operations. Only the three listed under `operations` become tools.
+- The NWS description has 71 operations. Only the three listed under `operations` become tools.
 - NWS needs no key, so there is no `credentials` section. NWS asks callers for an identifying
   `User-Agent`; Instant MCP sends `instant-mcp/<version>` on every request.
 
@@ -103,7 +103,7 @@ npx instant-mcp validate --config instant-mcp/examples/nws/instant-mcp.yaml
 
 ```text
 Configuration: /path/to/instant-mcp/examples/nws/instant-mcp.yaml
-API: weather.gov API 3.12.2
+API: weather.gov API 3.15.0
 Description format: OpenAPI 3.1
 Upstream: https://api.weather.gov
 
@@ -230,7 +230,7 @@ Restart or reload the client so it starts the server, then ask:
 > What's the forecast for 39.7456, -97.0892, and are there any active weather alerts in that state?
 
 The agent can only see three tools: `point`, `gridpoint_forecast`, and `alerts_active_area`. The
-other 66 NWS operations are not listed, and a call to any of them by name is rejected before a
+other 68 NWS operations are not listed, and a call to any of them by name is rejected before a
 request is made. The client receives an MCP error (`-32602`, `unknown tool "<name>"`), not a tool
 result with `isError`. A typical run:
 

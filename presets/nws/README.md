@@ -4,8 +4,8 @@
 npx instant-mcp init nws --out weather
 ```
 
-Last verified: 2026-12-09, by the Instant MCP maintainers, against API version 3.12.2
-(description SHA-256 `ae478b69cdac6449e3b834dca636300f830dde552ac6abc180b1d5e82e2f1d35`).
+Last verified: 2026-12-23, by the Instant MCP maintainers, against API version 3.15.0
+(description SHA-256 `0e2f7a9579e26062da8011de3a93d431beb57acfa611b986963ea522660d06d8`).
 
 The API of the US National Weather Service at <https://api.weather.gov>. It needs no account and
 no key. NWS publishes its API description in the public domain; see the
@@ -14,7 +14,7 @@ endorsed by NOAA or the National Weather Service.
 
 ## What it exposes
 
-Three of the 69 operations in the description, all reads:
+Three of the 71 operations in the description, all reads:
 
 | Tool                 | Request                                    | What it is for                                  |
 | -------------------- | ------------------------------------------ | ----------------------------------------------- |
@@ -23,7 +23,7 @@ Three of the 69 operations in the description, all reads:
 | `alerts_active_area` | `GET /alerts/active/area/{area}`           | Active alerts for a state or marine area        |
 
 An agent asked for a forecast calls `point` with coordinates, then `gridpoint_forecast` with the
-office and grid cell from the answer. The other 66 operations are never listed to the agent and
+office and grid cell from the answer. The other 68 operations are never listed to the agent and
 cannot be called by name.
 
 ## Credentials
@@ -33,7 +33,7 @@ None. NWS asks callers to identify themselves with a `User-Agent`; Instant MCP s
 
 ## The description
 
-`init nws` downloads <https://api.weather.gov/openapi.json> (about 120 KB), saves it as
+`init nws` downloads <https://api.weather.gov/openapi.json> (about 125 KB), saves it as
 `openapi.json` next to the configuration, and pins it by its SHA-256. NWS replaces the file at that
 address when it releases a new version, so the download can be newer than the one this preset was
 checked against. `init` then says so, and goes on only if all three operations are still in it.

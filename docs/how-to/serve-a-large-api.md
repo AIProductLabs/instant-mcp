@@ -16,11 +16,11 @@ Search mode is in releases since 0.5.0. The example uses the
 
 ```text
 Tool list by mode (tools.mode):
-  direct  69 tool(s)  70592 bytes  approx. 17677 tokens  (in use)
+  direct  71 tool(s)  73216 bytes  approx. 18335 tokens  (in use)
   search   3 tool(s)   1993 bytes  approx.   499 tokens
 ```
 
-That is every read operation of the weather API: about 17700 tokens in every conversation as tools,
+That is every read operation of the weather API: about 18300 tokens in every conversation as tools,
 about 500 through the three tools.
 
 | Your allowlist | Use |
@@ -37,9 +37,9 @@ larger list, and the agent needs a search before its first call.
 | API | Every operation as a tool | Only the ones for one task |
 | --- | --- | --- |
 | GitHub REST API | 1,295 tools, about 562,000 tokens | 4 tools, about 3,400 tokens |
-| US National Weather Service | 69 tools, about 17,700 tokens | 3 tools, about 1,000 tokens |
+| US National Weather Service | 71 tools, about 18,300 tokens | 3 tools, about 1,000 tokens |
 
-Measured with Instant MCP 0.8.0. The four GitHub operations read a repository and list, read and
+Measured with Instant MCP 0.11.0. The four GitHub operations read a repository and list, read and
 create issues. This is GitHub's published API description turned into tools one for one, not
 GitHub's own MCP server.
 

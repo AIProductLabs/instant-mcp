@@ -358,7 +358,7 @@ describe("loadApiDescription", () => {
         sha256: sha256.toUpperCase(),
       },
     );
-    expect(description.operations.length).toBe(69);
+    expect(description.operations.length).toBe(71);
     const error = await loadApiDescription(PETSTORE, { sha256 }).catch(
       (e: unknown) => e,
     );

@@ -51,7 +51,7 @@ const APIS = [
   {
     name: "US National Weather Service",
     baseUrl: "https://api.weather.gov",
-    sha256: "ae478b69cdac6449e3b834dca636300f830dde552ac6abc180b1d5e82e2f1d35",
+    sha256: "0e2f7a9579e26062da8011de3a93d431beb57acfa611b986963ea522660d06d8",
     read: () =>
       readFile(
         new URL("../examples/nws/openapi.json", import.meta.url),

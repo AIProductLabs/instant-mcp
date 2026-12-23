@@ -44,7 +44,7 @@ npx instant-mcp init nws --out weather
 2. **Downloads the API description** from the address the preset names, by the same rules as
    [`fetch`](../configuration.md#downloading-and-pinning-a-description): https only, no credentials
    sent, private addresses refused, a size limit. It is saved next to the configuration. The
-   description is not in the package: GitHub's is about 14.5 MB.
+   description is not in the package: GitHub's is about 14.7 MB.
 3. **Checks the description against the preset.** A preset records the SHA-256 of the description
    it was checked against. When the download has that hash, the output says so. When it does not,
    see [When the API has changed](#when-the-api-has-changed).
@@ -53,14 +53,14 @@ npx instant-mcp init nws --out weather
 
 ```text
 Preset: nws (US National Weather Service API: forecasts and active alerts, no key needed)
-Description: https://api.weather.gov/openapi.json (saved to /path/to/weather/openapi.json, SHA-256 ae478b69cdac6449e3b834dca636300f830dde552ac6abc180b1d5e82e2f1d35)
+Description: https://api.weather.gov/openapi.json (saved to /path/to/weather/openapi.json, SHA-256 0e2f7a9579e26062da8011de3a93d431beb57acfa611b986963ea522660d06d8)
   This is the description the preset was checked against.
 Base URL: https://api.weather.gov (from the preset)
 Credentials: none (the preset needs none)
 Wrote: /path/to/weather/instant-mcp.yaml
 
 Configuration: /path/to/weather/instant-mcp.yaml
-API: weather.gov API 3.12.2
+API: weather.gov API 3.15.0
 Description format: OpenAPI 3.1
 Upstream: https://api.weather.gov
 
@@ -97,7 +97,7 @@ it. When `init <name>` downloads another one, it does one of two things:
 
   ```text
     Warning: this is a newer description than the one the preset was checked against
-    (SHA-256 ae47...1d35). Every operation the preset allowlists is still in
+    (SHA-256 0e2f...06d8). Every operation the preset allowlists is still in
     it, and the configuration pins the one downloaded now. Read the tool list below
     before you connect a client.
   ```
