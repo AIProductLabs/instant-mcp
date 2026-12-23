@@ -20,6 +20,7 @@ import {
   type HttpSettings,
   type RuntimeConfig,
 } from "../config/index.js";
+import { commandLine } from "../clients/shared.js";
 import { credentialProviderFor } from "../executor/index.js";
 import {
   compareOperations,
@@ -90,6 +91,42 @@ export interface RefreshGraphqlArgs {
   readonly write: boolean;
   readonly allowPrivateNetwork: boolean;
   readonly maxDocumentBytes?: number;
+}
+
+/**
+ * The `operations` command that reaches the schema the way `init` did, to
+ * paste. The credential is only for introspection, so with a published
+ * schema the command does not name one.
+ */
+function operationsCommand(
+  args: GraphqlSourceArgs,
+  documentsPath: string,
+  platform: NodeJS.Platform,
+): string {
+  const source =
+    args.schemaUrl !== undefined
+      ? ["--schema-url", args.schemaUrl]
+      : args.keychain !== undefined
+        ? ["--keychain", args.keychain]
+        : args.tokenEnv !== undefined
+          ? ["--token-env", args.tokenEnv]
+          : [];
+  return commandLine(
+    [
+      "instant-mcp",
+      "operations",
+      "--graphql",
+      args.url,
+      ...source,
+      "--documents",
+      documentsPath,
+      ...(args.allowPrivateNetwork ? ["--allow-private-network"] : []),
+      ...(args.maxDocumentBytes !== undefined
+        ? ["--max-document-bytes", String(args.maxDocumentBytes)]
+        : []),
+    ],
+    platform,
+  );
 }
 
 /** The rule the configuration applies to `api.graphql.url`, before a request. */
@@ -519,8 +556,7 @@ export async function initGraphqlCommand(
     `${dryRun ? "Would write" : "Wrote"}: ${configPath}`,
     "",
     `No operation is listed yet. Write named queries in ${documentsPath}, list their names under operations in ${configPath}, then run: instant-mcp validate --config ${configPath}`,
-    "To see what each would be as a tool first: instant-mcp operations --graphql " +
-      `${args.url} --documents ${documentsPath}`,
+    `To see what each would be as a tool first: ${operationsCommand(args, documentsPath, deps.platform ?? process.platform)}`,
     "A query is a read. A mutation is a write, and is exposed only with allowWrite: true.",
     ...(dryRun
       ? [
