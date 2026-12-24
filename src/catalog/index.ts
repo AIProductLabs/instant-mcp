@@ -254,11 +254,17 @@ export function buildToolCatalog<O extends Operation = NormalizedOperation>(
     if (ids === undefined) byName.set(key, [id]);
     else ids.push(id);
   }
-  for (const [name, ids] of byName) {
-    if (ids.length > 1)
-      issues.push(
-        `allowlisted operationIds ${ids.map((id) => quote(id)).join(", ")} all map to tool name ${quote(name)}${strict ? " (tools.names: strict, compared without case)" : ""}; allowlist only one of them, or give one another name with operations.<id>.name`,
-      );
+  for (const ids of byName.values()) {
+    if (ids.length < 2) continue;
+    const distinct = [...new Set(ids.map(nameOf))];
+    // Names that differ in case are each printed as they are, beside their id.
+    const clash =
+      distinct.length === 1
+        ? `${ids.map((id) => quote(id)).join(", ")} all map to tool name ${distinct.map((name) => quote(name)).join("")}`
+        : `${ids.map((id) => `${quote(id)} (tool name ${quote(nameOf(id))})`).join(", ")} have tool names that differ only in case`;
+    issues.push(
+      `allowlisted operationIds ${clash}${strict ? " (tools.names: strict, compared without case)" : ""}; allowlist only one of them, or give one another name with operations.<id>.name`,
+    );
   }
 
   const tools: CatalogTool<O>[] = [];

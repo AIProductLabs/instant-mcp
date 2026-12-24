@@ -306,6 +306,18 @@ describe("buildToolCatalog: tools.names: strict", () => {
       expect(error.issues[0]).toContain("tools.names: strict");
     },
   );
+
+  it("prints each operationId with its own name when only case differs", () => {
+    const issue = (entries: Record<string, string | undefined>) =>
+      catalogError(() => build(entries, "strict")).issues[0];
+    expect(issue({ GetUser: undefined, getuser: undefined })).toContain(
+      '"GetUser" (tool name "GetUser"), "getuser" (tool name "getuser") have tool names that differ only in case (tools.names: strict',
+    );
+    // One name for both is printed once, in the case it is served in.
+    expect(issue({ "Get.User": undefined, Get_User: undefined })).toContain(
+      'all map to tool name "Get_User" (tools.names: strict',
+    );
+  });
 });
 
 describe("buildToolCatalog: write policy", () => {
