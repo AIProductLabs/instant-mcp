@@ -233,7 +233,7 @@ describe("serve --manage: from an API URL to a new tool", () => {
           api: "api_1",
           title: "Petstore",
           callsGoTo: `${upstream.origin}/v1`,
-          operations: { read: 4, write: 4 },
+          operations: { read: 5, write: 4 },
         });
 
         const search = await s.call(SEARCH_API_TOOL, {

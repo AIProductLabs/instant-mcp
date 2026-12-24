@@ -241,7 +241,7 @@ These follow `Cannot build the tool catalog:`.
 
 ### Not errors
 
-- `warning: GET /health skipped: no operationId`, and other `warning:` lines, do not stop
+- `warning: POST /upload skipped: ...`, and other `warning:` lines, do not stop
   anything. They name parts of the description that were left out.
 - `Not exposed (1): deletePet: write operation; set allowWrite: true to expose it` in the output
   of `validate` means the allowlist names a write that has not been opted in. See

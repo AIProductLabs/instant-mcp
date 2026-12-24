@@ -133,8 +133,7 @@ npx instant-mcp serve --config instant-mcp/examples/nws/instant-mcp.yaml
 
 `serve` speaks MCP on stdin and stdout, so you normally do not run it yourself: your MCP client
 starts it. stdout carries only protocol messages. Logs go to stderr: any warnings from
-loading the configuration (the pet store example prints `warning: GET /health skipped: no
-operationId`), then a start line, then one JSON line per tool call (operation, method, path, status,
+loading the configuration, then a start line, then one JSON line per tool call (operation, method, path, status,
 duration). Logs never contain credentials, request headers, or bodies. The server exits when the client closes the connection.
 
 For a client that connects by URL instead, see [Connect over HTTP](#connect-over-http).
@@ -269,8 +268,7 @@ Check the configuration, with the same variable set:
 PETSTORE_TOKEN=example-token npx instant-mcp validate --config instant-mcp/examples/petstore/instant-mcp.yaml
 ```
 
-It lists `listPets` and `showPetById`. (It also warns that `GET /health` is skipped because it
-has no operationId; operations without one cannot be allowlisted.) `deletePet` is allowlisted but is a write without
+It lists `listPets` and `showPetById`. `deletePet` is allowlisted but is a write without
 `allowWrite: true`, so it is shown under "Not exposed" and the agent never sees it. Then add the
 server to your client as in step 5, passing the token through `env`:
 

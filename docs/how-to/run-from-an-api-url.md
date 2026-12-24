@@ -144,10 +144,11 @@ The server logs to stderr (in a client, the server's log):
 
 ```text
 instant-mcp serve: API description: http://127.0.0.1:4010/v1/openapi.yaml (SHA-256 b41dd31a...; downloaded now and cached in /home/you/.cache/instant-mcp/8165...)
-instant-mcp serve: serving 4 tool(s) over stdio
+instant-mcp serve: serving 5 tool(s) over stdio
 ```
 
-The tools are `listPets`, `showPetById`, `petOptions` and `petExists`; `deletePet` and the other
+The tools are `listPets`, `showPetById`, `petOptions`, `petExists` and `get_health` (an id made for
+an operation that has none); `deletePet` and the other
 writes are not tools. Stop the pet store and start the server again: it starts, and the first line
 ends with `from the cache in ...; --refresh downloads it again`.
 

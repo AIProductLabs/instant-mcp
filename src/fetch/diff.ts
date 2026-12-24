@@ -17,6 +17,11 @@ export interface AffectedOperation {
   readonly effect: "removed" | "changed";
   /** Set when `effect` is `changed`. */
   readonly change?: OperationChange;
+  /**
+   * Set when the allowlist names the operation by a made id and the new
+   * description gives it an operationId of its own: that operationId.
+   */
+  readonly newOperationId?: string;
 }
 
 export interface DescriptionDiff {
@@ -70,13 +75,29 @@ export function diffDescriptions(
 
   const removedIds = new Set(removed.map((op) => op.operationId));
   const changedById = new Map(changed.map((c) => [c.operationId, c]));
+  const endpoint = (op: NormalizedOperation) =>
+    `${op.method} ${op.pathTemplate}`;
+  const nextByEndpoint = new Map(
+    after.operations.map((op) => [endpoint(op), op]),
+  );
+  const named = (id: string): Pick<AffectedOperation, "newOperationId"> => {
+    const prior = old.get(id);
+    if (prior?.madeId !== true) return {};
+    const now = nextByEndpoint.get(endpoint(prior));
+    return now === undefined ? {} : { newOperationId: now.operationId };
+  };
   const affected: AffectedOperation[] = [];
   for (const id of allowlist) {
     const change = changedById.get(id);
     if (removedIds.has(id))
-      affected.push({ operationId: id, effect: "removed" });
+      affected.push({ operationId: id, effect: "removed", ...named(id) });
     else if (change !== undefined)
-      affected.push({ operationId: id, effect: "changed", change });
+      affected.push({
+        operationId: id,
+        effect: "changed",
+        change,
+        ...named(id),
+      });
   }
   return { added, removed, changed, affected };
 }

@@ -43,6 +43,8 @@ export interface OperationsArgs {
 /** One operation, as `operations --json` lists it. */
 export interface ListedOperation {
   readonly operationId: string;
+  /** Present when the description gives no operationId and this one was made. */
+  readonly madeId?: true;
   /** The MCP tool name the operation gets when it is exposed. */
   readonly toolName: string;
   /**
@@ -87,6 +89,7 @@ export function listOperations(
     );
     return {
       operationId: op.operationId,
+      ...(isHttpOperation(op) && op.madeId === true && { madeId: true }),
       toolName,
       ...(isHttpOperation(op)
         ? { method: op.method, path: op.pathTemplate }
@@ -240,6 +243,7 @@ export async function operationsCommand(
   );
   for (const op of operations) {
     const notes = [
+      ...(op.madeId === true ? ["made id"] : []),
       ...(op.toolName === op.operationId ? [] : [`tool ${op.toolName}`]),
       ...(op.exposable ? [] : [`cannot be exposed: ${op.reason ?? ""}`]),
     ];
@@ -256,6 +260,10 @@ export async function operationsCommand(
     lines.push(
       "",
       "The figure is the approximate number of tokens the operation's tool takes in an agent's context.",
+    );
+  if (operations.some((op) => op.madeId === true))
+    lines.push(
+      '"made id": the description gives the operation no operationId, so this one was made from its method and path. Use it like any other.',
     );
   lines.push("Nothing was written.");
   out.text(lines);

@@ -313,6 +313,9 @@ export async function refreshCommand(
     affected: (diff?.affected ?? []).map((a) => ({
       operationId: a.operationId,
       effect: a.effect,
+      ...(a.newOperationId !== undefined && {
+        newOperationId: a.newOperationId,
+      }),
     })),
     written: [] as string[],
   });
@@ -489,6 +492,16 @@ function formatDiff(diff: DescriptionDiff): string[] {
           : `  ${a.operationId}  ${describe(a.change.before)} -> ${describe(a.change.after)}`,
       ),
     );
+    for (const { operationId, newOperationId } of affected) {
+      if (newOperationId === undefined) continue;
+      const [from, to] = [operationId, newOperationId].map((id) =>
+        JSON.stringify(id),
+      );
+      lines.push(
+        `The description now has an operationId for the operation you list as ${from}, an id that was made: ${to}.`,
+        `  Write ${to} in place of ${from} under 'operations', and in 'tools.direct' if it is there.`,
+      );
+    }
     lines.push(
       "Review these entries under 'operations' before serving the new document.",
     );
