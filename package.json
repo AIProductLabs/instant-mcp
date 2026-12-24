@@ -1,6 +1,6 @@
 {
   "name": "instant-mcp",
-  "version": "0.11.0",
+  "version": "0.12.0",
   "description": "Turn an OpenAPI API into an MCP server that gives AI assistants only the operations you choose.",
   "mcpName": "io.github.AIProductLabs/instant-mcp",
   "license": "Apache-2.0",
