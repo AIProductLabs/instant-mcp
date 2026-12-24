@@ -797,6 +797,10 @@
               "operationId": {
                 "type": "string"
               },
+              "madeId": {
+                "const": true,
+                "description": "Present when the description gives no operationId and this one was made from the method and the path."
+              },
               "toolName": {
                 "type": "string",
                 "description": "The MCP tool name the operation gets when it is exposed."
@@ -1037,6 +1041,10 @@
                   "removed",
                   "changed"
                 ]
+              },
+              "newOperationId": {
+                "type": "string",
+                "description": "Present when the configuration names the operation by a made id and the new document gives it this operationId. Use it in place of the made one."
               }
             },
             "required": [

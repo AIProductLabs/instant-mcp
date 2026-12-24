@@ -488,10 +488,13 @@ describe("Swagger 2.0: request body", () => {
 });
 
 describe("Swagger 2.0: the limits and sanitizing of 3.x documents", () => {
-  it("still skips an operation without an operationId", () => {
+  it("makes an id for an operation without an operationId", () => {
     const api = load({ "/x": { get: {} } });
-    expect(api.operations).toEqual([]);
-    expect(api.warnings[0]?.code).toBe("missing-operation-id");
+    expect(api.operations[0]).toMatchObject({
+      operationId: "get_x",
+      madeId: true,
+    });
+    expect(api.warnings).toEqual([]);
   });
 
   it("enforces the operation cap", () => {

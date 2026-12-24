@@ -110,13 +110,14 @@ npx instant-mcp operations https://api.weather.gov --json
 | `credential` | How the API takes a credential, as the description declares it: the scheme's name, `type` (`bearer` or `header`), and `header` for a header. `required` is `true` when a read operation cannot be called without it, and `null` when the read operations need different credentials. `null` when the description declares no scheme Instant MCP can send. `clientCredentials.tokenUrl` is present when the scheme is OAuth 2.0 with a client credentials flow on an `https` token endpoint: `credentials.type: oauth2-client-credentials` can then obtain the token. |
 | `securitySchemes` | Every scheme the description declares, and whether Instant MCP can send it. |
 | `operations[].toolName` | The MCP tool name the operation gets: the operationId with every character outside `A-Z a-z 0-9 _ - .` replaced by `_`. |
+| `operations[].madeId` | `true` when the description gives the operation no operationId and this one was [made from its method and path](configuration.md#operations-without-an-operationid). Absent otherwise. |
 | `operations[].summary` | One line, or `null`. |
 | `operations[].access` | `read` (GET, HEAD, OPTIONS) or `write` (everything else). `init --operations` and `--tag` select reads only; a write is added to a configuration by hand, with `allowWrite: true`. |
 | `operations[].exposable`, `reason` | `false` when no tool can be made from the operation, with the reason. Such an operation cannot be allowlisted. |
 | `operations[].toolNameSharedWith` | Present when other operationIds get the same tool name: only one of them can be allowlisted. |
 | `operations[].bytes`, `approxTokens` | The size of the tool's entry in the tool list an MCP client receives, and the estimate of the tokens it takes in an agent's context (bytes divided by 4, rounded up): the figures `validate` prints. `null` when `exposable` is `false`. |
 
-Operations the loader skipped (no operationId, a construct that cannot be sent) are not in the list; each is a warning with the loader's code and `operation`, the method and path.
+Operations the loader skipped (an invalid operationId, a construct that cannot be sent) are not in the list; each is a warning with the loader's code and `operation`, the method and path.
 
 ## `init <url-or-file> --json`, and `--dry-run`
 
@@ -175,7 +176,7 @@ With `--check-credentials` the document has `credentials`: `checked` is `true` w
 | `operations` | `before` and `after`: the number of operations. `before` is `null` when the local file does not load. |
 | `added`, `removed` | Lists of `{ "operationId", "method", "path" }`. |
 | `changedOperations` | Same operationId, different method or path: `{ "operationId", "before", "after" }`. |
-| `affected` | Allowlisted operations among the removed and changed ones: `{ "operationId", "effect" }`. Review these before serving the new document. |
+| `affected` | Allowlisted operations among the removed and changed ones: `{ "operationId", "effect" }`. Review these before serving the new document. `newOperationId` is present when the configuration names the operation by a made id and the new document gives it this operationId: write it in place of the made one. |
 | `compared` | `false` when the four lists are empty because nothing was compared: the document did not change, or the local file does not load. |
 | `written` | The paths written. Empty without `--write`. |
 
@@ -268,7 +269,7 @@ The same commands, for a GraphQL endpoint ([configuration](configuration.md#a-gr
 
 | Code | Commands | Meaning |
 | ---- | -------- | ------- |
-| `missing-operation-id`, `invalid-operation-id`, `duplicate-operation-id`, `unsupported-construct`, `invalid-operation`, `ignored-parameter`, `ignored-request-body`, `unsupported-parameter-style` | all | From the loader: an operation was skipped, or part of one was left out. With `operation`, the method and path, where there is one. |
+| `invalid-operation-id`, `duplicate-operation-id`, `unsupported-construct`, `invalid-operation`, `ignored-parameter`, `ignored-request-body`, `unsupported-parameter-style` | all | From the loader: an operation was skipped, or part of one was left out. With `operation`, the method and path, where there is one. (`missing-operation-id` is no longer given: an operation without an operationId gets a made one.) |
 | `base-url-unknown` | `operations` | See above. |
 | `base-url-other-origin` | `init` | The base URL is on another origin than the URL given. Check it before adding a credential. |
 | `preset-description-changed` | `init <preset>` | The downloaded description is not the one the preset was checked against. Every allowlisted operation is still in it, and the configuration pins the downloaded one. |

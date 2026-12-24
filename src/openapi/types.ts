@@ -72,6 +72,11 @@ export interface NormalizedOperation {
   /** Absent means `http`: what the OpenAPI loader gives says nothing. */
   readonly kind?: "http";
   readonly operationId: string;
+  /**
+   * True when the description gives no `operationId` and the id was made from
+   * the method and the path. Absent otherwise.
+   */
+  readonly madeId?: true;
   readonly method: HttpMethod;
   /** Path template exactly as written in the description, e.g. `/pets/{petId}`. */
   readonly pathTemplate: string;
@@ -246,6 +251,7 @@ export function isGraphqlOperation(
 }
 
 export type LoadWarningCode =
+  /** No longer given: an operation without an operationId gets a made one. */
   | "missing-operation-id"
   | "invalid-operation-id"
   | "duplicate-operation-id"

@@ -11,36 +11,30 @@ has 71 operations.
 
 ### 1. List the operationIds in the description
 
-Descriptions are large, and often a single line of JSON, so do not read them by eye. This prints
-one line per operation: method, path, and operationId.
+Descriptions are large, and often a single line of JSON, so do not read them by eye. `operations`
+prints one line per operation: operationId, read or write, the approximate number of tokens its
+tool takes, method, and path. It takes a file, JSON or YAML, or a URL.
 
 ```sh
-node -e '
-const doc = JSON.parse(require("fs").readFileSync(process.argv[1], "utf8"));
-for (const [path, item] of Object.entries(doc.paths))
-  for (const [method, op] of Object.entries(item))
-    if (op && op.operationId) console.log(method.toUpperCase().padEnd(7) + path + "  ->  " + op.operationId);
-' openapi.json
+npx instant-mcp operations openapi.json
 ```
 
 Add `| grep -i alert` to the end to narrow it down:
 
 ```text
-GET    /alerts  ->  alerts_query
-GET    /alerts/active  ->  alerts_active
-GET    /alerts/active/count  ->  alerts_active_count
-GET    /alerts/active/zone/{zoneId}  ->  alerts_active_zone
-GET    /alerts/active/area/{area}  ->  alerts_active_area
-GET    /alerts/active/region/{region}  ->  alerts_active_region
-GET    /alerts/types  ->  alerts_types
-GET    /alerts/{id}  ->  alerts_single
+  alerts_query                     read   1267  GET /alerts
+  alerts_active                    read   1167  GET /alerts/active
+  alerts_active_area               read    458  GET /alerts/active/area/{area}
+  alerts_active_count              read     68  GET /alerts/active/count
+  alerts_active_region             read    170  GET /alerts/active/region/{region}
+  alerts_active_zone               read    212  GET /alerts/active/zone/{zoneId}
+  alerts_types                     read     63  GET /alerts/types
+  alerts_single                    read     85  GET /alerts/{id}
 ```
 
-For a YAML description, `grep -n "operationId:" openapi.yaml` lists the ids with line numbers; the
-method and path are a few lines above each one.
-
-An operation with no `operationId` cannot be allowlisted. `validate` warns about each one it
-skips.
+An operation the description gives no `operationId` is marked `(made id)`: the id was made from its
+method and path, and you use it like any other. See
+[the rule](../configuration.md#operations-without-an-operationid).
 
 ### 2. Start small
 

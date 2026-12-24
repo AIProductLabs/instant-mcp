@@ -32,7 +32,13 @@ const PETSTORE = readFileSync(PETSTORE_PATH, "utf8");
 const PETSTORE_SHA256 = sha256Hex(Buffer.from(PETSTORE, "utf8"));
 const TOKEN = "serve-env-upstream-secret-77b1";
 const SERVER_TOKEN = "serve-env-inbound-0123456789abcdef";
-const PETSTORE_READS = ["listPets", "petExists", "petOptions", "showPetById"];
+const PETSTORE_READS = [
+  "get_health",
+  "listPets",
+  "petExists",
+  "petOptions",
+  "showPetById",
+];
 
 function capture(): CliIo & { out: string; err: string } {
   const io = {

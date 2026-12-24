@@ -117,7 +117,7 @@ describe("examples/github", () => {
         env: { GITHUB_TOKEN: "not-a-real-token" },
       });
       expect(code).toBe(0);
-      expect(io.out).toContain("Tools (4):");
+      expect(io.out).toContain("Tools (5):");
       for (const name of [
         "repos_get",
         "issues_list-for-repo",
@@ -218,12 +218,13 @@ describe("examples/petstore", () => {
         out,
         { env },
       );
-      expect(out.err).toContain("1 warning");
+      expect(out.err).not.toContain("warning");
       expect(code).toBe(0);
       const config = readFileSync(join(dir, "instant-mcp.yaml"), "utf8");
       expect(config).toContain("type: bearer");
       expect(config).toContain("env: PETSTORE_TOKEN");
       expect(config).toMatch(/^ {2}listPets:/m);
+      expect(config).toMatch(/^ {2}get_health:/m);
       expect(config).toMatch(/^ {2}# deletePet:/m);
       expect(config).not.toContain(TOKEN);
       expect(out.out + out.err).not.toContain(TOKEN);
@@ -239,7 +240,7 @@ describe("examples/petstore", () => {
           { env },
         ),
       ).toBe(0);
-      expect(checked.out).toContain("Tools (4):");
+      expect(checked.out).toContain("Tools (5):");
       expect(checked.out).not.toContain("write");
     } finally {
       rmSync(dir, { recursive: true, force: true });

@@ -313,14 +313,19 @@ describe("operations", () => {
       document({
         paths: {
           ...PATHS,
-          "/unnamed": { get: { responses: { "200": { description: "ok" } } } },
+          "/unnamed": {
+            get: {
+              operationId: "",
+              responses: { "200": { description: "ok" } },
+            },
+          },
         },
       }),
     );
     const { doc, io } = await json(["operations", "openapi.json"], dir);
     expect(doc.warnings).toContainEqual(
       expect.objectContaining({
-        code: "missing-operation-id",
+        code: "invalid-operation-id",
         operation: "GET /unnamed",
       }),
     );

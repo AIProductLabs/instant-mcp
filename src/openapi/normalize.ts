@@ -11,6 +11,7 @@ import {
   type ResolveLimits,
   type SchemaBudget,
 } from "./refs.js";
+import { madeOperationId } from "./made-id.js";
 import { documentedResponse } from "./response-schema.js";
 import { documentedSecurity } from "./security.js";
 import {
@@ -270,13 +271,29 @@ export function normalizeOpenApiDocument(
   }
 
   // operationIds must be unique. Drop every operation sharing one so the
-  // result does not depend on document order.
+  // result does not depend on document order. An id in the document wins over
+  // the same id made for another operation: that one is dropped, not given
+  // another id, because its id must not depend on the other operations.
+  const madeCounts = new Map<string, number>();
+  for (const { madeId, operationId } of operations) {
+    if (madeId === true)
+      madeCounts.set(operationId, (madeCounts.get(operationId) ?? 0) + 1);
+  }
   const unique = operations.filter((op) => {
-    if (idCounts.get(op.operationId) === 1) return true;
+    const written = idCounts.get(op.operationId) ?? 0;
+    if (
+      op.madeId === true
+        ? written === 0 && madeCounts.get(op.operationId) === 1
+        : written === 1
+    )
+      return true;
     const label = `${op.method} ${sanitizeLine(op.pathTemplate, 200) ?? ""}`;
     warnings.push({
       code: "duplicate-operation-id",
-      message: `${label} skipped: operationId ${quote(op.operationId)} is used by more than one operation`,
+      message:
+        op.madeId === true
+          ? `${label} skipped: it has no operationId, and the one made for it, ${quote(op.operationId)}, is used by another operation`
+          : `${label} skipped: operationId ${quote(op.operationId)} is used by more than one operation`,
       operation: label,
     });
     return false;
@@ -343,10 +360,10 @@ function normalizeOperation(ctx: OperationContext): NormalizedOperation {
   if (!isObject(operation))
     throw new OperationSkip("invalid-operation", "operation must be an object");
 
-  const operationId = operation["operationId"];
-  if (operationId === undefined) {
-    throw new OperationSkip("missing-operation-id", "no operationId");
-  }
+  const madeId = operation["operationId"] === undefined;
+  const operationId = madeId
+    ? madeOperationId(method, pathTemplate)
+    : operation["operationId"];
   if (
     typeof operationId !== "string" ||
     operationId.length === 0 ||
@@ -480,6 +497,7 @@ function normalizeOperation(ctx: OperationContext): NormalizedOperation {
 
   return {
     operationId,
+    ...(madeId && { madeId }),
     method,
     pathTemplate,
     ...(tags.length > 0 && { tags }),

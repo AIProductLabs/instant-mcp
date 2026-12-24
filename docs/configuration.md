@@ -218,6 +218,26 @@ The rules in the table are published as a JSON Schema,
 - Write operations (any method other than GET, HEAD, or OPTIONS) are left out unless their entry sets `allowWrite: true`. The same check runs again on every call, so a write cannot be invoked by naming it directly.
 - Tool annotations such as `readOnlyHint` and `destructiveHint` come from the HTTP method. They are hints for clients and do not grant or deny anything.
 
+### Operations without an operationId
+
+`operationId` is optional in OpenAPI. An operation that has none gets an id made from its method and path, and is used like any other: the configuration can name it, and a write still needs `allowWrite: true`. `instant-mcp operations` lists the ids and marks these "made id" (`"madeId": true` with `--json`).
+
+| Operation | Made id |
+| --- | --- |
+| `GET /latest` | `get_latest` |
+| `GET /{date}` | `get__date` |
+| `DELETE /v1/pets/{id}/photos` | `delete_v1_pets__id_photos` |
+| `GET /a-b` | `get_a-b` |
+| `GET /a_b` | `get_a_b___3b7805aa1d` |
+| `GET /pets/{petId}` | `get_pets_petId___9f76bf0355` |
+
+- **The rule.** The id is the method in lower case, then each segment of the path after a `_`; a `{variable}` comes after two. That is the whole id when every segment is made of lower-case letters, digits and hyphens, or is one variable whose name is, and the id has at most 64 characters. For any other path the id is a shortened form of it, then `___` and the first 10 hexadecimal digits of the SHA-256 of the method, a space and the path. So paths that differ only in punctuation, braces or case have different ids. Copy such an id from `instant-mcp operations`.
+- **It is stable.** The same method and path always give the same id, whatever else is in the description and in whatever order. Renaming a path variable changes the path, and so the id.
+- **It is a valid tool name** as it is, also with [`tools.names: strict`](#names-for-strict-clients).
+- **An `operationId` in the description wins.** If another operation has the made id as its own `operationId`, the operation without one is skipped, with a warning (`duplicate-operation-id`).
+- **An `operationId` that is there but is not valid** (an empty one, for example) is not replaced: the operation is skipped, as before.
+- **When the description adds an `operationId` later**, the made id is gone. [`refresh`](#instant-mcp-refresh---config-file) names the new one. Write it in place of the made id under `operations` and in `tools.direct`. To keep the tool's name for clients, set `name` to the made id.
+
 ### Choosing a tool's name
 
 Some API descriptions have operationIds that say nothing, such as a hash. `name` gives the tool a name an agent can choose by:
@@ -436,7 +456,7 @@ What cannot be sent is not guessed. Each case is reported by `validate` as a war
 - **`collectionFormat` `ssv`, `tsv` or `pipes`**: an optional parameter is left out of the tool; an operation that requires it is skipped (`unsupported-parameter-style`).
 - **Form bodies and file uploads (`in: formData`)**: optional form fields are left out (`ignored-request-body`); an operation with a required one is skipped (`unsupported-construct`).
 - **XML and other non-JSON bodies** (`consumes` without `application/json`): an optional body is left out; an operation that requires it is skipped.
-- **Operations without an `operationId`** are skipped, as for OpenAPI 3. Many Swagger 2.0 documents have none; such a document loads with no usable operations.
+- **Operations without an `operationId`**, which many Swagger 2.0 documents have, get [an id made from the method and path](#operations-without-an-operationid), as for OpenAPI 3.
 
 ## Google Discovery documents
 
@@ -1076,6 +1096,7 @@ Downloads `api.source.url` again and compares it with the local file.
 - If the new document does not load, nothing is written.
 - A file that is replaced keeps its permission bits. The same holds for `fetch --force`.
 - `refresh` does not change the allowlist. If an allowlisted operation was removed, `validate` fails until you remove or replace the entry.
+- If the configuration names an operation by [an id that was made](#operations-without-an-operationid) and the new document gives it an `operationId`, `refresh` says so and which id to write in place of the made one.
 - `refresh` does not read the upstream credential, so `credentials.env` does not have to be set, and a `credentials.keychain` entry is not looked for.
 - `--json` prints the result as one JSON document: whether the document changed, the old and new SHA-256, and the operations added, removed and changed, as lists. See [JSON output for scripts and tools](json-output.md).
 

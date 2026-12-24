@@ -18,7 +18,6 @@ PETSTORE_TOKEN=example-token npx instant-mcp validate --config instant-mcp/examp
 ```
 
 ```text
-instant-mcp validate: warning: GET /health skipped: no operationId
 Configuration: /path/to/instant-mcp/examples/petstore/instant-mcp.yaml
 API: Petstore 1.0.0
 Description format: OpenAPI 3.0
@@ -47,7 +46,7 @@ Tool list by mode (tools.mode):
 | `bytes`, `approx. tokens`, `total` | What the tool costs the agent's context. See [What the tool list costs the agent](#what-the-tool-list-costs-the-agent). |
 | `Not exposed`   | Operations that are in the allowlist but are not served. Today the one reason is a write without `allowWrite: true`. Remove the entry, or opt in on purpose: [Allow a write operation safely](allow-a-write.md).           |
 | `Tool list by mode` | What the tool list costs with `tools.mode: direct` and with `tools.mode: search`, for this allowlist. `(in use)` marks the one the file selects. With `search`, a section `Reached through call_operation` lists the operations behind the three tools. See [Serve a large API through three tools](serve-a-large-api.md). |
-| `warning:`      | Printed to stderr; they do not fail the check. They name parts of the description that were skipped, such as an operation with no `operationId`. A skipped operation cannot be allowlisted.                                |
+| `warning:`      | Printed to stderr; they do not fail the check. They name parts of the description that were skipped, such as an operation with a construct that cannot be sent. A skipped operation cannot be allowlisted.                                |
 
 If anything is invalid, `validate` prints the problems to stderr instead and exits with status 1.
 That makes it usable in a script or in CI:
@@ -161,13 +160,7 @@ PETSTORE_TOKEN=example-token npx instant-mcp validate --json --config instant-mc
       "reason": "write-not-allowed"
     }
   ],
-  "warnings": [
-    {
-      "code": "missing-operation-id",
-      "message": "GET /health skipped: no operationId",
-      "operation": "GET /health"
-    }
-  ],
+  "warnings": [],
   "errors": []
 }
 ```

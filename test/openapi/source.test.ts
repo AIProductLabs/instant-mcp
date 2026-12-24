@@ -64,6 +64,7 @@ describe("OpenApiFileSource", () => {
           op.isWrite,
         ]),
       ).toEqual([
+        ["get_health", "GET", "/health", false],
         ["listPets", "GET", "/pets", false],
         ["createPet", "POST", "/pets", true],
         ["showPetById", "GET", "/pets/{petId}", false],
@@ -73,13 +74,7 @@ describe("OpenApiFileSource", () => {
         ["petExists", "HEAD", "/pets/{petId}", false],
         ["patchPhotos", "PATCH", "/pets/{petId}/photos", true],
       ]);
-      expect(api.warnings).toEqual([
-        {
-          code: "missing-operation-id",
-          message: "GET /health skipped: no operationId",
-          operation: "GET /health",
-        },
-      ]);
+      expect(api.warnings).toEqual([]);
     },
   );
 
