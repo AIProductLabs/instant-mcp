@@ -55,7 +55,7 @@ messages start with `instant-mcp` and say what to change;
 [Fix common errors](fix-common-errors.md) explains them.
 
 - **`the API URL setting is empty`**: enter the API URL in the extension's settings.
-- **`the API has 69 read operations, more than the limit of 20`**: the message lists the
+- **`the API has 71 read operations, more than the limit of 20`**: the message lists the
   operations. Enter the ones you want in the Operations setting.
 - **A message that names `INSTANT_MCP_TOKEN`**: the API needs a credential. Enter it in the API
   token setting.

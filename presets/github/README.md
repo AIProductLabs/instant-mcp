@@ -4,8 +4,8 @@
 npx instant-mcp init github --out github
 ```
 
-Last verified: 2026-12-14, by the Instant MCP maintainers, against API version 1.1.4
-(description SHA-256 `a55b57fcffc39630cf31a4f16f9b61dac3a2377af7e8a4ae57a721b4cd279d6d`). Verified
+Last verified: 2026-12-23, by the Instant MCP maintainers, against API version 1.1.4
+(description SHA-256 `4dce9e1717057156657c7206ad42bff60f6ca1e6982a4525d75ad5fcc2f1ceb3`). Verified
 means: `init github` and `validate` were run against GitHub's published description, and each of
 the eight tools was called once against api.github.com with a token, on a public repository; every
 call returned HTTP 200.
@@ -29,7 +29,7 @@ requests.
 | `pulls_list-files`                | `GET /repos/{owner}/{repo}/pulls/{pull_number}/files`      |
 | `search_issues-and-pull-requests` | `GET /search/issues`                                       |
 
-The tool list takes about 6,200 tokens of an agent's context. Every other operation, including
+The tool list takes about 6,400 tokens of an agent's context. Every other operation, including
 every write, is never listed to the agent and cannot be called by name. The allowlist uses GitHub's
 operationIds as written (`repos/get`); a tool name cannot contain `/`, so the tool is `repos_get`.
 
@@ -63,7 +63,7 @@ npx instant-mcp validate --config github/instant-mcp.yaml
 
 `init github` downloads GitHub's description from the `main` branch of
 [github/rest-api-description](https://github.com/github/rest-api-description) (MIT license; about
-14.5 MB), saves it as `api.github.com.json` next to the configuration, and pins it by its SHA-256.
+14.7 MB), saves it as `api.github.com.json` next to the configuration, and pins it by its SHA-256.
 The configuration sets `api.maxDocumentBytes` to 20 MiB, because the default limit is 5 MiB.
 
 GitHub updates that file most days, so the download is usually newer than the one this preset was

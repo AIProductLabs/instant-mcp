@@ -12,10 +12,10 @@ api:
   # not match the hash. "instant-mcp refresh" shows what changed upstream.
   source:
     url: https://api.weather.gov/openapi.json
-    sha256: ae478b69cdac6449e3b834dca636300f830dde552ac6abc180b1d5e82e2f1d35
+    sha256: 0e2f7a9579e26062da8011de3a93d431beb57acfa611b986963ea522660d06d8
   baseUrl: https://api.weather.gov
 
-# 3 of the 69 operations in the document, all reads. Everything else stays
+# 3 of the 71 operations in the document, all reads. Everything else stays
 # invisible to the agent.
 operations:
   point: # GET /points/{latitude},{longitude}: grid office and x/y for a location

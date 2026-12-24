@@ -70,9 +70,9 @@ Only read operations (GET, HEAD, OPTIONS) are exposed. If the API has at most 20
 it. It does not pick a subset for you:
 
 ```text
-instant-mcp serve: the API has 69 read operations, more than the limit of 20 (--max-operations), and serve --api does not pick a subset for you.
+instant-mcp serve: the API has 71 read operations, more than the limit of 20 (--max-operations), and serve --api does not pick a subset for you.
 
-Read operations (69):
+Read operations (71):
   alerts_query                     GET /alerts
   alerts_active                    GET /alerts/active
   ...

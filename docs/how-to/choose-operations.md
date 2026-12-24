@@ -5,7 +5,7 @@ later.
 
 An operation becomes a tool only when its `operationId` is listed under `operations` in the
 configuration. This guide uses the [weather setup](README.md#before-you-start), whose description
-has 69 operations.
+has 71 operations.
 
 ## Steps
 

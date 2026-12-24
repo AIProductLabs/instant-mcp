@@ -67,9 +67,9 @@ which your client keeps as the server's log:
 
 ```text
 instant-mcp serve: proposal p_a2d2f25c waits for a person's approval:
-instant-mcp serve:   API:              weather.gov API 3.12.2
+instant-mcp serve:   API:              weather.gov API 3.15.0
 instant-mcp serve:   Description:      https://api.weather.gov/openapi.json
-instant-mcp serve:                     sha256 ae478b69cdac6449e3b834dca636300f830dde552ac6abc180b1d5e82e2f1d35
+instant-mcp serve:                     sha256 0e2f7a9579e26062da8011de3a93d431beb57acfa611b986963ea522660d06d8
 instant-mcp serve:   Calls go to:      https://api.weather.gov
 instant-mcp serve:   Read operations to expose (2):
 instant-mcp serve:     GET /alerts/active/area/{area}  (alerts_active_area)

@@ -6,7 +6,7 @@
 version: 1
 
 api:
-  # GitHub's published OpenAPI document, about 14.5 MB. Downloaded by
+  # GitHub's published OpenAPI document, about 14.7 MB. Downloaded by
   # "instant-mcp init github" and saved next to this file.
   openapi: ./api.github.com.json
   # Where it comes from, and the hash of the document this preset was checked
@@ -14,7 +14,7 @@ api:
   # not match the hash. "instant-mcp refresh" shows what changed upstream.
   source:
     url: https://raw.githubusercontent.com/github/rest-api-description/main/descriptions/api.github.com/api.github.com.json
-    sha256: a55b57fcffc39630cf31a4f16f9b61dac3a2377af7e8a4ae57a721b4cd279d6d
+    sha256: 4dce9e1717057156657c7206ad42bff60f6ca1e6982a4525d75ad5fcc2f1ceb3
   baseUrl: https://api.github.com
   # The default limit is 5 MiB. This allows 20 MiB.
   maxDocumentBytes: 20971520

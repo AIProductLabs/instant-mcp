@@ -155,7 +155,7 @@ operations:
   alerts_active_area: # GET /alerts/active/area/{area}
 ```
 
-Check it. `validate` prints the tools an agent will see: these three, out of the 69 operations in
+Check it. `validate` prints the tools an agent will see: these three, out of the 71 operations in
 the description.
 
 ```sh

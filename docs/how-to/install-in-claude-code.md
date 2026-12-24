@@ -136,7 +136,7 @@ INSTANT_MCP_OPERATIONS=point,gridpoint_forecast,alerts_active_area \
 npx -y instant-mcp@0.6.0 serve
 ```
 
-- **`the API has 69 read operations, more than the limit of 20`**: the message lists the
+- **`the API has 71 read operations, more than the limit of 20`**: the message lists the
   operations. Set the `operations` option to the ones you want.
 - **`INSTANT_MCP_TOKEN is not set`**: the API needs a credential. Set the `api_token` option.
 - **`INSTANT_MCP_NAME: must be 1 to 64 letters, digits, '-' or '_'`**: change the `server_name`
