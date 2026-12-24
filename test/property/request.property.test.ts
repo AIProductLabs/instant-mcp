@@ -4,7 +4,7 @@
 //
 // The operations are not built by hand: each case writes an OpenAPI document
 // and loads it, so the properties also cover what the loader lets through.
-import fc from "fast-check";
+import * as fc from "fast-check";
 import { describe, expect, it } from "vitest";
 import {
   ApiExecutor,
@@ -21,13 +21,7 @@ import {
 } from "../../src/openapi/index.js";
 import type { Json } from "../../src/openapi/refs.js";
 import { httpSettings } from "../executor/helpers.js";
-import {
-  check,
-  checkAsync,
-  hostileString,
-  RUNS,
-  TIMEOUT_MS,
-} from "./support.js";
+import { check, hostileString, RUNS, TIMEOUT_MS } from "./support.js";
 
 const BASES = [
   "https://api.example.com",
@@ -342,10 +336,10 @@ function expectPinned(
 describe("buildRequest: properties", () => {
   it(
     "keeps the origin, the base path and the number of path segments, for any operation the loader accepts and any valid arguments",
-    () => {
+    async () => {
       const validator = new ArgumentValidator();
       let built = 0;
-      check(
+      await check(
         fc.property(caseWithArguments, ([c, args, base]) => {
           const operation = load(c);
           if (operation === undefined) return;
@@ -379,8 +373,8 @@ describe("buildRequest: properties", () => {
 
   it(
     "sends a scalar query argument as exactly one pair that decodes to the argument",
-    () => {
-      check(
+    async () => {
+      await check(
         fc.property(
           queryName,
           hostileString.filter(isWellFormed),
@@ -424,7 +418,7 @@ describe("buildRequest: properties", () => {
 
   it(
     "refuses a path value exactly when decoding it any number of times gives a separator",
-    () => {
+    async () => {
       const item = load({
         template: "/items/{id}/detail",
         params: [{ name: "id", in: "path", kind: "any", explode: undefined }],
@@ -452,7 +446,7 @@ describe("buildRequest: properties", () => {
       );
       let refused = 0;
       let built = 0;
-      check(
+      await check(
         fc.property(
           fc.array(piece, { minLength: 1, maxLength: 12 }),
           (pieces) => {
@@ -516,14 +510,14 @@ describe("buildRequest: properties", () => {
 
   it(
     'refuses a path value that holds "/", "\\" or "..", written as is or percent-encoded, anywhere in the value',
-    () => {
+    async () => {
       const item = load({
         template: "/items/{id}/detail",
         params: [{ name: "id", in: "path", kind: "any", explode: undefined }],
       });
       expect(item).toBeDefined();
       if (item === undefined) return;
-      check(
+      await check(
         fc.property(
           fc.tuple(safeText, hiddenSeparator, safeText).map((p) => p.join("")),
           fc.constantFrom("scalar", "item", "key", "value"),
@@ -549,7 +543,7 @@ describe("buildRequest: properties", () => {
 
   it(
     "refuses a header value with a line break or another control character",
-    () => {
+    async () => {
       const operation = load({
         template: "/items",
         params: [
@@ -568,7 +562,7 @@ describe("buildRequest: properties", () => {
         "\u0085",
         "\u2028",
       );
-      check(
+      await check(
         fc.property(
           fc
             .tuple(hostileString, breaker, hostileString)
@@ -601,8 +595,8 @@ describe("ApiExecutor: properties", () => {
     "never puts the credential in the URL, and sends it in the configured header only",
     async () => {
       let sent = 0;
-      await checkAsync(
-        fc.asyncProperty(
+      await check(
+        fc.property(
           caseWithArguments,
           secret,
           fc.boolean(),

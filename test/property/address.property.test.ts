@@ -1,7 +1,7 @@
 // Properties of the address guard (constitution, principle II): every way of
 // writing an address that is not on the public internet is refused.
 import { isIP } from "node:net";
-import fc from "fast-check";
+import * as fc from "fast-check";
 import { describe, expect, it } from "vitest";
 import { isBlockedAddress } from "../../src/executor/index.js";
 import { check, hostileString, TIMEOUT_MS } from "./support.js";
@@ -162,8 +162,8 @@ function urlHost(form: string): string | undefined {
 describe("isBlockedAddress: properties", () => {
   it(
     "refuses every address in a private, loopback, link-local, metadata or reserved IPv4 range",
-    () => {
-      check(
+    async () => {
+      await check(
         fc.property(refusedV4, (n) => {
           expect(isIP(dotted(n))).toBe(4);
           expect(isBlockedAddress(dotted(n))).toBe(true);
@@ -175,8 +175,8 @@ describe("isBlockedAddress: properties", () => {
 
   it(
     "refuses those addresses in every IPv6 form that embeds them",
-    () => {
-      check(
+    async () => {
+      await check(
         fc.property(refusedV4, (n) => {
           for (const form of [...mappedForms(n), ...alwaysRefusedForms(n)]) {
             expect(isIP(form), form).toBe(6);
@@ -190,8 +190,8 @@ describe("isBlockedAddress: properties", () => {
 
   it(
     "refuses decimal, octal, hexadecimal and short forms, as written and as a URL parser reads them",
-    () => {
-      check(
+    async () => {
+      await check(
         fc.property(refusedV4, (n) => {
           for (const form of numericForms(n)) {
             // As written: not a canonical address, or the same address.
@@ -216,8 +216,8 @@ describe("isBlockedAddress: properties", () => {
 
   it(
     "allows a public IPv4 address, also IPv4-mapped and through NAT64, and still refuses the forms that are never public",
-    () => {
-      check(
+    async () => {
+      await check(
         fc.property(publicV4, (n) => {
           expect(isBlockedAddress(dotted(n))).toBe(false);
           for (const form of mappedForms(n))
@@ -232,7 +232,7 @@ describe("isBlockedAddress: properties", () => {
 
   it(
     "refuses unique-local, link-local, site-local and multicast IPv6 addresses, with or without a zone",
-    () => {
+    async () => {
       const group = fc.integer({ min: 0, max: 0xffff });
       const prefix = fc.oneof(
         fc.integer({ min: 0xfc00, max: 0xfdff }), // fc00::/7
@@ -240,7 +240,7 @@ describe("isBlockedAddress: properties", () => {
         fc.integer({ min: 0xfec0, max: 0xfeff }), // fec0::/10
         fc.integer({ min: 0xff00, max: 0xffff }), // ff00::/8
       );
-      check(
+      await check(
         fc.property(
           prefix,
           fc.array(group, { minLength: 7, maxLength: 7 }),
@@ -259,8 +259,8 @@ describe("isBlockedAddress: properties", () => {
 
   it(
     "refuses, without throwing, anything that is not an IP address",
-    () => {
-      check(
+    async () => {
+      await check(
         fc.property(
           fc.oneof(
             hostileString,

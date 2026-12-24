@@ -1,7 +1,7 @@
 // Shared by the property tests (see "Property tests" in CONTRIBUTING.md).
 // Every property runs a bounded number of cases from one seed, so a run is
 // repeatable: the same seed and count generate the same cases.
-import fc from "fast-check";
+import * as fc from "fast-check";
 
 function envInt(name: string, fallback: number): number {
   const raw = process.env[name];
@@ -19,30 +19,31 @@ export const RUNS = Math.max(1, envInt("PROPERTY_RUNS", 200));
 /** Vitest timeout for one property, scaled with the number of cases. */
 export const TIMEOUT_MS = Math.max(30_000, RUNS * 250);
 
-function report<Ts>(out: fc.RunDetails<Ts>): void {
-  if (!out.failed) return;
-  const cause: unknown = out.errorInstance;
-  const detail = cause instanceof Error ? cause.message : String(cause);
-  throw new Error(
-    `${fc.defaultReportMessage(out)}\n\n${detail}\n\n` +
-      `Reproduce with: PROPERTY_SEED=${out.seed} PROPERTY_RUNS=${RUNS} npm run test:property`,
-    { cause },
-  );
-}
-
-/** Run a property; on failure the error names the seed and the command to repeat it. */
-export function check<Ts>(
-  property: fc.IProperty<Ts>,
-  params: fc.Parameters<Ts> = {},
-): void {
-  report(fc.check(property, { seed: SEED, numRuns: RUNS, ...params }));
-}
-
-export async function checkAsync<Ts>(
-  property: fc.IAsyncProperty<Ts>,
+/**
+ * Run a property; on failure the error names the seed and the command to repeat it.
+ * fast-check's own report (counterexample, shrinks) comes first, then the error the
+ * predicate threw, then the command.
+ */
+export async function check<Ts>(
+  property: fc.Property<Ts>,
   params: fc.Parameters<Ts> = {},
 ): Promise<void> {
-  report(await fc.check(property, { seed: SEED, numRuns: RUNS, ...params }));
+  const settings = { seed: SEED, numRuns: RUNS, ...params };
+  try {
+    await fc.assert(property, settings);
+  } catch (failure) {
+    const report = failure instanceof Error ? failure.message : String(failure);
+    const cause: unknown = failure instanceof Error ? failure.cause : undefined;
+    const detail =
+      cause === undefined
+        ? ""
+        : `\n\n${cause instanceof Error ? cause.message : String(cause)}`;
+    throw new Error(
+      `${report}${detail}\n\n` +
+        `Reproduce with: PROPERTY_SEED=${settings.seed} PROPERTY_RUNS=${RUNS} npm run test:property`,
+      { cause: failure },
+    );
+  }
 }
 
 /** Text an attacker would try: separators, encodings, controls, and Unicode that hides or reorders. */
