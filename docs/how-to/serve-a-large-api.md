@@ -36,7 +36,7 @@ larger list, and the agent needs a search before its first call.
 
 | API | Every operation as a tool | Only the ones for one task |
 | --- | --- | --- |
-| GitHub REST API | 1,295 tools, about 562,000 tokens | 4 tools, about 3,400 tokens |
+| GitHub REST API | 1,307 tools, about 569,000 tokens | 4 tools, about 3,500 tokens |
 | US National Weather Service | 71 tools, about 18,300 tokens | 3 tools, about 1,000 tokens |
 
 Measured with Instant MCP 0.11.0. The four GitHub operations read a repository and list, read and
@@ -46,7 +46,7 @@ GitHub's own MCP server.
 Tokens are bytes divided by 4, as in `validate`. A real tokenizer gives a different figure, and a
 client that loads tools on demand does not send the whole list.
 
-To measure it yourself, in a clone of this repository (it downloads GitHub's description, 14.6 MB,
+To measure it yourself, in a clone of this repository (it downloads GitHub's description, 14.7 MB,
 and needs no key):
 
 ```sh

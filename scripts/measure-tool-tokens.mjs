@@ -7,7 +7,7 @@
 // the same version:
 //
 // - GitHub's REST API, one revision of github/rest-api-description. It is
-//   downloaded (14.6 MB) and checked against its hash.
+//   downloaded (14.7 MB) and checked against its hash.
 // - The US National Weather Service API, from examples/nws.
 //
 // The size is that of the `tools` array of a `tools/list` result. Tokens are
@@ -30,13 +30,13 @@ const BYTES_PER_TOKEN = 4;
 const MAX_DOCUMENT_BYTES = 20 * 1024 * 1024;
 const METHODS = ["get", "post", "put", "patch", "delete"];
 
-const GITHUB_REVISION = "ef7a4495e5650afb5bfd75fa2c07dd4621530cba";
+const GITHUB_REVISION = "f95a79452bdf3101fda195f9f088f469158c705a";
 
 const APIS = [
   {
     name: "GitHub",
     baseUrl: "https://api.github.com",
-    sha256: "9d7042f31b6b3a52eb271a15c7ccba0e9422efb2cbd1cc3c0696023c11a90de5",
+    sha256: "4dce9e1717057156657c7206ad42bff60f6ca1e6982a4525d75ad5fcc2f1ceb3",
     read: () =>
       download(
         `https://raw.githubusercontent.com/github/rest-api-description/${GITHUB_REVISION}/descriptions/api.github.com/api.github.com.json`,
