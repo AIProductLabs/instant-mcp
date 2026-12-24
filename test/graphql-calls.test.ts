@@ -5,7 +5,7 @@
 // at the end.
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import fc from "fast-check";
+import * as fc from "fast-check";
 import { afterEach, describe, expect, it } from "vitest";
 import { responsePathWarnings } from "../src/cli/response-check.js";
 import { parseConfig } from "../src/config/index.js";
@@ -169,7 +169,7 @@ describe("the request", () => {
 
   it("property: no argument changes the query text or the operation name", async () => {
     await fc.assert(
-      fc.asyncProperty(fc.string(), fc.string(), async (term, other) => {
+      fc.property(fc.string(), fc.string(), async (term, other) => {
         const client = new Scripted(() => json(200, { data: { search: [] } }));
         await executor(client).executor.execute(search, {
           term: `${term}" } mutation X { issueDelete(id: "${other}") { success } } #`,

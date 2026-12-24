@@ -4,7 +4,7 @@
 // a reported error. It never crashes, hangs, or changes Object.prototype.
 import { readFileSync } from "node:fs";
 import { performance } from "node:perf_hooks";
-import fc from "fast-check";
+import * as fc from "fast-check";
 import { afterEach, describe, expect, it } from "vitest";
 import {
   buildToolCatalog,
@@ -1103,8 +1103,8 @@ const depth = fc.oneof(
 describe("the sanitizer: properties", () => {
   it(
     "returns nothing, or text within the rules, for any value, and changes nothing when applied twice",
-    () => {
-      check(
+    async () => {
+      await check(
         fc.property(
           fc.oneof(
             hostileString,
@@ -1143,10 +1143,10 @@ describe("the sanitizer: properties", () => {
 describe("the OpenAPI loader: properties", () => {
   it(
     "loads any generated document to a sanitized, bounded description or a reported error",
-    () => {
+    async () => {
       let loaded = 0;
       let operations = 0;
-      check(
+      await check(
         fc.property(hostileDocument, smallLimits, (doc, options) => {
           const outcome = expectBounded(
             () => normalizeOpenApiDocument(doc, options),
@@ -1167,8 +1167,8 @@ describe("the OpenAPI loader: properties", () => {
 
   it(
     "gives the same answer for a generated document as JSON text, as YAML text, and as a value",
-    () => {
-      check(
+    async () => {
+      await check(
         fc.property(hostileDocument, (doc) => {
           const text = JSON.stringify(doc);
           const bytes = new TextEncoder().encode(text);
@@ -1202,7 +1202,7 @@ describe("the OpenAPI loader: properties", () => {
 
   it(
     "survives any subtree of a real document being replaced",
-    () => {
+    async () => {
       const parsed = SEEDS.map(({ bytes, format }) => {
         const outcome = expectBounded(() => loadOpenApiBytes(bytes, format));
         expect(outcome.ok).toBe(true);
@@ -1217,7 +1217,7 @@ describe("the OpenAPI loader: properties", () => {
           "utf8",
         ),
       ) as Json;
-      check(
+      await check(
         fc.property(
           fc.constantFrom(...parsed, nws),
           fc.array(mutation, { minLength: 1, maxLength: 4 }),
@@ -1236,8 +1236,8 @@ describe("the OpenAPI loader: properties", () => {
 
   it(
     "survives any bytes of a real document being removed, replaced or inserted",
-    () => {
-      check(
+    async () => {
+      await check(
         fc.property(
           fc.constantFrom(...SEEDS),
           fc.array(edit, { minLength: 1, maxLength: 5 }),
@@ -1254,8 +1254,8 @@ describe("the OpenAPI loader: properties", () => {
 
   it(
     "survives arbitrary bytes in either format",
-    () => {
-      check(
+    async () => {
+      await check(
         fc.property(
           fc.oneof(
             fc.uint8Array({ maxLength: 200 }),
@@ -1283,8 +1283,8 @@ describe("the OpenAPI loader: properties", () => {
 
   it(
     "ends on a schema nested to any depth, and emits nothing deeper than the limit",
-    () => {
-      check(
+    async () => {
+      await check(
         fc.property(
           version,
           fc.constantFrom<Nesting>(
@@ -1320,8 +1320,8 @@ describe("the OpenAPI loader: properties", () => {
 
   it(
     "ends on text nested to any depth, in JSON and in YAML",
-    () => {
-      check(
+    async () => {
+      await check(
         fc.property(
           fc.constantFrom<DocumentFormat>("json", "yaml"),
           fc.constantFrom<[string, string]>(
@@ -1349,8 +1349,8 @@ describe("the OpenAPI loader: properties", () => {
 
   it(
     "ends on a chain or a ring of references of any length, wherever a reference may stand",
-    () => {
-      check(
+    async () => {
+      await check(
         fc.property(
           version,
           fc.integer({ min: 1, max: 400 }),
@@ -1463,8 +1463,8 @@ describe("the OpenAPI loader: properties", () => {
 
   it(
     "ends on YAML anchors that repeat or contain themselves",
-    () => {
-      check(
+    async () => {
+      await check(
         fc.property(
           fc.integer({ min: 1, max: 30 }),
           fc.integer({ min: 1, max: 6 }),
@@ -1511,8 +1511,8 @@ describe("the OpenAPI loader: properties", () => {
 
   it(
     "treats __proto__, constructor and other prototype names as ordinary names",
-    () => {
-      check(
+    async () => {
+      await check(
         fc.property(
           version,
           fc.constantFrom(...PROTO_KEYS),
@@ -1644,7 +1644,7 @@ describe("the OpenAPI loader: properties", () => {
 
   it(
     "reads a repeated key as one key: the last one in JSON, an error in YAML",
-    () => {
+    async () => {
       const key = fc.constantFrom(
         "openapi",
         "info",
@@ -1654,7 +1654,7 @@ describe("the OpenAPI loader: properties", () => {
         "__proto__",
         "constructor",
       );
-      check(
+      await check(
         fc.property(
           key,
           junk,

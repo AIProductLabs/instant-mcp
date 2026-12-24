@@ -3,7 +3,7 @@
 // party. Whatever it says, loading it ends in a description or a reported
 // error; no operation it gives has a host of its own; and no value an agent
 // passes for a path variable adds a path segment.
-import fc from "fast-check";
+import * as fc from "fast-check";
 import { describe, expect, it } from "vitest";
 import { ArgumentError, buildRequest } from "../../src/executor/index.js";
 import {
@@ -216,8 +216,8 @@ const segments = (path: string) => path.split("/").length;
 describe("Google Discovery converter", () => {
   it(
     "gives operations with no host of their own, and simple variables only",
-    () => {
-      check(
+    async () => {
+      await check(
         fc.property(document, (doc) => {
           const description = tryLoad(doc);
           if (description === undefined) return;
@@ -243,9 +243,9 @@ describe("Google Discovery converter", () => {
 
   it(
     "never lets a path value add a segment or change the origin",
-    () => {
+    async () => {
       let built = 0;
-      check(
+      await check(
         fc.property(
           document,
           fc.array(hostileString, { minLength: 1, maxLength: 4 }),

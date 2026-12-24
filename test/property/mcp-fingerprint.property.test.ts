@@ -2,7 +2,7 @@
 // (specs/137-mcp-upstream, "Testing"): the same definition with its members
 // in another order has the same fingerprint, and a change to any of the
 // seven fields changes it.
-import fc from "fast-check";
+import * as fc from "fast-check";
 import { describe, expect, it } from "vitest";
 import {
   canonicalJson,
@@ -49,8 +49,8 @@ const definition = fc
 describe("the canonical form", () => {
   it(
     "is the same for the same value in another order",
-    () => {
-      check(
+    async () => {
+      await check(
         fc.property(json, fc.nat(20), (value, seed) => {
           expect(canonicalJson(shuffled(value, seed))).toBe(
             canonicalJson(value),
@@ -63,8 +63,8 @@ describe("the canonical form", () => {
 
   it(
     "reads back as the same value",
-    () => {
-      check(
+    async () => {
+      await check(
         fc.property(json, (value) => {
           expect(JSON.parse(canonicalJson(value))).toEqual(
             JSON.parse(JSON.stringify(value)),
@@ -79,8 +79,8 @@ describe("the canonical form", () => {
 describe("the fingerprint", () => {
   it(
     "is the same for the same definition in another order",
-    () => {
-      check(
+    async () => {
+      await check(
         fc.property(definition, fc.nat(20), (tool, seed) => {
           expect(
             definitionFingerprint(
@@ -95,8 +95,8 @@ describe("the fingerprint", () => {
 
   it(
     "changes when any one of the seven fields changes",
-    () => {
-      check(
+    async () => {
+      await check(
         fc.property(
           definition,
           fc.constantFrom(...DEFINITION_FIELDS),
@@ -123,8 +123,8 @@ describe("the fingerprint", () => {
 describe("the snapshot file", () => {
   it(
     "has the same bytes whatever order the list and its members came in",
-    () => {
-      check(
+    async () => {
+      await check(
         fc.property(
           fc.uniqueArray(definition, { selector: (tool) => tool.name }),
           fc.nat(20),
