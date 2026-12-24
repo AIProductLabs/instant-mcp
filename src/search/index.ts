@@ -88,7 +88,9 @@ export function exposeTools(
   }
 
   const taken = catalog.tools.filter((tool) =>
-    SEARCH_TOOL_NAMES.includes(tool.name),
+    SEARCH_TOOL_NAMES.includes(
+      settings.names === "strict" ? tool.name.toLowerCase() : tool.name,
+    ),
   );
   if (taken.length > 0)
     throw new CatalogError(

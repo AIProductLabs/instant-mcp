@@ -473,6 +473,7 @@ export async function createRuntime(options: RuntimeOptions): Promise<Runtime> {
     ...(config.api.headers !== undefined && {
       fixedHeaders: config.api.headers,
     }),
+    ...(config.tools?.names !== undefined && { names: config.tools.names }),
   });
   const responses = new Map(
     [...config.operations].flatMap(([id, policy]) =>

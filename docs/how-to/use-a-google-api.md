@@ -49,7 +49,9 @@ Tools (2):                                                               bytes  
 36 other operations are listed in the file as comments.
 ```
 
-The tools are named by Google's method ids. The other 36 methods are in `instant-mcp.yaml` as
+The tools are named by Google's method ids, which have dots. If your client refuses such a name, add
+[`tools.names: strict`](../configuration.md#names-for-strict-clients) to the file, and
+`calendar.events.list` becomes `calendar_events_list`. The other 36 methods are in `instant-mcp.yaml` as
 comments, writes among them; remove the `# ` to add one, as in
 [Choose which operations to expose](choose-operations.md).
 

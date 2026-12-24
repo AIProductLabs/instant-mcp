@@ -247,6 +247,79 @@ describe("buildToolCatalog: a name in the configuration", () => {
   });
 });
 
+describe("buildToolCatalog: tools.names: strict", () => {
+  const build = (
+    entries: Record<string, string | undefined>,
+    names?: "strict",
+  ) =>
+    buildToolCatalog({
+      description: describeDoc(
+        Object.fromEntries(
+          Object.keys(entries).map((operationId, i) => [
+            `/p${i}`,
+            { get: { operationId } },
+          ]),
+        ),
+      ),
+      operations: new Map(
+        Object.entries(entries).map(([id, name]) => [
+          id,
+          { allowWrite: false, ...(name !== undefined && { name }) },
+        ]),
+      ),
+      ...(names !== undefined && { names }),
+    });
+
+  it.each([
+    ["listPets", "listPets"],
+    ["youtube.videos.list", "youtube_videos_list"],
+    ["repos/list-for.org", "repos_list-for_org"],
+    ["\u{1F600}x", "_x"],
+    ["x".repeat(64), "x".repeat(64)],
+    ["x".repeat(65), "x".repeat(64)],
+  ])("derives the tool name for %j", (id, name) => {
+    expect(toolNameFor(id, "strict")).toBe(name);
+    expect(names(build({ [id]: undefined }, "strict"))).toEqual([name]);
+  });
+
+  it("uses a name the operator set as it is written", () => {
+    const set = `my.${"n".repeat(100)}`;
+    expect(names(build({ "a.b": set }, "strict"))).toEqual([set]);
+  });
+
+  it.each([
+    ["a dot and an underscore", { "a.b": undefined, a_b: undefined }],
+    ["only case", { getPet: undefined, getpet: undefined }],
+    [
+      "only what is cut",
+      { [`${"x".repeat(64)}1`]: undefined, [`${"x".repeat(64)}2`]: undefined },
+    ],
+    ["the case of a set name", { getPet: undefined, other: "GETPET" }],
+  ])(
+    "refuses names that differ by %s, which load without it",
+    (_c, entries) => {
+      expect(build(entries).tools).toHaveLength(2);
+      const error = catalogError(() => build(entries, "strict"));
+      expect(error.issues).toHaveLength(1);
+      for (const id of Object.keys(entries))
+        expect(error.issues[0]).toContain(`"${id}"`);
+      expect(error.issues[0]).toContain("tools.names: strict");
+    },
+  );
+
+  it("prints each operationId with its own name when only case differs", () => {
+    const issue = (entries: Record<string, string | undefined>) =>
+      catalogError(() => build(entries, "strict")).issues[0];
+    expect(issue({ GetUser: undefined, getuser: undefined })).toContain(
+      '"GetUser" (tool name "GetUser"), "getuser" (tool name "getuser") have tool names that differ only in case (tools.names: strict',
+    );
+    // One name for both is printed once, in the case it is served in.
+    expect(issue({ "Get.User": undefined, Get_User: undefined })).toContain(
+      'all map to tool name "Get_User" (tools.names: strict',
+    );
+  });
+});
+
 describe("buildToolCatalog: write policy", () => {
   it("excludes write operations by default", () => {
     const catalog = buildToolCatalog({

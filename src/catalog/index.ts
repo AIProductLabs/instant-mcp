@@ -2,7 +2,7 @@
 // operations plus the validated operation allowlist into MCP tool
 // definitions. Only allowlisted operations that policy allows become tools;
 // policy is checked again at invocation (see src/policy).
-import type { OperationPolicy } from "../config/index.js";
+import type { OperationPolicy, ToolSettings } from "../config/index.js";
 import {
   isHttpOperation,
   operationKind,
@@ -31,7 +31,11 @@ import {
   type PolicyDenialReason,
   type PolicyProvider,
 } from "../policy/index.js";
-import { MAX_TOOL_NAME_LENGTH, TOOL_NAME_PATTERN } from "./tool-name.js";
+import {
+  MAX_STRICT_TOOL_NAME_LENGTH,
+  MAX_TOOL_NAME_LENGTH,
+  TOOL_NAME_PATTERN,
+} from "./tool-name.js";
 
 export { MAX_TOOL_NAME_LENGTH, TOOL_NAME_PATTERN };
 
@@ -39,14 +43,18 @@ export { MAX_TOOL_NAME_LENGTH, TOOL_NAME_PATTERN };
  * Derive the MCP tool name for an operationId: every character outside
  * `[A-Za-z0-9_.-]` becomes `_` (one per code point), then the result is cut
  * to 128 characters. An operationId that is already a valid tool name is
- * returned unchanged.
+ * returned unchanged. With `strict` (`tools.names: strict`) a dot becomes `_`
+ * too, and the cut is at 64 characters.
  */
-export function toolNameFor(operationId: string): string {
-  return Array.from(operationId, (ch) =>
-    /^[A-Za-z0-9_.-]$/.test(ch) ? ch : "_",
-  )
+export function toolNameFor(
+  operationId: string,
+  names?: ToolSettings["names"],
+): string {
+  const strict = names === "strict";
+  const kept = strict ? /^[A-Za-z0-9_-]$/ : /^[A-Za-z0-9_.-]$/;
+  return Array.from(operationId, (ch) => (kept.test(ch) ? ch : "_"))
     .join("")
-    .slice(0, MAX_TOOL_NAME_LENGTH);
+    .slice(0, strict ? MAX_STRICT_TOOL_NAME_LENGTH : MAX_TOOL_NAME_LENGTH);
 }
 /** Upper bound on a generated tool description, in characters. */
 export const MAX_TOOL_DESCRIPTION_LENGTH = MAX_DESCRIPTION_LENGTH;
@@ -186,6 +194,11 @@ export interface BuildToolCatalogOptions<
    * header parameter of the same name is not an argument of any tool.
    */
   readonly fixedHeaders?: Readonly<Record<string, string>>;
+  /**
+   * `tools.names`: how a name is derived from an operationId. With `strict`,
+   * names are also compared without case.
+   */
+  readonly names?: ToolSettings["names"];
   /** Defaults to an `AllowlistPolicyProvider` over `operations`. */
   readonly policy?: PolicyProvider;
 }
@@ -229,20 +242,29 @@ export function buildToolCatalog<O extends Operation = NormalizedOperation>(
   // operator, are a configuration error. Checked before policy, so the outcome never depends
   // on allowWrite, and never resolved with a suffix, so names stay stable as
   // the API description grows.
-  const nameOf = (id: string) => operations.get(id)?.name ?? toolNameFor(id);
+  const strict = options.names === "strict";
+  const nameOf = (id: string) =>
+    operations.get(id)?.name ?? toolNameFor(id, options.names);
   const byName = new Map<string, string[]>();
   for (const id of [...operations.keys()].sort()) {
     if (!byId.has(id)) continue;
     const name = nameOf(id);
-    const ids = byName.get(name);
-    if (ids === undefined) byName.set(name, [id]);
+    const key = strict ? name.toLowerCase() : name;
+    const ids = byName.get(key);
+    if (ids === undefined) byName.set(key, [id]);
     else ids.push(id);
   }
-  for (const [name, ids] of byName) {
-    if (ids.length > 1)
-      issues.push(
-        `allowlisted operationIds ${ids.map((id) => quote(id)).join(", ")} all map to tool name ${quote(name)}; allowlist only one of them, or give one another name with operations.<id>.name`,
-      );
+  for (const ids of byName.values()) {
+    if (ids.length < 2) continue;
+    const distinct = [...new Set(ids.map(nameOf))];
+    // Names that differ in case are each printed as they are, beside their id.
+    const clash =
+      distinct.length === 1
+        ? `${ids.map((id) => quote(id)).join(", ")} all map to tool name ${distinct.map((name) => quote(name)).join("")}`
+        : `${ids.map((id) => `${quote(id)} (tool name ${quote(nameOf(id))})`).join(", ")} have tool names that differ only in case`;
+    issues.push(
+      `allowlisted operationIds ${clash}${strict ? " (tools.names: strict, compared without case)" : ""}; allowlist only one of them, or give one another name with operations.<id>.name`,
+    );
   }
 
   const tools: CatalogTool<O>[] = [];

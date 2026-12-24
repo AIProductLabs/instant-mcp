@@ -589,6 +589,10 @@ export class Manager {
         `these operations need a credential, read from the environment variable ${credentials.env}, which is not set where the server runs. ` +
           "A person sets it where the server is started, and restarts it; its value is never given to this tool",
       );
+    // Here and in the result below, names are derived without `tools.names`,
+    // because the files the manager writes have no `tools` section. If they
+    // ever keep one, pass its `names` to both `toolNameFor` calls, and with
+    // `strict` compare with the reserved names without case.
     const reserved = selected.filter((op) =>
       [...MANAGER_TOOL_NAMES, ...SEARCH_TOOL_NAMES].includes(
         toolNameFor(op.operationId),
