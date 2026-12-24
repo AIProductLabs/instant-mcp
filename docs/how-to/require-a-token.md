@@ -198,6 +198,8 @@ Rotate whenever someone who knew the token should no longer have access.
 
 - [Inbound authentication](../configuration.md#inbound-authentication) in the configuration
   reference
+- [Move from a shared token](sign-in-with-oauth.md#move-from-a-shared-token) to sign-in, with both
+  accepted meanwhile
 - [Add an API key or token](add-credentials.md): the credential Instant MCP sends to your API,
   which is separate and is never the token above
 - [Read the logs](read-the-logs.md)

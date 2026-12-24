@@ -650,6 +650,15 @@ describe("clients and tokens", () => {
       upstream(withTokens({ accessTokenMinutes: 5, refreshTokenDays: 365 }))
         .tokens,
     ).toEqual({ accessTokenMinutes: 5, refreshTokenDays: 365 });
+    expect(upstream(withTokens({ env: "CI_TOKEN" })).tokens).toEqual({
+      accessTokenMinutes: 15,
+      refreshTokenDays: 30,
+      env: ["CI_TOKEN"],
+    });
+    // Its callers call nothing, so there is no write to allow.
+    expect(
+      problems(withTokens({ env: "CI_TOKEN", allowWrite: true })),
+    ).toHaveLength(1);
     expect(problems(withTokens({ accessTokenMinutes: 4 }))).toEqual([
       "server.auth.tokens.accessTokenMinutes: must be at least 5",
     ]);

@@ -758,32 +758,51 @@ function isPlainHttp(value: string): boolean {
   }
 }
 
+/** The variables that hold shared tokens: one name, or a list of names. */
+const sharedTokenEnv = z
+  .union(
+    [
+      envVarName,
+      z
+        .array(envVarName)
+        .min(1, { error: "must name at least one environment variable" })
+        .meta({ uniqueItems: true }),
+    ],
+    {
+      error:
+        "must be an environment variable name or a list of environment variable names",
+    },
+  )
+  .transform((v): readonly string[] => (typeof v === "string" ? [v] : v))
+  .refine((v) => new Set(v).size === v.length, {
+    error: "must not name the same environment variable twice",
+  });
+
 const bearerAuth = z.strictObject({
   type: z
     .literal("bearer")
     .describe("Callers of /mcp must send a shared token as a bearer token."),
-  env: z
-    .union(
-      [
-        envVarName,
-        z
-          .array(envVarName)
-          .min(1, { error: "must name at least one environment variable" })
-          .meta({ uniqueItems: true }),
-      ],
-      {
-        error:
-          "must be an environment variable name or a list of environment variable names",
-      },
-    )
-    .transform((v): readonly string[] => (typeof v === "string" ? [v] : v))
-    .refine((v) => new Set(v).size === v.length, {
-      error: "must not name the same environment variable twice",
-    })
-    .describe(
-      "Name of the environment variable that holds the token, or a list of names. A caller is accepted with the value of any of them. Each value must be at least 32 characters. The token itself never goes in this file.",
-    ),
+  env: sharedTokenEnv.describe(
+    "Name of the environment variable that holds the token, or a list of names. A caller is accepted with the value of any of them. Each value must be at least 32 characters. The token itself never goes in this file.",
+  ),
 });
+
+const oauthTokens = z
+  .strictObject(
+    {
+      env: sharedTokenEnv.describe(
+        "Name of the environment variable that holds a shared token, or a list of names. A caller that sends the value of any of them is accepted without signing in. Each value must be at least 32 characters. The token itself never goes in this file.",
+      ),
+      allowWrite: z
+        .boolean({ error: "must be true or false" })
+        .optional()
+        .describe(
+          "With writeScopes: true lets a caller with a shared token call the write tools too. Default false. Only with writeScopes; without them every accepted caller can call every tool.",
+        ),
+    },
+    { error: "must be a mapping with env" },
+  )
+  .optional();
 
 /** A scope a challenge or the metadata may name: any but the refresh token's. */
 const challengeScope = scopeName.refine((v) => v !== REFRESH_TOKEN_SCOPE, {
@@ -998,6 +1017,11 @@ const oauthAuth = z.strictObject({
     .describe(
       "For an identity provider whose scopes form a hierarchy: each key is a broader scope, and its value lists the scopes it implies. A token that carries the broader scope is treated as carrying those too. Default: none; scopes are compared by name.",
     ),
+  tokens: oauthTokens.meta({
+    title: "server.auth.tokens",
+    description:
+      "Shared tokens accepted beside the identity provider's, for a script or a health check that cannot sign in. Default: none.",
+  }),
   allowPrivateNetwork: z
     .boolean({ error: "must be true or false" })
     .optional()
@@ -1378,8 +1402,16 @@ const upstreamTokens = z
         .describe(
           `After this many days without use, a refresh token Instant MCP issued ends and the person signs in again. Default ${DEFAULT_REFRESH_TOKEN_DAYS}.`,
         ),
+      env: sharedTokenEnv
+        .optional()
+        .describe(
+          "Name of the environment variable that holds a shared token, or a list of names. A caller that sends the value of any of them is accepted without signing in. It has no account at the API, so it can list the tools and not call them. Each value must be at least 32 characters. Default: none.",
+        ),
     },
-    { error: "must be a mapping with accessTokenMinutes or refreshTokenDays" },
+    {
+      error:
+        "must be a mapping with accessTokenMinutes, refreshTokenDays or env",
+    },
   )
   .optional();
 
@@ -1412,7 +1444,8 @@ const upstreamAuth = z.strictObject({
   }),
   tokens: upstreamTokens.meta({
     title: "server.auth.tokens",
-    description: "Lifetimes of the tokens Instant MCP issues to clients.",
+    description:
+      "Lifetimes of the tokens Instant MCP issues to clients, and shared tokens accepted beside them.",
   }),
   allowPrivateNetwork: z
     .boolean({ error: "must be true or false" })
@@ -1464,6 +1497,7 @@ function upstreamAuthRef(v: z.output<typeof upstreamAuth>): UpstreamAuthRef {
         v.tokens?.accessTokenMinutes ?? DEFAULT_ACCESS_TOKEN_MINUTES,
       refreshTokenDays:
         v.tokens?.refreshTokenDays ?? DEFAULT_REFRESH_TOKEN_DAYS,
+      ...(v.tokens?.env !== undefined && { env: v.tokens.env }),
     },
     allowPrivateNetwork: v.allowPrivateNetwork,
   };
@@ -1529,6 +1563,14 @@ const serverAuth = z
             "must not also be in requiredScopes: every accepted token carries it, so it would not limit who can call a write tool",
         });
     });
+    // It would say that a shared token is limited when nothing limits it.
+    if (v.tokens?.allowWrite !== undefined && v.writeScopes.length === 0)
+      ctx.addIssue({
+        code: "custom",
+        path: ["tokens", "allowWrite"],
+        message:
+          "is only used with writeScopes: without them every accepted caller can call every tool",
+      });
     if (v.allowPrivateNetwork) return;
     for (const key of ["issuer", "resource"] as const) {
       if (v[key] !== undefined && isPlainHttp(v[key]))
@@ -1560,6 +1602,12 @@ const serverAuth = z
             requiredScopes: v.requiredScopes,
             writeScopes: v.writeScopes,
             impliedScopes: v.impliedScopes,
+            ...(v.tokens !== undefined && {
+              tokens: {
+                env: v.tokens.env,
+                allowWrite: v.tokens.allowWrite ?? false,
+              },
+            }),
             ...(v.allow !== undefined && { allow: allowRef(v.allow) }),
             allowPrivateNetwork: v.allowPrivateNetwork,
           },
@@ -2053,6 +2101,13 @@ export interface OAuthAuthRef {
    * a token that carries it is treated as carrying too. May be empty.
    */
   readonly impliedScopes: Readonly<Record<string, readonly string[]>>;
+  /** Shared tokens accepted beside the issuer's. Absent: none. */
+  readonly tokens?: {
+    /** The variables that hold them, as in {@link BearerAuthRef}. */
+    readonly env: readonly string[];
+    /** With `writeScopes`: their callers may call the write tools too. */
+    readonly allowWrite: boolean;
+  };
   /**
    * Who may call the server, compared with the claims of each token. Absent:
    * every token the issuer gives for the audience is accepted.
@@ -2141,6 +2196,11 @@ export interface UpstreamAuthRef {
   readonly tokens: {
     readonly accessTokenMinutes: number;
     readonly refreshTokenDays: number;
+    /**
+     * The variables that hold shared tokens accepted beside the issued
+     * ones. Their callers list the tools and have no account to call with.
+     */
+    readonly env?: readonly string[];
   };
   /** Allow plain http, and a provider on a private or loopback address. */
   readonly allowPrivateNetwork: boolean;

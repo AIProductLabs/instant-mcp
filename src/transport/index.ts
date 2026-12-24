@@ -50,6 +50,7 @@ export {
 export {
   requireUpstreamSecrets,
   resolveInboundAuth,
+  sharedTokenNotice,
   type InboundAuth,
 } from "./inbound.js";
 export { redactingLogger, type ToolCallLogEntry } from "./log.js";
@@ -58,6 +59,7 @@ export {
   generateToken,
   InboundAuthError,
   resolveBearerTokens,
+  SharedTokenOrSignInAuth,
   type AuthDecision,
   type AuthResult,
   type InboundAuthenticator,

@@ -1,8 +1,5 @@
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
-import {
-  MIN_SERVER_TOKEN_LENGTH,
-  type BearerAuthRef,
-} from "../config/index.js";
+import { MIN_SERVER_TOKEN_LENGTH } from "../config/index.js";
 
 /**
  * Inbound authentication cannot be set up. Messages name environment
@@ -14,16 +11,22 @@ export class InboundAuthError extends Error {
   readonly code = "invalid-server-auth";
 }
 
+/**
+ * The authorization server did not answer, or answered that it is not able
+ * to now. It may later, unlike a configuration that is wrong.
+ */
+export class IssuerUnavailableError extends InboundAuthError {}
+
 type Env = Readonly<Record<string, string | undefined>>;
 
 /**
- * Read the tokens named by `server.auth` from the environment. A variable
+ * Read the shared tokens `server.auth` names from the environment. A variable
  * that is unset or empty is skipped, so a second variable can stay listed
  * between rotations; at least one must be set. Every token that is set must
  * be at least {@link MIN_SERVER_TOKEN_LENGTH} characters long.
  */
 export function resolveBearerTokens(
-  ref: BearerAuthRef,
+  ref: { readonly type?: "bearer"; readonly env: readonly string[] },
   env: Env = process.env,
 ): readonly string[] {
   const tokens: string[] = [];
@@ -178,6 +181,42 @@ export class BearerTokenAuth implements InboundAuthenticator {
       challenge:
         outcome === "missing" ? "Bearer" : 'Bearer error="invalid_token"',
     };
+  }
+}
+
+/**
+ * Accepts a shared token, and otherwise decides as `signedIn` does. A shared
+ * token is looked for first, so its callers do not depend on an identity
+ * provider that cannot be reached. `writeChallenge` is what refuses such a
+ * caller a write tool; without it, it may call every tool.
+ */
+export class SharedTokenOrSignInAuth implements InboundAuthenticator {
+  readonly metadata?: PublicDocument;
+  readonly #shared: BearerTokenAuth;
+  readonly #signedIn: InboundAuthenticator;
+  readonly #accepted: AuthDecision;
+
+  constructor(
+    tokens: readonly string[],
+    signedIn: InboundAuthenticator,
+    writeChallenge?: string,
+  ) {
+    this.#shared = new BearerTokenAuth(tokens);
+    this.#signedIn = signedIn;
+    this.#accepted = {
+      ok: true,
+      ...(writeChallenge !== undefined && { writeChallenge }),
+    };
+    if (signedIn.metadata !== undefined) this.metadata = signedIn.metadata;
+  }
+
+  authenticate(
+    header: string | undefined,
+  ): AuthDecision | Promise<AuthDecision> {
+    // Every refusal is the other check's: it says where to sign in.
+    return this.#shared.check(header) === "ok"
+      ? this.#accepted
+      : this.#signedIn.authenticate(header);
   }
 }
 

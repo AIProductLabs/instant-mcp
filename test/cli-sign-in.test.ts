@@ -72,7 +72,10 @@ interface Deployment {
   readonly env: Record<string, string>;
 }
 
-async function deployment(allow = ["      anyone: true"]): Promise<Deployment> {
+async function deployment(
+  allow = ["      anyone: true"],
+  more: string[] = [],
+): Promise<Deployment> {
   const provider = await startUpstreamProvider();
   providers.push(provider);
   const dir = mkdtempSync(join(tmpdir(), "instant-mcp-cli-sign-in-"));
@@ -115,6 +118,7 @@ async function deployment(allow = ["      anyone: true"]): Promise<Deployment> {
       `        - clientId: ${REGISTERED_CLIENT}`,
       "          name: Registered Client",
       `          redirectUris: [${REGISTERED_REDIRECT}]`,
+      ...more,
       "    allowPrivateNetwork: true",
       "store:",
       "  path: ./people.db",
@@ -289,6 +293,47 @@ describe("serve with per-person sign-in", () => {
       .map((line) => JSON.parse(line) as Record<string, unknown>);
     expect(lines.map((line) => line["subject"])).toEqual(["1001", "1002"]);
     expect(io.err).not.toContain(d.provider.clientSecret);
+  });
+
+  it("lets a shared token list the tools and not call them, beside people", async () => {
+    const shared = "sign-in-shared-token-0123456789-abcdefg";
+    const made = await deployment(undefined, [
+      "    tokens:",
+      "      env: CI_TOKEN",
+    ]);
+    const d = { ...made, env: { ...made.env, CI_TOKEN: shared } };
+    const { io, url, real } = await serve(d);
+    expect(io.err).toContain(
+      "1 shared token is accepted too, and can list the tools and not call them\n",
+    );
+    const script = await connect(url, shared);
+    const { tools } = await script.listTools();
+    expect(tools.map((tool) => tool.name)).toEqual(["listPets"]);
+    await script.close();
+
+    const { tokens } = await signIn(d, real, { id: 1003 });
+    expect((await listPets(url, tokens.accessToken)).isError).toBe(false);
+    // After a person's call: their credential is not used for the script.
+    const asked = d.provider.server.requests.length;
+    const refused = await listPets(url, shared);
+    expect(refused.isError).toBe(true);
+    expect(refused.text).toContain("Error (credential-unavailable)");
+    expect(d.provider.server.requests).toHaveLength(asked);
+
+    expect((await ping(url, `${shared}x`)).status).toBe(401);
+    expect(io.err).not.toContain(shared);
+  });
+
+  it("does not start when the variable of its shared token is not set", async () => {
+    const d = await deployment(undefined, [
+      "    tokens:",
+      "      env: CI_TOKEN",
+    ]);
+    const io = capture();
+    expect(await run(["serve", "--config", d.config], io, { env: d.env })).toBe(
+      1,
+    );
+    expect(io.err).toContain("environment variable CI_TOKEN is not set");
   });
 
   it("renews a person's token at the provider when the API refuses it", async () => {

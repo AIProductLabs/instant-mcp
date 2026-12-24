@@ -52,7 +52,10 @@ import {
   InboundAuthError,
   REQUEST_TIMEOUT_MARGIN_MS,
   requireUpstreamSecrets,
+  resolveBearerTokens,
   resolveInboundAuth,
+  sharedTokenNotice,
+  SharedTokenOrSignInAuth,
   StdioTransportAdapter,
   toolListSize,
   toolListWarning,
@@ -741,9 +744,9 @@ downloads is another one.
 A configuration that says something no variable can say is refused, and
 nothing is printed: an operation with allowWrite: true, a response section or
 a name of its own, api.headers, http.maxCallsPerMinute, server.cors, several
-server.auth tokens, OAuth requiredScopes, writeScopes, impliedScopes, allow or
-resource, per-person sign-in (server.auth.type: upstream), a store section, or
-a credential sent another way than the OpenAPI document declares.
+server.auth tokens, OAuth requiredScopes, writeScopes, impliedScopes, tokens,
+allow or resource, per-person sign-in (server.auth.type: upstream), a store
+section, or a credential sent another way than the OpenAPI document declares.
 
 Options:
   -c, --config <path>             Configuration file (YAML or JSON)
@@ -2025,12 +2028,15 @@ async function runCommand(
   // Read before anything listens. Over stdio there is no caller to
   // authenticate, so server.auth is not read there.
   let auth: InboundAuth | undefined;
+  let sharedTokens: readonly string[] = [];
   const signIn =
     settings.auth?.type === UPSTREAM_AUTH ? settings.auth : undefined;
   if (signIn !== undefined) {
     // The authorization server is started further down, with the store.
     try {
       requireUpstreamSecrets(signIn, env);
+      if (signIn.tokens.env !== undefined)
+        sharedTokens = resolveBearerTokens({ env: signIn.tokens.env }, env);
     } catch (error) {
       if (!(error instanceof InboundAuthError)) throw error;
       io.stderr(`instant-mcp serve: ${error.message}\n`);
@@ -2038,7 +2044,9 @@ async function runCommand(
     }
   } else if (settings.auth !== undefined) {
     try {
-      auth = await resolveInboundAuth(settings.auth, env);
+      auth = await resolveInboundAuth(settings.auth, env, (line) =>
+        io.stderr(`instant-mcp serve: ${line}\n`),
+      );
       // The logger redacts them from here on.
       runtimeState(loaded.runtime).secrets.push(...auth.tokens);
     } catch (error) {
@@ -2070,7 +2078,14 @@ async function runCommand(
       return running(() => serveHttp(loaded, listen, auth, io, deps, fromEnv));
     // The loader requires a store with the mode.
     if (store === undefined) return 1;
-    const started = await startSignIn(loaded, signIn, store, env, io);
+    const started = await startSignIn(
+      loaded,
+      signIn,
+      sharedTokens,
+      store,
+      env,
+      io,
+    );
     if (started === undefined) return 1;
     return serveHttp(
       loaded,
@@ -2094,6 +2109,8 @@ async function runCommand(
 async function startSignIn(
   { runtime }: Loaded,
   auth: UpstreamAuthRef,
+  /** Accepted beside the tokens this server issues. May be empty. */
+  sharedTokens: readonly string[],
   store: FileSecretStore,
   env: Readonly<Record<string, string | undefined>>,
   io: CliIo,
@@ -2122,16 +2139,27 @@ async function startSignIn(
   }
   const state = runtimeState(runtime);
   state.personCredential = server.credentials;
-  // The logger redacts the client secret from here on.
-  state.secrets.push(...server.secrets());
+  // The logger redacts the client secret and the shared tokens from here on.
+  state.secrets.push(...server.secrets(), ...sharedTokens);
   const { allow, provider } = auth;
   return {
     auth: {
-      tokens: [],
-      check: server.check,
+      tokens: sharedTokens,
+      // A shared token names no person, so its caller has no credential at
+      // the API: it lists the tools, and each call says so.
+      check:
+        sharedTokens.length === 0
+          ? server.check
+          : new SharedTokenOrSignInAuth(sharedTokens, server.check),
       notice:
         `callers of /mcp sign in at ${provider.name} through this server, and each calls the API as themselves; ` +
-        `their tokens are kept in the store ${store.path}. Run one instance on a store`,
+        `their tokens are kept in the store ${store.path}. Run one instance on a store` +
+        (sharedTokens.length === 0
+          ? ""
+          : sharedTokenNotice(
+              sharedTokens.length,
+              "can list the tools and not call them",
+            )),
       ...(allow.anyone === true && {
         warning: `server.auth.allow.anyone: everyone ${provider.name} signs in is admitted, and gets what the API gives their own account`,
       }),
@@ -2614,6 +2642,8 @@ async function serveHttp(
   if (auth !== undefined) io.stderr(`instant-mcp serve: ${auth.notice}\n`);
   if (auth?.warning !== undefined)
     io.stderr(`instant-mcp serve: ${auth.warning}\n`);
+  if (auth?.waiting !== undefined)
+    io.stderr(`instant-mcp serve: warning: ${auth.waiting}\n`);
   if (cors !== undefined) {
     io.stderr(
       `instant-mcp serve: browser pages on ${cors.allowedOrigins.join(", ")} may call /mcp\n`,

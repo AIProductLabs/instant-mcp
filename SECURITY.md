@@ -60,7 +60,8 @@ A report is in scope when Instant MCP fails to enforce a limit it documents. Exa
 - With `server.auth.type: oauth`: having a token accepted that is expired, forged, signed with
   an algorithm that is not public-key, or issued by another issuer or for another audience; or
   making Instant MCP send a caller's access token to the upstream API; or, with
-  `server.auth.writeScopes`, calling a write tool with a token that lacks one of those scopes.
+  `server.auth.writeScopes`, calling a write tool with a token that lacks one of those scopes, or with a shared token of
+  `server.auth.tokens` while `tokens.allowWrite` is not `true`.
 - Code execution, or exhaustion of memory, CPU, or disk, caused by a crafted OpenAPI document.
 - With an MCP server as the upstream (`api.mcp`):
   - Calling a tool of the MCP server that is not in the allowlist, or a tool whose entry has

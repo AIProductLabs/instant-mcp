@@ -144,6 +144,21 @@ describe("parseConfig: server", () => {
     });
   });
 
+  it("accepts shared tokens beside oauth", () => {
+    const tokens = (value: unknown, more: object = {}) => {
+      const { auth } = parse({
+        auth: { ...OAUTH, ...more, tokens: value },
+      }).server;
+      return auth?.type === "oauth" ? auth.tokens : undefined;
+    };
+    expect(tokens({ env: "T1" })).toEqual({ env: ["T1"], allowWrite: false });
+    expect(tokens({ env: ["T1", "T2"] })?.env).toEqual(["T1", "T2"]);
+    expect(
+      tokens({ env: "T1", allowWrite: true }, { writeScopes: ["mcp:write"] }),
+    ).toEqual({ env: ["T1"], allowWrite: true });
+    expect(tokens(undefined)).toBeUndefined();
+  });
+
   it.each([
     { subjects: ["auth0|1", "2"] },
     { claims: { org_id: "org_123", staff: true, level: 2 } },
@@ -255,6 +270,18 @@ describe("parseConfig: server", () => {
       "server.auth.allowPrivateNetwork",
     ],
     [{ ...OAUTH, env: "T" }, "server.auth"],
+    [{ ...OAUTH, tokens: {} }, "server.auth.tokens.env"],
+    [{ ...OAUTH, tokens: { env: [] } }, "server.auth.tokens.env"],
+    [{ ...OAUTH, tokens: { env: ["T", "T"] } }, "server.auth.tokens.env"],
+    [
+      { ...OAUTH, tokens: { env: "T", accessTokenMinutes: 15 } },
+      "server.auth.tokens",
+    ],
+    // Without writeScopes nothing limits a write, whatever this says.
+    [
+      { ...OAUTH, tokens: { env: "T", allowWrite: false } },
+      "server.auth.tokens.allowWrite",
+    ],
     [{ ...OAUTH, clientSecret: "x" }, "server.auth"],
   ])("rejects oauth %j", (auth, path) => {
     let error: unknown;

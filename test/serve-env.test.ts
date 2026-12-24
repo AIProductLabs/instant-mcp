@@ -989,6 +989,19 @@ describe("env --config", () => {
       "server.auth.requiredScopes",
     ],
     [
+      "shared tokens beside OAuth",
+      [
+        "server:",
+        "  transport: http",
+        "  auth:",
+        "    type: oauth",
+        "    issuer: https://login.example.com/",
+        "    audience: https://mcp.example.com/mcp",
+        "    tokens: { env: CI_TOKEN }",
+      ],
+      "server.auth.tokens",
+    ],
+    [
       "an OAuth scope for writes",
       [
         "server:",

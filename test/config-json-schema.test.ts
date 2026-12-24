@@ -233,6 +233,15 @@ describe("the schema and the loader agree", () => {
         allowPrivateNetwork: true,
       }),
     }),
+    "shared tokens beside inbound oauth": base({
+      server: oauth({
+        writeScopes: ["mcp:write"],
+        tokens: { env: ["CI_TOKEN", "CI_TOKEN_NEXT"], allowWrite: true },
+      }),
+    }),
+    "shared tokens beside per-person sign-in": upstream({
+      tokens: { env: "CI_TOKEN" },
+    }),
     "inbound oauth for some callers": base({
       server: oauth({
         allow: { subjects: ["1"], claims: { groups: "ops", staff: true } },
@@ -297,6 +306,12 @@ describe("the schema and the loader agree", () => {
     Object.fromEntries(Object.entries(base()).filter(([k]) => k !== field));
   const rejected: Record<string, unknown> = {
     "an unknown kind of tool names": base({ tools: { names: "loose" } }),
+    "shared tokens beside oauth without a variable": base({
+      server: oauth({ tokens: {} }),
+    }),
+    "a lifetime for tokens beside oauth": base({
+      server: oauth({ tokens: { env: "CI_TOKEN", refreshTokenDays: 1 } }),
+    }),
     "a document that is not a mapping": ["version"],
     "a missing version": without("version"),
     "another version": base({ version: 2 }),
