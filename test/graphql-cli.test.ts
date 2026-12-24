@@ -213,6 +213,97 @@ describe("init --graphql", () => {
     );
   });
 
+  /** The arguments of the `operations` command init printed. */
+  const printedOperations = (out: string): string[] => {
+    const command = /as a tool first: instant-mcp (operations .*)$/m.exec(out);
+    return (command?.[1] ?? "").split(" ");
+  };
+
+  it("prints an operations command that runs as it is with --schema-url", async () => {
+    const server = await upstream({ token: "s3cret-token" });
+    const dir = tempDir();
+    const made = await cli([
+      "init",
+      "--graphql",
+      server.url,
+      "--schema-url",
+      server.schemaUrl,
+      "--token-env",
+      "GQL_TOKEN",
+      "--out",
+      dir,
+      "--allow-private-network",
+      "--max-document-bytes",
+      "6000000",
+    ]);
+    expect(made.status, made.err).toBe(0);
+    const printed = printedOperations(made.out);
+    expect(printed).toEqual([
+      "operations",
+      "--graphql",
+      server.url,
+      "--schema-url",
+      server.schemaUrl,
+      "--documents",
+      join(dir, "127.0.0.1.graphql"),
+      "--allow-private-network",
+      "--max-document-bytes",
+      "6000000",
+    ]);
+    writeFileSync(join(dir, "127.0.0.1.graphql"), OPERATIONS);
+    // No credential is set.
+    const listed = await cli(printed);
+    expect(listed.status, listed.err).toBe(0);
+    expect(server.requests.map((r) => `${r.method} ${r.path}`)).toEqual([
+      "GET /schema.graphql",
+      "GET /schema.graphql",
+    ]);
+  });
+
+  it("prints an operations command that names the token's variable without --schema-url", async () => {
+    const server = await upstream({ token: "s3cret-token" });
+    const dir = tempDir();
+    const deps = { env: { GQL_TOKEN: "s3cret-token" } };
+    const made = await cli(
+      [
+        "init",
+        "--graphql",
+        server.url,
+        "--token-env",
+        "GQL_TOKEN",
+        "--out",
+        dir,
+        "--allow-private-network",
+      ],
+      deps,
+    );
+    expect(made.status, made.err).toBe(0);
+    expect(made.out).not.toContain("s3cret-token");
+    writeFileSync(join(dir, "127.0.0.1.graphql"), OPERATIONS);
+    const listed = await cli(printedOperations(made.out), deps);
+    expect(listed.status, listed.err).toBe(0);
+  });
+
+  it("quotes what the shell would split in the operations command", async () => {
+    const server = await upstream();
+    const dir = join(tempDir(), "my api");
+    const made = await cli(
+      [
+        "init",
+        "--graphql",
+        server.url,
+        "--out",
+        dir,
+        "--allow-private-network",
+      ],
+      { platform: "linux" },
+    );
+    expect(made.status, made.err).toBe(0);
+    expect(made.out).toContain(
+      `--documents '${join(dir, "127.0.0.1.graphql")}' `,
+    );
+  });
+
   it("does not follow a redirect with the credential", async () => {
     const server = await upstream({ redirectTo: "/elsewhere" });
     const made = await cli([
