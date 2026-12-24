@@ -522,6 +522,13 @@ Store /var/lib/instant-mcp/store.db: 0 person(s)
 What is kept, and how it is encrypted, is in
 [What per-person sign-in keeps](../configuration.md#what-per-person-sign-in-keeps).
 
+### A caller that cannot sign in
+
+`server.auth.tokens.env` names variables that hold shared tokens, for example for a health check
+that lists the tools. Such a caller has no account at the API, so every call it makes is answered
+`Error (credential-unavailable)`. See
+[Shared tokens beside sign-in](../configuration.md#shared-tokens-beside-sign-in).
+
 ### One instance
 
 Run one server on a store. A sign-in in progress is held in the memory of the instance that

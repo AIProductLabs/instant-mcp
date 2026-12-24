@@ -616,6 +616,39 @@
                     "description": "The scopes that the scope named by the key implies. At least one."
                   }
                 },
+                "tokens": {
+                  "title": "server.auth.tokens",
+                  "description": "Shared tokens accepted beside the identity provider's, for a script or a health check that cannot sign in. Default: none.",
+                  "type": "object",
+                  "properties": {
+                    "env": {
+                      "description": "Name of the environment variable that holds a shared token, or a list of names. A caller that sends the value of any of them is accepted without signing in. Each value must be at least 32 characters. The token itself never goes in this file.",
+                      "anyOf": [
+                        {
+                          "type": "string",
+                          "pattern": "^[A-Za-z_][A-Za-z0-9_]*$"
+                        },
+                        {
+                          "minItems": 1,
+                          "type": "array",
+                          "items": {
+                            "type": "string",
+                            "pattern": "^[A-Za-z_][A-Za-z0-9_]*$"
+                          },
+                          "uniqueItems": true
+                        }
+                      ]
+                    },
+                    "allowWrite": {
+                      "description": "With writeScopes: true lets a caller with a shared token call the write tools too. Default false. Only with writeScopes; without them every accepted caller can call every tool.",
+                      "type": "boolean"
+                    }
+                  },
+                  "required": [
+                    "env"
+                  ],
+                  "additionalProperties": false
+                },
                 "allowPrivateNetwork": {
                   "default": false,
                   "description": "Set true only for an identity provider on your own network or a local one. It allows the issuer to use plain http and a private, loopback, or link-local address.",
@@ -884,7 +917,7 @@
                 },
                 "tokens": {
                   "title": "server.auth.tokens",
-                  "description": "Lifetimes of the tokens Instant MCP issues to clients.",
+                  "description": "Lifetimes of the tokens Instant MCP issues to clients, and shared tokens accepted beside them.",
                   "type": "object",
                   "properties": {
                     "accessTokenMinutes": {
@@ -900,6 +933,24 @@
                       "type": "integer",
                       "exclusiveMinimum": 0,
                       "maximum": 365
+                    },
+                    "env": {
+                      "description": "Name of the environment variable that holds a shared token, or a list of names. A caller that sends the value of any of them is accepted without signing in. It has no account at the API, so it can list the tools and not call them. Each value must be at least 32 characters. Default: none.",
+                      "anyOf": [
+                        {
+                          "type": "string",
+                          "pattern": "^[A-Za-z_][A-Za-z0-9_]*$"
+                        },
+                        {
+                          "minItems": 1,
+                          "type": "array",
+                          "items": {
+                            "type": "string",
+                            "pattern": "^[A-Za-z_][A-Za-z0-9_]*$"
+                          },
+                          "uniqueItems": true
+                        }
+                      ]
                     }
                   },
                   "additionalProperties": false

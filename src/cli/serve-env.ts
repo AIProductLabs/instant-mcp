@@ -383,6 +383,10 @@ export async function envCommand(
       problems.push(
         "server.auth.impliedScopes: no variable states which scopes imply others",
       );
+    if (server.auth.tokens !== undefined)
+      problems.push(
+        "server.auth.tokens: no variable adds a shared token to OAuth; from the environment it is one or the other",
+      );
     if (server.auth.resource !== server.auth.audience)
       problems.push(
         "server.auth.resource: no variable states a resource that differs from the audience",

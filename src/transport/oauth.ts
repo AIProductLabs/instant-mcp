@@ -16,6 +16,7 @@ import { quote, sanitizeLine } from "../openapi/sanitize.js";
 import {
   bearerToken,
   InboundAuthError,
+  IssuerUnavailableError,
   type AuthDecision,
   type InboundAuthenticator,
   type PublicDocument,
@@ -85,6 +86,12 @@ export interface OAuthTokenAuthOptions {
   readonly minKeyRefreshMs?: number;
   readonly maxKeyAgeMs?: number;
   readonly clockToleranceSeconds?: number;
+  /**
+   * Told, as one line without a secret, when keys that {@link
+   * OAuthTokenAuth.startOrWait} could not load are loaded, and why when a
+   * later attempt fails for another reason than the last one.
+   */
+  readonly notify?: (message: string) => void;
 }
 
 /**
@@ -122,7 +129,10 @@ export class OAuthTokenAuth implements InboundAuthenticator {
   readonly #maxKeyAgeMs: number;
   readonly #clockToleranceSeconds: number;
   readonly #metadataUrl: string;
+  readonly #notify: (message: string) => void;
 
+  /** Why the keys were not loaded, as last told. */
+  #waitingFor: string | undefined;
   #jwksUrl: URL | undefined;
   #keys: JWTVerifyGetKey | undefined;
   #keysLoadedAt = 0;
@@ -144,6 +154,7 @@ export class OAuthTokenAuth implements InboundAuthenticator {
       options.httpClient ??
       new NodeHttpClient({ allowPrivateNetwork: this.#allowPrivateNetwork });
     this.#now = options.now ?? Date.now;
+    this.#notify = options.notify ?? (() => undefined);
     this.#fetchTimeoutMs =
       options.fetchTimeoutMs ?? DEFAULT_AUTH_FETCH_TIMEOUT_MS;
     this.#minKeyRefreshMs =
@@ -185,8 +196,39 @@ export class OAuthTokenAuth implements InboundAuthenticator {
    * the URL and the reason.
    */
   async start(): Promise<void> {
-    this.#jwksUrl = await this.#discover();
     await this.#loadKeys();
+  }
+
+  /**
+   * As {@link start}, for a server that has other callers to serve: when the
+   * authorization server cannot be reached, resolves to the reason instead
+   * of throwing. Every access token is then refused, and one that arrives
+   * makes this class try again, at most once in `minKeyRefreshMs`. A reason
+   * that waiting does not mend, such as another issuer's metadata, is thrown.
+   */
+  async startOrWait(): Promise<string | undefined> {
+    try {
+      await this.start();
+      return undefined;
+    } catch (error) {
+      if (!(error instanceof IssuerUnavailableError)) throw error;
+      this.#waitingFor = error.message;
+      return error.message;
+    }
+  }
+
+  /**
+   * The challenge that refuses a write to a caller with a shared token, who
+   * has no scopes. Undefined without `writeScopes`.
+   */
+  get sharedTokenWriteChallenge(): string | undefined {
+    return this.#writeScopes.length === 0
+      ? undefined
+      : this.#challenge(
+          this.#allScopes,
+          "insufficient_scope",
+          "a shared token may not call write operations",
+        );
   }
 
   async authenticate(header: string | undefined): Promise<AuthDecision> {
@@ -198,7 +240,16 @@ export class OAuthTokenAuth implements InboundAuthenticator {
         "invalid_token",
         "the Authorization header is not a bearer token",
       );
-    if (this.#keys === undefined) throw new Error("start() has not completed");
+    if (this.#keys === undefined) {
+      if (this.#waitingFor === undefined)
+        throw new Error("start() has not completed");
+      if (!(await this.#refresh()))
+        return this.#refuse(
+          401,
+          "invalid_token",
+          "the identity provider's keys are not loaded yet",
+        );
+    }
 
     // A key the issuer has withdrawn must stop being trusted. If the
     // download fails, the keys already held stay in use.
@@ -277,8 +328,25 @@ export class OAuthTokenAuth implements InboundAuthenticator {
     this.#lastAttemptAt = this.#now();
     this.#refreshing = this.#loadKeys()
       .then(
-        () => true,
-        () => false,
+        () => {
+          if (this.#waitingFor !== undefined)
+            this.#notify(
+              `the keys of ${this.#issuer} are loaded; its access tokens are accepted now`,
+            );
+          this.#waitingFor = undefined;
+          return true;
+        },
+        (error: unknown) => {
+          const reason =
+            error instanceof InboundAuthError
+              ? error.message
+              : "unexpected error";
+          if (this.#waitingFor !== undefined && this.#waitingFor !== reason) {
+            this.#waitingFor = reason;
+            this.#notify(`access tokens are still refused: ${reason}`);
+          }
+          return false;
+        },
       )
       .finally(() => {
         this.#refreshing = undefined;
@@ -287,7 +355,7 @@ export class OAuthTokenAuth implements InboundAuthenticator {
   }
 
   async #loadKeys(): Promise<void> {
-    const url = this.#jwksUrl as URL;
+    const url = (this.#jwksUrl ??= await this.#discover());
     const document = await this.#getJson(url);
     try {
       this.#keys = createLocalJWKSet(document as unknown as JSONWebKeySet);
@@ -313,6 +381,10 @@ export class OAuthTokenAuth implements InboundAuthenticator {
       `${issuer.origin}${path}/.well-known/openid-configuration`,
     ];
     let reason = "";
+    // Whether waiting may help: an address did not answer, and none of the
+    // others gave metadata that is wrong.
+    let unavailable = false;
+    let wrong = false;
     for (const candidate of candidates) {
       const url = new URL(candidate);
       let document: Record<string, unknown>;
@@ -320,10 +392,16 @@ export class OAuthTokenAuth implements InboundAuthenticator {
         document = await this.#getJson(url);
       } catch (error) {
         if (!(error instanceof InboundAuthError)) throw error;
+        // Said in place of another address's "not found".
+        if (error instanceof IssuerUnavailableError && !unavailable && !wrong) {
+          unavailable = true;
+          reason = error.message;
+        }
         reason ||= error.message;
         continue;
       }
       if (document["issuer"] !== this.#issuer) {
+        wrong = true;
         const named = sanitizeLine(document["issuer"], 200);
         // This is the answer the operator needs, so it replaces "not found".
         reason =
@@ -334,6 +412,7 @@ export class OAuthTokenAuth implements InboundAuthenticator {
       }
       const jwksUri = document["jwks_uri"];
       if (typeof jwksUri !== "string") {
+        wrong = true;
         reason = `server.auth: ${display(url)} has no jwks_uri`;
         continue;
       }
@@ -341,16 +420,17 @@ export class OAuthTokenAuth implements InboundAuthenticator {
       this.#checkUrl(jwksUrl, "the issuer's jwks_uri");
       return jwksUrl;
     }
-    throw new InboundAuthError(
-      `cannot read the authorization server's metadata: ${reason.replace(/^server\.auth: /, "")}`,
-    );
+    const message = `cannot read the authorization server's metadata: ${reason.replace(/^server\.auth: /, "")}`;
+    throw unavailable && !wrong
+      ? new IssuerUnavailableError(message)
+      : new InboundAuthError(message);
   }
 
   /** One bounded GET that must answer 200 with a JSON object. */
   async #getJson(url: URL): Promise<Record<string, unknown>> {
     this.#checkUrl(url, display(url));
-    const fail = (why: string) =>
-      new InboundAuthError(`server.auth: ${display(url)}: ${why}`);
+    const fail = (why: string, Kind = InboundAuthError) =>
+      new Kind(`server.auth: ${display(url)}: ${why}`);
     let response;
     try {
       response = await this.#client.send({
@@ -372,10 +452,19 @@ export class OAuthTokenAuth implements InboundAuthenticator {
           ? "the address is private, loopback, link-local, or reserved; " +
               "set server.auth.allowPrivateNetwork to allow it"
           : error.message,
+        error.code === "blocked-destination"
+          ? InboundAuthError
+          : IssuerUnavailableError,
       );
     }
     // Redirects are not followed: the keys come from where the issuer says.
-    if (response.status !== 200) throw fail(`answered HTTP ${response.status}`);
+    if (response.status !== 200)
+      throw fail(
+        `answered HTTP ${response.status}`,
+        response.status >= 500 || response.status === 429
+          ? IssuerUnavailableError
+          : InboundAuthError,
+      );
     if (response.truncated)
       throw fail(`is larger than ${MAX_AUTH_DOCUMENT_BYTES} bytes`);
     let document: unknown;

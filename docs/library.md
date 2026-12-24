@@ -283,7 +283,7 @@ Two rules replace the one `serve` applies when it listens:
 
 Your server keeps its own limits: set `headersTimeout` and `requestTimeout` on it as you would for any handler, and close it yourself on shutdown.
 
-It rejects with `InboundAuthError` when `server.auth` cannot be set up: a token variable that is not set in `env`, a token shorter than 32 characters, or an OAuth issuer whose metadata cannot be read.
+It rejects with `InboundAuthError` when `server.auth` cannot be set up: a token variable that is not set in `env`, a token shorter than 32 characters, or an OAuth issuer whose metadata cannot be read. With shared tokens beside OAuth (`server.auth.tokens`), an issuer that cannot be reached does not reject: the handler accepts the shared tokens, and refuses access tokens until the issuer answers.
 
 ## The Lambda entry
 

@@ -64,6 +64,92 @@ async function startError(options: OAuthTokenAuthOptions): Promise<string> {
   throw new Error("start() did not fail");
 }
 
+describe("OAuthTokenAuth: an issuer that cannot be reached", () => {
+  async function waiting(status: () => number) {
+    const auth = await authServer();
+    const said: string[] = [];
+    let now = Date.now();
+    let issuer = "";
+    const front = await startServer((_req, res) => {
+      res.statusCode = status();
+      res.setHeader("content-type", "application/json");
+      res.end(JSON.stringify({ issuer, jwks_uri: auth.jwksUri }));
+    });
+    servers.push(front);
+    issuer = front.origin;
+    const check = new OAuthTokenAuth({
+      issuer,
+      audience: TEST_AUDIENCE,
+      allowPrivateNetwork: true,
+      now: () => now,
+      notify: (line) => said.push(line),
+    });
+    const token = bearer(await auth.sign({ iss: issuer }));
+    return {
+      check,
+      token,
+      front,
+      said,
+      later: (ms: number) => void (now += ms),
+    };
+  }
+
+  it("refuses tokens, and tries again at most once a minute", async () => {
+    let status = 503;
+    const { check, token, front, said, later } = await waiting(() => status);
+    expect(await check.startOrWait()).toContain("answered HTTP 503");
+    const decision = refused(await check.authenticate(token));
+    expect(decision.status).toBe(401);
+    expect(decision.challenge).toContain(
+      "the identity provider's keys are not loaded yet",
+    );
+    const asked = front.requests.length;
+    status = 200;
+    await Promise.all([
+      check.authenticate(token),
+      check.authenticate(bearer("made-up")),
+    ]);
+    expect(front.requests).toHaveLength(asked);
+    later(60_000);
+    expect((await check.authenticate(token)).ok).toBe(true);
+    expect(said).toEqual([expect.stringContaining("are loaded")]);
+  });
+
+  it("says when what keeps the keys away changes, once", async () => {
+    let status = 429;
+    const { check, token, said, later } = await waiting(() => status);
+    expect(await check.startOrWait()).toContain("answered HTTP 429");
+    status = 404;
+    for (let i = 0; i < 2; i++) {
+      expect((await check.authenticate(token)).ok).toBe(false);
+      later(60_000);
+    }
+    expect(said).toEqual([expect.stringContaining("answered HTTP 404")]);
+  });
+
+  it("waits for an address where nothing listens, and not for a wrong answer", async () => {
+    const closed = await startServer((_req, res) => res.end());
+    await closed.close();
+    const options = { audience: TEST_AUDIENCE, allowPrivateNetwork: true };
+    expect(
+      await new OAuthTokenAuth({
+        ...options,
+        issuer: closed.origin,
+      }).startOrWait(),
+    ).toContain("cannot read the authorization server's metadata");
+
+    const { check } = await waiting(() => 404);
+    await expect(check.startOrWait()).rejects.toBeInstanceOf(InboundAuthError);
+    const auth = await authServer();
+    await expect(
+      new OAuthTokenAuth({
+        ...options,
+        issuer: `${auth.issuer}/`,
+      }).startOrWait(),
+    ).rejects.toThrow("must be that value exactly");
+  });
+});
+
 describe("OAuthTokenAuth: accepted tokens", () => {
   it("accepts a token for this audience and reports its subject", async () => {
     const auth = await authServer();

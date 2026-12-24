@@ -79,7 +79,10 @@ server:
 | `writeScopes`    | Scopes a token must carry as well to call a write tool. Leave it out and everyone who signs in can call every tool. See [A separate scope for write tools](#a-separate-scope-for-write-tools). |
 | `impliedScopes`  | Only when your provider has a broader scope that includes one you require. See [Scopes](#scopes).                                                                                                                 |
 
-Nothing here is a secret, and no environment variable is needed for it.
+| `tokens`         | Shared tokens accepted as well, for callers that cannot sign in. See [Let a script in with a shared token](#let-a-script-in-with-a-shared-token). |
+
+Nothing here is a secret, and no environment variable is needed for it, except the ones `tokens`
+names.
 
 Keep `host: 0.0.0.0` (or another address that is not loopback) even when the proxy runs on the
 same machine. A server that listens on `127.0.0.1` only answers requests addressed to `localhost`
@@ -510,6 +513,58 @@ with an account that must not have it.
 - **It needs OAuth.** A shared token (`type: bearer`) carries no scopes, and `writeScopes` is
   refused there. Over stdio there is no token at all.
 
+### Let a script in with a shared token
+
+A script, a scheduled job or a health check cannot open a sign-in page. Name a variable that holds
+a token for it, beside the identity provider:
+
+```yaml
+auth:
+  type: oauth
+  issuer: https://auth.example.com/
+  audience: https://mcp.example.com/mcp
+  tokens:
+    env: [CI_TOKEN]
+```
+
+Make the token with `npx instant-mcp token`, set `CI_TOKEN` to it in the server's environment, and
+restart. The script sends it as `Authorization: Bearer <token>`:
+
+```sh
+curl -s -X POST https://mcp.example.com/mcp \
+  -H "Authorization: Bearer $CI_TOKEN" \
+  -H "Content-Type: application/json" \
+  -H "Accept: application/json, text/event-stream" \
+  -d '{"jsonrpc":"2.0","id":1,"method":"tools/list"}'
+```
+
+The answer is the tool list. At startup, `serve` says how many shared tokens it accepts:
+
+```text
+instant-mcp serve: callers of /mcp must send an access token from https://auth.example.com/; 1 shared token is accepted too, and may call every tool
+```
+
+- **Writes.** With [`writeScopes`](#a-separate-scope-for-write-tools), a shared token cannot call a
+  write tool. Add `allowWrite: true` under `tokens` to let it.
+- **It does not need the identity provider.** If the provider cannot be reached when the server
+  starts, the server starts with a warning and accepts the shared token. People are refused until
+  the provider answers again; no restart is needed.
+- **The log cannot say who used it.** Its calls have no `subject`.
+
+Every rule is in
+[Shared tokens beside sign-in](../configuration.md#shared-tokens-beside-sign-in).
+
+### Move from a shared token
+
+A server that has `type: bearer` can go over to sign-in without cutting off its clients at once:
+
+1. Change `server.auth` to `type: oauth`, and put the variable you had in `env` under `tokens.env`.
+   Restart. The clients that send the token go on working. If you set `writeScopes` and those
+   clients call write tools, set `tokens.allowWrite: true` too.
+2. Move the clients to sign-in one by one. A call without `subject` in the
+   [log](read-the-logs.md) came from a client that still sends the token.
+3. Remove `tokens` and restart. The token stops working.
+
 ## Check that it worked
 
 Without a token the server answers `401` and says where the metadata is:
@@ -549,6 +604,8 @@ A refused token gets a reason in the same header:
 | 401    | `invalid_token`      | `the token was not signed with a key of the issuer` | The key is not in the provider's key set.                                         |
 | 401    | `invalid_token`      | `the token's signature is not valid`                | The token was changed, or signed with a different key that has the same key id.   |
 | 401    | `invalid_token`      | `the token is not valid`                            | Not a JWT (an opaque token), or no `exp`.                                         |
+| 401    | `invalid_token`      | `the identity provider's keys are not loaded yet`   | The provider could not be reached since the server started. Only with [`tokens`](#let-a-script-in-with-a-shared-token). The server's stderr has the reason. |
+| 403    | `insufficient_scope` | `a shared token may not call write operations`      | `writeScopes` is set and the caller sent a shared token. Set `tokens.allowWrite: true` to allow it. |
 | 403    | `insufficient_scope` | `the token does not carry a required scope`         | The provider did not grant a scope in `requiredScopes`, or it granted a broader one that is not in [`impliedScopes`](#scopes). |
 | 403    | `insufficient_scope` | `the token does not carry a scope required for write operations` | The call names a write tool and the token lacks a scope in [`writeScopes`](#a-separate-scope-for-write-tools). Read tools work with the same token. |
 
