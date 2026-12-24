@@ -5,6 +5,6 @@
   "private": true,
   "type": "module",
   "dependencies": {
-    "instant-mcp": "0.13.0"
+    "instant-mcp": "0.14.0"
   }
 }
