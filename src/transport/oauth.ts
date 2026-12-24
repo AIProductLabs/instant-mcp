@@ -12,7 +12,9 @@ import {
   NodeHttpClient,
   type HttpClient,
 } from "../executor/index.js";
+import type { UpstreamAllow } from "../config/index.js";
 import { quote, sanitizeLine } from "../openapi/sanitize.js";
+import { admitsToken } from "./allow.js";
 import {
   bearerToken,
   InboundAuthError,
@@ -74,6 +76,11 @@ export interface OAuthTokenAuthOptions {
    */
   readonly impliedScopes?: Readonly<Record<string, readonly string[]>>;
   /**
+   * Who may call the server, compared with the token's claims. Default:
+   * whoever holds an accepted token.
+   */
+  readonly allow?: UpstreamAllow;
+  /**
    * Allow the authorization server on plain http and on private, loopback
    * and link-local addresses. Default false.
    */
@@ -101,7 +108,8 @@ export interface OAuthTokenAuthOptions {
  *
  * A token is a JWT. It is accepted when its signature verifies against a key
  * the issuer publishes, its `iss` is the configured issuer, it has not
- * expired, its `aud` names this server, and it carries every required scope.
+ * expired, its `aud` names this server, `allow` admits its claims, and it
+ * carries every required scope.
  * With `writeScopes`, a token that lacks one of them is still accepted, and
  * the decision carries the challenge that refuses a call to a write tool;
  * the HTTP transport sends it once it has read which tool is called.
@@ -121,6 +129,7 @@ export class OAuthTokenAuth implements InboundAuthenticator {
   /** What a write needs: the required scopes, then the write scopes. */
   readonly #allScopes: readonly string[];
   readonly #implied: ReadonlyMap<string, readonly string[]>;
+  readonly #allow: UpstreamAllow | undefined;
   readonly #allowPrivateNetwork: boolean;
   readonly #client: HttpClient;
   readonly #now: () => number;
@@ -143,6 +152,7 @@ export class OAuthTokenAuth implements InboundAuthenticator {
   /** Throws {@link InboundAuthError} for an issuer or resource that is not a URL. */
   constructor(options: OAuthTokenAuthOptions) {
     this.#allowPrivateNetwork = options.allowPrivateNetwork ?? false;
+    this.#allow = options.allow;
     this.#issuer = options.issuer;
     this.#audience = options.audience;
     this.#scopes = options.requiredScopes ?? [];
@@ -269,6 +279,11 @@ export class OAuthTokenAuth implements InboundAuthenticator {
     } catch (error) {
       return this.#refuse(401, "invalid_token", describe(error));
     }
+
+    // Before the scopes: a person who is not admitted must not be sent to
+    // sign in again for a scope that would not let them in.
+    if (this.#allow !== undefined && !admitsToken(this.#allow, payload))
+      return { ok: false, status: 403 };
 
     const granted = withImplied(scopesOf(payload), this.#implied);
     if (!this.#scopes.every((scope) => granted.has(scope)))

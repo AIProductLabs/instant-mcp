@@ -102,8 +102,13 @@ export type AuthDecision =
   | {
       readonly ok: false;
       readonly status: 401 | 403;
-      /** The value of the `WWW-Authenticate` header. */
-      readonly challenge: string;
+      /**
+       * The value of the `WWW-Authenticate` header. Absent when the caller
+       * is known and `server.auth.allow` does not admit them: another token
+       * for the same person would be refused too, so nothing may ask the
+       * client to sign in again.
+       */
+      readonly challenge?: string;
     };
 
 /** A document the HTTP transport serves without authentication. */

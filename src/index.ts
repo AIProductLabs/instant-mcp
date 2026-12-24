@@ -39,6 +39,7 @@ export type {
   ServerTransport,
   ToolMode,
   ToolSettings,
+  UpstreamAllow,
 } from "./config/index.js";
 
 // API descriptions.

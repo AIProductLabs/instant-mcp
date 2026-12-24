@@ -692,11 +692,11 @@ describe("existing configurations", () => {
             type: "oauth",
             issuer: "https://login.example.com/",
             audience: "https://mcp.example.com/mcp",
-            allow: { anyone: true },
+            publicUrl: "https://mcp.example.com/mcp",
           },
         },
       }),
-    ).toEqual(["server.auth: unknown field 'allow'"]);
+    ).toEqual(["server.auth: unknown field 'publicUrl'"]);
   });
 });
 

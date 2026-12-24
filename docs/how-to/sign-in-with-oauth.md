@@ -36,10 +36,10 @@ tools.
 To have the API called with each person's own account instead (their GitHub or Google token),
 see [Let each person call the API as themselves](call-the-api-as-each-person.md).
 
-**Anyone your identity provider will give a token for this audience can call every tool.**
-Instant MCP checks that a token is genuine, has not expired, and was issued for this server. It
-does not check who the person is. Who can get a token is decided at the identity provider, and
-the provider's defaults often let anyone in: see
+**Unless you say who may call the server, anyone your identity provider will give a token for
+this audience can call every tool.** Instant MCP checks that a token is genuine, has not expired,
+and was issued for this server. It checks who the person is only with `server.auth.allow`. Who can
+get a token is decided at the identity provider, and the provider's defaults often let anyone in: see
 [Decide who can sign in](#3-decide-who-can-sign-in) before the server can be reached from the
 internet.
 
@@ -104,7 +104,7 @@ instant-mcp serve: callers of /mcp must send an access token from https://auth.e
 At startup the server reads the provider's metadata and downloads its signing keys. If it
 cannot, it exits with the reason; see [If it does not start](#if-it-does-not-start).
 
-Without `requiredScopes` there is one more line, as a reminder of what is accepted:
+Without `requiredScopes` and `allow` there is one more line, as a reminder of what is accepted:
 
 ```text
 instant-mcp serve: no requiredScopes: every token https://auth.example.com/ issues for https://mcp.example.com/mcp is accepted; restrict who can sign in at the identity provider
@@ -125,7 +125,7 @@ With both on, any person on the internet can add your server's URL to a client, 
 account, and call every tool with your upstream credential. A new Auth0 tenant is in this state.
 `requiredScopes` does not close it, because the provider grants the scope to whoever signs in.
 
-Close it at the provider, in one of these ways:
+Close it at the provider, in one of these ways, or [in this server's configuration](#say-who-may-call-in-the-configuration):
 
 | Way                                  | What it means                                                                                                                         |
 | ------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------- |
@@ -136,8 +136,37 @@ Close it at the provider, in one of these ways:
 The [Auth0 example](#worked-example-auth0) has the steps for Auth0. Afterwards,
 [check it with an account that should not get in](#check-who-is-refused).
 
-Instant MCP has no list of allowed people of its own. Access is decided in one place, the
-identity provider.
+#### Say who may call in the configuration
+
+When the provider serves a whole company, or cannot refuse a person for one audience, name the
+callers with `allow`. It is compared with the claims of each access token:
+
+```yaml
+server:
+  auth:
+    type: oauth
+    issuer: https://auth.example.com/
+    audience: https://mcp.example.com/mcp
+    allow:
+      claims:
+        org_id: org_123 # everyone in this organization
+```
+
+| Setting | Who is admitted |
+| --- | --- |
+| `claims: { org_id: org_123 }` | Tokens whose `org_id` is exactly that. |
+| `claims: { groups: weather-team }` | Tokens whose `groups` is that text, or a list that has it as a member. |
+| `claims: { org_id: org_123, groups: weather-team }` | Tokens that satisfy both. |
+| `subjects: ["auth0\|6650f1c2a9"]` | Tokens with one of these `sub` claims. Write a number in quotes. |
+
+- **The claim must be in the access token.** Many providers put `groups` or an email address only
+  in the ID token until you add them to the access token. Choose claims that the provider sets and
+  people cannot edit in their own profile.
+- **Anyone else gets `403`,** with no request to sign in again, and the log has a line with
+  `"errorCode":"caller-not-allowed"` that does not say who it was. Look for the sign-in in the
+  provider's log to find the person.
+- **Restart the server after you change `allow`.** Removing a subject shuts them out from then on.
+  A change to a person's groups at the provider counts once their token is renewed.
 
 ### 4. Route the public URL to it
 
@@ -606,6 +635,7 @@ A refused token gets a reason in the same header:
 | 401    | `invalid_token`      | `the token is not valid`                            | Not a JWT (an opaque token), or no `exp`.                                         |
 | 401    | `invalid_token`      | `the identity provider's keys are not loaded yet`   | The provider could not be reached since the server started. Only with [`tokens`](#let-a-script-in-with-a-shared-token). The server's stderr has the reason. |
 | 403    | `insufficient_scope` | `a shared token may not call write operations`      | `writeScopes` is set and the caller sent a shared token. Set `tokens.allowWrite: true` to allow it. |
+| 403    | none, and no `WWW-Authenticate` header |                                   | The token is genuine and [`allow`](#say-who-may-call-in-the-configuration) does not admit the caller. |
 | 403    | `insufficient_scope` | `the token does not carry a required scope`         | The provider did not grant a scope in `requiredScopes`, or it granted a broader one that is not in [`impliedScopes`](#scopes). |
 | 403    | `insufficient_scope` | `the token does not carry a scope required for write operations` | The call names a write tool and the token lacks a scope in [`writeScopes`](#a-separate-scope-for-write-tools). Read tools work with the same token. |
 
@@ -613,8 +643,8 @@ A refused token gets a reason in the same header:
 
 Sign in from a client with an account that should **not** have access: one you create yourself
 through the provider's sign-up page, with an address that is not on your list. The provider must
-refuse, either by offering no way to sign up or by ending the sign-in with an error, and the
-client must not connect. If it connects and lists the tools, anyone can; go back to
+refuse, either by offering no way to sign up or by ending the sign-in with an error, or, with
+`allow`, this server must answer `403`. The client must not connect. If it connects and lists the tools, anyone can; go back to
 [Decide who can sign in](#3-decide-who-can-sign-in) before you leave the server reachable.
 
 Run this again after you change connections or sign-in rules at the provider.
@@ -642,8 +672,6 @@ Each tool call is logged with the token's subject, so the log says who called:
 - **Per-user tool lists.** Everyone who signs in is shown every tool in the configuration.
   [`writeScopes`](#a-separate-scope-for-write-tools) limits who can call the write tools; there is
   no scope per operation.
-- **A list of allowed people.** Instant MCP accepts every token your identity provider issues for
-  this audience. [Restrict sign-in at the provider](#3-decide-who-can-sign-in).
 - **Opaque tokens** (token introspection).
 
 ## Related

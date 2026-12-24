@@ -305,6 +305,20 @@ export class Runtime {
   }
 
   /**
+   * Log a request the front end refused because `server.auth.allow` does not
+   * admit its caller. It was refused before its body was read, so the entry
+   * names no tool, and it does not say who the caller is.
+   * @internal Not in the package's declarations.
+   */
+  callerRefused(): void {
+    this.#logger.log({
+      outcome: "rejected",
+      errorCode: "caller-not-allowed",
+      durationMs: 0,
+    });
+  }
+
+  /**
    * Invoke a tool. Throws {@link UnknownToolError} for a name that is not
    * listed. Policy is evaluated again on every call, so a tool that
    * policy no longer allows is refused even though it was listed. Aborting

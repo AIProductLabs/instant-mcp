@@ -1015,6 +1015,20 @@ describe("env --config", () => {
       "server.auth.writeScopes",
     ],
     [
+      "who may call with OAuth",
+      [
+        "server:",
+        "  transport: http",
+        "  auth:",
+        "    type: oauth",
+        "    issuer: https://login.example.com/",
+        "    audience: https://mcp.example.com/mcp",
+        "    allow:",
+        "      subjects: ['1']",
+      ],
+      "server.auth.allow",
+    ],
+    [
       "an OAuth scope hierarchy",
       [
         "server:",

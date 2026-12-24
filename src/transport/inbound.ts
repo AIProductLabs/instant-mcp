@@ -88,6 +88,8 @@ export async function resolveInboundAuth(
     else waiting = await check.startOrWait();
     const writeChallenge =
       shared?.allowWrite === true ? undefined : check.sharedTokenWriteChallenge;
+    const { allow } = ref;
+    const limited = allow !== undefined && allow.anyone !== true;
     return {
       tokens,
       check:
@@ -102,6 +104,9 @@ export async function resolveInboundAuth(
         (ref.writeScopes.length > 0
           ? `; a write tool also needs ${ref.writeScopes.length === 1 ? "scope" : "scopes"} ${ref.writeScopes.join(" ")}`
           : "") +
+        (limited
+          ? ", and only those server.auth.allow admits are served"
+          : "") +
         (shared === undefined
           ? ""
           : sharedTokenNotice(
@@ -110,11 +115,15 @@ export async function resolveInboundAuth(
                 ? "may call every tool"
                 : "may not call a write tool",
             )),
-      // Instant MCP does not check who the person is. Without a required
-      // scope the issuer and the audience are all that limit access.
-      ...(ref.requiredScopes.length === 0 && {
-        warning: `no requiredScopes: every token ${ref.issuer} issues for ${ref.audience} is accepted; restrict who can sign in at the identity provider`,
+      // Without `allow` nothing here checks who the person is, and without a
+      // required scope the issuer and the audience are all that limit access.
+      ...(allow?.anyone === true && {
+        warning: `server.auth.allow.anyone: everyone ${ref.issuer} gives a token for ${ref.audience} is admitted; restrict who can sign in at the identity provider`,
       }),
+      ...(allow === undefined &&
+        ref.requiredScopes.length === 0 && {
+          warning: `no requiredScopes: every token ${ref.issuer} issues for ${ref.audience} is accepted; restrict who can sign in at the identity provider`,
+        }),
     };
   }
   const tokens = resolveBearerTokens(ref, env);

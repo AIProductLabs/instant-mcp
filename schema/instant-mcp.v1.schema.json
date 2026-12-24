@@ -598,6 +598,58 @@
                   },
                   "uniqueItems": true
                 },
+                "allow": {
+                  "type": "object",
+                  "properties": {
+                    "subjects": {
+                      "description": "The sub claims of the callers that may use this server, each as a string and compared exactly.",
+                      "minItems": 1,
+                      "maxItems": 10000,
+                      "type": "array",
+                      "items": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 255
+                      },
+                      "uniqueItems": true
+                    },
+                    "claims": {
+                      "description": "Claims the access token must carry, every one of them, for example org_id: org_123.",
+                      "type": "object",
+                      "propertyNames": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 256
+                      },
+                      "additionalProperties": {
+                        "anyOf": [
+                          {
+                            "type": "string",
+                            "maxLength": 2048
+                          },
+                          {
+                            "type": "number"
+                          },
+                          {
+                            "type": "boolean"
+                          }
+                        ],
+                        "description": "The value the claim named by the key must have. Compared exactly, type included: true is not the text 'true'. A claim that is a list, such as groups, matches when one of its members is this value."
+                      },
+                      "minProperties": 1,
+                      "maxProperties": 32
+                    },
+                    "anyone": {
+                      "description": "true: every token the issuer gives for the audience is admitted, as without allow. It has to be written out, and cannot be combined with subjects or claims.",
+                      "type": "boolean",
+                      "const": true
+                    }
+                  },
+                  "additionalProperties": false,
+                  "title": "server.auth.allow",
+                  "description": "Who may call the server, compared with the claims of each access token. A caller must satisfy every form given; one who does not is answered 403. Default: every token the issuer gives for the audience is accepted.",
+                  "minProperties": 1
+                },
                 "impliedScopes": {
                   "default": {},
                   "description": "For an identity provider whose scopes form a hierarchy: each key is a broader scope, and its value lists the scopes it implies. A token that carries the broader scope is treated as carrying those too. Default: none; scopes are compared by name.",

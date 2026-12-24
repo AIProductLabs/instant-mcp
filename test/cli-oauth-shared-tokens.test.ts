@@ -183,6 +183,25 @@ describe("serve: shared tokens beside oauth", () => {
     });
   });
 
+  it("accepts a shared token whatever allow says, and only the people it admits", async () => {
+    const auth = await identityProvider();
+    const { io, url } = await start(auth.issuer, [
+      "    allow: { subjects: [alice] }",
+      ...TOKENS,
+    ]);
+    expect(io.err).toContain(
+      "and only those server.auth.allow admits are served; 1 shared token is accepted too, and may call every tool\n",
+    );
+    expect((await post(url, CI, call("showPetById"))).status).toBe(200);
+    for (const [sub, status] of [
+      ["alice", 200],
+      ["mallory", 403],
+    ] as const)
+      expect(
+        (await post(url, await auth.sign({ sub }), call("showPetById"))).status,
+      ).toBe(status);
+  });
+
   it("accepts each of several tokens, for rotation", async () => {
     const auth = await identityProvider();
     const { io, url } = await start(auth.issuer, TOKENS, {
