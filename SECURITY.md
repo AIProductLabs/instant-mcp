@@ -98,9 +98,9 @@ Instant MCP enforces the limits above. These are decided by the person who deplo
 - **Who holds the shared token,** with `server.auth.type: bearer`.
 - **Who can sign in,** with `server.auth.type: oauth`. Anyone your identity provider will give a
   token for the configured audience can call every tool, with the deployment's upstream
-  credential. Instant MCP does not check who the person is. If the provider allows self sign-up
-  and lets clients register themselves, that is anyone on the internet. Restrict sign-in at the
-  provider before the server is reachable; see
+  credential, unless `server.auth.allow` limits who is admitted. If the provider allows self
+  sign-up and lets clients register themselves, that is anyone on the internet. Set `allow`, or
+  restrict sign-in at the provider, before the server is reachable; see
   [Decide who can sign in](docs/how-to/sign-in-with-oauth.md#3-decide-who-can-sign-in).
 
 ## Out of scope

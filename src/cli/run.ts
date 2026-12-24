@@ -741,7 +741,7 @@ downloads is another one.
 A configuration that says something no variable can say is refused, and
 nothing is printed: an operation with allowWrite: true, a response section or
 a name of its own, api.headers, http.maxCallsPerMinute, server.cors, several
-server.auth tokens, OAuth requiredScopes, writeScopes, impliedScopes or
+server.auth tokens, OAuth requiredScopes, writeScopes, impliedScopes, allow or
 resource, per-person sign-in (server.auth.type: upstream), a store section, or
 a credential sent another way than the OpenAPI document declares.
 
@@ -2540,6 +2540,7 @@ async function serveHttp(
     ...(auth !== undefined && { auth: auth.check }),
     ...(routes !== undefined && { routes }),
     refuseWrite: (toolName) => runtime.refuseWrite(toolName),
+    callerRefused: () => runtime.callerRefused(),
     ...(cors !== undefined && { corsOrigins: cors.allowedOrigins }),
     requestTimeoutMs: config.http.timeoutMs + REQUEST_TIMEOUT_MARGIN_MS,
   });

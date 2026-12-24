@@ -144,6 +144,20 @@ describe("parseConfig: server", () => {
     });
   });
 
+  it.each([
+    { subjects: ["auth0|1", "2"] },
+    { claims: { org_id: "org_123", staff: true, level: 2 } },
+    { subjects: ["1"], claims: { groups: "ops" } },
+    { anyone: true },
+  ])("accepts oauth with allow: %j", (allow) => {
+    expect(parse({ auth: { ...OAUTH, allow } }).server.auth).toHaveProperty(
+      "allow",
+      allow,
+    );
+    // Without it the key is absent, not empty.
+    expect(parse({ auth: OAUTH }).server.auth).not.toHaveProperty("allow");
+  });
+
   const OAUTH = {
     type: "oauth",
     issuer: "https://auth.example.com",
@@ -203,6 +217,22 @@ describe("parseConfig: server", () => {
     ],
     // A shared token identifies the deployment: there is no scope to ask for.
     [{ type: "bearer", env: "T1", writeScopes: ["mcp:write"] }, "server.auth"],
+    // An allow that admits nobody, or that could be read as everybody.
+    [{ ...OAUTH, allow: null }, "server.auth.allow"],
+    [{ ...OAUTH, allow: {} }, "server.auth.allow"],
+    [{ ...OAUTH, allow: { subjects: [] } }, "server.auth.allow.subjects"],
+    [{ ...OAUTH, allow: { subjects: [42] } }, "server.auth.allow.subjects[0]"],
+    [{ ...OAUTH, allow: { claims: {} } }, "server.auth.allow.claims"],
+    [
+      { ...OAUTH, allow: { claims: { groups: ["ops"] } } },
+      "server.auth.allow.claims.groups",
+    ],
+    [{ ...OAUTH, allow: { anyone: false } }, "server.auth.allow.anyone"],
+    [
+      { ...OAUTH, allow: { anyone: true, subjects: ["1"] } },
+      "server.auth.allow.anyone",
+    ],
+    [{ type: "bearer", env: "T1", allow: { anyone: true } }, "server.auth"],
     [{ ...OAUTH, impliedScopes: ["mcp:admin"] }, "server.auth.impliedScopes"],
     [
       { ...OAUTH, impliedScopes: { "mcp:admin": "mcp:tools" } },

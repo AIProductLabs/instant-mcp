@@ -379,6 +379,10 @@ export async function envCommand(
       problems.push(
         "server.auth.writeScopes: no variable states the scopes a write tool needs",
       );
+    if (server.auth.allow !== undefined)
+      problems.push(
+        "server.auth.allow: no variable states who may call the server, and without it every token for the audience would be accepted",
+      );
     if (Object.keys(server.auth.impliedScopes).length > 0)
       problems.push(
         "server.auth.impliedScopes: no variable states which scopes imply others",

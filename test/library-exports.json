@@ -88,6 +88,7 @@
     "ToolInputSchema",
     "ToolMode",
     "ToolSettings",
+    "UpstreamAllow",
     "ValidateConfigOptions"
   ]
 }

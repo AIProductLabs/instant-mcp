@@ -232,7 +232,7 @@ export interface CachedResult {
  * strings, or credential values.
  */
 export interface ExecutionLogEntry {
-  /** Absent when the call named no operation: an unknown tool, or a search or a description in search mode. */
+  /** Absent when no operation was named: an unknown tool, a search or a description in search mode, or a caller `server.auth.allow` does not admit. */
   readonly operationId?: string;
   /** Absent when the call named no operation. */
   readonly method?: HttpMethod;
