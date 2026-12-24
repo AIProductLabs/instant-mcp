@@ -790,6 +790,147 @@ const challengeScope = scopeName.refine((v) => v !== REFRESH_TOKEN_SCOPE, {
   error: `must not be ${REFRESH_TOKEN_SCOPE}: it asks the identity provider for a refresh token, which a client requests by itself; it is not needed to call this server`,
 });
 
+/** The most accounts `server.auth.allow.subjects` lists. */
+export const MAX_ALLOWED_SUBJECTS = 10_000;
+/** The most claims `server.auth.allow.claims` names. */
+export const MAX_ALLOWED_CLAIMS = 32;
+const MAX_SUBJECT_LENGTH = 255;
+const MAX_CLAIM_NAME_LENGTH = 256;
+
+/** What differs between the two modes `server.auth.allow` exists for. */
+interface AllowText {
+  /** Completes "who may ..." in the messages. */
+  readonly may: string;
+  /** What an unusable subject is told it must be. */
+  readonly subject: string;
+  readonly subjects: string;
+  readonly claim: string;
+  readonly claims: string;
+  readonly anyone: string;
+}
+
+/**
+ * `server.auth.allow`: one set of rules for `type: upstream`, where it is
+ * compared with the identity the provider returned at sign-in, and for
+ * `type: oauth`, where it is compared with each access token.
+ */
+const allowSection = (text: AllowText) =>
+  z
+    .strictObject(
+      {
+        subjects: z
+          .array(
+            z
+              .string({
+                error: text.subject,
+              })
+              .min(1, { error: "must not be empty" })
+              .max(MAX_SUBJECT_LENGTH, { error: "is too long" }),
+            { error: "must be a list of account ids" },
+          )
+          .min(1, { error: "must list at least one account id" })
+          .max(MAX_ALLOWED_SUBJECTS, {
+            error: `must not list more than ${MAX_ALLOWED_SUBJECTS} account ids`,
+          })
+          .refine((v) => new Set(v).size === v.length, {
+            error: "must not name the same account id twice",
+          })
+          .meta({ uniqueItems: true })
+          .optional()
+          .describe(text.subjects),
+        claims: z
+          .record(
+            z
+              .string()
+              .min(1, { error: "a claim name must not be empty" })
+              .max(MAX_CLAIM_NAME_LENGTH, { error: "is too long" }),
+            z
+              .union(
+                [
+                  z
+                    .string()
+                    .max(MAX_AUTH_VALUE_LENGTH, { error: "is too long" }),
+                  z.number(),
+                  z.boolean(),
+                ],
+                { error: "must be a string, a number, or true or false" },
+              )
+              .describe(text.claim),
+            { error: "must be a mapping of claim names to values" },
+          )
+          .refine((v) => Object.keys(v).length > 0, {
+            error: "must name at least one claim",
+          })
+          .refine((v) => Object.keys(v).length <= MAX_ALLOWED_CLAIMS, {
+            error: `must not name more than ${MAX_ALLOWED_CLAIMS} claims`,
+          })
+          .meta({ minProperties: 1, maxProperties: MAX_ALLOWED_CLAIMS })
+          .optional()
+          .describe(text.claims),
+        anyone: z
+          .literal(true, {
+            error: `must be true; leave the field out to limit who may ${text.may}`,
+          })
+          .optional()
+          .describe(text.anyone),
+      },
+      { error: "must be a mapping with subjects, claims, or anyone: true" },
+    )
+    .superRefine((value, ctx) => {
+      const limited =
+        value.subjects !== undefined || value.claims !== undefined;
+      if (value.anyone === undefined && !limited)
+        ctx.addIssue({
+          code: "custom",
+          message: `must say who may ${text.may}: subjects, claims, or anyone: true. Nobody is admitted by default`,
+        });
+      // Read as "either", it would admit everyone; read as "both", it would
+      // say nothing. Neither reading is left to chance.
+      if (value.anyone === true && limited)
+        ctx.addIssue({
+          code: "custom",
+          path: ["anyone"],
+          message: `cannot be combined with subjects or claims: remove it to limit who may ${text.may}, or remove them to admit everyone`,
+        });
+    });
+
+const upstreamAllow = allowSection({
+  may: "sign in",
+  subject:
+    "must be the provider's id for an account, written as a string (in quotes when it is a number)",
+  subjects:
+    "The provider's stable ids of the accounts that may sign in, each as a string. Never a login name or an email address: those can change hands.",
+  claim:
+    "The value the claim named by the key must have. Compared exactly, type included: true is not the text 'true'.",
+  claims:
+    "Claims the person's identity must carry, every one of them, for example hd: example.com and email_verified: true from a Google ID token.",
+  anyone:
+    "true: everyone the provider signs in may use this server, each with what the API gives their own account. It has to be written out, and cannot be combined with subjects or claims.",
+});
+
+const oauthAllow = allowSection({
+  may: "call the server",
+  subject:
+    "must be the sub claim of a token, written as a string (in quotes when it is a number)",
+  subjects:
+    "The sub claims of the callers that may use this server, each as a string and compared exactly.",
+  claim:
+    "The value the claim named by the key must have. Compared exactly, type included: true is not the text 'true'. A claim that is a list, such as groups, matches when one of its members is this value.",
+  claims:
+    "Claims the access token must carry, every one of them, for example org_id: org_123.",
+  anyone:
+    "true: every token the issuer gives for the audience is admitted, as without allow. It has to be written out, and cannot be combined with subjects or claims.",
+});
+
+/** The section as the rest of the program reads it: no key that is undefined. */
+function allowRef(allow: z.output<typeof upstreamAllow>): UpstreamAllow {
+  return {
+    ...(allow.subjects !== undefined && { subjects: allow.subjects }),
+    ...(allow.claims !== undefined && { claims: allow.claims }),
+    ...(allow.anyone !== undefined && { anyone: allow.anyone }),
+  };
+}
+
 const oauthAuth = z.strictObject({
   type: z
     .literal("oauth")
@@ -833,6 +974,14 @@ const oauthAuth = z.strictObject({
     .describe(
       "Scopes a token must carry, in addition to requiredScopes, to call a tool whose operation is a write (allowWrite: true). A token without them can list every tool and call the read tools. Default: none; every accepted token can call every tool.",
     ),
+  allow: oauthAllow
+    .meta({
+      title: "server.auth.allow",
+      description:
+        "Who may call the server, compared with the claims of each access token. A caller must satisfy every form given; one who does not is answered 403. Default: every token the issuer gives for the audience is accepted.",
+      minProperties: 1,
+    })
+    .optional(),
   impliedScopes: z
     .record(
       scopeName,
@@ -860,10 +1009,6 @@ const oauthAuth = z.strictObject({
 
 /** The most scopes `server.auth.provider.scopes` lists. */
 export const MAX_PROVIDER_SCOPES = MAX_CREDENTIAL_SCOPES;
-/** The most accounts `server.auth.allow.subjects` lists. */
-export const MAX_ALLOWED_SUBJECTS = 10_000;
-/** The most claims `server.auth.allow.claims` names. */
-export const MAX_ALLOWED_CLAIMS = 32;
 /** The most entries of `server.auth.provider.authorizationParams`. */
 export const MAX_AUTHORIZATION_PARAMS = 16;
 /** The most clients `server.auth.clients.registered` lists. */
@@ -880,8 +1025,6 @@ export const DEFAULT_REFRESH_TOKEN_DAYS = 30;
 export const MAX_REFRESH_TOKEN_DAYS = 365;
 
 const MAX_DISPLAY_NAME_LENGTH = 100;
-const MAX_SUBJECT_LENGTH = 255;
-const MAX_CLAIM_NAME_LENGTH = 256;
 
 /**
  * Parameters of the authorization request that Instant MCP sets itself. A
@@ -1139,93 +1282,6 @@ const upstreamProvider = z
     }
   });
 
-const upstreamAllow = z
-  .strictObject(
-    {
-      subjects: z
-        .array(
-          z
-            .string({
-              error:
-                "must be the provider's id for an account, written as a string (in quotes when it is a number)",
-            })
-            .min(1, { error: "must not be empty" })
-            .max(MAX_SUBJECT_LENGTH, { error: "is too long" }),
-          { error: "must be a list of account ids" },
-        )
-        .min(1, { error: "must list at least one account id" })
-        .max(MAX_ALLOWED_SUBJECTS, {
-          error: `must not list more than ${MAX_ALLOWED_SUBJECTS} account ids`,
-        })
-        .refine((v) => new Set(v).size === v.length, {
-          error: "must not name the same account id twice",
-        })
-        .meta({ uniqueItems: true })
-        .optional()
-        .describe(
-          "The provider's stable ids of the accounts that may sign in, each as a string. Never a login name or an email address: those can change hands.",
-        ),
-      claims: z
-        .record(
-          z
-            .string()
-            .min(1, { error: "a claim name must not be empty" })
-            .max(MAX_CLAIM_NAME_LENGTH, { error: "is too long" }),
-          z
-            .union(
-              [
-                z.string().max(MAX_AUTH_VALUE_LENGTH, { error: "is too long" }),
-                z.number(),
-                z.boolean(),
-              ],
-              { error: "must be a string, a number, or true or false" },
-            )
-            .describe(
-              "The value the claim named by the key must have. Compared exactly, type included: true is not the text 'true'.",
-            ),
-          { error: "must be a mapping of claim names to values" },
-        )
-        .refine((v) => Object.keys(v).length > 0, {
-          error: "must name at least one claim",
-        })
-        .refine((v) => Object.keys(v).length <= MAX_ALLOWED_CLAIMS, {
-          error: `must not name more than ${MAX_ALLOWED_CLAIMS} claims`,
-        })
-        .meta({ minProperties: 1, maxProperties: MAX_ALLOWED_CLAIMS })
-        .optional()
-        .describe(
-          "Claims the person's identity must carry, every one of them, for example hd: example.com and email_verified: true from a Google ID token.",
-        ),
-      anyone: z
-        .literal(true, {
-          error: "must be true; leave the field out to limit who may sign in",
-        })
-        .optional()
-        .describe(
-          "true: everyone the provider signs in may use this server, each with what the API gives their own account. It has to be written out, and cannot be combined with subjects or claims.",
-        ),
-    },
-    { error: "must be a mapping with subjects, claims, or anyone: true" },
-  )
-  .superRefine((value, ctx) => {
-    const limited = value.subjects !== undefined || value.claims !== undefined;
-    if (value.anyone === undefined && !limited)
-      ctx.addIssue({
-        code: "custom",
-        message:
-          "must say who may sign in: subjects, claims, or anyone: true. Nobody is admitted by default",
-      });
-    // Read as "either", it would admit everyone; read as "both", it would
-    // say nothing. Neither reading is left to chance.
-    if (value.anyone === true && limited)
-      ctx.addIssue({
-        code: "custom",
-        path: ["anyone"],
-        message:
-          "cannot be combined with subjects or claims: remove it to limit who may sign in, or remove them to admit everyone",
-      });
-  });
-
 const registeredClient = z.strictObject(
   {
     clientId: z
@@ -1396,11 +1452,7 @@ function upstreamAuthRef(v: z.output<typeof upstreamAuth>): UpstreamAuthRef {
           ? { subject: identity.subject, endpoint: identity.endpoint }
           : { subject: identity.subject, idToken: true },
     },
-    allow: {
-      ...(allow.subjects !== undefined && { subjects: allow.subjects }),
-      ...(allow.claims !== undefined && { claims: allow.claims }),
-      ...(allow.anyone !== undefined && { anyone: allow.anyone }),
-    },
+    allow: allowRef(allow),
     clients: {
       registered: v.clients?.registered ?? [],
       ...(v.clients?.metadataDocumentHosts !== undefined && {
@@ -1508,6 +1560,7 @@ const serverAuth = z
             requiredScopes: v.requiredScopes,
             writeScopes: v.writeScopes,
             impliedScopes: v.impliedScopes,
+            ...(v.allow !== undefined && { allow: allowRef(v.allow) }),
             allowPrivateNetwork: v.allowPrivateNetwork,
           },
   )
@@ -2001,6 +2054,11 @@ export interface OAuthAuthRef {
    */
   readonly impliedScopes: Readonly<Record<string, readonly string[]>>;
   /**
+   * Who may call the server, compared with the claims of each token. Absent:
+   * every token the issuer gives for the audience is accepted.
+   */
+  readonly allow?: UpstreamAllow;
+  /**
    * Allow an authorization server on plain http or on a private, loopback or
    * link-local address. For a local or self-hosted identity provider.
    */
@@ -2011,13 +2069,14 @@ export interface OAuthAuthRef {
 export type ClaimValue = string | number | boolean;
 
 /**
- * Who may sign in, in `upstream` mode. At least one form is present, and
- * `anyone` is never beside another: a person must satisfy every form given.
+ * Who is admitted: at sign-in in `upstream` mode, and by the claims of the
+ * access token in `oauth` mode. At least one form is present, and `anyone`
+ * is never beside another: a person must satisfy every form given.
  */
 export interface UpstreamAllow {
-  /** The provider's stable ids of the accounts admitted. */
+  /** The provider's stable ids of the accounts admitted: `sub` of a token. */
   readonly subjects?: readonly string[];
-  /** Claims a person's identity must carry, each compared exactly. */
+  /** Claims a person's identity or token must carry, each compared exactly. */
   readonly claims?: Readonly<Record<string, ClaimValue>>;
   /** Everyone the provider signs in. Only ever written out as `true`. */
   readonly anyone?: true;

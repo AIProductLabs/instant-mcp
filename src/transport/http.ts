@@ -76,6 +76,11 @@ export interface McpRequestHandlerOptions {
    */
   readonly refuseWrite?: (toolName: string) => boolean;
   /**
+   * Called when a request is refused because `server.auth.allow` does not
+   * admit its caller, so that the refusal is logged.
+   */
+  readonly callerRefused?: () => void;
+  /**
    * Origins of web pages that may call `/mcp` from a browser, written as
    * browsers send them in `Origin` (`https://app.example.com`) and matched
    * exactly. For these the preflight is answered and responses carry CORS
@@ -375,12 +380,14 @@ export class McpRequestHandler {
     if (auth !== undefined) {
       const decision = await auth.authenticate(head.authorization);
       if (!decision.ok) {
+        const { challenge } = decision;
+        if (challenge === undefined) this.#options.callerRefused?.();
         return {
           headers,
           answer: failure(
             decision.status,
             decision.status === 403 ? "forbidden" : "unauthorized",
-            { "www-authenticate": decision.challenge },
+            challenge === undefined ? {} : { "www-authenticate": challenge },
           ),
         };
       }

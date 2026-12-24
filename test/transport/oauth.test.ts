@@ -468,6 +468,99 @@ describe("OAuthTokenAuth: write scopes", () => {
   });
 });
 
+describe("OAuthTokenAuth: allow", () => {
+  const FORBIDDEN = { ok: false, status: 403 };
+
+  async function decide(
+    allow: OAuthTokenAuthOptions["allow"],
+    claims: Record<string, unknown>,
+    options: Partial<OAuthTokenAuthOptions> = {},
+  ): Promise<AuthDecision> {
+    const auth = await authServer();
+    const check = await started(auth, {
+      ...options,
+      ...(allow !== undefined && { allow }),
+    });
+    return check.authenticate(bearer(await auth.sign(claims)));
+  }
+
+  it("admits a listed subject, and refuses any other without a challenge", async () => {
+    const allow = { subjects: ["auth0|a", "42"] };
+    expect(await decide(allow, { sub: "auth0|a" })).toMatchObject({
+      ok: true,
+      subject: "auth0|a",
+    });
+    for (const sub of ["auth0|b", "auth0|A", "auth0|a ", "", 42, null])
+      expect(await decide(allow, { sub }), String(sub)).toEqual(FORBIDDEN);
+  });
+
+  it.each([
+    ["equal text", { org: "x" }, { org: "x" }, true],
+    ["other text", { org: "x" }, { org: "y" }, false],
+    ["another case", { org: "x" }, { org: "X" }, false],
+    ["a missing claim", { org: "x" }, {}, false],
+    ["true", { ok: true }, { ok: true }, true],
+    ["true as text", { ok: true }, { ok: "true" }, false],
+    ["a number", { level: 2 }, { level: 2 }, true],
+    ["a number as text", { level: 2 }, { level: "2" }, false],
+    ["every claim", { a: "1", b: "2" }, { a: "1", b: "2" }, true],
+    ["one of two claims", { a: "1", b: "2" }, { a: "1" }, false],
+    ["a list with it", { groups: "ops" }, { groups: ["dev", "ops"] }, true],
+    ["a list without it", { groups: "ops" }, { groups: ["ops-x"] }, false],
+    ["an empty list", { groups: "ops" }, { groups: [] }, false],
+    ["a list of another type", { groups: 1 }, { groups: ["1"] }, false],
+    ["a list in a list", { groups: "ops" }, { groups: [["ops"]] }, false],
+    ["text that contains it", { groups: "ops" }, { groups: "dev ops" }, false],
+    ["an object", { groups: "ops" }, { groups: { ops: true } }, false],
+    ["an object member's name", { toString: "x" }, {}, false],
+  ] as [string, Record<string, string | number | boolean>, object, boolean][])(
+    "compares claims exactly: %s",
+    async (_name, claims, token, admitted) => {
+      const decision = await decide({ claims }, { ...token });
+      expect(decision.ok).toBe(admitted);
+      if (!admitted) expect(decision).toEqual(FORBIDDEN);
+    },
+  );
+
+  it("needs both the subject and the claims when both are given", async () => {
+    const allow = { subjects: ["a"], claims: { org: "x" } };
+    expect((await decide(allow, { sub: "a", org: "x" })).ok).toBe(true);
+    expect(await decide(allow, { sub: "b", org: "x" })).toEqual(FORBIDDEN);
+    expect(await decide(allow, { sub: "a", org: "y" })).toEqual(FORBIDDEN);
+  });
+
+  it("admits everyone with anyone: true, and nobody with an empty section", async () => {
+    expect((await decide({ anyone: true }, { sub: null })).ok).toBe(true);
+    expect(await decide({}, {})).toEqual(FORBIDDEN);
+    expect(await decide({ claims: {} }, {})).toEqual(FORBIDDEN);
+  });
+
+  it("does not ask a caller who is not admitted for a scope", async () => {
+    const options = { requiredScopes: ["mcp:other"] };
+    expect(await decide({ subjects: ["a"] }, { sub: "b" }, options)).toEqual(
+      FORBIDDEN,
+    );
+    // One who is admitted still needs the scope.
+    expect(
+      refused(await decide({ subjects: ["a"] }, { sub: "a" }, options))
+        .challenge,
+    ).toContain('error="insufficient_scope"');
+  });
+
+  it("checks the token first: a forged or expired one is 401", async () => {
+    const auth = await authServer();
+    const check = await started(auth, { allow: { subjects: ["user-123"] } });
+    for (const token of [
+      await auth.sign({}, { key: await auth.foreignKey() }),
+      await auth.sign({ sub: "b" }, { expiresIn: -120 }),
+    ]) {
+      const decision = refused(await check.authenticate(bearer(token)));
+      expect(decision.status).toBe(401);
+      expect(decision.challenge).toContain('error="invalid_token"');
+    }
+  });
+});
+
 describe("OAuthTokenAuth: protected resource metadata", () => {
   it("describes the resource, the issuer and the scopes", () => {
     const check = new OAuthTokenAuth({

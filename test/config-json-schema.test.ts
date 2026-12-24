@@ -233,6 +233,11 @@ describe("the schema and the loader agree", () => {
         allowPrivateNetwork: true,
       }),
     }),
+    "inbound oauth for some callers": base({
+      server: oauth({
+        allow: { subjects: ["1"], claims: { groups: "ops", staff: true } },
+      }),
+    }),
     "cors origins": base({
       server: {
         cors: {
@@ -448,6 +453,12 @@ describe("the schema and the loader agree", () => {
     }),
     "oauth naming a write scope twice": base({
       server: oauth({ writeScopes: ["a", "a"] }),
+    }),
+    "oauth with an allow section that admits nobody": base({
+      server: oauth({ allow: {} }),
+    }),
+    "oauth with no claim under allow.claims": base({
+      server: oauth({ allow: { claims: {} } }),
     }),
     "a write scope with a space": base({
       server: oauth({ writeScopes: ["a b"] }),

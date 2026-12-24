@@ -138,6 +138,7 @@ async function requestHandler(
       info: { version, toolCount: runtime.tools.length },
       ...(auth !== undefined && { auth: auth.check }),
       refuseWrite: (toolName) => runtime.refuseWrite(toolName),
+      callerRefused: () => runtime.callerRefused(),
       ...(server.cors !== undefined && {
         corsOrigins: server.cors.allowedOrigins,
       }),

@@ -64,6 +64,8 @@ export async function resolveInboundAuth(
   if (ref.type === "oauth") {
     const check = new OAuthTokenAuth(ref);
     await check.start();
+    const { allow } = ref;
+    const limited = allow !== undefined && allow.anyone !== true;
     return {
       tokens: [],
       check,
@@ -71,12 +73,17 @@ export async function resolveInboundAuth(
         `callers of /mcp must send an access token from ${ref.issuer}` +
         (ref.writeScopes.length > 0
           ? `; a write tool also needs ${ref.writeScopes.length === 1 ? "scope" : "scopes"} ${ref.writeScopes.join(" ")}`
-          : ""),
-      // Instant MCP does not check who the person is. Without a required
-      // scope the issuer and the audience are all that limit access.
-      ...(ref.requiredScopes.length === 0 && {
-        warning: `no requiredScopes: every token ${ref.issuer} issues for ${ref.audience} is accepted; restrict who can sign in at the identity provider`,
+          : "") +
+        (limited ? ", and only those server.auth.allow admits are served" : ""),
+      // Without `allow` nothing here checks who the person is, and without a
+      // required scope the issuer and the audience are all that limit access.
+      ...(allow?.anyone === true && {
+        warning: `server.auth.allow.anyone: everyone ${ref.issuer} gives a token for ${ref.audience} is admitted; restrict who can sign in at the identity provider`,
       }),
+      ...(allow === undefined &&
+        ref.requiredScopes.length === 0 && {
+          warning: `no requiredScopes: every token ${ref.issuer} issues for ${ref.audience} is accepted; restrict who can sign in at the identity provider`,
+        }),
     };
   }
   const tokens = resolveBearerTokens(ref, env);
