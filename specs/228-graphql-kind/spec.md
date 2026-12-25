@@ -97,6 +97,9 @@ one. Where the two disagree, 209 is the design and this is the record of what wa
 - **The snapshot is read with `buildASTSchema`**, which validates the SDL, and then
   `validateSchema`. The bytes are bounded by `api.maxDocumentBytes` and the parser by a number of
   tokens.
+  One fault is accepted ([#261](https://github.com/AIProductLabs/instant-mcp/issues/261)): a type
+  that deprecates a field its interface does not, a rule `graphql` 17 added. It changes nothing
+  about a call, and GitHub's published schema breaks it.
 - **A redirect of the introspection query is refused** (`redirect-refused`), in place of
   following a 307 or 308 on the same origin as a call will: the credential goes to
   `api.graphql.url` and no other URL, and the operator can write the address it redirects to.
