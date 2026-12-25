@@ -1,7 +1,7 @@
 {
   "name": "instant-mcp",
   "displayName": "Instant MCP",
-  "version": "0.14.0",
+  "version": "0.14.1",
   "description": "Turn an OpenAPI API into an MCP server that gives AI assistants only the operations you choose.",
   "author": {
     "name": "AIProductLabs",
@@ -45,7 +45,7 @@
       "command": "npx",
       "args": [
         "-y",
-        "instant-mcp@0.14.0",
+        "instant-mcp@0.14.1",
         "serve"
       ],
       "env": {
