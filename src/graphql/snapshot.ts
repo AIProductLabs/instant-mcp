@@ -9,11 +9,11 @@ import {
   buildClientSchema,
   getIntrospectionQuery,
   GraphQLError,
+  GraphQLSchema,
   lexicographicSortSchema,
   parse,
   printSchema,
   validateSchema,
-  type GraphQLSchema,
   type IntrospectionQuery,
 } from "graphql";
 import { quote, sanitizeLine } from "../openapi/sanitize.js";
@@ -51,15 +51,30 @@ export function problemOf(error: unknown): string {
   return sanitizeLine(text.split("\n")[0], 300) ?? "the schema cannot be read";
 }
 
+/**
+ * The one fault a schema may have (#261): a type deprecates a field its
+ * interface does not. It changes nothing about a call, and published schemas
+ * have it, GitHub's among them. The library gives its errors no code, so the
+ * rule is known by its message, matched whole; if a release rewords it, such
+ * a schema is refused again, and a test fails.
+ */
+const DEPRECATED_IMPLEMENTATION =
+  /^Interface field \S+ is not deprecated, so implementation field \S+ must not be deprecated\.$/;
+
 function checked(schema: GraphQLSchema): GraphQLSchema {
   const errors = validateSchema(schema);
-  const first = errors[0];
+  const first = errors.find(
+    (error) => !DEPRECATED_IMPLEMENTATION.test(error.message),
+  );
   if (first !== undefined)
     throw new GraphqlSchemaError(
       `it is not a valid GraphQL schema: ${problemOf(first)}${where(first)}`,
     );
   // The library's own rules include that there is a query type.
-  return schema;
+  if (errors.length === 0) return schema;
+  // The library keeps the errors with the schema, and would refuse to
+  // validate an operation against it. Every other rule was checked above.
+  return new GraphQLSchema({ ...schema.toConfig(), assumeValid: true });
 }
 
 /** A schema from SDL. Throws `GraphqlSchemaError`. */

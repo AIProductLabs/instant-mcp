@@ -477,6 +477,48 @@ describe("the snapshot", () => {
       /UTF-8/,
     );
   });
+
+  it("takes a schema whose only fault is a deprecated field its interface does not deprecate (#261)", () => {
+    const sdl = `
+      interface Node { id: ID! }
+      interface Item implements Node { id: ID! @deprecated(reason: "Old.") }
+      type Project implements Node { id: ID! @deprecated(reason: "Old.") }
+      type Query { node: Node project: Project item: Item }`;
+    const fromSdl = schemaFromSdl(sdl);
+    const introspected = graphqlSync({
+      schema: buildSchema(sdl, { assumeValid: true }),
+      source: getIntrospectionQuery(),
+    });
+    for (const taken of [fromSdl, schemaFromIntrospection(introspected)]) {
+      // Operations validate against it, and one that is wrong is still found.
+      const { operations, unusable } = readDocument(
+        "query Get { node { id } project { id } }\nquery Bad { node { no } }",
+        taken,
+      );
+      expect(operations.map((op) => op.name)).toEqual(["Get"]);
+      expect(unusable).toHaveLength(1);
+      // The snapshot keeps the deprecation, and reads back to itself.
+      const bytes = renderSchemaSnapshot(taken);
+      expect(new TextDecoder().decode(bytes)).toContain(
+        '@deprecated(reason: "Old.")',
+      );
+      expect(renderSchemaSnapshot(parseSchemaSnapshot(bytes))).toEqual(bytes);
+    }
+  });
+
+  it("refuses a schema with that fault and another, and names the other", () => {
+    const fault = `
+      interface Node { id: ID! name: String }
+      type Project implements Node { id: ID! @deprecated(reason: "Old.") }
+      type Query { node: Node project: Project }`;
+    expect(() => schemaFromSdl(fault)).toThrow(
+      /not a valid GraphQL schema: Interface field Node\.name expected but Project does not provide it\. at line 2/,
+    );
+    // Another rule about deprecation is another fault.
+    expect(() =>
+      schemaFromSdl("type Query { a(b: ID! @deprecated): ID }"),
+    ).toThrow(/Required argument .* cannot be deprecated/);
+  });
 });
 
 describe("the documents", () => {

@@ -479,6 +479,80 @@ describe("validate, for a GraphQL endpoint", () => {
   });
 });
 
+describe("a schema that deprecates a field its interface does not (#261)", () => {
+  it("is validated, served and called", async () => {
+    const schema = (deprecated: string) => `interface Node { id: ID! }
+type Project implements Node { id: ID!${deprecated} }
+type Query { node: Node project: Project }
+`;
+    // The endpoint of the test runs the library, which refuses the fault.
+    const server = await upstream({
+      sdl: schema(""),
+      rootValue: { project: { id: "p1" } },
+    });
+    const dir = tempDir();
+    const config = join(dir, "instant-mcp.yaml");
+    const sdl = schema(' @deprecated(reason: "Old.")');
+    writeFileSync(join(dir, "schema.graphql"), sdl);
+    writeFileSync(
+      join(dir, "operations.graphql"),
+      "query Get { project { id } }\n",
+    );
+    writeFileSync(
+      config,
+      `version: 1
+api:
+  graphql:
+    url: ${server.url}
+    schema: ./schema.graphql
+    documents: ./operations.graphql
+    sha256: ${sha256Hex(new TextEncoder().encode(sdl))}
+operations:
+  Get: {}
+http:
+  allowPrivateNetwork: true
+server:
+  transport: http
+  port: 0
+`,
+    );
+    const checked = await cli(["validate", "--config", config, "--json"]);
+    expect(checked.status, checked.err).toBe(0);
+    expect(json(checked.out)["tools"]).toMatchObject([{ name: "Get" }]);
+
+    const io = capture();
+    const stop = new AbortController();
+    const exit = run(["serve", "--config", config], io, {
+      env: {},
+      signal: stop.signal,
+    });
+    try {
+      const listening = /over http at (\S+)/;
+      await expect
+        .poll(() => listening.exec(io.err)?.[1], { timeout: 5_000 })
+        .toBeDefined();
+      const answer = await fetch(listening.exec(io.err)?.[1] ?? "", {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          accept: "application/json, text/event-stream",
+        },
+        body: JSON.stringify({
+          jsonrpc: "2.0",
+          id: 1,
+          method: "tools/call",
+          params: { name: "Get", arguments: {} },
+        }),
+      });
+      expect(await answer.text()).toContain("p1");
+      expect(server.requests).toHaveLength(1);
+    } finally {
+      stop.abort();
+    }
+    expect(await exit).toBe(0);
+  });
+});
+
 describe("operations --graphql", () => {
   it("lists each operation of a document with its class and cost, and writes nothing", async () => {
     const server = await upstream();
