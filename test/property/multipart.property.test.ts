@@ -269,3 +269,73 @@ describe("file fields: properties", () => {
     TIMEOUT_MS,
   );
 });
+
+const shape = fc.dictionary(
+  fc.constantFrom("f", "g", "h"),
+  fc.constantFrom<Json>(
+    { type: "string" },
+    { type: "string", format: "binary" },
+    { type: "object" },
+    { type: "array", items: { type: "string", format: "binary" } },
+  ),
+  { minKeys: 1 },
+);
+
+describe("body alternatives: properties", () => {
+  it(
+    "one that cannot be sent changes nothing for the others",
+    async () => {
+      const read = (alternatives: Json[]) =>
+        normalizeOpenApiDocument({
+          openapi: "3.1.0",
+          info: { title: "t", version: "1" },
+          paths: {
+            "/x": {
+              post: {
+                operationId: "x",
+                requestBody: {
+                  required: true,
+                  content: {
+                    "multipart/form-data": { schema: { anyOf: alternatives } },
+                  },
+                },
+                responses: {},
+              },
+            },
+          },
+        }).operations[0]?.requestBody?.form;
+      await check(
+        fc.property(
+          fc.array(shape, { minLength: 1, maxLength: 3 }),
+          shape,
+          fc.constantFrom<Json>(
+            // It cannot be sent, and nothing declares it.
+            { bad: { type: "array", items: { type: "array" } } },
+            {},
+          ),
+          fc.nat(3),
+          (good, fields, extra, at) => {
+            const sound = good.map((properties): Json => ({
+              type: "object",
+              properties,
+              required: Object.keys(properties),
+            }));
+            const removed: Json = {
+              type: "object",
+              properties: { ...fields, ...(extra as Record<string, Json>) },
+              required: ["bad"],
+            };
+            const byName = (form: readonly FormField[] | undefined) =>
+              new Map(form?.map((f) => [f.name, f]));
+            expect(
+              byName(
+                read([...sound.slice(0, at), removed, ...sound.slice(at)]),
+              ),
+            ).toEqual(byName(read(sound)));
+          },
+        ),
+      );
+    },
+    TIMEOUT_MS,
+  );
+});

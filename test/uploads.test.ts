@@ -533,6 +533,57 @@ describe("file uploads: what the description says", () => {
       0,
     ],
     [
+      "a type with a comma in quotes",
+      binary,
+      { contentType: 'text/csv; delimiter=","' },
+      part(files('text/csv; delimiter=","')),
+      0,
+    ],
+    [
+      "a list of types with a comma in quotes",
+      binary,
+      { contentType: 'text/csv; delimiter=",", text/plain' },
+      part(files('text/csv; delimiter=","', "text/plain")),
+      0,
+    ],
+    [
+      "text that quotes the word charset",
+      { type: "string" },
+      { contentType: 'text/plain; note="; charset=x"' },
+      part({ text: { contentType: 'text/plain; note="; charset=x"' } }),
+      0,
+    ],
+    [
+      "a composite type the encoding replaces",
+      { type: "string", contentMediaType: "message/rfc822" },
+      { contentType: "text/plain" },
+      part(files("text/plain")),
+      0,
+    ],
+    [
+      "a range in the schema",
+      { type: "string", contentMediaType: "image/*" },
+      undefined,
+      part(files("image/*")),
+      0,
+    ],
+    [
+      "text, beside a list that is only half readable",
+      {
+        oneOf: [
+          {
+            type: ["string", "array"],
+            prefixItems: [object],
+            items: { type: "array" },
+          },
+          binary,
+        ],
+      },
+      undefined,
+      part({ text: {}, ...files() }),
+      1,
+    ],
+    [
       "a type range",
       binary,
       { contentType: "image/*" },
@@ -596,6 +647,19 @@ describe("file uploads: what the description says", () => {
     ["a type that is not text", binary, { contentType: 5 }],
     ["an empty type", binary, { contentType: "" }],
     ["a type with a line break", binary, { contentType: "a/b\r\nX: 1" }],
+    ["an open quote", binary, { contentType: 'text/csv; a=",b/c' }],
+    ...["message/rfc822", "multipart/mixed", "a/b\r\nX: 1", "png", 5].map(
+      (contentMediaType): [string, Json, undefined] => [
+        `a file described as ${JSON.stringify(contentMediaType)}`,
+        { type: "string", format: "binary", contentMediaType },
+        undefined,
+      ],
+    ),
+    [
+      "a file that says only a composite type",
+      { contentMediaType: "message/rfc822" },
+      undefined,
+    ],
     ["a composite type", binary, { contentType: "message/*" }],
     [
       "a required part header",
@@ -736,6 +800,92 @@ describe("file uploads: what the description says", () => {
         { f: text("a") },
       ]),
     ).toEqual([true]);
+  });
+
+  describe("a body alternative that is removed", () => {
+    const grid: Json = { type: "array", items: { type: "array" } };
+    const branch = (properties: Record<string, Json>, required: string[]) => ({
+      type: "object",
+      properties,
+      required,
+    });
+    const upload = branch({ f: binary }, ["f"]);
+    const formOf = (schema: Json) => {
+      const operation = load({ [MULTIPART]: { schema } }).operations[0];
+      return operation?.requestBody?.form?.map((f) => [f.name, f.part]);
+    };
+    const bad = branch({ f: object, bad: grid }, ["f", "bad"]);
+
+    it.each<[string, Json]>([
+      ["first", { anyOf: [bad, upload] }],
+      ["last", { anyOf: [upload, bad] }],
+      ["inside another", { anyOf: [{ allOf: [bad] }, upload] }],
+      [
+        "after its part was read",
+        {
+          anyOf: [
+            {
+              allOf: [
+                branch({ f: object }, ["f"]),
+                { required: ["bad"], properties: { bad: grid } },
+              ],
+            },
+            upload,
+          ],
+        },
+      ],
+      [
+        "for a field that nothing declares",
+        { anyOf: [branch({ f: object }, ["f", "none"]), upload] },
+      ],
+      [
+        "for a field whose only declaration was removed",
+        {
+          anyOf: [
+            branch({ f: object }, ["f", "g"]),
+            branch({ g: { type: "string" }, bad: grid }, ["bad"]),
+            upload,
+          ],
+        },
+      ],
+    ])("does not decide what the field takes: %s", (_name, schema) => {
+      expect(formOf(schema)).toEqual([["f", files()]]);
+    });
+
+    it("does not block one that is needed for another field", () => {
+      expect(
+        formOf({
+          anyOf: [
+            branch({ f: binary }, ["none"]),
+            branch({ f: object, g: { type: "string" } }, ["f", "g"]),
+            branch({ h: { type: "string" } }, []),
+          ],
+        })?.map(([name]) => name),
+      ).toEqual(["f", "g", "h"]);
+    });
+
+    it("stays removed when that lets another one offer what it needs", () => {
+      expect(
+        formOf({
+          anyOf: [
+            branch({ f: object }, ["f", "g"]),
+            branch({ f: binary, g: { type: "string" } }, ["f"]),
+          ],
+        }),
+      ).toEqual([
+        ["f", files()],
+        ["g", { text: {} }],
+      ]);
+    });
+
+    it("keeps the fields that two alternatives share", () => {
+      expect(
+        formOf({ anyOf: [upload, branch({ f: binary, g: object }, [])] }),
+      ).toEqual([
+        ["f", files()],
+        ["g", json()],
+      ]);
+    });
   });
 
   it("leaves out a field whose name a part cannot carry", () => {

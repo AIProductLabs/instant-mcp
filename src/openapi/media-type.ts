@@ -49,9 +49,28 @@ export function isTypeRange(type: string): boolean {
  * written in: a receiver would read other characters.
  */
 export function isUtf8Type(type: string): boolean {
-  return [...type.matchAll(/;\s*charset\s*=\s*"?([^";\s]*)/gi)].every(
-    ([, charset]) => /^utf-?8$/i.test(charset ?? ""),
+  // A quoted value is matched whole, so that nothing in it is a parameter.
+  return [...type.matchAll(/;\s*([^=;"\s]+)\s*=\s*("[^"]*"|[^;"]*)/g)].every(
+    ([, name, value]) =>
+      name?.toLowerCase() !== "charset" ||
+      /^(?:utf-?8|"utf-?8")$/i.test((value ?? "").trim()),
   );
+}
+
+/** The media types of a comma-separated list. A comma in quotes separates nothing. */
+export function splitTypes(list: string): string[] {
+  const types: string[] = [];
+  let start = 0;
+  let quoted = false;
+  for (let i = 0; i < list.length; i++) {
+    if (list[i] === '"') quoted = !quoted;
+    else if (list[i] === "," && !quoted) {
+      types.push(list.slice(start, i).trim());
+      start = i + 1;
+    }
+  }
+  types.push(list.slice(start).trim());
+  return types;
 }
 
 /** True for `application/json` and `application/...+json`. */

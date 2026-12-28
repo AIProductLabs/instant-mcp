@@ -8,6 +8,7 @@ import {
   isPartType,
   isTypeRange,
   isUtf8Type,
+  splitTypes,
   typeMatches,
 } from "./media-type.js";
 import { isObject, UnsupportedConstructError, type Json } from "./refs.js";
@@ -263,6 +264,11 @@ function fileSchema(
   };
 }
 
+/** A media type a file can be described with: one that can be sent, or a range. */
+function isFileType(type: string): boolean {
+  return isPartType(type) || isTypeRange(type);
+}
+
 /** The media types an Encoding Object lists, or why the field cannot be sent. */
 export function partTypes(
   entry: Readonly<Record<string, Json>>,
@@ -288,19 +294,16 @@ export function partTypes(
     }
   }
   if (contentType === undefined) return { types: undefined };
-  const types =
-    typeof contentType === "string"
-      ? contentType.split(",").map((type) => type.trim())
-      : [];
-  return types.length > 0 &&
-    types.every((type) => isPartType(type) || isTypeRange(type))
+  const types = typeof contentType === "string" ? splitTypes(contentType) : [];
+  return types.length > 0 && types.every(isFileType)
     ? { types }
     : {
         reason: `its encoding has contentType ${quote(contentType)}, which is not supported`,
       };
 }
 
-interface Kinds {
+/** Which kinds of part a field takes, as far as its schemas were read. */
+export interface Kinds {
   readonly text: boolean;
   readonly object?: "file" | "json";
   readonly fileTypes: readonly string[];
@@ -312,6 +315,8 @@ const NONE: Kinds = { text: false, fileTypes: [] };
 export class PartReader {
   private kinds = NONE;
   private lossy = false;
+  /** A `contentMediaType` that cannot be sent. */
+  private refused: unknown;
 
   constructor(
     private readonly types: readonly string[] | undefined,
@@ -320,6 +325,16 @@ export class PartReader {
 
   get takesFiles(): boolean {
     return this.kinds.object === "file";
+  }
+
+  /** What was taken so far, for {@link restore}. */
+  save(): Kinds {
+    return this.kinds;
+  }
+
+  /** Forgets what was taken since `kinds` was saved; without it, everything. */
+  restore(kinds: Kinds = NONE): void {
+    this.kinds = kinds;
   }
 
   /**
@@ -353,6 +368,8 @@ export class PartReader {
 
   /** Why a schema of this field was not taken. */
   get reason(): string {
+    if (this.refused !== undefined)
+      return `its schema has contentMediaType ${quote(this.refused)}, which is not supported`;
     const other = this.types?.find((type) => !isUtf8Type(type));
     return other === undefined
       ? "the description defines no encoding for its value in a multipart body"
@@ -386,17 +403,25 @@ export class PartReader {
 
   private takeFile(schema: SchemaObject): JsonSchema | undefined {
     const media = schema["contentMediaType"];
-    const fileTypes =
-      this.types ??
-      (typeof media === "string" &&
-      isPartType(media) &&
-      !typeMatches(media, "application/octet-stream")
-        ? [media]
-        : []);
+    let fileTypes = this.types;
+    if (fileTypes === undefined) {
+      // Sent as another type, the file would not be what the API describes.
+      if (
+        media !== undefined &&
+        !(typeof media === "string" && isFileType(media))
+      ) {
+        this.refused = media;
+        return undefined;
+      }
+      fileTypes =
+        media === undefined || typeMatches(media, "application/octet-stream")
+          ? []
+          : [media];
+    }
     if (
       this.kinds.object === "json" ||
       (this.kinds.object === "file" &&
-        this.kinds.fileTypes.join() !== fileTypes.join())
+        JSON.stringify(this.kinds.fileTypes) !== JSON.stringify(fileTypes))
     )
       return undefined;
     this.kinds = { ...this.kinds, object: "file", fileTypes };
@@ -454,7 +479,12 @@ export class PartReader {
     const types = typesOf(schema);
     const fits = (type: unknown): boolean => {
       if (type === "object") return this.takeJson();
-      if (type === "array") return !inList && this.list(schema, out);
+      if (type === "array") {
+        const before = this.kinds;
+        if (!inList && this.list(schema, out)) return true;
+        this.kinds = before;
+        return false;
+      }
       return (
         ["string", "number", "integer", "boolean"].includes(type as string) &&
         this.takeText()

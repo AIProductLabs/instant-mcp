@@ -12,6 +12,7 @@ import {
   mergeDeclarations,
   PartReader,
   partTypes,
+  type Kinds,
   type MultipartRules,
   type Narrowed,
 } from "./part.js";
@@ -274,6 +275,10 @@ class FieldReader {
   /** The last required field that could not be sent. */
   blocked: string | undefined;
   private readonly encodings = new Map<string, FieldEncoding>();
+  /** Alternatives that require a field no alternative offers. */
+  private readonly dropped = new Set<JsonSchema>();
+  /** Each declaration of a field is read as if it were the only one. */
+  private alone = false;
 
   constructor(
     private readonly encoding: Json | undefined,
@@ -294,15 +299,34 @@ class FieldReader {
 
   /** The body schema with what can be sent, or undefined when nothing fits it. */
   read(source: JsonSchema): JsonSchema | undefined {
+    // First without regard to what a field takes elsewhere, so that an
+    // alternative that cannot be sent is gone before the others share their
+    // fields' kinds of value.
+    this.alone = true;
+    const schema = this.settle(source);
+    if (schema === undefined || this.multipart === undefined) return schema;
+    this.alone = false;
+    return this.settle(source);
+  }
+
+  /**
+   * Removing an alternative can remove the only declaration of a field that
+   * another one requires, so this repeats until the fields stay the same. An
+   * alternative removed for a missing field stays removed, so that it ends.
+   */
+  private settle(source: JsonSchema): JsonSchema | undefined {
     let known: ReadonlySet<string> | undefined;
-    // Removing an alternative can remove the only declaration of a field that
-    // another one requires, so this repeats until no field is lost.
     for (let pass = 0; pass < MAX_PASSES; pass++) {
       this.fields = new Set();
       this.lossy.clear();
+      this.restoreParts(new Map());
       const schema = this.scope(source, known, new Set(), this.fields);
       if (schema === undefined) return undefined;
-      if (known?.size === this.fields.size) return schema;
+      if (
+        known?.size === this.fields.size &&
+        [...this.fields].every((name) => known?.has(name))
+      )
+        return schema;
       known = this.fields;
     }
     throw new UnsupportedConstructError(
@@ -310,9 +334,24 @@ class FieldReader {
     );
   }
 
+  private saveParts(): Map<string, Kinds> {
+    const saved = new Map<string, Kinds>();
+    for (const [name, how] of this.encodings)
+      if (how.ok && how.part !== undefined) saved.set(name, how.part.save());
+    return saved;
+  }
+
+  private restoreParts(saved: ReadonlyMap<string, Kinds>): void {
+    for (const [name, how] of this.encodings)
+      if (how.ok) how.part?.restore(saved.get(name));
+  }
+
   private declaration(name: string, schema: JsonSchema): Narrowed | undefined {
     const how = this.encodingOf(name);
+    if (this.alone && how.ok) how.part?.restore();
+    const before = how.ok ? how.part?.save() : undefined;
     const part = how.ok ? fieldSchema(schema, how) : undefined;
+    if (part === undefined && how.ok) how.part?.restore(before);
     if (part === undefined && !this.reasons.has(name))
       this.reasons.set(
         name,
@@ -329,9 +368,28 @@ class FieldReader {
   /**
    * One schema and what is composed into it. `known` are the fields of the
    * previous pass; `outer` those that cannot be sent where this applies.
-   * What it offers is added to `offered`, and nothing when it is removed.
+   * What it offers is added to `offered`. When it is removed, nothing of it
+   * stays: what its fields take must not decide what another one's may.
    */
   private scope(
+    schema: JsonSchema,
+    known: ReadonlySet<string> | undefined,
+    outer: ReadonlySet<string>,
+    offered: Set<string>,
+  ): JsonSchema | undefined {
+    if (this.dropped.has(schema)) return undefined;
+    const parts = this.saveParts();
+    const lossy = [...this.lossy];
+    const out = this.readScope(schema, known, outer, offered);
+    if (out === undefined) {
+      this.restoreParts(parts);
+      this.lossy.clear();
+      for (const name of lossy) this.lossy.add(name);
+    }
+    return out;
+  }
+
+  private readScope(
     schema: JsonSchema,
     known: ReadonlySet<string> | undefined,
     outer: ReadonlySet<string>,
@@ -345,11 +403,15 @@ class FieldReader {
       for (const [name, value] of Object.entries(
         asObject(part["properties"]) ?? {},
       ))
-        if (this.declaration(name, value as JsonSchema) === undefined)
+        if (
+          !dead.has(name) &&
+          this.declaration(name, value as JsonSchema) === undefined
+        )
           dead.add(name);
     for (const name of parts.flatMap(requiredNames)) {
       if (dead.has(name) || known?.has(name) === false) {
         this.blocked = name;
+        if (!dead.has(name)) this.dropped.add(schema);
         return undefined;
       }
     }

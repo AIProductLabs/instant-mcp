@@ -296,7 +296,7 @@ In the tool's input a file is an object:
 
 - **The size limit** is `http.maxUploadBytes`, 1 MiB by default. It counts the whole body: files, fields and part headers. A larger call is refused (`invalid-arguments`, nothing is sent). The content passes through the model's context, and base64 is a third longer than the file. The connection to the client has a limit too, so a higher `maxUploadBytes` does not always help: a request over HTTP is at most 4 MiB, and a message over stdio 10 MiB, base64 included.
 - **`style` and `explode`** in a field's `encoding` work as in the table above for OpenAPI 3.1, and `collectionFormat` does for Swagger 2.0. OpenAPI 3.0 ignores them in a multipart body. A file ignores them always.
-- **What is left out**, with a warning, or skips the operation when it is required: a list inside a list; an `encoding` with another `contentType` than the table allows, with a `charset` other than UTF-8 for text or JSON, or with a part header that is required; a string with a `contentEncoding`; a field whose name has a quote or a backslash. A field that takes a file or an object takes only the one declared first.
+- **What is left out**, with a warning, or skips the operation when it is required: a list inside a list; an `encoding` with another `contentType` than the table allows, with a `charset` other than UTF-8 for text or JSON, or with a part header that is required; a string with a `contentEncoding`; a file with a `contentMediaType` that is not valid, or is `multipart/*` or `message/*`; a field whose name has a quote or a backslash. A field that takes a file or an object takes only the one declared first.
 
 ### Operations without an operationId
 
