@@ -280,7 +280,8 @@ describe("form bodies: what is refused", () => {
     );
     const body = api.operations[0]?.requestBody;
     expect(body?.form?.map((f) => f.name)).toEqual(["a", "b"]);
-    expect(body?.schema).toMatchObject({ unevaluatedProperties: false });
+    expect(body?.schema).toMatchObject({ propertyNames: { enum: ["a", "b"] } });
+    expect(body?.omittedFormFields).toEqual(["n"]);
     expect(JSON.stringify(body?.schema)).not.toContain('"n"');
   });
 });
@@ -402,6 +403,109 @@ describe("form bodies: which values of a field stay", () => {
     });
     expect(api.operations).toEqual([]);
     expect(api.warnings[0]?.code).toBe("invalid-operation");
+  });
+});
+
+describe("form bodies: constraints and reserved names", () => {
+  const text: Json = { type: "string" };
+  const map: Json = { type: "object", additionalProperties: text };
+  const check = async (api: ApiDescription, body: unknown) => {
+    const operation = api.operations[0];
+    if (operation === undefined) throw new Error("not loaded");
+    const { ApiExecutor } = await import("../src/executor/index.js");
+    const before = upstream.requests.length;
+    const result = await new ApiExecutor({
+      baseUrl: upstream.origin,
+      http: httpSettings({ allowPrivateNetwork: true }),
+    }).execute(operation, { body });
+    if (!result.ok) {
+      expect(result.errorCode).toBe("invalid-arguments");
+      expect(upstream.requests.length).toBe(before);
+    }
+    return result.ok;
+  };
+
+  it.each<[string, Record<string, Json>]>([
+    ["additionalProperties", { additionalProperties: { maxLength: 3 } }],
+    [
+      "unevaluatedProperties",
+      {
+        unevaluatedProperties: { maxLength: 3 },
+        anyOf: [{ required: ["code"] }],
+        allOf: [{ properties: { other: text } }],
+        properties: { code: { type: "string", maxLength: 3 } },
+      },
+    ],
+    ["propertyNames", { propertyNames: { maxLength: 4 } }],
+  ])("keeps %s of a composed body", async (keyword, more) => {
+    const api = load(
+      form({ allOf: [{ properties: { code: text, other: text } }], ...more }),
+    );
+    expect(JSON.stringify(api.operations[0]?.requestBody?.schema)).toContain(
+      `"${keyword}"`,
+    );
+    expect(await check(api, { code: "abc" })).toBe(true);
+    expect(await check(api, { code: "abc", undeclared: "x" })).toBe(false);
+    expect(
+      await check(
+        api,
+        keyword === "propertyNames" ? { other: "x" } : { code: "abcd" },
+      ),
+    ).toBe(false);
+  });
+
+  it.each<[string, Json, Json]>([
+    [
+      "left out",
+      { roles: { type: "array", items: text } },
+      { roles: { style: "spaceDelimited" } },
+    ],
+    ["named by the encoding only", {}, { roles: { style: "form" } }],
+  ])(
+    "does not let a key set a field that is %s",
+    async (_name, more, encoding) => {
+      const api = load(
+        form(
+          {
+            type: "object",
+            properties: { metadata: map, ...(more as object) },
+          },
+          {
+            metadata: { style: "form", explode: true },
+            ...(encoding as object),
+          },
+        ),
+      );
+      expect(await check(api, { metadata: { roles: "admin" } })).toBe(false);
+      expect(await check(api, { metadata: { colour: "red" } })).toBe(true);
+    },
+  );
+
+  it("does not let a key set a field declared in a condition", async () => {
+    const api = load(
+      form(
+        {
+          type: "object",
+          properties: { metadata: map },
+          if: { required: ["metadata"] },
+          then: { properties: { roles: text } },
+          dependentSchemas: { metadata: { properties: { owner: text } } },
+        },
+        { metadata: { style: "form" } },
+      ),
+    );
+    expect(await check(api, { metadata: { roles: "admin" } })).toBe(false);
+    expect(await check(api, { metadata: { owner: "me" } })).toBe(false);
+    expect(await check(api, { metadata: { colour: "red" } })).toBe(true);
+  });
+
+  it("reserves the name of a Swagger 2.0 file field", async () => {
+    const api = await new OpenApiFileSource(
+      fixture("form-swagger2.yaml"),
+    ).load();
+    expect(
+      [...(api.operations[0]?.requestBody?.omittedFormFields ?? [])].sort(),
+    ).toEqual(["flags", "grid", "photo"]);
   });
 });
 

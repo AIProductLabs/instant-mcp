@@ -279,7 +279,11 @@ export function buildRequest(
         body: new TextEncoder().encode(
           operation.requestBody.form === undefined
             ? JSON.stringify(args.body)
-            : encodeForm(args.body, operation.requestBody.form),
+            : encodeForm(
+                args.body,
+                operation.requestBody.form,
+                operation.requestBody.omittedFormFields,
+              ),
         ),
         contentType: operation.requestBody.contentType,
       }),

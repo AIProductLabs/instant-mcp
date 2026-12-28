@@ -794,5 +794,10 @@ function normalizeRequestBody(
     return undefined;
   }
   form.notes.forEach(warn);
-  return { ...common, schema: form.schema, form: form.fields };
+  return {
+    ...common,
+    schema: form.schema,
+    form: form.fields,
+    ...(form.omitted.length > 0 && { omittedFormFields: form.omitted }),
+  };
 }

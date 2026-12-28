@@ -264,8 +264,12 @@ function convertForm(
   const properties: [string, Json][] = [];
   const encoding: [string, Json][] = [];
   for (const param of params) {
-    if (files.includes(param)) continue;
     const name = param["name"] as string;
+    if (files.includes(param)) {
+      // Not a field that is sent, but its name stays reserved.
+      encoding.push([name, {}]);
+      continue;
+    }
     if (typeof param["type"] !== "string")
       return {
         kind: "invalid",

@@ -50,15 +50,18 @@ function joined(field: string, parts: readonly string[]): string {
 /**
  * Encode a validated body as a form. Only the declared fields are sent, each
  * as the description says. A value that has no exact form is refused, never
- * changed or dropped.
+ * changed or dropped. `omitted` names the described fields that are not
+ * sent; a key of an object may not set one of those either.
  */
 export function encodeForm(
   body: unknown,
   fields: readonly FormField[],
+  omitted: readonly string[] = [],
 ): string {
   if (typeof body !== "object" || body === null || Array.isArray(body))
     throw new ArgumentError("the form body must be an object");
   const known = new Map(fields.map((field) => [field.name, field]));
+  const reserved = new Set([...known.keys(), ...omitted]);
   /** Which field wrote a name that came from an argument. */
   const owners = new Map<string, string>();
   const pairs: Pair[] = [];
@@ -104,7 +107,7 @@ export function encodeForm(
           `form field ${quote(name)} has the key ${quote(key)}; a key must not be empty or contain "[" or "]"`,
         );
       const sent = deep ? `${name}[${key}]` : key;
-      if (known.has(sent) || (owners.get(sent) ?? name) !== name)
+      if (reserved.has(sent) || (owners.get(sent) ?? name) !== name)
         throw new ArgumentError(
           `form field ${quote(name)} has the key ${quote(key)}, which would set another field`,
         );

@@ -61,6 +61,11 @@ export interface NormalizedRequestBody {
    * a form only; without it the body is sent as JSON.
    */
   readonly form?: readonly FormField[];
+  /**
+   * For a form: names the description gives to fields that are not sent. No
+   * value may set one of them. Absent when there are none.
+   */
+  readonly omittedFormFields?: readonly string[];
   readonly description?: string;
   /** Self-contained JSON Schema: every local `$ref` is inlined. */
   readonly schema: JsonSchema;

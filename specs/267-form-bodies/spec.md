@@ -64,7 +64,8 @@ Earlier work: [004-openapi-source](../004-openapi-source/spec.md),
 - **Null, an empty list and an empty object are refused**, not dropped: a form cannot carry them,
   and the agent would believe they were sent.
 - **A comma in a comma-joined value is refused**: after decoding, the server would read two values.
-- **An object's keys** may not be empty, hold a bracket, or be the name of another field.
+- **An object's keys** may not be empty, hold a bracket, or be the name of another
+  field, also one that is not offered.
 - **An `encoding` with only a `contentType`** other than `text/plain` is not supported.
 - **Swagger 2.0 `formData` with no `consumes`** and no required file is URL-encoded. When
   `consumes` names other types only, it is not sent.

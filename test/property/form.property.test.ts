@@ -112,29 +112,40 @@ describe("encodeForm: properties", () => {
     async () => {
       let encoded = 0;
       await check(
-        fc.property(entries, (given) => {
-          const body = Object.fromEntries(
-            given.map((e) => [e.field.name, e.value]),
-          );
-          // Integer-like names come first in an object, whatever the order.
-          const order = Object.keys(body);
-          const sorted = [...given].sort(
-            (a, b) => order.indexOf(a.field.name) - order.indexOf(b.field.name),
-          );
-          let result;
-          try {
-            result = encodeForm(
-              body,
-              given.map((e) => e.field),
+        fc.property(
+          entries,
+          fc.array(key, { maxLength: 2 }),
+          (given, names) => {
+            const omitted = names.filter(
+              (name) => !given.some((e) => e.field.name === name),
             );
-          } catch (error) {
-            expect(error).toBeInstanceOf(ArgumentError);
-            return;
-          }
-          encoded++;
-          expect(result).toMatch(/^[A-Za-z0-9*._+%&=-]*$/);
-          expect(decode(result, sorted)).toEqual(sorted.map(written));
-        }),
+            const body = Object.fromEntries(
+              given.map((e) => [e.field.name, e.value]),
+            );
+            // Integer-like names come first in an object, whatever the order.
+            const order = Object.keys(body);
+            const sorted = [...given].sort(
+              (a, b) =>
+                order.indexOf(a.field.name) - order.indexOf(b.field.name),
+            );
+            let result;
+            try {
+              result = encodeForm(
+                body,
+                given.map((e) => e.field),
+                omitted,
+              );
+            } catch (error) {
+              expect(error).toBeInstanceOf(ArgumentError);
+              return;
+            }
+            encoded++;
+            expect(result).toMatch(/^[A-Za-z0-9*._+%&=-]*$/);
+            expect(decode(result, sorted)).toEqual(sorted.map(written));
+            for (const [name] of new URLSearchParams(result))
+              expect(omitted).not.toContain(name);
+          },
+        ),
       );
       // The generator must not make the property pass by never encoding.
       expect(encoded).toBeGreaterThan(RUNS / 10);

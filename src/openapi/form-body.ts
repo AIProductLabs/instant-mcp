@@ -214,9 +214,30 @@ function eachPart(
   }
 }
 
+/**
+ * Every name a body schema gives a property, also inside a condition, where
+ * a property is not read as a field.
+ */
+function propertyNames(schema: unknown, names: Set<string>): void {
+  const part = asObject(schema);
+  if (part === undefined) return;
+  for (const name of Object.keys(asObject(part["properties"]) ?? {}))
+    names.add(name);
+  for (const key of COMPOSITION) {
+    const list = part[key];
+    if (Array.isArray(list))
+      for (const item of list as unknown[]) propertyNames(item, names);
+  }
+  for (const key of ["if", "then", "else"]) propertyNames(part[key], names);
+  for (const item of Object.values(asObject(part["dependentSchemas"]) ?? {}))
+    propertyNames(item, names);
+}
+
 export interface FormBody {
   readonly schema: JsonSchema;
   readonly fields: readonly FormField[];
+  /** Names the description gives to fields that are not in `fields`. */
+  readonly omitted: readonly string[];
   /** What was left out, each a sentence that names the field. */
   readonly notes: readonly string[];
 }
@@ -323,12 +344,19 @@ export function formBody(
     type: "object",
   };
   if (COMPOSITION.some((key) => Object.hasOwn(schema, key))) {
-    // `additionalProperties` does not see the properties of `allOf`.
-    if (schema["additionalProperties"] !== false)
-      delete schema["additionalProperties"];
-    schema["unevaluatedProperties"] = false;
+    // `additionalProperties` does not see the properties of `allOf`: it
+    // constrains their values, so it is kept, and so is every other keyword.
+    // The names alone are limited to the fields.
+    const names = { enum: fields.map((field) => field.name) };
+    schema["propertyNames"] = Object.hasOwn(schema, "propertyNames")
+      ? { allOf: [schema["propertyNames"], names] }
+      : names;
   } else schema["additionalProperties"] = false;
-  return { schema, fields, notes };
+
+  const omitted = new Set(isObject(encoding) ? Object.keys(encoding) : []);
+  propertyNames(source, omitted);
+  for (const field of fields) omitted.delete(field.name);
+  return { schema, fields, omitted: [...omitted], notes };
 }
 
 /** True for a form schema that says it has no fields: there is nothing to send. */

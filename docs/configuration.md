@@ -240,7 +240,7 @@ How a list or an object becomes form fields is what the description's `encoding`
 
 - **What cannot be sent is not guessed.** These have no defined form: an object without a `style` or `explode`; a list or an object inside a list or an object; `deepObject` for a list, for a plain value, or with `explode: false`; any other style; an `encoding` with only a `contentType` other than `text/plain`. An optional field is left out of the tool, with a warning that names it (`ignored-request-body`); an operation that requires one is skipped (`unsupported-construct`). Where a field takes several kinds of value, the ones that can be written stay.
 - **Only the fields the description declares are sent**, also when its schema allows others.
-- **Some values are refused in a call** (`invalid-arguments`, nothing is sent), because the API would read something else: null, an empty list, an empty object, a comma inside a comma-separated value, and an object key that is empty, contains `[` or `]`, or is the name of another field.
+- **Some values are refused in a call** (`invalid-arguments`, nothing is sent), because the API would read something else: null, an empty list, an empty object, a comma inside a comma-separated value, and an object key that is empty, contains `[` or `]`, or is the name of another field, also one that was left out.
 - **Not supported**: multipart forms, file uploads, XML and other types. An optional body is left out and an operation that requires one is skipped, each with a warning.
 
 ### Operations without an operationId
