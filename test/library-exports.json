@@ -98,6 +98,8 @@
     "ToolMode",
     "ToolSettings",
     "UpstreamAllow",
-    "ValidateConfigOptions"
+    "ValidateConfigOptions",
+    "XmlElement",
+    "XmlValue"
   ]
 }

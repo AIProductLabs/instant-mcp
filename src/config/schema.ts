@@ -606,17 +606,24 @@ const requestBody = z
           "A form body (application/x-www-form-urlencoded): a mapping of field to an input or fixed text, or a list of them, which repeats the field.",
         )
         .meta({ minProperties: 1 }),
+      xml: z
+        .unknown()
+        .optional()
+        .describe(
+          'An XML body: a mapping with one key, the root element. A key is an element, "@name" an attribute and "#text" the text beside attributes; a list repeats the element. A value is an input, as "{name}" in quotes, or fixed text.',
+        )
+        .meta({ type: "object", minProperties: 1, maxProperties: 1 }),
       contentType: z
         .string({ error: "must be a string" })
         .optional()
         .describe(
-          "The media type sent. With json: application/json (the default) or an application/...+json type. With form it can only be application/x-www-form-urlencoded.",
+          "The media type sent. With json: application/json (the default) or an application/...+json type. With form it can only be application/x-www-form-urlencoded. With xml: application/xml (the default), text/xml or a type that ends in +xml.",
         ),
     },
-    { error: "must be a mapping with json or form" },
+    { error: "must be a mapping with json, form or xml" },
   )
   .superRefine((body, ctx) => {
-    const given = (["json", "form"] as const).filter(
+    const given = (["json", "form", "xml"] as const).filter(
       (key) => body[key] !== undefined,
     );
     if (given.length !== 1)
@@ -624,16 +631,26 @@ const requestBody = z
         code: "custom",
         message:
           given.length === 0
-            ? "must have json or form"
-            : "must have json or form, not both",
+            ? "must have json, form or xml"
+            : "must have only one of json, form and xml",
       });
   })
   .meta({
     allOf: [
       {
         oneOf: [
-          { properties: { json: {}, form: false }, required: ["json"] },
-          { properties: { form: {}, json: false }, required: ["form"] },
+          {
+            properties: { json: {}, form: false, xml: false },
+            required: ["json"],
+          },
+          {
+            properties: { form: {}, json: false, xml: false },
+            required: ["form"],
+          },
+          {
+            properties: { xml: {}, json: false, form: false },
+            required: ["xml"],
+          },
         ],
       },
     ],

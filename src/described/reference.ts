@@ -37,3 +37,13 @@ export function readText(value: string): RequestText {
 export function pathInputs(path: string): string[] {
   return [...path.matchAll(/\{([^{}]*)\}/g)].map((match) => match[1] ?? "");
 }
+
+/** The limits of a body template, whatever it is written as. */
+export const MAX_BODY_DEPTH = 32;
+export const MAX_BODY_VALUES = 10_000;
+
+/** True for a mapping of the file, and not for a list or a date. */
+export function isPlain(value: object): value is Record<string, unknown> {
+  const prototype: unknown = Object.getPrototypeOf(value);
+  return prototype === Object.prototype || prototype === null;
+}

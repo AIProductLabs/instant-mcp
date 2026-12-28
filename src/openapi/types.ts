@@ -122,6 +122,34 @@ export type BodyTemplate =
     }
   | { readonly kind: "list"; readonly items: readonly BodyTemplate[] };
 
+/** Text in an XML body: the operator's, or the place of an input. */
+export type XmlValue =
+  | { readonly kind: "fixed"; readonly value: string }
+  | {
+      readonly kind: "input";
+      readonly name: string;
+      /** Left out when it is not given. */
+      readonly optional: boolean;
+    };
+
+/**
+ * An element of an XML body described by hand. Its names are the operator's
+ * and were checked; an argument is only ever text or the value of an
+ * attribute.
+ */
+export interface XmlElement {
+  readonly name: string;
+  readonly attributes: readonly (readonly [string, XmlValue])[];
+  /** Never beside `children`. */
+  readonly text?: XmlValue;
+  readonly children: readonly XmlElement[];
+  /**
+   * The input in `text` stands for the element itself, which is left out with
+   * it. With `elements`, a list of values repeats the element.
+   */
+  readonly stands?: "element" | "elements";
+}
+
 /**
  * What the operator's `request` section adds to an operation. It comes from
  * the configuration only: the OpenAPI loader never sets it, so an API
@@ -136,11 +164,17 @@ export interface DescribedCall {
   /** Headers that are always sent, by lower-case name. */
   readonly headers: readonly (readonly [string, string])[];
   /** Sent with every call, also when the operation has no body argument. */
-  readonly body?: {
-    readonly format: "json" | "form";
-    readonly contentType: string;
-    readonly template: BodyTemplate;
-  };
+  readonly body?:
+    | {
+        readonly format: "json" | "form";
+        readonly contentType: string;
+        readonly template: BodyTemplate;
+      }
+    | {
+        readonly format: "xml";
+        readonly contentType: string;
+        readonly root: XmlElement;
+      };
 }
 
 /**
