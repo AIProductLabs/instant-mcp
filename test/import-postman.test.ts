@@ -2,9 +2,11 @@
 // what is refused, and that no value of the collection gets out.
 import {
   existsSync,
+  mkdirSync,
   mkdtempSync,
   readFileSync,
   rmSync,
+  symlinkSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
@@ -207,6 +209,23 @@ describe("the command", () => {
     );
     expect(status).toBe(1);
     expect(err).toContain("--out is the collection itself");
+  });
+
+  it.each([
+    ["a linked directory", "alias/c.json"],
+    ["a link to it", "link.json"],
+  ])("never replaces the collection through %s", async (_, out) => {
+    mkdirSync(join(dir, "real"));
+    save(good, "real/c.json");
+    symlinkSync(join(dir, "real"), join(dir, "alias"), "junction");
+    if (out === "link.json")
+      symlinkSync(join(dir, "real/c.json"), join(dir, out));
+    const before = readFileSync(join(dir, "real/c.json"), "utf8");
+    const args = ["postman", "real/c.json", "--out", out, "--force"];
+    const { status, err } = await cli(...args);
+    expect(status).toBe(1);
+    expect(err).toContain("--out is the collection itself");
+    expect(readFileSync(join(dir, "real/c.json"), "utf8")).toBe(before);
   });
 
   it("writes JSON to a .json file, and init and validate accept it", async () => {
@@ -490,6 +509,125 @@ describe("secrets in prose", () => {
           description: "Use rex and [removed], not p4ssport. T-rex is ok.",
         },
       },
+    });
+  });
+
+  const key = "cobalt-forest-key";
+  const post = (body: object) => ({ method: "POST", body });
+  it.each<[string, unknown, object, object?]>([
+    ["a string URL", `h/a?api_key=${key}`, {}],
+    ["an encoded query", "h/a?api_key=cobalt%2Dforest%2Dkey", {}],
+    ["a login in a URL", `https://ana:${key}@h/a`, {}],
+    ["a raw URL", { raw: `h/a?token=${key}` }, {}],
+    ["a structured host", { host: [`ana:${key}@h`], path: ["a"] }, {}],
+    ["a query in a path", { host: "h", path: [`a?token=${key}`] }, {}],
+    ["a string header", "h/a", { header: `X: 1\nX-Api-Key: ${key}` }],
+    ["a cookie", "h/a", { header: `Cookie: a=b; sid=${key}` }],
+    [
+      "a Digest header",
+      "h/a",
+      {
+        header: [{ key: "Authorization", value: `Digest nonce="${key}", a=1` }],
+      },
+    ],
+    [
+      "a string form",
+      "h/a",
+      post({ mode: "urlencoded", urlencoded: `password=${key}` }),
+    ],
+    ["a raw form", "h/a", post({ mode: "raw", raw: `{"token":"${key}"}` })],
+    ["a saved body", "h/a", {}, { body: `{"access_token":"${key}"}` }],
+    ["a saved form", "h/a", {}, { body: `access_token=${key}&b=1` }],
+    ["a saved header", "h/a", {}, { header: [`Set-Cookie: s=${key}; Path=/`] }],
+    ["a saved cookie", "h/a", {}, { cookie: [{ name: "s", value: key }] }],
+    ["a saved request", "h/a", {}, { originalRequest: `h/a?token=${key}` }],
+  ])("collects a credential from %s", (_, url, more, response) => {
+    const item = {
+      ...request("A", url, { ...more, description: `Use ${key}.` }),
+      ...(response !== undefined && { response: [response] }),
+    };
+    const { document, dropped, check } = convert([item]);
+    expect(JSON.stringify([document, dropped, check])).not.toContain("cobalt");
+    expect(JSON.stringify(document)).toContain("Use [removed].");
+  });
+
+  it("collects a credential from a URL saved in a variable or an auth block", () => {
+    const { document } = convertCollection(
+      parseCollection(
+        JSON.stringify(
+          collection(
+            [request("A", "h/a", { description: "one-key two-key" })],
+            {
+              variable: [{ key: "base", value: "https://h/?api_key=one-key" }],
+              auth: {
+                type: "oauth2",
+                oauth2: [{ key: "authUrl", value: "https://u:two-key@h/" }],
+              },
+            },
+          ),
+        ),
+      ),
+    );
+    expect(JSON.stringify(document)).toContain('"[removed] [removed]"');
+  });
+
+  it("keeps a short credential out of paths and names, and leaves settings", () => {
+    const { document, dropped } = convertCollection(
+      parseCollection(
+        JSON.stringify(
+          collection(
+            [
+              request("A", "h/hooks/hunter/x?hunter=1"),
+              request("B", "h/admin/pets", post({ mode: "raw", raw: "{}" })),
+            ],
+            {
+              auth: {
+                type: "oauth2",
+                oauth2: [
+                  { key: "accessToken", value: "hunter" },
+                  { key: "scope", value: "pets" },
+                  { key: "username", value: "admin" },
+                ],
+              },
+            },
+          ),
+        ),
+      ),
+    );
+    expect(JSON.stringify([document, dropped])).not.toContain("hunter");
+    expect(Object.keys(document["paths"] as object)).toEqual([
+      "/hooks/{hooks_value}/x",
+      "/admin/pets",
+    ]);
+  });
+});
+
+describe("encoded names", () => {
+  const names = (url: unknown, more: object = {}) => {
+    const [op] = convert([request("A", url, more)]).loaded;
+    return op?.parameters.map((p) => p.name);
+  };
+
+  it("decodes a query name, so that a call encodes it once", () => {
+    const wanted = ["filter[name]", "a b", "100%"];
+    expect(names("h/a?filter%5Bname%5D=Fido&a+b=1&100%=2")).toEqual(wanted);
+    const query = ["filter%5Bname%5D", "a+b", "100%"].map((key) => ({ key }));
+    expect(names({ host: "h", path: "a", query })).toEqual(wanted);
+  });
+
+  it("decodes a form written as text, and not one written as fields", () => {
+    const form = (urlencoded: unknown) =>
+      convert([
+        request("A", "h/a", {
+          method: "POST",
+          body: { mode: "urlencoded", urlencoded },
+        }),
+      ]).loaded[0]?.requestBody?.schema;
+    expect(form("a%5Bb%5D=12")).toMatchObject({
+      properties: { "a[b]": { type: "number" } },
+    });
+    expect(form([{ key: "a%5B", value: "x" }])).toMatchObject({
+      properties: { "a%5B": { type: "string" } },
     });
   });
 });

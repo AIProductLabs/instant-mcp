@@ -73,6 +73,8 @@ Earlier work: [209-more-sources](../209-more-sources/spec.md) ("The other source
 
 - A secret is found where it is a value of the collection or looks random. One written only in prose,
   as ordinary words, or shorter than four characters, is not. The summary says to look.
+- A username shorter than eight characters is removed from prose and not from a path: it is often a
+  word such as `admin`.
 - Multipart, file, XML, text and GraphQL bodies are not imported.
 - Formats 2.0 and 3.0.0 are not read.
 

@@ -1,7 +1,7 @@
 // The `import` command: a file of another format, written once as an OpenAPI
 // document for a person to review (see specs/270-import-postman). Nothing is
 // downloaded, and no value from the collection is printed.
-import { writeFile } from "node:fs/promises";
+import { stat, writeFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import { stringify } from "yaml";
 import { DEFAULT_MAX_DOCUMENT_BYTES } from "../config/index.js";
@@ -48,6 +48,22 @@ function section(title: string, lines: readonly string[]): string[] {
   return lines.length === 0 ? [] : ["", title, ...lines];
 }
 
+/**
+ * True when both paths lead to one file, whatever they are called: through a
+ * linked directory, a link, or another case where the system ignores it.
+ */
+async function sameFile(a: string, b: string): Promise<boolean> {
+  try {
+    const [one, other] = await Promise.all(
+      [a, b].map((path) => stat(path, { bigint: true })),
+    );
+    return one?.ino === other?.ino && one?.dev === other?.dev;
+  } catch {
+    // One is not there, or cannot be reached: reading or writing says so.
+    return false;
+  }
+}
+
 /** `instant-mcp import postman <file>`. */
 export async function importPostmanCommand(
   args: ImportArgs,
@@ -61,7 +77,7 @@ export async function importPostmanCommand(
   const cwd = deps.cwd ?? process.cwd();
   const source = resolve(cwd, args.file);
   const out = resolve(cwd, args.out ?? DEFAULT_IMPORT_FILE);
-  if (out === source)
+  if (out === source || (await sameFile(out, source)))
     return fail("--out is the collection itself; name another file");
   const cannotWrite = (error: unknown) =>
     fail(

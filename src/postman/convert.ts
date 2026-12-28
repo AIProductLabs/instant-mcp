@@ -22,6 +22,15 @@ import {
 } from "../openapi/types.js";
 import { jsonSchema, parseExample, textSchema } from "./infer.js";
 import { isCredentialName, Secrets } from "./secrets.js";
+import {
+  decodedField,
+  hostText,
+  pathText,
+  splitHeaders,
+  splitPairs,
+  splitUrl,
+  text,
+} from "./text.js";
 
 /** Marks a parameter or a body whose schema was guessed from an example. */
 export const INFERRED = "x-inferred";
@@ -160,37 +169,6 @@ interface Address {
 const objects = (value: Json | undefined): JsonObject[] =>
   Array.isArray(value) ? value.filter(isObject) : [];
 
-const text = (value: Json | undefined): string =>
-  typeof value === "string" || typeof value === "number" ? String(value) : "";
-
-/** Splits a URL that is written as one string. */
-function splitUrl(raw: string): Omit<Address, "variables"> {
-  const [beforeQuery = "", ...rest] = raw
-    .trim()
-    .replace(/#.*$/s, "")
-    .split("?");
-  const address = beforeQuery.replace(
-    /^(?:[a-z][a-z0-9+.-]*|\{\{[^{}]*\}\}):\/\//i,
-    "",
-  );
-  const [authority = "", ...segments] = address.split("/");
-  const query = rest
-    .join("?")
-    .split("&")
-    .filter((pair) => pair !== "")
-    .map((pair): JsonObject => {
-      const at = pair.indexOf("=");
-      return at === -1
-        ? { key: pair }
-        : { key: pair.slice(0, at), value: pair.slice(at + 1) };
-    });
-  return { host: bareHost(authority), segments, query };
-}
-
-/** A username and password in the address are a credential. */
-const bareHost = (authority: string): string =>
-  authority.slice(authority.lastIndexOf("@") + 1);
-
 /** `{{baseUrl}}` is one variable however a host given by hand writes it. */
 const hostKey = (host: string): string => host.toLowerCase();
 
@@ -203,17 +181,20 @@ function readUrl(url: Json | undefined): Address | undefined {
     return typeof url["raw"] === "string"
       ? { ...splitUrl(url["raw"]), variables }
       : undefined;
-  const name = Array.isArray(host) ? host.map(text).join(".") : text(host);
-  const segments =
-    typeof path === "string"
-      ? path.replace(/^\//, "").split("/")
-      : Array.isArray(path)
-        ? path.map((part) => text(isObject(part) ? part["value"] : part))
-        : [];
+  // A path may be written with a query of its own.
+  const written = splitUrl(pathText(path));
   return {
-    host: bareHost(name + (text(port) === "" ? "" : `:${text(port)}`)),
-    segments,
-    query: objects(query),
+    host: splitUrl(hostText(host) + (text(port) === "" ? "" : `:${text(port)}`))
+      .host,
+    segments: written.segments,
+    query: [
+      // Postman keeps a name as it was typed, which may be encoded already.
+      ...objects(query).map((entry) => ({
+        ...entry,
+        key: decodedField(text(entry["key"])),
+      })),
+      ...written.query,
+    ],
     variables,
   };
 }
@@ -461,9 +442,7 @@ class RequestConverter {
     }
     if (mode === "urlencoded") {
       const entries =
-        typeof content === "string"
-          ? splitUrl(`/?${content}`).query
-          : objects(content);
+        typeof content === "string" ? splitPairs(content) : objects(content);
       const fields = this.fields(entries, "form");
       if (fields.size === 0) return undefined;
       return media("application/x-www-form-urlencoded", {
@@ -496,12 +475,7 @@ class RequestConverter {
     if (typeof path === "string") return path;
     const headers =
       typeof request["header"] === "string"
-        ? request["header"].split("\n").map((line): JsonObject => {
-            const at = line.indexOf(":");
-            return at === -1
-              ? { key: line }
-              : { key: line.slice(0, at), value: line.slice(at + 1).trim() };
-          })
+        ? splitHeaders(request["header"])
         : objects(request["header"]);
     const contentType = text(
       headers.find(
@@ -578,13 +552,6 @@ export function convertCollection(
   const secrets = new Secrets(root);
   const tally: Tally = { scripts: 0, authBlocks: 0 };
   const found = requests(root, tally);
-  // Values inside a body's text, before anything is written or named.
-  for (const { request } of found) {
-    const body = isObject(request) ? request["body"] : undefined;
-    const raw = isObject(body) ? body["raw"] : undefined;
-    const example = typeof raw === "string" ? parseExample(raw) : undefined;
-    if (example !== undefined) secrets.addExample(example);
-  }
   const label = (value: string): string =>
     sanitizeLine(secrets.clean(value), 120) ?? "(no name)";
   const hostLabel = (host: string): string =>
@@ -606,7 +573,7 @@ export function convertCollection(
     else
       perHost.set(hostKey(address.host), { host: address.host, requests: 1 });
   }
-  const wanted = options.hosts?.map((host) => hostKey(bareHost(host)));
+  const wanted = options.hosts?.map((host) => hostKey(splitUrl(host).host));
   const listed = [...perHost.values()]
     .map(({ host, requests: n }) => `${hostLabel(host)} (${n})`)
     .join(", ");
