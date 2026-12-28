@@ -56,6 +56,9 @@ before descriptions. Services with a SOAP 1.1 and a 1.2 port are counted once.
   run of P3 and were found by the check against the schemas. That check belongs in the tests.
 - **Limits are common on numbers held as text.** Workday's schema has 126 lower bounds and 190 limits on
   digits, all on `decimal`. ONVIF limits the bytes of `hexBinary`, and Bing Ads the range of a duration.
+- **Names clash in real files.** One PayPal type names an element twice, and ONVIF and NetSuite have 4 and 3
+  type names that occur in two namespaces. No clash of an attribute and no body element that is not an
+  object was found, so the rules for those are not backed by a service.
 - **The choice of sign-in reaches fewer services than expected.** Four of the five large ones have a
   header of their own.
 
@@ -116,6 +119,9 @@ load. This writer walks the schema and the arguments together.
   `long` above 2^53 next to its bound, and a `base64Binary` whose bytes fit and whose characters do not.
 - A nillable element with no attribute, with a required one, and with a required `fixed` one, in the input
   and in the answer.
+- Body elements, asked and answered, that are a plain value, a `list`, nillable, empty and recursive.
+- Names: an attribute beside an element of that name, beside the text, and beside an element that has
+  the name with `_attribute`; one local name from two namespaces, for elements, attributes and types.
 - An rpc/encoded service, a WSDL 2.0 file, a file without a `service`, and overloaded names.
 - Imports from another origin, from a private address, with a redirect, with a `DOCTYPE`, and over
   each limit.

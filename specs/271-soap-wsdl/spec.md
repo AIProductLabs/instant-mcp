@@ -130,6 +130,15 @@ The agent sees the content of the body element: `UpdateAddress` takes
 `{ "employeeId": …, "address": { … } }`. There are no `path`, `query` or `body` groups, as with
 GraphQL.
 
+**The input is always an object**, because an MCP tool takes nothing else:
+
+- A body element that holds a plain value or an `xsd:list` becomes `{ "value": … }`, and `value` is
+  required. When that element is `nillable`, `value` accepts `null`.
+- A `nillable` body element with fields of its own is offered with its fields. `null` for the whole body
+  is not offered, and `validate` says so.
+- A body element with no content is an object with no fields.
+- The schema of the root is written out, never a `$ref` alone, also when the root is recursive.
+
 | XSD | Input schema |
 | --- | --- |
 | `sequence`, `all` | An object, closed. The order is not the agent's concern: the writer uses the schema's. |
@@ -138,7 +147,7 @@ GraphQL.
 | `extension` of a complex type | The fields of the base, then its own |
 | `restriction` of a complex type | Its own elements **in place of** the base's, since a restriction states again what it keeps. Attributes are inherited, except one it states again or prohibits. With `simpleContent`, the base's text with the limits of both. |
 | `group`, `attributeGroup` | Their content |
-| Attribute | A field with the attribute's name; `<name>_attribute` when an element has that name |
+| Attribute | A field with the attribute's name; `<name>_attribute` when an element or the text field has that name. See [Names](#names). |
 | Text beside attributes | The field `value` |
 | Simple types | String, boolean, or integer up to 32 bits. `long`, `integer` and `decimal` are strings of digits, so that no id or amount is rounded. |
 | Limits on a value | See [Limits on a value](#limits-on-a-value) |
@@ -149,7 +158,7 @@ GraphQL.
 | `documentation` | The description, cleaned as other text from an upstream is |
 
 **What has no safe form is refused**: `any` and `anyType`, an abstract type or element, mixed content,
-a repeated `choice` or `sequence` of several elements, and two elements of one name.
+a repeated `choice` or `sequence` of several elements, and two fields of one name (see [Names](#names)).
 
 - In a part that can be left out, that part is not offered, and `validate` lists it.
 - In a required part, the operation is unusable, and the message names the part.
@@ -157,6 +166,21 @@ a repeated `choice` or `sequence` of several elements, and two elements of one n
 A type that others derive from, and that is not abstract, is offered as itself: the agent cannot
 send a derived one. `validate` says so. A substitution group is offered as its head element, unless
 that is abstract.
+
+### Names
+
+**Every field of an object has a name of its own.** The names are made in this order: elements by their
+local name, the text as `value`, then attributes, with `_attribute` added when the name is taken. When two
+fields still have one name, there is no way to tell their values apart, and the rules for what has no
+safe form apply:
+
+- Two elements of one name, also from two namespaces: both are the refused part, which is required when
+  either is.
+- An attribute whose name is taken with `_attribute` as well, or two attributes of one local name: the
+  attributes that clash are the refused part. No further name is made up.
+
+Types in `$defs` can share a local name too, since a WSDL has many namespaces. They are never merged: the
+second gets the first free number, in the order of the snapshot, so the names do not change between starts.
 
 ### Limits on a value
 
@@ -223,6 +247,11 @@ The conversion is that of #291, with these additions:
 
 - **Lists come from the schema.** An element that may repeat is always an array, also when there is one.
   For a type that others derive from, it is an array when it may repeat in any of them.
+- An element that a type names more than once counts as one that may repeat. So do two elements of one
+  local name from two namespaces, since prefixes are dropped.
+- **The result is always an object.** An answer's element that holds text, or is nil and has no other
+  attributes, becomes `{ "value": … }`, and one with no content becomes `{}` when its type has fields or
+  is empty. A path in `select` then always has a name to start from.
 - **The result starts inside the answer's element**, so a path is `CountryInfo.Languages.tLanguage[].sName`
   and not `Envelope.Body.…`. `select`, `omit` and `maxBytes` work, and `validate` checks the paths
   against the schema.
@@ -346,6 +375,9 @@ The fixtures and the public services are in [plan.md](plan.md#fixtures-and-the-r
 - **FR-011**: The calls MUST ship with a how-to guide that shows a complete configuration.
 - **FR-012**: A limit MUST be checked by a JSON Schema keyword only where the keyword applies to the type
   the input has. A range or a number of digits on a number held as text MUST be checked without rounding.
+- **FR-013**: The input and the result MUST be objects whatever the body element's type.
+- **FR-014**: Two parts of a schema MUST NOT share a field name or a name in `$defs`. A clash that the
+  naming rule does not settle MUST be refused.
 
 ## Decisions for the reviewer
 
