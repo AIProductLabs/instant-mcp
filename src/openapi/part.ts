@@ -24,7 +24,7 @@ export interface Narrowed {
   readonly schema: JsonSchema;
   /** An alternative other than null was removed. */
   readonly lossy: boolean;
-  /** A condition around a file was removed. */
+  /** A rule about a value that can be a file was removed for files. */
   readonly unchecked?: boolean;
 }
 
@@ -225,6 +225,26 @@ function mergeItems(schema: JsonSchema, untypedIsFile: boolean): JsonSchema {
 }
 
 const CONDITIONS = ["not", "if", "then", "else"] as const;
+
+/**
+ * The keywords that can refuse an object, besides `type` and what is composed.
+ * Around a file they are about the string that it no longer is.
+ */
+const VALUE_RULES = [
+  ...CONDITIONS,
+  "enum",
+  "const",
+  "properties",
+  "patternProperties",
+  "additionalProperties",
+  "unevaluatedProperties",
+  "propertyNames",
+  "required",
+  "minProperties",
+  "maxProperties",
+  "dependentRequired",
+  "dependentSchemas",
+];
 
 /**
  * The fields a condition may describe by the string they no longer are.
@@ -605,7 +625,10 @@ export class PartReader {
         return undefined;
       }
       fileTypes =
-        media === undefined || typeMatches(media, "application/octet-stream")
+        // Generators write the general type for a file of any type, so it
+        // does not limit the type the agent can give.
+        media === undefined ||
+        media.toLowerCase() === "application/octet-stream"
           ? []
           : [media];
     }
@@ -625,9 +648,9 @@ export class PartReader {
     inList: boolean,
     composed: boolean,
   ): JsonSchema | undefined {
-    const before = this.kinds;
+    const { kinds, files, unchecked } = this;
     const out = this.read(schema, inList, composed);
-    if (out === undefined) this.kinds = before;
+    if (out === undefined) Object.assign(this, { kinds, files, unchecked });
     return out;
   }
 
@@ -644,11 +667,16 @@ export class PartReader {
     // The outermost annotation wins.
     const merged = (): SchemaObject =>
       Object.assign({}, ...[...all].reverse()) as SchemaObject;
-    if (all.some(isFile))
-      return (common !== undefined && !common.includes("string")) ||
+    if (all.some(isFile)) {
+      if (
+        (common !== undefined && !common.includes("string")) ||
         all.some((part) => has(part, ["contentEncoding", ...STRUCTURE]))
-        ? undefined
-        : this.takeFile(merged());
+      )
+        return undefined;
+      if (all.some((part) => has(part, [...VALUE_RULES, ...ALTERNATIVES])))
+        this.unchecked = true;
+      return this.takeFile(merged());
+    }
     if (this.untypedIsFile && !composed && isBare(source))
       return this.takeFile(merged());
     const schema = mergeItems(
@@ -666,9 +694,9 @@ export class PartReader {
     const fits = (type: unknown): boolean => {
       if (type === "object") return this.takeJson();
       if (type === "array") {
-        const before = this.kinds;
+        const { kinds, files, unchecked } = this;
         if (!inList && this.list(schema, out)) return true;
-        this.kinds = before;
+        Object.assign(this, { kinds, files, unchecked });
         return false;
       }
       return (
@@ -696,25 +724,64 @@ export class PartReader {
     // An object is sent as JSON, which can carry whatever is inside it.
     if (isObjectSchema) return out;
 
+    /** The composed schemas that were read as a file, or have one in them. */
+    const withFile = new Set<unknown>();
     for (const key of COMPOSITION) {
       const list = schema[key];
       if (!Array.isArray(list)) continue;
       const kept: JsonSchema[] = [];
       for (const item of list as JsonSchema[]) {
+        const before = this.files;
         const child = this.visit(item, inList, true);
-        if (child !== undefined) kept.push(child);
-        else if (key === "allOf") return undefined;
+        if (child !== undefined) {
+          kept.push(child);
+          if (this.files > before) withFile.add(child);
+        } else if (key === "allOf") return undefined;
         else if (!(typeof item === "object" && item["type"] === "null"))
           this.lossy = true;
       }
       if (kept.length === 0 && list.length > 0) return undefined;
       out[key] = kept;
     }
-    // Around a file these describe the string that it no longer is.
-    if (this.files > files && has(out, CONDITIONS)) {
-      this.unchecked = true;
-      for (const key of CONDITIONS) Reflect.deleteProperty(out, key);
+    return this.files > files ? this.aroundFile(out, withFile) : out;
+  }
+
+  /**
+   * A schema that applies to a file as well, without its rules about the
+   * value: those stay for text only. Alternatives with no file among them are
+   * such a rule too.
+   */
+  private aroundFile(
+    schema: SchemaObject,
+    withFile: ReadonlySet<unknown>,
+  ): JsonSchema {
+    const out: Record<string, unknown> = { ...schema };
+    const rules: Record<string, unknown> = {};
+    const all = Array.isArray(schema["allOf"])
+      ? (schema["allOf"] as JsonSchema[]).map((item) =>
+          typeof item === "boolean" || withFile.has(item)
+            ? item
+            : this.aroundFile(item, withFile),
+        )
+      : [];
+    for (const key of [...VALUE_RULES, ...ALTERNATIVES]) {
+      if (!Object.hasOwn(out, key)) continue;
+      const list = (ALTERNATIVES as readonly string[]).includes(key)
+        ? (out[key] as JsonSchema[])
+        : [];
+      const files = list.filter((item) => withFile.has(item)).length;
+      if (files === 1 || (files > 1 && key === "anyOf")) continue;
+      // Files are not told apart, so one would be every such alternative.
+      if (files > 1) all.push({ anyOf: list });
+      else rules[key] = out[key];
+      Reflect.deleteProperty(out, key);
     }
+    if (Object.keys(rules).length > 0) {
+      this.unchecked = true;
+      if (this.kinds.text)
+        all.push({ anyOf: [{ type: ["object", "array"] }, rules] });
+    }
+    if (all.length > 0) out["allOf"] = all;
     return out;
   }
 

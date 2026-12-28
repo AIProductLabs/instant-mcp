@@ -561,6 +561,30 @@ describe("file uploads: what the description says", () => {
       0,
     ],
     [
+      "the general type, which limits nothing",
+      { type: "string", contentMediaType: "Application/octet-stream" },
+      undefined,
+      part(files()),
+      0,
+    ],
+    [
+      "the general type with a parameter",
+      {
+        type: "string",
+        contentMediaType: "application/octet-stream; version=2",
+      },
+      undefined,
+      part(files("application/octet-stream; version=2")),
+      0,
+    ],
+    [
+      "the general type in the encoding",
+      binary,
+      { contentType: "application/octet-stream" },
+      part(files("application/octet-stream")),
+      0,
+    ],
+    [
       "a range in the schema",
       { type: "string", contentMediaType: "image/*" },
       undefined,
@@ -777,6 +801,99 @@ describe("file uploads: what the description says", () => {
         { f: { path: "/etc/passwd" } },
       ]),
     ).toEqual([true, asText, asList, false]);
+  });
+
+  const either: Json[] = [{ format: "binary" }, str];
+  it.each<[string, Json]>([
+    ["enum", { ...str, enum: ["ok"], anyOf: either }],
+    ["const", { ...str, const: "ok", oneOf: either }],
+    ["not", { ...str, not: { const: "x" }, anyOf: either }],
+    ["enum in allOf", { allOf: [{ enum: ["ok"] }, { anyOf: either }] }],
+    [
+      "alternatives in allOf",
+      {
+        allOf: [
+          { anyOf: either },
+          { oneOf: [{ enum: ["ok"] }, { const: "z" }] },
+        ],
+      },
+    ],
+    ["enum in an alternative", { anyOf: [{ enum: ["ok"], anyOf: either }] }],
+  ])(
+    "applies %s beside a file's alternatives to text only",
+    (_name, schema) => {
+      const body: Json = { type: "object", properties: { f: schema } };
+      expect(
+        accepts(body, [
+          { f: text("a") },
+          { f: "ok" },
+          { f: "x" },
+          { f: { a: 1 } },
+        ]),
+      ).toEqual([true, true, false, false]);
+      const { warnings } = load({ [MULTIPART]: { schema: body } });
+      expect(warnings).toHaveLength(1);
+      expect(warnings[0]?.message).toContain('"f" takes a file, and what');
+    },
+  );
+
+  it("leaves rules out, with a warning, where only a file is taken", () => {
+    for (const schema of [
+      { ...(binary as object), enum: ["a"] },
+      { type: "array", items: binary, enum: [["a"]] },
+      { oneOf: [binary, { type: "null" }], required: ["a"] },
+    ] as Json[]) {
+      const { field: read, warnings } = field(schema);
+      expect(read).toEqual(part(files()));
+      expect(warnings).toHaveLength(1);
+      const listed = (schema as { type?: string }).type === "array";
+      const f = listed ? [text("a")] : text("a");
+      expect(
+        accepts({ type: "object", properties: { f: schema } }, [{ f }]),
+      ).toEqual([true]);
+    }
+  });
+
+  it("keeps the length of a list of files that allOf gives", () => {
+    const schema: Json = {
+      allOf: [
+        { type: "array", items: binary },
+        { type: "array", minItems: 2 },
+      ],
+    };
+    const f = text("a");
+    expect(
+      accepts({ type: "object", properties: { f: schema } }, [
+        { f: [f] },
+        { f: [f, f] },
+      ]),
+    ).toEqual([false, true]);
+  });
+
+  it("accepts a file that several alternatives describe", () => {
+    const schema: Json = {
+      oneOf: [binary, { ...(binary as object), maxLength: 1 }],
+    };
+    expect(
+      accepts({ type: "object", properties: { f: schema } }, [
+        { f: text("aa") },
+        { f: "aa" },
+      ]),
+    ).toEqual([true, false]);
+  });
+
+  it("does not warn of an alternative that was removed", () => {
+    const schema: Json = {
+      oneOf: [
+        str,
+        {
+          type: "array",
+          items: { ...(binary as object), enum: ["a"] },
+          prefixItems: [{ type: "array" }],
+        },
+      ],
+    };
+    expect(field(schema).warnings.join()).not.toContain("takes a file");
   });
 
   it("accepts a list of files that allOf describes twice", () => {

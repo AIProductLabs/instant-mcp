@@ -271,7 +271,7 @@ class FieldReader {
   readonly reasons = new Map<string, string>();
   /** Fields offered without some kinds of value. */
   readonly lossy = new Set<string>();
-  /** Fields with a condition that was removed around a file. */
+  /** Fields with a rule that was removed around a file. */
   readonly unchecked = new Set<string>();
   /** The fields that can be sent, found by the last pass. */
   fields = new Set<string>();
@@ -571,7 +571,7 @@ export function formBody(
   for (const { name } of fields)
     if (reader.unchecked.has(name) || rules.unchecked.has(name))
       notes.push(
-        `form field ${quote(name)} takes a file, and what the description's conditions or patterns say of it is not checked before the call`,
+        `form field ${quote(name)} takes a file, and what the description's conditions, patterns or fixed values say of it is not checked before the call`,
       );
   const schema: Record<string, unknown> = {
     ...(rules.schema as SchemaObject),

@@ -55,7 +55,8 @@ input schema.
   escaped forms differently.
 - **The content type**: when the description names one, it is sent and the agent is not asked. When
   it names several or a range, the agent must choose. When it names none, the agent may give one,
-  and the default is `application/octet-stream`. `multipart/*` and `message/*` are refused, since
+  and the default is `application/octet-stream`. That type itself in `contentMediaType`, without a
+  parameter, counts as none: generators write it for a file of any type. `multipart/*` and `message/*` are refused, since
   their content is read as parts.
 - **What a file is**: `format: binary` in every version; in 3.1 also `contentMediaType` other than
   JSON, and a schema that says nothing. A string with a `contentEncoding` is left out: it needs a
@@ -71,6 +72,10 @@ input schema.
   before a URL-encoded form when it takes a file, which the other cannot carry.
 - **Text is UTF-8.** A `charset` other than that is not converted: a text or JSON field is left out,
   and a file must be given as base64.
+- **A rule about a value that can be a file** (`enum`, `const`, `not`, `if`, `required` and the
+  like) is about the original string. It is left out for a file, with a warning, and stays for text
+  where the field also takes text. What stays for a file is its place in alternatives and lists, and
+  how many a list has.
 - **`allOf` is read as a whole**: when any part of it says a string is a file, the field is one, and
   what the others say of the string is dropped. So are conditions around a file in its
   field, and in the body what a condition or a pattern says of a file. An `if` that depends on a file

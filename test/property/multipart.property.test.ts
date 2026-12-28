@@ -243,7 +243,100 @@ const listOf = fc.constantFrom<((item: Json) => Json)[]>(
   (items) => ({ type: "array", items, not: { items: { const: "" } } }),
 );
 
+/** A file or text, with any rules about the string around and beside them. */
+const ruledFile: fc.Arbitrary<Json> = fc.letrec<{ field: Json; rule: Json }>(
+  (tie) => ({
+    rule: fc.oneof(
+      { maxDepth: 2 },
+      fc.constantFrom<Json>(
+        { enum: ["a", "b"] },
+        { const: "a" },
+        { required: ["x"] },
+        { minProperties: 1 },
+        { properties: { filename: false }, type: "string" },
+        { maxLength: 1 },
+      ),
+      tie("rule").map((rule): Json => ({ not: rule as Json })),
+      fc
+        .tuple(tie("rule"), tie("rule"), tie("rule"))
+        .map(([a, b, c]) => ({ if: a, then: b, else: c }) as Json),
+      fc
+        .tuple(fc.constantFrom("anyOf", "oneOf"), tie("rule"), tie("rule"))
+        .map(([key, a, b]) => ({ [key]: [a, b] }) as Json),
+    ),
+    field: fc.oneof(
+      { maxDepth: 3 },
+      fc.constant<Json>({ type: "string", format: "binary" }),
+      fc.tuple(tie("rule"), tie("field"), fc.boolean()).map(
+        ([rule, field, first]) =>
+          ({
+            allOf: first ? [rule, field] : [field, rule],
+          }) as Json,
+      ),
+      fc
+        .tuple(
+          tie("rule"),
+          tie("field"),
+          fc.oneof(tie("field"), fc.constant<Json>({ type: "string" })),
+          fc.constantFrom("anyOf", "oneOf"),
+        )
+        .map(
+          ([rule, a, b, key]) =>
+            ({
+              ...(rule as Record<string, Json>),
+              type: "string",
+              [key]: [a, b],
+            }) as Json,
+        ),
+    ),
+  }),
+).field as fc.Arbitrary<Json>;
+
 describe("file fields: properties", () => {
+  it(
+    "accept a file whose content the description accepts",
+    async () => {
+      const read = (f: Json) =>
+        normalizeOpenApiDocument({
+          openapi: "3.0.3",
+          info: { title: "t", version: "1" },
+          paths: {
+            "/x": {
+              post: {
+                operationId: "x",
+                requestBody: {
+                  content: {
+                    "multipart/form-data": {
+                      schema: { type: "object", properties: { f } },
+                    },
+                  },
+                },
+                responses: {},
+              },
+            },
+          },
+        }).operations[0];
+      await check(
+        fc.property(ruledFile, (schema) => {
+          const operation = read(schema);
+          if (operation?.requestBody?.form?.[0]?.part?.file === undefined)
+            return;
+          const original = new Ajv2020({
+            strict: false,
+            validateFormats: false,
+          }).compile(schema as object);
+          const validator = new ArgumentValidator();
+          for (const content of ["a", "b", "long"]) {
+            const f = { filename: "a", content, encoding: "text" };
+            if (original(content))
+              expect(validator.check(operation, { body: { f } }).ok).toBe(true);
+          }
+        }),
+      );
+    },
+    TIMEOUT_MS,
+  );
+
   it(
     "accept a file, however the schema is composed",
     async () => {
