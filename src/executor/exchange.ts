@@ -7,7 +7,7 @@ import type { HttpSettings } from "../config/index.js";
 import type { HttpMethod } from "../openapi/index.js";
 import type { CallLimiter, CallSlot } from "./call-limit.js";
 import type { ExecutorErrorCode, OperationResult } from "./result.js";
-import { echoedForms } from "./credential.js";
+import { echoedForms, withCredentialQuery } from "./credential.js";
 import { emptyRecord, setOwn } from "./own.js";
 import {
   HttpClientError,
@@ -68,6 +68,7 @@ export interface Refused {
 export interface Exchange {
   readonly response: HttpResponse;
   readonly method: HttpMethod;
+  /** Without a credential that is sent in the query. */
   readonly url: URL;
   /** The credential the request carried, as the provider gave it. */
   readonly applied: AppliedCredential;
@@ -219,6 +220,7 @@ export async function exchange(
     // The values sent are redacted whatever the provider lists.
     for (const value of Object.values(resolved.headers))
       secrets.push(...echoedForms(value));
+    secrets.push(...Object.values(resolved.query ?? {}));
     return resolved;
   };
 
@@ -250,7 +252,8 @@ export async function exchange(
       try {
         response = await httpClient.send({
           method,
-          url,
+          // On this copy only: `url` is what is logged and reported.
+          url: withCredentialQuery(url, applied),
           headers,
           ...(body !== undefined && { body }),
           timeoutMs: remainingMs,

@@ -224,7 +224,9 @@ function credentialLine(plan: Built["credentials"]): string {
           ? "a bearer token"
           : plan.proposal.type === "basic"
             ? "a username and password (HTTP Basic)"
-            : `the ${line(plan.proposal.header, 80)} header`)
+            : plan.proposal.type === "query"
+              ? `the query parameter ${plan.proposal.parameter}, in the URL, where the API and any proxy may log it`
+              : `the ${line(plan.proposal.header, 80)} header`)
       );
     case "unsupported":
       return "none. The API asks for a kind this server cannot send, so calls may be refused";

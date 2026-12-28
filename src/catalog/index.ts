@@ -18,6 +18,7 @@ import {
   type Operation,
   type ParameterLocation,
 } from "../openapi/types.js";
+import { sameQueryName } from "../openapi/query-name.js";
 import { requestSchema } from "../openapi/request-schema.js";
 import {
   MAX_DESCRIPTION_LENGTH,
@@ -195,6 +196,11 @@ export interface BuildToolCatalogOptions<
    */
   readonly fixedHeaders?: Readonly<Record<string, string>>;
   /**
+   * The query parameter that carries the credential, if one does. A query
+   * parameter of the same name is not an argument of any tool.
+   */
+  readonly credentialParameter?: string | undefined;
+  /**
    * `tools.names`: how a name is derived from an operationId. With `strict`,
    * names are also compared without case.
    */
@@ -279,7 +285,7 @@ export function buildToolCatalog<O extends Operation = NormalizedOperation>(
     }
     // A tool is of the kind of its operation, which `O` names.
     const tool = buildTool(
-      withoutFixedHeaders(operation, fixed),
+      withoutOwnParameters(operation, fixed, options.credentialParameter),
       nameOf(id),
       issues,
     ) as CatalogTool<O> | undefined;
@@ -315,18 +321,25 @@ export function buildToolCatalog<O extends Operation = NormalizedOperation>(
 }
 
 /**
- * The operation without the header parameters whose value is fixed. The tool
- * keeps this operation, so neither its schema nor the check of its arguments
- * knows them, also when the description says they are required.
+ * The operation without the header parameters whose value is fixed and the
+ * query parameter that carries the credential. The tool keeps this operation,
+ * so neither its schema nor the check of its arguments knows them, also when
+ * the description says they are required.
  */
-function withoutFixedHeaders(
+function withoutOwnParameters(
   operation: Operation,
   fixed: ReadonlySet<string>,
+  credentialParameter: string | undefined,
 ): Operation {
   if (!isHttpOperation(operation)) return operation;
-  const parameters = operation.parameters.filter(
-    (p) => p.in !== "header" || !fixed.has(p.name.toLowerCase()),
-  );
+  const parameters = operation.parameters.filter((p) => {
+    if (p.in === "header") return !fixed.has(p.name.toLowerCase());
+    return (
+      p.in !== "query" ||
+      credentialParameter === undefined ||
+      !sameQueryName(p.name, credentialParameter)
+    );
+  });
   return parameters.length === operation.parameters.length
     ? operation
     : { ...operation, parameters };

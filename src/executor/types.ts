@@ -136,6 +136,11 @@ export interface AppliedCredential {
    * parameter of the same name.
    */
   readonly headers: Readonly<Record<string, string>>;
+  /**
+   * Query parameters to add to the URL, by name and not encoded. They are
+   * put on the URL as it is sent and on no other copy of it.
+   */
+  readonly query?: Readonly<Record<string, string>>;
 }
 
 /**
@@ -215,7 +220,7 @@ export interface CredentialProvider {
   invalidate?(context: RefusedCredentialRequest): Promise<boolean>;
   /**
    * Values to redact from the log line and the result of this request,
-   * besides the header values `resolve` returned.
+   * besides the values `resolve` returned.
    */
   secrets(context: CredentialContext): readonly string[];
 }

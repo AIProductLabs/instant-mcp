@@ -154,7 +154,10 @@ import {
 import { CONFIG_FILE_NAME, URL_SCHEME } from "./init.js";
 import { DEFAULT_SERVER_TOKEN_ENV } from "./connect.js";
 import { modeCosts, summaryJson, summaryLines } from "./summary.js";
-import { missingHeaderWarnings } from "./header-check.js";
+import {
+  credentialInUrlWarning,
+  missingHeaderWarnings,
+} from "./header-check.js";
 import { responsePathWarnings } from "./response-check.js";
 import { readVersion } from "./version.js";
 
@@ -265,7 +268,7 @@ starts, which make no network request. Only read operations (GET, HEAD,
 OPTIONS) are exposed, over stdio. When the API has more read operations than
 the limit and neither --operations nor --tag is given, the server does not
 start and the choices are printed. When the description declares a bearer
-token or an API key in a header, its value is read from the variable
+token or an API key, its value is read from the variable
 --token-env names (default ${DEFAULT_TOKEN_ENV}). For HTTP Basic that is the
 password, and the username is read from the variable --username-env names
 (default ${DEFAULT_USERNAME_ENV}). No value is written anywhere.
@@ -2431,6 +2434,11 @@ async function validate(
   for (const line of responsePathWarnings(config, runtime.description)) {
     out.warn({ code: "response-path-unmatched", message: line });
     io.stderr(`instant-mcp validate: warning: ${line}\n`);
+  }
+  const inUrl = credentialInUrlWarning(config);
+  if (inUrl !== undefined) {
+    out.warn({ code: "credential-in-url", message: inUrl });
+    io.stderr(`instant-mcp validate: warning: ${inUrl}\n`);
   }
   for (const line of missingHeaderWarnings(config, runtime.catalog)) {
     out.warn({ code: "header-not-configured", message: line });

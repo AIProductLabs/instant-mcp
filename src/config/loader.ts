@@ -8,6 +8,7 @@ import {
   credentialEnvPlaces,
   OAUTH_CLIENT_CREDENTIALS,
   PERSON_CREDENTIALS,
+  QUERY_CREDENTIALS,
   UPSTREAM_AUTH,
   type RuntimeConfig,
 } from "./schema.js";
@@ -368,6 +369,13 @@ function apiShapeIssues(doc: unknown): ConfigIssue[] {
     }));
 }
 
+function noQueryCredential(upstream: string): ConfigIssue {
+  return {
+    path: "credentials.type",
+    message: `${QUERY_CREDENTIALS} is not supported with ${upstream}: send the credential in a header, with bearer, header or basic`,
+  };
+}
+
 /**
  * The rules of a configuration whose upstream is an MCP server, and the one
  * rule `access` has without it.
@@ -394,6 +402,8 @@ function mcpUpstreamIssues(
         path: "credentials.type",
         message: `${PERSON_CREDENTIALS} is not supported with api.graphql yet: a GraphQL endpoint is called with one credential for the deployment`,
       });
+    if (parsed.credentials?.type === QUERY_CREDENTIALS)
+      issues.push(noQueryCredential("api.graphql"));
     if (parsed.server.auth?.type === UPSTREAM_AUTH)
       issues.push({
         path: "server.auth.type",
@@ -430,6 +440,8 @@ function mcpUpstreamIssues(
       path: "credentials.type",
       message: `${PERSON_CREDENTIALS} is not supported with api.mcp: an MCP server is called with one credential for the deployment`,
     });
+  if (parsed.credentials?.type === QUERY_CREDENTIALS)
+    issues.push(noQueryCredential("api.mcp"));
   if (parsed.server.auth?.type === UPSTREAM_AUTH)
     issues.push({
       path: "server.auth.type",

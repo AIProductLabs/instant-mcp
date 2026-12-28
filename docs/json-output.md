@@ -46,7 +46,7 @@ The rules a reader can rely on:
 - **A `code` does not change.** Decide on `code`, show `message`. The wording of a message may change in any release.
 - **Fields are only added within a major version.** A field is not removed, renamed, or given another type, and a code keeps its meaning. A reader must ignore fields and codes it does not know. (Instant MCP is before 1.0; this rule holds from the release that introduced the format.)
 - **On failure the result fields may be missing.** When `ok` is `false`, read `errors` first. A command that failed part of the way keeps what it had worked out: `init` that selected nothing still reports the file it wrote.
-- **No credential value is in any output.** The commands do not read one. A credential appears as the name of an environment variable or of a keychain entry, a type (`bearer`, `header` or `basic`) and a header name, and for an OAuth 2.0 client credentials flow the token endpoint and scopes the description declares.
+- **No credential value is in any output.** The commands do not read one. A credential appears as the name of an environment variable or of a keychain entry, a type (`bearer`, `header`, `query` or `basic`) and the name of a header or query parameter, and for an OAuth 2.0 client credentials flow the token endpoint and scopes the description declares.
 - **Text from the API description is cleaned** as it is in the text output and in tool metadata: titles, summaries and tags are single lines without control, zero-width or direction-changing characters, cut to a bounded length. They are still untrusted text: escape them before putting them in a page.
 
 The format is described by a JSON Schema, [`schema/cli-output.v1.schema.json`](../schema/cli-output.v1.schema.json), which is also in the npm package at `node_modules/instant-mcp/schema/cli-output.v1.schema.json`. The tests check the output of every command against it.
@@ -107,7 +107,7 @@ npx instant-mcp operations https://api.weather.gov --json
 | ----- | ------- |
 | `document` | `url` when the document was downloaded (the URL that answered), `path` when the argument was a file; its SHA-256 and size. |
 | `baseUrl`, `baseUrlFrom` | The base URL `init` would use, and where it came from: `--base-url`, `servers` (the document) or `argument` (the URL given). Both `null` when it cannot be worked out, with the warning `base-url-unknown`; `init` then needs `--base-url`. |
-| `credential` | How the API takes a credential, as the description declares it: the scheme's name, `type` (`bearer`, `header` or `basic`), and `header` for a header. `required` is `true` when a read operation cannot be called without it, and `null` when the read operations need different credentials. `null` when the description declares no scheme Instant MCP can send. `clientCredentials.tokenUrl` is present when the scheme is OAuth 2.0 with a client credentials flow on an `https` token endpoint: `credentials.type: oauth2-client-credentials` can then obtain the token. |
+| `credential` | How the API takes a credential, as the description declares it: the scheme's name, `type` (`bearer`, `header`, `query` or `basic`), and `header` for a header or `parameter` for a query parameter. `required` is `true` when a read operation cannot be called without it, and `null` when the read operations need different credentials. `null` when the description declares no scheme Instant MCP can send. `clientCredentials.tokenUrl` is present when the scheme is OAuth 2.0 with a client credentials flow on an `https` token endpoint: `credentials.type: oauth2-client-credentials` can then obtain the token. |
 | `securitySchemes` | Every scheme the description declares, and whether Instant MCP can send it. |
 | `operations[].toolName` | The MCP tool name the operation gets: the operationId with every character outside `A-Z a-z 0-9 _ - .` replaced by `_`. |
 | `operations[].madeId` | `true` when the description gives the operation no operationId and this one was [made from its method and path](configuration.md#operations-without-an-operationid). Absent otherwise. |
@@ -131,7 +131,7 @@ npx instant-mcp init https://api.weather.gov --operations point,alerts_active_ar
 | ----- | ------- |
 | `dryRun` | `true` with `--dry-run`. |
 | `api`, `document`, `baseUrl`, `baseUrlFrom` | As for `operations`. `document.path` is where the description is, or would be saved. |
-| `credential` | `state` is `written` (the configuration names the variable `env`), `commented` (the section is a comment, because no variable was named), `unsupported` (the description asks for `schemes` Instant MCP cannot send) or `none`. With `type` and `header` where there is one. `env` is the variable's name, never its value. With `type: basic`, `usernameEnv` names the variable of the username, and `env` or `keychain` that of the password. With `--keychain`, `keychain` is the name of the keychain entry and there is no `env`. A `commented` credential has `clientCredentials` (`tokenUrl` and `scopes`) when the comment proposes `type: oauth2-client-credentials`. |
+| `credential` | `state` is `written` (the configuration names the variable `env`), `commented` (the section is a comment, because no variable was named), `unsupported` (the description asks for `schemes` Instant MCP cannot send) or `none`. With `type`, and `header` or `parameter` where there is one. `env` is the variable's name, never its value. With `type: basic`, `usernameEnv` names the variable of the username, and `env` or `keychain` that of the password. With `--keychain`, `keychain` is the name of the keychain entry and there is no `env`. A `commented` credential has `clientCredentials` (`tokenUrl` and `scopes`) when the comment proposes `type: oauth2-client-credentials`. |
 | `selection` | `explicit` (`--operations` or `--tag`), `all-reads`, `over-limit` (more read operations than `--max-operations`; none selected) or `no-reads`. |
 | `selected` | The operations in the allowlist: `operationId`, `toolName`, `method`, `path`. |
 | `notSelected` | Every other operation, with `reason`: `write` (`init` never selects one), `over-limit`, or `not-chosen`. |
@@ -159,7 +159,7 @@ When nothing is selected, `init` writes the configuration with every operation a
 
 The fields `validate --json` has had since it was added (`configuration`, `api`, `upstream`, `tools`, `toolMode`, `searchable`, `modes`, `toolList`, `notExposed`) are unchanged and described in [Check a configuration](how-to/check-a-configuration.md#get-the-result-as-json). `ok`, `command`, `warnings` and `errors` were added, and an invalid configuration now prints `{"ok": false, ...}` with one error per problem where stdout used to be empty.
 
-With `--check-credentials` the document has `credentials`: `checked` is `true` when a token was asked for and given, with `type` and `tokenUrl` (without its query); `false` when there was nothing to ask, for a `bearer`, `header` or `basic` credential or none. A token that is not given is the error `credential-unavailable`. No token is in the output.
+With `--check-credentials` the document has `credentials`: `checked` is `true` when a token was asked for and given, with `type` and `tokenUrl` (without its query); `false` when there was nothing to ask, for a `bearer`, `header`, `query` or `basic` credential or none. A token that is not given is the error `credential-unavailable`. No token is in the output.
 
 ## `fetch <url> --json`
 
@@ -277,6 +277,7 @@ The same commands, for a GraphQL endpoint ([configuration](configuration.md#a-gr
 | `tool-list-too-large` | `init`, `validate` | The tool list is estimated above the limit (`--max-tool-tokens` for `validate`). |
 | `response-path-unmatched` | `validate` | A `response.select` or `response.omit` path matches nothing in the response the description documents, or in the output schema of a tool of an MCP server. |
 | `header-not-configured` | `validate` | An exposed operation needs several headers together, as the description's `security` says, and the configuration does not send all of them. |
+| `credential-in-url` | `validate` | `credentials.type` is `query`: the key is in the URL of every request, and the API and any proxy in between may log it. |
 | `local-unreadable`, `local-invalid` | `refresh` | The local document cannot be read, or does not load, so operations were not compared. |
 | `unusable-tool` | `init --mcp`, `operations --mcp`, `validate` | A tool of the MCP server cannot be listed in a configuration, and is not. The message names the tool and the rule. |
 | `read-marked-destructive` | `validate` | An entry says `access: read` for a tool whose own definition says `destructiveHint: true`. |

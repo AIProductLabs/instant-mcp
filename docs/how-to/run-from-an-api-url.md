@@ -90,12 +90,16 @@ the operationIds. A write operation named in `--operations` is an error.
 ### 4. Give it the token, if the API needs one
 
 When the description declares a bearer token (or OAuth, which is sent as a bearer token) or an API
-key in a header, the value is read from `INSTANT_MCP_TOKEN`, or from the variable `--token-env`
+key, the value is read from `INSTANT_MCP_TOKEN`, or from the variable `--token-env`
 names. Put it in the entry's `env`. It is read when a request is made and is never written to the
 cache or the log.
 
 When it declares HTTP Basic, that value is the password, and the username is read from
 `INSTANT_MCP_USERNAME`, or from the variable `--username-env` names. Put both in `env`.
+
+When the only way it declares is an API key in the query, the key is sent in the URL, where the API
+and any proxy in between may log it. The server's log says so. With a header on offer too, the
+header is used.
 
 - If the operations you expose **require** the credential and the variable is not set, the server
   does not start and names the variable.

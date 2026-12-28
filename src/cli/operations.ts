@@ -141,6 +141,9 @@ function credentialFields(located: Located): Record<string, unknown> | null {
     ...(scheme.proposal.type === "header" && {
       header: scheme.proposal.header,
     }),
+    ...(scheme.proposal.type === "query" && {
+      parameter: scheme.proposal.parameter,
+    }),
     // Only when it is the token endpoint of the scheme the read operations
     // name, which the choice decides; not any scheme that has one.
     ...(choice.ok &&
@@ -233,7 +236,9 @@ export async function operationsCommand(
             ? "bearer token"
             : credential["type"] === "basic"
               ? "username and password (HTTP Basic)"
-              : `${String(credential["header"])} header`
+              : credential["type"] === "query"
+                ? `${String(credential["parameter"])} query parameter (in the URL, which can end up in logs)`
+                : `${String(credential["header"])} header`
         } (scheme ${String(credential["scheme"])})`,
     "",
     `Operations (${operations.length}: ${reads} read, ${operations.length - reads} write):`,
