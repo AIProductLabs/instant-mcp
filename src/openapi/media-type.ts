@@ -57,6 +57,18 @@ export function isUtf8Type(type: string): boolean {
   );
 }
 
+/**
+ * True for `application/xml`, `text/xml` or a `+xml` type that can be sent as
+ * written, for a body in UTF-8.
+ */
+export function isXmlType(type: string): boolean {
+  return (
+    isPartType(type) &&
+    isUtf8Type(type) &&
+    /^(?:(?:application|text)\/xml|.+\+xml)$/.test(essence(type))
+  );
+}
+
 /** The media types of a comma-separated list. A comma in quotes separates nothing. */
 export function splitTypes(list: string): string[] {
   const types: string[] = [];

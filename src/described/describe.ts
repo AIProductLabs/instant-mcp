@@ -17,7 +17,11 @@ import {
   isUnquotedReference,
   UNQUOTED_REFERENCE,
 } from "../config/schema.js";
-import { JSON_MEDIA_TYPE, isJsonSuffixType } from "../openapi/media-type.js";
+import {
+  JSON_MEDIA_TYPE,
+  isJsonSuffixType,
+  isXmlType,
+} from "../openapi/media-type.js";
 import { normalizeOpenApiDocument } from "../openapi/normalize.js";
 import { sameQueryName } from "../openapi/query-name.js";
 import type { Json, JsonObject } from "../openapi/refs.js";
@@ -28,7 +32,14 @@ import {
   type DescribedCall,
   type NormalizedOperation,
 } from "../openapi/types.js";
-import { pathInputs, readText } from "./reference.js";
+import {
+  isPlain,
+  MAX_BODY_DEPTH,
+  MAX_BODY_VALUES,
+  pathInputs,
+  readText,
+} from "./reference.js";
+import { readXml } from "./xml.js";
 
 /** A mistake in a `request`, with its place inside the entry. */
 export interface DescribeIssue {
@@ -42,8 +53,6 @@ export type Described =
 
 const FORM_TYPE = "application/x-www-form-urlencoded";
 const READS: ReadonlySet<string> = new Set(["GET", "HEAD"]);
-const MAX_BODY_DEPTH = 32;
-const MAX_BODY_VALUES = 10_000;
 /** What `api.headers` accepts as a value. */
 const HEADER_VALUE = /^[\x21-\x7e]([\t\x20-\x7e]*[\x21-\x7e])?$/;
 const MAX_HEADER_VALUE_LENGTH = 2048;
@@ -272,6 +281,25 @@ function readBody(
   };
 
   const { contentType } = body;
+  if (body.xml !== undefined) {
+    if (contentType !== undefined && !isXmlType(contentType))
+      problem(
+        ["body", "contentType"],
+        "must be application/xml, text/xml or a type that ends in +xml with xml, and a charset can only be utf-8",
+      );
+    const root = readXml(body.xml, ["body", "xml"], {
+      inputs,
+      use: (name, path) => use(name, { place: "body", name, path }),
+      problem,
+    });
+    return (
+      root && {
+        format: "xml",
+        contentType: contentType ?? "application/xml",
+        root,
+      }
+    );
+  }
   if (body.form !== undefined) {
     if (contentType !== undefined && contentType.toLowerCase() !== FORM_TYPE)
       problem(["body", "contentType"], `must be ${FORM_TYPE} with form`);
@@ -310,11 +338,6 @@ function readBody(
         : contentType,
     template: read(body.json, ["body", "json"], 0),
   };
-}
-
-function isPlain(value: object): value is Record<string, unknown> {
-  const prototype: unknown = Object.getPrototypeOf(value);
-  return prototype === Object.prototype || prototype === null;
 }
 
 /** The JSON Schema of an input. Its description is written beside it. */

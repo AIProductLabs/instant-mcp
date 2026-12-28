@@ -44,6 +44,8 @@ export {
   type ApiDescriptionSource,
   type BodyTemplate,
   type DescribedCall,
+  type XmlElement,
+  type XmlValue,
   type DescriptionFormat,
   type FormField,
   type FormPart,
