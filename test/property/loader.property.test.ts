@@ -40,7 +40,7 @@ import {
 
 const HIDDEN_OR_CONTROL =
   // eslint-disable-next-line no-control-regex
-  /[\u0000-\u0008\u000B-\u001F\u007F-\u009F\u200b-\u200f\u202a-\u202e\u2060-\u2069\ufeff]/;
+  /[\u0000-\u0008\u000B-\u001F\u007F-\u009F\u200b-\u200f\u202a-\u202e\u2060-\u2069\ufeff\u{E0000}-\u{E007F}]/u;
 
 const length = (text: string): number => Array.from(text).length;
 

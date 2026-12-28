@@ -100,8 +100,8 @@ test/mcp-upstream/snapshot.test.ts test/property/mcp-fingerprint.property.test.t
 
 **Acceptance Scenarios**: each rule with its allowed and its refused case.
 
-1. **A name** longer than 128 characters, empty, or with a control, bidi or zero-width character
-   cannot be listed.
+1. **A name** longer than 128 characters, empty, or with a control, bidi, zero-width or tag
+   character cannot be listed.
 2. **A tool that requires a task** cannot be listed.
 3. **An input schema** must be an object schema of at most 256 KiB and 64 levels, with every
    `$ref`, `$dynamicRef` and `$recursiveRef` beginning with `#`, and must compile as JSON Schema
@@ -149,7 +149,7 @@ test/mcp-upstream/snapshot.test.ts test/property/mcp-fingerprint.property.test.t
 - **FR-010**: `refresh` MUST write nothing without `--write`, MUST exit 0 whether or not something
   changed, and with `--write` MUST change the snapshot and `api.mcp.sha256` and nothing else.
 - **FR-011**: Text of the server that is printed (names, titles, descriptions, the server's name)
-  MUST be cleaned of control, bidi and zero-width characters first.
+  MUST be cleaned of control, bidi, zero-width and tag characters first.
 - **FR-012**: `serve` MUST NOT start for an `api.mcp` configuration until a tool can be called.
 - **FR-013**: The JSON schema MUST be generated again and MUST state the rule of FR-001.
 

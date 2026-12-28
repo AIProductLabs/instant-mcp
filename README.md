@@ -1,4 +1,4 @@
-# Instant MCP
+# <picture><source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/AIProductLabs/instant-mcp/main/assets/brand/vector/instant-mcp-wordmark-dark.svg"><img alt="Instant MCP" src="https://raw.githubusercontent.com/AIProductLabs/instant-mcp/main/assets/brand/vector/instant-mcp-wordmark-light.svg" width="340"></picture>
 
 [![npm version](https://img.shields.io/npm/v/instant-mcp)](https://www.npmjs.com/package/instant-mcp)
 [![CI](https://github.com/AIProductLabs/instant-mcp/actions/workflows/ci.yml/badge.svg)](https://github.com/AIProductLabs/instant-mcp/actions/workflows/ci.yml)

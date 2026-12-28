@@ -201,7 +201,7 @@ Only listed operations that policy allows become tools. That code is not touched
 
 A tool cannot be listed when:
 
-- its name is longer than 128 characters, or contains a control, bidi or zero-width character;
+- its name is longer than 128 characters, or contains a control, bidi, zero-width or tag character;
 - its `execution.taskSupport` is `required` (tasks are not proxied);
 - its input schema fails the checks below.
 
@@ -321,8 +321,8 @@ for a write only when the pinned definition says `true`; `openWorldHint` is true
 
 Everything in a definition was written by someone else and is read by a model.
 
-- **Names** are not rewritten beyond `toolNameFor`. A name with a control, bidi or zero-width
-  character cannot be listed.
+- **Names** are not rewritten beyond `toolNameFor`. A name with a control, bidi, zero-width
+  or tag character cannot be listed.
 - **Title and description** go through `sanitizeLine` and `sanitizeText`, with today's limits of
   256 and 4096 characters.
 - **The operator's `description`** replaces the upstream's description for the client. It has the

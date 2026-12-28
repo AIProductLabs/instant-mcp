@@ -885,6 +885,40 @@ describe("normalizeOpenApiDocument: metadata sanitization", () => {
     expect(operation?.description?.endsWith("\u2026")).toBe(true);
   });
 
+  it("strips Unicode tag characters from every text and refuses them in names", () => {
+    const tag = "\u{E0041}";
+    const query = (name: string) => ({
+      name,
+      in: "query",
+      description: `Page${tag} size`,
+      schema: {
+        type: "object",
+        title: `T${tag}itle`,
+        properties: { a: { type: "string", description: `in${tag}ner` } },
+      },
+    });
+    const api = normalizeOpenApiDocument(
+      doc({
+        "/a": {
+          get: op("a", {
+            summary: `List${tag} pets`,
+            description: `All${tag} pets`,
+            parameters: [query("size")],
+          }),
+        },
+        "/b": { get: op(`b${tag}`) },
+        "/c": { get: op("c", { parameters: [query(`size${tag}`)] }) },
+      }),
+    );
+    expect(api.operations.map((o) => o.operationId)).toEqual(["a"]);
+    expect(api.operations[0]).toMatchObject({
+      summary: "List pets",
+      description: "All pets",
+    });
+    expect(JSON.stringify(api)).toContain("inner");
+    expect(JSON.stringify(api)).not.toContain(tag);
+  });
+
   it("drops blank and non-string descriptions", () => {
     const api = normalizeOpenApiDocument(
       doc({ "/a": { get: op("a", { summary: " \u200B ", description: 42 }) } }),
