@@ -59,6 +59,9 @@ Earlier work: [004-openapi-source](../004-openapi-source/spec.md),
   that member: the agent could not tell that a part is missing.
 - **Of `anyOf` and `oneOf`, and of a list of types, the alternatives that can be written stay**,
   with a warning when another is removed. Null is removed without one.
+- **A requirement inside `anyOf` or `oneOf` is that alternative's own.** An alternative of the body
+  that requires a field that cannot be sent is removed; the operation is skipped only when none is
+  left.
 - **Only declared fields are sent**, also when the schema allows others: an undeclared field has no
   encoding.
 - **Null, an empty list and an empty object are refused**, not dropped: a form cannot carry them,

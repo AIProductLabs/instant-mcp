@@ -3,6 +3,7 @@
 import { fileURLToPath } from "node:url";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import type { RuntimeConfig } from "../src/config/index.js";
+import { ArgumentValidator } from "../src/executor/index.js";
 import {
   normalizeOpenApiDocument,
   OpenApiFileSource,
@@ -406,6 +407,172 @@ describe("form bodies: which values of a field stay", () => {
   });
 });
 
+describe("form bodies: alternatives", () => {
+  const text: Json = { type: "string" };
+  const nested: Json = { type: "object", properties: { a: text } };
+  const branch = (
+    required: string[],
+    properties: Record<string, Json>,
+  ): Json => ({
+    type: "object",
+    required,
+    properties,
+  });
+  const names = (api: ApiDescription) =>
+    api.operations[0]?.requestBody?.form?.map((f) => f.name);
+  const accepts = (api: ApiDescription, body: unknown) => {
+    const operation = api.operations[0];
+    if (operation === undefined) throw new Error("not loaded");
+    return new ArgumentValidator().check(operation, { body }).ok;
+  };
+
+  it.each(["oneOf", "anyOf"])(
+    "%s: an alternative that needs an unsupported field does not skip the others",
+    (key) => {
+      const api = load(
+        form({
+          [key]: [
+            branch(["payload"], { payload: nested, memo: text }),
+            branch(["name"], { name: text }),
+          ],
+        }),
+      );
+      expect(names(api)).toEqual(["name"]);
+      expect(accepts(api, { name: "Alice" })).toBe(true);
+      expect(accepts(api, { memo: "x" })).toBe(false);
+      expect(accepts(api, {})).toBe(false);
+      expect(api.operations[0]?.requestBody?.omittedFormFields).toEqual([
+        "payload",
+        "memo",
+      ]);
+      const messages = api.warnings.map((w) => w.message).join("\n");
+      expect(messages).toContain('"payload"');
+      expect(messages).toContain('"memo"');
+    },
+  );
+
+  it("keeps a field in the alternative that can send it", () => {
+    const api = load(
+      form({
+        anyOf: [
+          branch(["payload"], { payload: nested }),
+          branch(["payload"], { payload: text }),
+          branch(["name"], { name: text, payload: nested }),
+        ],
+      }),
+    );
+    expect(names(api)).toEqual(["payload", "name"]);
+    expect(accepts(api, { payload: "x" })).toBe(true);
+    expect(accepts(api, { name: "x" })).toBe(true);
+    expect(accepts(api, { name: "x", payload: { a: "x" } })).toBe(false);
+    expect(api.warnings[0]?.message).toContain('"payload" is offered without');
+  });
+
+  it("offers nothing of an alternative that is removed for a part of it", () => {
+    const api = load(
+      form({
+        anyOf: [
+          {
+            allOf: [branch([], { memo: text })],
+            oneOf: [branch(["payload"], { payload: nested })],
+          },
+          branch(["name"], { name: text }),
+        ],
+      }),
+    );
+    expect(names(api)).toEqual(["name"]);
+    expect(accepts(api, { name: "x", memo: "y" })).toBe(false);
+  });
+
+  it("says so when the removed alternative had another kind of a field", () => {
+    const api = load(
+      form({
+        oneOf: [
+          branch(["payload"], { payload: nested }),
+          branch(["payload"], { payload: text }),
+        ],
+      }),
+    );
+    expect(names(api)).toEqual(["payload"]);
+    expect(api.warnings.map((w) => w.message)).toEqual([
+      expect.stringContaining('"payload" is offered without'),
+    ]);
+  });
+
+  it("reads alternatives that only list what is required", () => {
+    const api = load(
+      form({
+        type: "object",
+        properties: { payload: nested, name: text },
+        anyOf: [{ required: ["payload"] }, { required: ["name"] }],
+      }),
+    );
+    expect(names(api)).toEqual(["name"]);
+    expect(accepts(api, { name: "x" })).toBe(true);
+    expect(accepts(api, {})).toBe(false);
+  });
+
+  it("removes an alternative that needs a field only a removed one describes", () => {
+    const api = load(
+      form({
+        anyOf: [
+          branch(["payload"], { payload: nested, memo: text }),
+          { required: ["memo"] },
+          branch([], { name: text }),
+        ],
+      }),
+    );
+    expect(names(api)).toEqual(["name"]);
+    const schema = api.operations[0]?.requestBody?.schema as {
+      anyOf: unknown[];
+    };
+    expect(schema.anyOf).toHaveLength(1);
+  });
+
+  it.each<[string, Json]>([
+    [
+      "no alternative can be sent",
+      { oneOf: [branch(["payload"], { payload: nested }), false] },
+    ],
+    [
+      "the body itself requires it",
+      {
+        ...(branch(["payload"], { payload: nested }) as object),
+        anyOf: [branch([], { name: text })],
+      },
+    ],
+    [
+      "allOf requires it",
+      {
+        allOf: [{ required: ["payload"] }, branch([], { payload: nested })],
+        anyOf: [branch([], { name: text })],
+      },
+    ],
+    [
+      "every alternative inside allOf requires it",
+      {
+        properties: { name: text },
+        allOf: [{ anyOf: [branch(["payload"], { payload: nested })] }],
+      },
+    ],
+  ])("skips the operation when %s", (_name, schema) => {
+    const api = load(form(schema));
+    expect(api.operations).toEqual([]);
+    expect(api.warnings[0]?.message).toContain(
+      'required form field "payload" cannot be sent',
+    );
+  });
+
+  it("bounds a chain of alternatives that remove each other", () => {
+    const chain = Array.from({ length: 40 }, (_, i) =>
+      branch([`f${i}`], { [`f${i + 1}`]: text }),
+    );
+    const api = load(form({ anyOf: [...chain, branch([], { name: text })] }));
+    expect(api.operations).toEqual([]);
+    expect(api.warnings[0]?.message).toContain("too deeply");
+  });
+});
+
 describe("form bodies: constraints and reserved names", () => {
   const text: Json = { type: "string" };
   const map: Json = { type: "object", additionalProperties: text };
@@ -533,6 +700,14 @@ describe("the choice of media type", () => {
     ["not a range", ["application/*+json"], undefined],
     ["not a line break", ["application/a+json;\r\nx-evil: 1"], undefined],
     ["not multipart", ["multipart/form-data"], undefined],
+    [
+      "not a line break before the parameters",
+      ["application/vendor+json\r\n; charset=utf-8"],
+      undefined,
+    ],
+    ["not a line break at the end", ["application/vendor+json\n"], undefined],
+    ["not a tab", ["application/vendor+json\t;a=b"], undefined],
+    ["not a wide space", ["application/vendor+json\u00a0;a=b"], undefined],
   ])("%s", (_name, types, expected) => {
     const api = load(Object.fromEntries(types.map((type) => [type, media])));
     expect(api.operations[0]?.requestBody?.contentType).toBe(expected);

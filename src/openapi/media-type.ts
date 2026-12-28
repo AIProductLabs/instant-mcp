@@ -8,7 +8,7 @@ const MAX_MEDIA_TYPE_LENGTH = 256;
 // A concrete type (no "*"), and parameters in visible ASCII: the text comes
 // from the description and is sent as a header.
 const JSON_SUFFIX_TYPE =
-  /^application\/[A-Za-z0-9!#$&^_.+-]+\+json\s*(;[\x20-\x7e]*)?$/i;
+  /^application\/[A-Za-z0-9!#$&^_.+-]+\+json *(;[\x20-\x7e]*)?$/i;
 
 /** True for an `application/...+json` type that can be sent as written. */
 export function isJsonSuffixType(type: string): boolean {

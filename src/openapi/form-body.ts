@@ -200,25 +200,158 @@ function narrow(
   return { schema: out, lossy };
 }
 
-/** Calls `visit` for a body schema and every schema composed into it. */
-function eachPart(
-  schema: JsonSchema,
-  visit: (part: SchemaObject) => void,
-): void {
-  if (typeof schema === "boolean") return;
-  visit(schema);
-  for (const key of COMPOSITION) {
-    const list = schema[key];
-    if (Array.isArray(list))
-      for (const item of list as JsonSchema[]) eachPart(item, visit);
+/** A body schema and what `allOf` adds to it: all of it always applies. */
+function conjuncts(schema: JsonSchema): SchemaObject[] {
+  if (typeof schema === "boolean") return [];
+  const all = schema["allOf"];
+  return [
+    schema,
+    ...(Array.isArray(all) ? (all as JsonSchema[]).flatMap(conjuncts) : []),
+  ];
+}
+
+function requiredNames(part: SchemaObject): string[] {
+  const list = part["required"];
+  return Array.isArray(list)
+    ? list.filter((name): name is string => typeof name === "string")
+    : [];
+}
+
+/** Bounds the work for a description whose alternatives exclude each other in a chain. */
+const MAX_PASSES = 16;
+
+/**
+ * Reads the fields of one body schema. A requirement inside `anyOf` or
+ * `oneOf` holds for that alternative only: one that needs a field which
+ * cannot be sent is removed, and the others stay.
+ */
+class FieldReader {
+  /** Why a field, or one of its declarations, cannot be sent. */
+  readonly reasons = new Map<string, string>();
+  /** Fields offered without some kinds of value. */
+  readonly lossy = new Set<string>();
+  /** The fields that can be sent, found by the last pass. */
+  fields = new Set<string>();
+  /** The last required field that could not be sent. */
+  blocked: string | undefined;
+  private readonly encodings = new Map<string, FieldEncoding>();
+
+  constructor(private readonly encoding: Json | undefined) {}
+
+  encodingOf(name: string): FieldEncoding {
+    let found = this.encodings.get(name);
+    if (found === undefined) {
+      found = fieldEncoding(this.encoding, name);
+      this.encodings.set(name, found);
+    }
+    return found;
+  }
+
+  /** The body schema with what can be sent, or undefined when nothing fits it. */
+  read(source: JsonSchema): JsonSchema | undefined {
+    let known: ReadonlySet<string> | undefined;
+    // Removing an alternative can remove the only declaration of a field that
+    // another one requires, so this repeats until no field is lost.
+    for (let pass = 0; pass < MAX_PASSES; pass++) {
+      this.fields = new Set();
+      this.lossy.clear();
+      const schema = this.scope(source, known, new Set(), this.fields);
+      if (schema === undefined) return undefined;
+      if (known?.size === this.fields.size) return schema;
+      known = this.fields;
+    }
+    throw new UnsupportedConstructError(
+      "the form body's alternatives depend on each other too deeply",
+    );
+  }
+
+  private declaration(name: string, schema: JsonSchema): Narrowed | undefined {
+    const how = this.encodingOf(name);
+    const part = how.ok ? narrow(schema, how.allowed) : undefined;
+    if (part === undefined && !this.reasons.has(name))
+      this.reasons.set(
+        name,
+        !how.ok
+          ? how.reason
+          : how.style === "deepObject"
+            ? 'style "deepObject" is defined only for an object of plain values'
+            : "the description defines no encoding for its nested value",
+      );
+    return part;
+  }
+
+  /**
+   * One schema and what is composed into it. `known` are the fields of the
+   * previous pass; `outer` those that cannot be sent where this applies.
+   * What it offers is added to `offered`, and nothing when it is removed.
+   */
+  private scope(
+    schema: JsonSchema,
+    known: ReadonlySet<string> | undefined,
+    outer: ReadonlySet<string>,
+    offered: Set<string>,
+  ): JsonSchema | undefined {
+    if (schema === false) return undefined;
+    if (schema === true) return schema;
+    const parts = conjuncts(schema);
+    const dead = new Set(outer);
+    for (const part of parts)
+      for (const [name, value] of Object.entries(
+        asObject(part["properties"]) ?? {},
+      ))
+        if (this.declaration(name, value as JsonSchema) === undefined)
+          dead.add(name);
+    for (const name of parts.flatMap(requiredNames)) {
+      if (dead.has(name) || known?.has(name) === false) {
+        this.blocked = name;
+        return undefined;
+      }
+    }
+
+    const found = new Set<string>();
+    const out: Record<string, unknown> = { ...schema };
+    for (const key of COMPOSITION) {
+      const list = schema[key];
+      if (!Array.isArray(list)) continue;
+      const kept = (list as JsonSchema[])
+        .map((item) => this.scope(item, known, dead, found))
+        .filter((item) => item !== undefined);
+      if (list.length > 0 && kept.length < (key === "allOf" ? list.length : 1))
+        return undefined;
+      out[key] = kept;
+    }
+    const properties = asObject(schema["properties"]);
+    if (properties !== undefined)
+      out["properties"] = Object.fromEntries(
+        Object.entries(properties).flatMap(
+          ([name, value]): [string, JsonSchema][] => {
+            const part = dead.has(name)
+              ? undefined
+              : this.declaration(name, value as JsonSchema);
+            if (part === undefined) {
+              // Another alternative may offer the field; this one does not.
+              return known?.has(name) === true ? [[name, false]] : [];
+            }
+            found.add(name);
+            if (part.lossy) this.lossy.add(name);
+            return [[name, part.schema]];
+          },
+        ),
+      );
+    for (const name of found) offered.add(name);
+    return out;
   }
 }
 
 /**
- * Every name a body schema gives a property, also inside a condition, where
- * a property is not read as a field.
+ * Every name a body schema gives a property; with `conditions` also inside a
+ * condition, where a property is not read as a field.
  */
-function propertyNames(schema: unknown, names: Set<string>): void {
+function propertyNames(
+  schema: unknown,
+  names: Set<string>,
+  conditions = true,
+): void {
   const part = asObject(schema);
   if (part === undefined) return;
   for (const name of Object.keys(asObject(part["properties"]) ?? {}))
@@ -226,8 +359,10 @@ function propertyNames(schema: unknown, names: Set<string>): void {
   for (const key of COMPOSITION) {
     const list = part[key];
     if (Array.isArray(list))
-      for (const item of list as unknown[]) propertyNames(item, names);
+      for (const item of list as unknown[])
+        propertyNames(item, names, conditions);
   }
+  if (!conditions) return;
   for (const key of ["if", "then", "else"]) propertyNames(part[key], names);
   for (const item of Object.values(asObject(part["dependentSchemas"]) ?? {}))
     propertyNames(item, names);
@@ -263,54 +398,37 @@ export function formBody(
       "the form body's schema does not describe an object",
     );
 
-  const required = new Set<string>();
-  const declared = new Map<string, JsonSchema[]>();
-  eachPart(source, (part) => {
-    if (Array.isArray(part["required"]))
-      for (const name of part["required"] as unknown[])
-        if (typeof name === "string") required.add(name);
-    for (const [name, schema] of Object.entries(
-      asObject(part["properties"]) ?? {},
-    ))
-      declared.set(name, [...(declared.get(name) ?? []), schema as JsonSchema]);
-  });
-
-  const fields: FormField[] = [];
-  const notes: string[] = [];
-  const kinds = new Map<string, ReadonlySet<Kind>>();
-  for (const [name, schemas] of declared) {
-    const how = fieldEncoding(encoding, name);
-    let reason: string | undefined;
-    if (!how.ok) reason = how.reason;
-    else {
-      const parts = schemas.map((schema) => narrow(schema, how.allowed));
-      if (parts.includes(undefined))
-        reason =
-          how.style === "deepObject"
-            ? 'style "deepObject" is defined only for an object of plain values'
-            : "the description defines no encoding for its nested value";
-      else {
-        fields.push({ name, style: how.style, explode: how.explode });
-        kinds.set(name, how.allowed);
-        if (parts.some((part) => part?.lossy === true))
-          notes.push(
-            `form field ${quote(name)} is offered without the kinds of value the description defines no encoding for`,
-          );
-      }
-    }
-    if (reason === undefined) continue;
-    if (required.has(name))
-      throw new UnsupportedConstructError(
-        `required form field ${quote(name)} cannot be sent: ${reason}`,
-      );
-    notes.push(
-      `optional form field ${quote(name)} cannot be sent and was left out: ${reason}`,
+  const reader = new FieldReader(encoding);
+  const read = reader.read(source);
+  if (read === undefined) {
+    const name = reader.blocked;
+    const reason = name === undefined ? undefined : reader.reasons.get(name);
+    throw new UnsupportedConstructError(
+      name === undefined
+        ? "the form body's schema accepts no value"
+        : reason === undefined
+          ? `required form field ${quote(name)} is not described`
+          : `required form field ${quote(name)} cannot be sent: ${reason}`,
     );
   }
-  for (const name of required) {
-    if (!declared.has(name))
-      throw new UnsupportedConstructError(
-        `required form field ${quote(name)} is not described`,
+  const declared = new Set<string>();
+  propertyNames(source, declared, false);
+  const fields: FormField[] = [];
+  const notes: string[] = [];
+  for (const name of declared) {
+    const how = reader.encodingOf(name);
+    if (how.ok && reader.fields.has(name)) {
+      fields.push({ name, style: how.style, explode: how.explode });
+      if (reader.lossy.has(name) || reader.reasons.has(name))
+        notes.push(
+          `form field ${quote(name)} is offered without the kinds of value the description defines no encoding for`,
+        );
+    } else
+      notes.push(
+        `optional form field ${quote(name)} cannot be sent and was left out: ${
+          reader.reasons.get(name) ??
+          "it belongs to an alternative that requires a field that cannot be sent"
+        }`,
       );
   }
   if (fields.length === 0)
@@ -318,29 +436,8 @@ export function formBody(
       notes[0] ?? "the form body declares no fields",
     );
 
-  const rewrite = (schema: JsonSchema): JsonSchema => {
-    if (typeof schema === "boolean") return schema;
-    const out: Record<string, unknown> = { ...schema };
-    const properties = asObject(schema["properties"]);
-    if (properties !== undefined)
-      out["properties"] = Object.fromEntries(
-        Object.entries(properties).flatMap(([name, value]) => {
-          const allowed = kinds.get(name);
-          const part =
-            allowed === undefined
-              ? undefined
-              : narrow(value as JsonSchema, allowed);
-          return part === undefined ? [] : [[name, part.schema]];
-        }),
-      );
-    for (const key of COMPOSITION) {
-      const list = schema[key];
-      if (Array.isArray(list)) out[key] = (list as JsonSchema[]).map(rewrite);
-    }
-    return out;
-  };
   const schema: Record<string, unknown> = {
-    ...(rewrite(source) as SchemaObject),
+    ...(read as SchemaObject),
     type: "object",
   };
   if (COMPOSITION.some((key) => Object.hasOwn(schema, key))) {
