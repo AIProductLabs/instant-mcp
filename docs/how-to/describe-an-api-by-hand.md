@@ -205,11 +205,13 @@ Content-Type: text/xml; charset=utf-8
 ```
 
 A value is always escaped, so `</intA>` in an argument is text and never ends an element. The answer
-is XML, returned as text. Every rule is in [XML bodies](../configuration.md#xml-bodies).
+is XML, returned as text; `response.xmlToJson` can
+[turn it into JSON](shape-a-response.md#an-answer-in-xml). Every rule is in
+[XML bodies](../configuration.md#xml-bodies).
 
 ## What it does not do
 
-- Multipart bodies, and XML answers as anything but text.
+- Multipart bodies.
 - A list of records in XML, such as order lines with several fields each. A list of plain values
   repeats an element.
 - An input inside a longer text, outside `path`.

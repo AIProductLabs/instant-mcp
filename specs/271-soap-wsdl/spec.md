@@ -12,8 +12,8 @@ with them.
 common in older enterprise systems, which seldom have an MCP server of their own."
 
 Earlier work this builds on: [269-describe-by-hand](../269-describe-by-hand/spec.md),
-[290-xml-bodies](../290-xml-bodies/spec.md), #291 (XML answers as JSON, pull request #294, open when
-this was written), and [228-graphql-kind](../228-graphql-kind/spec.md) with
+[290-xml-bodies](../290-xml-bodies/spec.md), [291-xml-answers](../291-xml-answers/spec.md),
+and [228-graphql-kind](../228-graphql-kind/spec.md) with
 [230-graphql-calls](../230-graphql-calls/spec.md) for the shape of a new kind.
 
 ## Recommendation
@@ -214,7 +214,7 @@ agent like the body of any API error, and is not written to the log.
 
 ## XML safety
 
-- **One parser**, `saxes`, for the WSDL, the schemas and the answers. #291 adds it, so this adds no
+- **One parser**, `saxes`, for the WSDL, the schemas and the answers. #291 added it, so this adds no
   dependency. It is loaded only for a configuration with `api.soap`.
 - **A `DOCTYPE` is refused everywhere.** So there are no entities but XML's own five, nothing expands
   and nothing is loaded.

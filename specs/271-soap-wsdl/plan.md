@@ -131,7 +131,7 @@ Checked against version 1.1.0.
 | II. Fixed, validated upstream destinations | **Holds.** One address from the configuration. Imports only from allowed origins, under the existing address checks. |
 | III. Secrets | **Holds.** The username token is made by the executor from the credential provider. Redaction covers the escaped forms. |
 | IV. Small internal interfaces | **Holds.** One more source and one more executor behind the interfaces `graphql` uses. |
-| V. Portable core on the official SDK | **Holds.** No dependency beyond the one #291 adds. |
+| V. Portable core on the official SDK | **Holds.** No new dependency: #291 added the parser. |
 | VI. Safety boundaries are tested | **Planned** in the fixtures above, the allowed and the refused path of each. |
 | Operational constraints | `api.soap` is additive inside version 1 of the schema. |
 
@@ -143,7 +143,7 @@ To be opened when the decision is recorded in #271. Each is one pull request wit
 directory.
 
 1. **SOAP: the kind, the WSDL and its snapshot.** `api.soap`, imports, the input schema, `init`,
-   `operations`, `refresh` and `validate`. No calls. Blocked by #291, which adds the parser as a dependency.
+   `operations`, `refresh` and `validate`. No calls.
 2. **SOAP: calls.** The envelope in both versions, faults, answers as JSON, HTTP sign-in, the guide and
    the runs by hand. Blocked by 1.
 3. **WS-Security username tokens**, as text and as a digest. Blocked by 2.

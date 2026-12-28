@@ -8,6 +8,8 @@ export interface ResponseOptions {
   readonly omit?: readonly string[];
   /** Cut the returned body to this many bytes. */
   readonly maxBytes?: number;
+  /** Turn an XML answer into JSON first. For operations of kind `http`. */
+  readonly xmlToJson?: boolean;
 }
 
 /** What {@link ResponseShaper.shape} did to one JSON body. */
@@ -183,6 +185,8 @@ export class ResponseShaper {
   readonly #select: PathNode | undefined;
   readonly #omit: PathNode | undefined;
   readonly #maxBytes: number | undefined;
+  /** Whether an XML answer is turned into JSON before it is shaped. */
+  readonly xmlToJson: boolean;
 
   constructor(options: ResponseOptions) {
     if (options.select !== undefined && options.select.length > 0)
@@ -190,6 +194,7 @@ export class ResponseShaper {
     if (options.omit !== undefined && options.omit.length > 0)
       this.#omit = buildTree(options.omit);
     this.#maxBytes = options.maxBytes;
+    this.xmlToJson = options.xmlToJson === true;
   }
 
   get maxBytes(): number | undefined {
@@ -201,8 +206,23 @@ export class ResponseShaper {
     return (
       this.#select !== undefined ||
       this.#omit !== undefined ||
-      this.#maxBytes !== undefined
+      this.#maxBytes !== undefined ||
+      this.xmlToJson
     );
+  }
+
+  /**
+   * Whether a path names the value at `path` (object keys from the root)
+   * with `[]`, which says that it is a list. XML does not say that of an
+   * element there is one of.
+   */
+  isList(path: readonly string[]): boolean {
+    let nodes = [this.#select, this.#omit].filter((node) => node !== undefined);
+    for (const key of path)
+      nodes = nodes
+        .flatMap((node) => [node.keys.get(key), node.elements?.keys.get(key)])
+        .filter((node) => node !== undefined);
+    return nodes.some((node) => node.elements !== undefined);
   }
 
   /**
@@ -240,6 +260,16 @@ export class ResponseShaper {
         filtered = true;
       }
     }
+    return this.#limited(text, filtered, notJson);
+  }
+
+  /** Apply `maxBytes` alone, to a text that is not JSON. */
+  cut(text: string): ShapedBody {
+    return this.#limited(text, false, false);
+  }
+
+  #limited(body: string, filtered: boolean, notJson: boolean): ShapedBody {
+    let text = body;
     const shortened =
       this.#maxBytes === undefined
         ? undefined

@@ -56,6 +56,13 @@ export default defineConfig({
           functions: 99,
           lines: 98,
         },
+        // XML answers: what is refused, and how far a text can nest.
+        "src/xml/**": {
+          statements: 98,
+          branches: 95,
+          functions: 99,
+          lines: 99,
+        },
         // The Postman import: what keeps a collection's secrets out of the
         // document and off the terminal.
         "src/postman/**": {

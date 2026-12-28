@@ -374,6 +374,9 @@ describe("the schema and the loader agree", () => {
       },
     }),
     "missing operations": without("operations"),
+    "an xmlToJson that is not true or false": base({
+      operations: { listPets: { response: { xmlToJson: "yes" } } },
+    }),
     "no operation selected": base({ operations: {} }),
     "operations as a list": base({ operations: ["listPets"] }),
     "an empty operationId": base({ operations: { "": null } }),
@@ -619,6 +622,16 @@ describe("the schema and the loader agree", () => {
   // schema must not reject what the loader accepts, so these pass it;
   // `validate` reports them.
   const loaderOnly: Record<string, unknown> = {
+    "xmlToJson with an MCP server": base({
+      api: {
+        mcp: {
+          url: "https://mcp.example.com/mcp",
+          tools: "./tools.json",
+          sha256: "a".repeat(64),
+        },
+      },
+      operations: { search: { response: { xmlToJson: true } } },
+    }),
     "a baseUrl that is not a URL": base({
       api: { openapi: "a.yaml", baseUrl: "api.example.com" },
     }),

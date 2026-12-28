@@ -1,10 +1,20 @@
 import { JSON_RESPONSE_TYPE } from "../openapi/response-schema.js";
 import { sanitizeLine } from "../openapi/sanitize.js";
-import { shapingNote, type ResponseShaper } from "../response/index.js";
+import {
+  shapingNote,
+  type ResponseShaper,
+  type ShapedBody,
+} from "../response/index.js";
+import { decodeXml, type DecodedXml } from "../xml/decode.js";
+// Types only: the module loads the XML parser.
+import type { XmlProblem, xmlToJson } from "../xml/read.js";
 import type { HttpResponse } from "./types.js";
 
 const TEXT_TYPE =
   /^(text\/[^;]+|application\/(json|[^;]*\+json|xml|[^;]*\+xml|javascript|x-www-form-urlencoded|yaml|x-yaml|problem\+json))\s*(;|$)/i;
+
+/** `text/xml`, `application/xml` and every `+xml` type, `image/svg+xml` too. */
+const XML_TYPE = /^((text|application)\/xml|[^;\s/]+\/[^;\s/]*\+xml)\s*(;|$)/i;
 
 export type ExecutorErrorCode =
   | "invalid-arguments"
@@ -65,7 +75,10 @@ export interface OperationResult {
   readonly status?: number;
   /** The response's status text, cut to one line. With `status` only. */
   readonly statusText?: string;
-  /** The response's `Content-Type`, cut to one line. */
+  /**
+   * The response's `Content-Type`, cut to one line. `application/json` for
+   * an XML answer that `response.xmlToJson` turned into JSON.
+   */
   readonly contentType?: string;
   /**
    * The text for the agent: the response body (a binary body is summarized,
@@ -175,6 +188,168 @@ export function redactPath(path: string, secrets: readonly string[]): string {
   return redact(decoded, secrets) === decoded ? out : REDACTED;
 }
 
+const XML_REFERENCE =
+  /&(?:#([0-9]+)|#[xX]([0-9a-fA-F]+)|(amp|lt|gt|quot|apos));/g;
+const XML_ENTITIES: Readonly<Record<string, string>> = {
+  amp: "&",
+  lt: "<",
+  gt: ">",
+  quot: '"',
+  apos: "'",
+};
+
+/** A reference in an XML text, and the character it is in the plain one. */
+interface XmlReference {
+  readonly start: number;
+  readonly end: number;
+  readonly plainStart: number;
+  readonly plainEnd: number;
+}
+
+/**
+ * {@link redact} for a text that stays XML. An XML writer chooses for each
+ * character whether to write it as it is, by name or by number, so there is
+ * no list of the forms a secret can take. The references are read instead,
+ * each secret is looked for in the plain text, and what it was written as is
+ * replaced. {@link redact} comes after it: before, it would cut a reference
+ * in two for a secret that ends in `&`.
+ */
+export function redactXml(source: string, secrets: readonly string[]): string {
+  const references: XmlReference[] = [];
+  let plain = "";
+  let copied = 0;
+  for (const match of source.matchAll(XML_REFERENCE)) {
+    const [whole, decimal, hex, name] = match;
+    const code =
+      decimal !== undefined ? Number(decimal) : parseInt(hex ?? "", 16);
+    if (name === undefined && code > 0x10ffff) continue;
+    plain += source.slice(copied, match.index);
+    const plainStart = plain.length;
+    plain +=
+      name === undefined ? String.fromCodePoint(code) : XML_ENTITIES[name];
+    copied = match.index + whole.length;
+    references.push({
+      start: match.index,
+      end: copied,
+      plainStart,
+      plainEnd: plain.length,
+    });
+  }
+  if (references.length === 0) return redact(source, secrets);
+  plain += source.slice(copied);
+
+  const found: { start: number; end: number }[] = [];
+  for (const secret of new Set(secrets)) {
+    if (secret === "") continue;
+    let at = plain.indexOf(secret);
+    while (at !== -1) {
+      found.push({ start: at, end: at + secret.length });
+      at = plain.indexOf(secret, at + secret.length);
+    }
+  }
+  found.sort((a, b) => a.start - b.start);
+
+  let next = 0;
+  /** Where the character at `index` of the plain text is in `source`. */
+  const locate = (index: number): { start: number; end: number } => {
+    while ((references[next]?.plainEnd ?? Infinity) <= index) next += 1;
+    const reference = references[next];
+    if (reference !== undefined && reference.plainStart <= index)
+      return reference;
+    const before = references[next - 1];
+    const start =
+      before === undefined ? index : before.end + index - before.plainEnd;
+    return { start, end: start + 1 };
+  };
+  let out = "";
+  let done = 0;
+  for (let i = 0; i < found.length;) {
+    const first = found[i];
+    if (first === undefined) break;
+    // Secrets that overlap are replaced as one.
+    let end = first.end;
+    for (i += 1; (found[i]?.start ?? Infinity) < end; i += 1)
+      end = Math.max(end, found[i]?.end ?? 0);
+    out += source.slice(done, locate(first.start).start) + REDACTED;
+    done = locate(end - 1).end;
+  }
+  return redact(out + source.slice(done), secrets);
+}
+
+const NOT_CONVERTED: Readonly<
+  Record<XmlProblem | NonNullable<DecodedXml["problem"]> | "cut-off", string>
+> = {
+  "cut-off": "it was cut at http.maxResponseBytes",
+  "unknown-character-set": "its character set is not known",
+  "invalid-bytes": "it has bytes that are not valid in its character set",
+  doctype: "it has a DOCTYPE, which is refused",
+  "too-deep": "its elements are nested too deeply",
+  "not-well-formed": "it is not well-formed XML",
+};
+
+interface ConvertedXml {
+  /** The body is JSON now. */
+  readonly converted: boolean;
+  readonly shaped: ShapedBody;
+  readonly note: string | undefined;
+}
+
+/**
+ * Turn an XML answer into JSON and shape it. An answer that cannot be
+ * converted keeps its text, with a note that says why. Secrets are redacted
+ * before the conversion, so an answer that stays text is clean, and after
+ * it, because a character reference in XML becomes the character.
+ */
+function convertXml(
+  response: HttpResponse,
+  contentType: string,
+  secrets: readonly string[],
+  shaper: ResponseShaper,
+  read: typeof xmlToJson,
+): ConvertedXml {
+  const decoded = decodeXml(response.body, contentType);
+  const text = redactXml(decoded.text, secrets);
+  const result = response.truncated
+    ? ({ ok: false, problem: "cut-off" } as const)
+    : decoded.problem !== undefined
+      ? ({ ok: false, problem: decoded.problem } as const)
+      : read(text, (path) => shaper.isList(path));
+  if (!result.ok) {
+    const shaped = shaper.cut(text);
+    const cut = shaped.cut
+      ? `; the result was cut to its first ${shaper.maxBytes} bytes`
+      : "";
+    return {
+      converted: false,
+      shaped,
+      note: `[XML answer not converted to JSON: ${NOT_CONVERTED[result.problem]}${cut}]`,
+    };
+  }
+  const json = redact(JSON.stringify(result.value), secrets);
+  const shaped = shaper.shape(json, (out) => redact(out, secrets));
+  // Compared with the JSON, not the XML: the note says what was left out.
+  const size = new TextEncoder().encode(json).byteLength;
+  return {
+    converted: true,
+    shaped,
+    note: shapingNote(shaped, size, shaper.maxBytes),
+  };
+}
+
+/**
+ * Whether {@link renderResponse} needs the XML reader for `response`. The
+ * caller loads it then, and only then.
+ */
+export function needsXmlReader(
+  response: HttpResponse,
+  shaper: ResponseShaper | undefined,
+): boolean {
+  return (
+    shaper?.xmlToJson === true &&
+    XML_TYPE.test(sanitizeLine(response.headers["content-type"], 200) ?? "")
+  );
+}
+
 export interface RenderedResponse {
   readonly result: OperationResult;
   /** Size of the body in `result`, when `shaper` applied to it. */
@@ -191,20 +366,23 @@ export interface RenderedResponse {
  *
  * `shaper` is the operation's response shaping, if it has any. It applies to
  * a 2xx response with a JSON content type and a body, after the size limit
- * and after redaction; every other response is left as it is.
+ * and after redaction. With `readXml` it applies to an XML answer as well,
+ * once that is JSON: pass it when {@link needsXmlReader} says so. Every other
+ * response is left as it is.
  */
 export function renderResponse(
   response: HttpResponse,
   maxResponseBytes: number,
   secrets: readonly string[] = [],
   shaper?: ResponseShaper,
+  readXml?: typeof xmlToJson,
 ): RenderedResponse {
   // Kept apart from "no status text": a status text that sanitizes to
   // nothing is "", which a front end can still tell from none.
   const statusText = response.statusText
     ? (sanitizeLine(response.statusText, 100) ?? "")
     : undefined;
-  const contentType = sanitizeLine(response.headers["content-type"], 200);
+  let contentType = sanitizeLine(response.headers["content-type"], 200);
 
   const ok = response.status >= 200 && response.status < 300;
   let body: string;
@@ -212,6 +390,17 @@ export function renderResponse(
   let returnedBytes: number | undefined;
   if (response.body.byteLength === 0) {
     body = "(empty body)";
+  } else if (
+    ok &&
+    shaper !== undefined &&
+    readXml !== undefined &&
+    contentType !== undefined
+  ) {
+    const xml = convertXml(response, contentType, secrets, shaper, readXml);
+    body = xml.shaped.text;
+    returnedBytes = xml.shaped.bytes;
+    note = xml.note;
+    if (xml.converted) contentType = "application/json";
   } else if (contentType === undefined || TEXT_TYPE.test(contentType)) {
     body = new TextDecoder("utf-8", { fatal: false }).decode(response.body);
     if (
