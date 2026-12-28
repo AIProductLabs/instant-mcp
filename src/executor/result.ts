@@ -188,22 +188,92 @@ export function redactPath(path: string, secrets: readonly string[]): string {
   return redact(decoded, secrets) === decoded ? out : REDACTED;
 }
 
-/** Each secret, plus the ways an XML writer escapes it in text or a value. */
-function xmlForms(secrets: readonly string[]): string[] {
-  return secrets.flatMap((secret) => {
-    const text = secret
-      .replaceAll("&", "&amp;")
-      .replaceAll("<", "&lt;")
-      .replaceAll(">", "&gt;");
-    const value = text.replaceAll('"', "&quot;");
-    return [
-      secret,
-      text,
-      value,
-      value.replaceAll("'", "&apos;"),
-      value.replaceAll("'", "&#39;"),
-    ];
-  });
+const XML_REFERENCE =
+  /&(?:#([0-9]+)|#[xX]([0-9a-fA-F]+)|(amp|lt|gt|quot|apos));/g;
+const XML_ENTITIES: Readonly<Record<string, string>> = {
+  amp: "&",
+  lt: "<",
+  gt: ">",
+  quot: '"',
+  apos: "'",
+};
+
+/** A reference in an XML text, and the character it is in the plain one. */
+interface XmlReference {
+  readonly start: number;
+  readonly end: number;
+  readonly plainStart: number;
+  readonly plainEnd: number;
+}
+
+/**
+ * {@link redact} for a text that stays XML. An XML writer chooses for each
+ * character whether to write it as it is, by name or by number, so there is
+ * no list of the forms a secret can take. The references are read instead,
+ * each secret is looked for in the plain text, and what it was written as is
+ * replaced. {@link redact} comes after it: before, it would cut a reference
+ * in two for a secret that ends in `&`.
+ */
+export function redactXml(source: string, secrets: readonly string[]): string {
+  const references: XmlReference[] = [];
+  let plain = "";
+  let copied = 0;
+  for (const match of source.matchAll(XML_REFERENCE)) {
+    const [whole, decimal, hex, name] = match;
+    const code =
+      decimal !== undefined ? Number(decimal) : parseInt(hex ?? "", 16);
+    if (name === undefined && code > 0x10ffff) continue;
+    plain += source.slice(copied, match.index);
+    const plainStart = plain.length;
+    plain +=
+      name === undefined ? String.fromCodePoint(code) : XML_ENTITIES[name];
+    copied = match.index + whole.length;
+    references.push({
+      start: match.index,
+      end: copied,
+      plainStart,
+      plainEnd: plain.length,
+    });
+  }
+  if (references.length === 0) return redact(source, secrets);
+  plain += source.slice(copied);
+
+  const found: { start: number; end: number }[] = [];
+  for (const secret of new Set(secrets)) {
+    if (secret === "") continue;
+    let at = plain.indexOf(secret);
+    while (at !== -1) {
+      found.push({ start: at, end: at + secret.length });
+      at = plain.indexOf(secret, at + secret.length);
+    }
+  }
+  found.sort((a, b) => a.start - b.start);
+
+  let next = 0;
+  /** Where the character at `index` of the plain text is in `source`. */
+  const locate = (index: number): { start: number; end: number } => {
+    while ((references[next]?.plainEnd ?? Infinity) <= index) next += 1;
+    const reference = references[next];
+    if (reference !== undefined && reference.plainStart <= index)
+      return reference;
+    const before = references[next - 1];
+    const start =
+      before === undefined ? index : before.end + index - before.plainEnd;
+    return { start, end: start + 1 };
+  };
+  let out = "";
+  let done = 0;
+  for (let i = 0; i < found.length;) {
+    const first = found[i];
+    if (first === undefined) break;
+    // Secrets that overlap are replaced as one.
+    let end = first.end;
+    for (i += 1; (found[i]?.start ?? Infinity) < end; i += 1)
+      end = Math.max(end, found[i]?.end ?? 0);
+    out += source.slice(done, locate(first.start).start) + REDACTED;
+    done = locate(end - 1).end;
+  }
+  return redact(out + source.slice(done), secrets);
 }
 
 const NOT_CONVERTED: Readonly<
@@ -238,7 +308,7 @@ function convertXml(
   read: typeof xmlToJson,
 ): ConvertedXml {
   const decoded = decodeXml(response.body, contentType);
-  const text = redact(decoded.text, xmlForms(secrets));
+  const text = redactXml(decoded.text, secrets);
   const result = response.truncated
     ? ({ ok: false, problem: "cut-off" } as const)
     : decoded.problem !== undefined

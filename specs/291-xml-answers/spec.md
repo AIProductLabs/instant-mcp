@@ -24,8 +24,9 @@ in [`docs/configuration.md`](../../docs/configuration.md), "An XML answer as JSO
    is not told that JSON is XML. No line is added for the conversion alone.
 6. **An answer that stays text** keeps `maxBytes`, as a body that is not valid JSON does. The note
    gives a fixed reason and never quotes the parser, whose messages can hold text of the answer.
-7. **The escaped forms of a secret** (`&amp;` and the like) are redacted as well when the option is
-   on, since an answer that stays text would show them.
+7. **A secret is found however XML writes it.** Each character can be written as it is, by name or
+   by number, so with the option on the references are read before the secret is looked for. An
+   answer that stays text would show it otherwise.
 8. **Refused with `api.mcp` and `api.graphql`**, at load: neither answers in XML.
 9. **`validate` compares no path** of an operation with the option: a description says what the
    JSON answer is, not what the converted one is.

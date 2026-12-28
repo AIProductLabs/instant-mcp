@@ -2,6 +2,7 @@
 // no text makes it throw.
 import * as fc from "fast-check";
 import { describe, expect, it } from "vitest";
+import { redactXml } from "../../src/executor/result.js";
 import { xmlToJson } from "../../src/xml/read.js";
 import { check, hostileString, TIMEOUT_MS } from "./support.js";
 
@@ -63,4 +64,57 @@ describe("xmlToJson", () => {
     },
     TIMEOUT_MS,
   );
+});
+
+describe("redactXml", () => {
+  // How one character is written: as it is where XML allows it, or as a reference.
+  const names: Readonly<Record<string, string>> = {
+    "&": "&amp;",
+    "<": "&lt;",
+    ">": "&gt;",
+    '"': "&quot;",
+    "'": "&apos;",
+  };
+  const written = (ch: string, way: number): string => {
+    const code = ch.codePointAt(0) ?? 0;
+    if (way === 0) return `&#${code};`;
+    if (way === 1) return `&#x00${code.toString(16)};`;
+    if (way === 2 || ch === "&" || ch === "<") return names[ch] ?? ch;
+    return ch;
+  };
+  const character = fc.constantFrom(..."&<>\"'ab\u00e9\u{1f600}");
+  const piece = fc.tuple(character, fc.nat({ max: 3 }));
+
+  it(
+    "finds a secret however each character is written, and nothing else",
+    async () => {
+      await check(
+        fc.property(
+          fc.array(piece, { minLength: 1, maxLength: 8 }),
+          fc.array(
+            fc.constantFrom("|", "&amp;amp;", "&#33;", "&no;", "&#x110000;"),
+            {
+              maxLength: 4,
+            },
+          ),
+          (pieces, around) => {
+            const secret = pieces.map(([ch]) => ch).join("");
+            const form = pieces.map(([ch, way]) => written(ch, way)).join("");
+            // Not a secret that is part of what is around it.
+            fc.pre(!"&amp;".includes(secret) && !/^[&a]+$/.test(secret));
+            const side = `|${around.join("")}|`;
+            expect(redactXml(`${side}${form}${side}${form}`, [secret])).toBe(
+              `${side}[REDACTED]${side}[REDACTED]`,
+            );
+          },
+        ),
+      );
+    },
+    TIMEOUT_MS,
+  );
+
+  it("replaces secrets that overlap as one", () => {
+    expect(redactXml("x a&#98;cd y", ["abc", "bcd"])).toBe("x [REDACTED] y");
+    expect(redactXml("x&#38;y", ["x&", "x&y"])).toBe("[REDACTED]");
+  });
 });

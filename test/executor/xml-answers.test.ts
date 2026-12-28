@@ -176,16 +176,25 @@ describe("response.xmlToJson", () => {
 
 describe("response.xmlToJson: secrets", () => {
   const secret = `s&<k>"y'1`;
-  const forms = [
-    "s&amp;&lt;k&gt;\"y'1",
-    "s&amp;&lt;k&gt;&quot;y&apos;1",
-    "s&amp;&lt;k&gt;&quot;y&#39;1",
-  ];
 
-  it("redacts a secret in an answer that stays text", async () => {
-    for (const form of forms) {
-      const { result } = await call(`<a>${form}&x;</a>`, ON, { secret });
-      expect(result.body).toContain("<a>[REDACTED]&x;</a>");
+  // Every character can be written as it is, by name or by number.
+  it.each([
+    "s&amp;&lt;k&gt;\"y'1",
+    "s&amp;&lt;k>\"y'1",
+    "s&amp;&lt;k>&quot;y'1",
+    "s&amp;&lt;k&gt;&quot;y&apos;1",
+    "s&#38;&#60;k>&#34;y&#39;1",
+    "&#x73;&#x26;&#x003C;k&#x3e;&quot;y&#39;&#49;",
+  ])("redacts %s in an answer that stays text", async (form) => {
+    for (const [body, answer] of [
+      [`<a>${form}&x;</a>`, {}],
+      [`<!DOCTYPE a><a b="${form}">&amp;</a>`, {}],
+      [`<a>&lt;${form}`, { truncated: true }],
+    ] as const) {
+      const { result } = await call(body, ON, { ...answer, secret });
+      expect(result.body.startsWith(body.replace(form, "[REDACTED]"))).toBe(
+        true,
+      );
     }
   });
 
