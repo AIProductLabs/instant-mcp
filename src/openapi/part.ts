@@ -161,23 +161,123 @@ function typeAlternatives(
   return out;
 }
 
-/** Lists that all apply: each gets what the others say of its items. */
-function mergeItems(schema: JsonSchema): JsonSchema {
-  const items = conjuncts(schema).flatMap((part) =>
+/** A schema that says nothing of its value. In OpenAPI 3.1 it is a file. */
+function isBare(schema: JsonSchema): boolean {
+  return (
+    typeof schema === "object" &&
+    conjuncts(schema).every((part) =>
+      Object.keys(part).every((key) => key === "allOf" || ANNOTATIONS.has(key)),
+    )
+  );
+}
+
+/**
+ * Lists that all apply: each gets what the others say of its items. In a list
+ * of files `contains` gets it too: every item satisfies it anyway, and so
+ * `contains` is read as the same file.
+ */
+function mergeItems(schema: JsonSchema, untypedIsFile: boolean): JsonSchema {
+  const parts = conjuncts(schema);
+  const items = parts.flatMap((part) =>
     isObject(part["items"]) ? [part["items"] as JsonSchema] : [],
   );
-  if (items.length < 2) return schema;
+  const bare = untypedIsFile && items.length > 0 && items.every(isBare);
+  const files = bare || items.some(mayBeFile);
+  const tuples = parts.flatMap((part) =>
+    Array.isArray(part["prefixItems"])
+      ? (part["prefixItems"] as JsonSchema[])
+      : [],
+  );
+  // `items` says nothing of the first items of a tuple, so what `contains`
+  // means there cannot be said of files.
+  const unreadable =
+    tuples.length > 0 &&
+    (files ||
+      tuples.some(
+        (item) => mayBeFile(item) || (untypedIsFile && isBare(item)),
+      ));
   const visit = (part: JsonSchema): JsonSchema =>
     typeof part === "boolean"
       ? part
       : {
           ...part,
-          ...(isObject(part["items"]) && { items: { allOf: items } }),
+          ...(items.length > 1 &&
+            isObject(part["items"]) && { items: { allOf: items } }),
+          ...(Object.hasOwn(part, "contains") &&
+            (unreadable
+              ? { contains: false }
+              : files && {
+                  contains: {
+                    allOf: [
+                      ...(bare ? [{ format: "binary" }] : []),
+                      part["contains"] as JsonSchema,
+                      ...items,
+                    ],
+                  },
+                })),
           ...(Array.isArray(part["allOf"]) && {
             allOf: (part["allOf"] as JsonSchema[]).map(visit),
           }),
         };
   return visit(schema);
+}
+
+const CONDITIONS = ["not", "if", "then", "else"] as const;
+
+/** Whether a body schema or a condition in it describes one of the fields. */
+function describes(schema: unknown, fields: ReadonlySet<string>): boolean {
+  if (Array.isArray(schema))
+    return schema.some((item) => describes(item, fields));
+  if (!isObject(schema)) return false;
+  return (
+    (isObject(schema["properties"]) &&
+      Object.keys(schema["properties"]).some((name) => fields.has(name))) ||
+    [...COMPOSITION, ...CONDITIONS].some((key) =>
+      describes(schema[key], fields),
+    ) ||
+    (isObject(schema["dependentSchemas"]) &&
+      describes(Object.values(schema["dependentSchemas"]), fields))
+  );
+}
+
+/**
+ * The body schema without what it says of the fields that take files outside
+ * of their own declarations. That describes a string, and would refuse the
+ * object that a file is.
+ */
+export function withoutFileConditions(
+  schema: JsonSchema,
+  files: ReadonlySet<string>,
+): JsonSchema {
+  const visit = (part: JsonSchema, condition: boolean): JsonSchema => {
+    if (typeof part === "boolean") return part;
+    const out: Record<string, unknown> = { ...part };
+    // The names are limited to the fields, which have schemas of their own.
+    delete out["patternProperties"];
+    for (const key of ["additionalProperties", "unevaluatedProperties"])
+      if (isObject(out[key])) Reflect.deleteProperty(out, key);
+    if (condition && isObject(part["properties"]))
+      out["properties"] = Object.fromEntries(
+        Object.entries(part["properties"]).filter(([name]) => !files.has(name)),
+      );
+    for (const key of COMPOSITION)
+      if (Array.isArray(part[key]))
+        out[key] = (part[key] as JsonSchema[]).map((item) =>
+          visit(item, condition),
+        );
+    if (describes(part["not"], files)) delete out["not"];
+    for (const key of ["if", "then", "else"])
+      if (isObject(part[key])) out[key] = visit(part[key] as JsonSchema, true);
+    if (isObject(part["dependentSchemas"]))
+      out["dependentSchemas"] = Object.fromEntries(
+        Object.entries(part["dependentSchemas"]).map(([name, item]) => [
+          name,
+          visit(item as JsonSchema, true),
+        ]),
+      );
+    return out;
+  };
+  return files.size === 0 ? schema : visit(schema, false);
 }
 
 /**
@@ -315,6 +415,8 @@ const NONE: Kinds = { text: false, fileTypes: [] };
 export class PartReader {
   private kinds = NONE;
   private lossy = false;
+  /** How many schemas were read as files. */
+  private files = 0;
   /** A `contentMediaType` that cannot be sent. */
   private refused: unknown;
 
@@ -425,6 +527,7 @@ export class PartReader {
     )
       return undefined;
     this.kinds = { ...this.kinds, object: "file", fileTypes };
+    this.files++;
     return fileSchema(schema, fileTypes);
   }
 
@@ -457,21 +560,15 @@ export class PartReader {
         all.some((part) => has(part, ["contentEncoding", ...STRUCTURE]))
         ? undefined
         : this.takeFile(merged());
-    if (
-      this.untypedIsFile &&
-      !composed &&
-      all.every((part) =>
-        Object.keys(part).every(
-          (key) => key === "allOf" || ANNOTATIONS.has(key),
-        ),
-      )
-    )
+    if (this.untypedIsFile && !composed && isBare(source))
       return this.takeFile(merged());
-    const schema = (
+    const schema = mergeItems(
       mayBeFile(source) && (common?.includes("string") ?? true)
         ? typeAlternatives(source, common)
-        : mergeItems(source)
+        : source,
+      this.untypedIsFile,
     ) as SchemaObject;
+    const files = this.files;
     // Text in an encoding needs a header that says so, which is deprecated.
     if (Object.hasOwn(schema, "contentEncoding")) return undefined;
 
@@ -502,7 +599,9 @@ export class PartReader {
     ) {
       if (!fits("object")) return undefined;
       isObjectSchema = true;
-    } else if (has(schema, ["items", "prefixItems"])) {
+    } else if (
+      has(schema, ["items", "prefixItems", "contains", "unevaluatedItems"])
+    ) {
       if (!fits("array")) return undefined;
     }
     // An object is sent as JSON, which can carry whatever is inside it.
@@ -522,6 +621,9 @@ export class PartReader {
       if (kept.length === 0 && list.length > 0) return undefined;
       out[key] = kept;
     }
+    // Around a file these describe the string that it no longer is.
+    if (this.files > files)
+      for (const key of CONDITIONS) Reflect.deleteProperty(out, key);
     return out;
   }
 
@@ -539,6 +641,20 @@ export class PartReader {
       const read = this.visit(items as JsonSchema, true, false);
       if (read === undefined) return false;
       out["items"] = read;
+    }
+    // Beside `items` it never applies; without, it says what they are.
+    const rest = schema["unevaluatedItems"];
+    if (isObject(rest) && items === undefined) {
+      const read = this.visit(rest as JsonSchema, true, false);
+      if (read === undefined) return false;
+      out["unevaluatedItems"] = read;
+    }
+    const { contains } = schema;
+    if (contains === false) return false;
+    if (isObject(contains) && mayBeFile(contains as JsonSchema)) {
+      const read = this.visit(contains as JsonSchema, true, false);
+      if (read === undefined) return false;
+      out["contains"] = read;
     }
     return this.kinds !== NONE || this.takeText();
   }

@@ -629,6 +629,16 @@ describe("file uploads: what the description says", () => {
     ["nothing", false, undefined],
     ["only null", { type: "null" }, undefined],
     ["encoded text", { type: "string", contentEncoding: "base64" }, undefined],
+    [
+      "contains in a tuple with files",
+      { type: "array", prefixItems: [binary], contains: binary },
+      undefined,
+    ],
+    [
+      "a list of files that must contain an object",
+      { type: "array", items: binary, contains: object },
+      undefined,
+    ],
     ["a list of lists", { items: { type: "array" } }, undefined],
     [
       "a tuple with a list",
@@ -780,6 +790,106 @@ describe("file uploads: what the description says", () => {
         [{ f: [text("a")] }, { f: ["x"] }],
       ),
     ).toEqual([true, false]);
+  });
+
+  const list = (more: Record<string, Json>): Json => ({
+    type: "array",
+    ...more,
+  });
+  it.each<[string, Json]>([
+    ["contains", list({ items: binary, contains: binary })],
+    ["a looser contains", list({ items: binary, contains: str })],
+    ["contains beside untyped items", list({ items: {}, contains: str })],
+    ["contains alone", list({ contains: binary })],
+    [
+      "contains in allOf",
+      { allOf: [list({ items: binary }), { contains: binary }] },
+    ],
+    [
+      "contains with alternatives",
+      list({ items: { oneOf: [binary, str] }, contains: binary }),
+    ],
+    ["unevaluatedItems", list({ unevaluatedItems: binary })],
+    ["not", list({ items: binary, not: { contains: { const: "" } } })],
+    ["if", list({ items: binary, if: { minItems: 1 }, then: { items: str } })],
+  ])("accepts a list of files with %s", (_name, schema) => {
+    const file = text("a");
+    expect(
+      accepts({ type: "object", properties: { f: schema } }, [
+        { f: [file, file] },
+        { f: [{ path: "/etc/passwd" }] },
+      ]),
+    ).toEqual([true, false]);
+  });
+
+  it("keeps the count that contains asks for", () => {
+    const schema = list({
+      items: binary,
+      contains: binary,
+      minContains: 2,
+      maxContains: 3,
+    });
+    const files = (n: number) => ({
+      f: Array.from({ length: n }, () => text("a")),
+    });
+    expect(
+      accepts(
+        { type: "object", properties: { f: schema } },
+        [1, 2, 3, 4].map(files),
+      ),
+    ).toEqual([false, true, true, false]);
+  });
+
+  it("leaves contains as it is in a list of text", () => {
+    const schema = list({ items: str, contains: { const: "x" } });
+    expect(
+      accepts({ type: "object", properties: { f: schema } }, [
+        { f: ["x"] },
+        { f: ["y"] },
+      ]),
+    ).toEqual([true, false]);
+  });
+
+  it.each<[string, Record<string, Json>]>([
+    ["then", { if: { required: ["f"] }, then: { properties: { f: str } } }],
+    ["if", { if: { properties: { f: str } }, then: { required: ["g"] } }],
+    ["not", { not: { properties: { f: { const: "" } }, required: ["f"] } }],
+    ["not in allOf", { not: { allOf: [{ properties: { f: {} } }] } }],
+    [
+      "dependentSchemas",
+      { dependentSchemas: { f: { properties: { f: binary } } } },
+    ],
+    ["patternProperties", { patternProperties: { "^f": str } }],
+    [
+      "additionalProperties",
+      { additionalProperties: binary, allOf: [{ properties: { f: binary } }] },
+    ],
+  ])("accepts a file the body also describes in %s", (_name, more) => {
+    const body = { type: "object", properties: { f: binary, g: str }, ...more };
+    if (_name === "additionalProperties") body.properties = { g: str } as never;
+    expect(
+      accepts(body, [
+        { f: text("a"), g: "x" },
+        { f: "x", g: "x" },
+      ]),
+    ).toEqual([true, false]);
+  });
+
+  it("keeps the conditions that do not describe a file", () => {
+    const body: Json = {
+      type: "object",
+      properties: { f: binary, g: str },
+      if: { required: ["f"] },
+      then: { required: ["g"] },
+      not: { properties: { g: { const: "bad" } }, required: ["g"] },
+    };
+    expect(
+      accepts(body, [
+        { f: text("a"), g: "x" },
+        { f: text("a") },
+        { f: text("a"), g: "bad" },
+      ]),
+    ).toEqual([true, false, false]);
   });
 
   it("accepts a file that two parts of the body's allOf declare", () => {

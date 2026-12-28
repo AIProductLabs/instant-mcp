@@ -232,38 +232,54 @@ const fileSchema: fc.Arbitrary<Json> = fc.letrec<{ file: Json }>((tie) => ({
   ),
 })).file;
 
+/** Ways to describe a list of files. */
+const listOf = fc.constantFrom<((item: Json) => Json)[]>(
+  (items) => ({ type: "array", items }),
+  (items) => ({ type: "array", items, contains: { type: "string" } }),
+  (items) => ({ type: "array", items, contains: items }),
+  (items) => ({ type: "array", contains: items }),
+  (items) => ({ allOf: [{ type: "array", items }, { contains: items }] }),
+  (items) => ({ type: "array", items, not: { items: { const: "" } } }),
+);
+
 describe("file fields: properties", () => {
   it(
     "accept a file, however the schema is composed",
     async () => {
       await check(
-        fc.property(fileSchema, (schema) => {
-          const operation = normalizeOpenApiDocument({
-            openapi: "3.1.0",
-            info: { title: "t", version: "1" },
-            paths: {
-              "/x": {
-                post: {
-                  operationId: "x",
-                  requestBody: {
-                    content: {
-                      "multipart/form-data": {
-                        schema: { type: "object", properties: { f: schema } },
+        fc.property(
+          fileSchema,
+          fc.option(listOf, { nil: undefined }),
+          (item, listed) => {
+            const schema = listed === undefined ? item : listed(item);
+            const operation = normalizeOpenApiDocument({
+              openapi: "3.1.0",
+              info: { title: "t", version: "1" },
+              paths: {
+                "/x": {
+                  post: {
+                    operationId: "x",
+                    requestBody: {
+                      content: {
+                        "multipart/form-data": {
+                          schema: { type: "object", properties: { f: schema } },
+                        },
                       },
                     },
+                    responses: {},
                   },
-                  responses: {},
                 },
               },
-            },
-          }).operations[0];
-          expect(operation?.requestBody?.form?.[0]?.part?.file).toBeDefined();
-          if (operation === undefined) return;
-          const f = { filename: "a", content: "x", encoding: "text" };
-          expect(
-            new ArgumentValidator().check(operation, { body: { f } }),
-          ).toMatchObject({ ok: true });
-        }),
+            }).operations[0];
+            expect(operation?.requestBody?.form?.[0]?.part?.file).toBeDefined();
+            if (operation === undefined) return;
+            const file = { filename: "a", content: "x", encoding: "text" };
+            const f = listed ? [file] : file;
+            expect(
+              new ArgumentValidator().check(operation, { body: { f } }),
+            ).toMatchObject({ ok: true });
+          },
+        ),
       );
     },
     TIMEOUT_MS,

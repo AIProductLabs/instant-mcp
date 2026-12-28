@@ -11,6 +11,7 @@ import {
   conjuncts,
   mergeDeclarations,
   PartReader,
+  withoutFileConditions,
   partTypes,
   type Kinds,
   type MultipartRules,
@@ -555,7 +556,12 @@ export function formBody(
     );
 
   const schema: Record<string, unknown> = {
-    ...(read as SchemaObject),
+    ...(withoutFileConditions(
+      read,
+      new Set(
+        fields.filter((f) => f.part?.file !== undefined).map((f) => f.name),
+      ),
+    ) as SchemaObject),
     type: "object",
   };
   if (COMPOSITION.some((key) => Object.hasOwn(schema, key))) {
