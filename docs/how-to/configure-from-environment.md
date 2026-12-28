@@ -34,6 +34,7 @@ are not read.
 | `INSTANT_MCP_TAGS`                                        | The OpenAPI tags to expose, separated by commas.                                                     |
 | `INSTANT_MCP_API_SHA256`                                  | The SHA-256 the description must have (step 3).                                                      |
 | `INSTANT_MCP_TOKEN`                                       | The API's credential, when its description declares one. A secret.                                   |
+| `INSTANT_MCP_USERNAME` | The username, when the description declares HTTP Basic. `INSTANT_MCP_TOKEN` is then the password. |
 | `INSTANT_MCP_TRANSPORT`                                   | `http` on a host. Default `stdio`.                                                                   |
 | `INSTANT_MCP_HOST`, `PORT`                                | Where HTTP listens. Default `127.0.0.1` and `3000`. Most hosts set `PORT` themselves.                |
 | `INSTANT_MCP_SERVER_TOKEN`                                | The token callers of `/mcp` must send. A secret, at least 32 characters.                             |

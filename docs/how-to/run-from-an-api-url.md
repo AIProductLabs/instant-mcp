@@ -94,6 +94,9 @@ key in a header, the value is read from `INSTANT_MCP_TOKEN`, or from the variabl
 names. Put it in the entry's `env`. It is read when a request is made and is never written to the
 cache or the log.
 
+When it declares HTTP Basic, that value is the password, and the username is read from
+`INSTANT_MCP_USERNAME`, or from the variable `--username-env` names. Put both in `env`.
+
 - If the operations you expose **require** the credential and the variable is not set, the server
   does not start and names the variable.
 - The credential is sent the way the operations you expose take it. If the document's default is

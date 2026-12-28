@@ -18,9 +18,11 @@ import { parse as parseYaml } from "yaml";
 import { toolNameFor } from "../catalog/index.js";
 import {
   buildConfiguration,
+  DEFAULT_USERNAME_ENV,
   display,
   locateByUrl,
   openapiReference,
+  planEnvNames,
   resolveBaseUrl,
   URL_SCHEME,
   type Built,
@@ -217,10 +219,12 @@ function credentialLine(plan: Built["credentials"]): string {
   switch (plan.state) {
     case "written":
       return (
-        `read from the environment variable ${plan.env} and sent as ` +
+        `read from the environment variable${planEnvNames(plan).length > 1 ? "s" : ""} ${planEnvNames(plan).join(" and ")} and sent as ` +
         (plan.proposal.type === "bearer"
           ? "a bearer token"
-          : `the ${line(plan.proposal.header, 80)} header`)
+          : plan.proposal.type === "basic"
+            ? "a username and password (HTTP Basic)"
+            : `the ${line(plan.proposal.header, 80)} header`)
       );
     case "unsupported":
       return "none. The API asks for a kind this server cannot send, so calls may be refused";
@@ -528,6 +532,7 @@ export class Manager {
         defaultToken: {
           env: DEFAULT_TOKEN_ENV,
           present: isSet(DEFAULT_TOKEN_ENV),
+          usernamePresent: isSet(DEFAULT_USERNAME_ENV),
         },
         generatedBy: "instant-mcp serve --manage",
       },
@@ -578,15 +583,12 @@ export class Manager {
     const callsGoTo = openApiSettings(loaded).baseUrl;
     const overridden = this.#isSet(BASE_URL_ENV);
     // The manager never names a keychain entry, so a written credential is
-    // always read from an environment variable here.
-    if (
-      credentials.state === "written" &&
-      credentials.env !== undefined &&
-      !isSet(credentials.env)
-    )
+    // always read from environment variables here.
+    const unset = planEnvNames(credentials).find((name) => !isSet(name));
+    if (unset !== undefined)
       return refuse(
         "credential-not-set",
-        `these operations need a credential, read from the environment variable ${credentials.env}, which is not set where the server runs. ` +
+        `these operations need a credential, read from the environment variable ${unset}, which is not set where the server runs. ` +
           "A person sets it where the server is started, and restarts it; its value is never given to this tool",
       );
     // Here and in the result below, names are derived without `tools.names`,
@@ -699,7 +701,13 @@ export class Manager {
         })),
         credential:
           credentials.state === "written"
-            ? { env: credentials.env, sentAs: credentials.proposal.type }
+            ? {
+                env: credentials.env,
+                ...(credentials.usernameEnv !== undefined && {
+                  usernameEnv: credentials.usernameEnv,
+                }),
+                sentAs: credentials.proposal.type,
+              }
             : null,
         ...(dropped.length > 0 && { noLongerExposed: dropped }),
         configuration: {

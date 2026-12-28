@@ -28,8 +28,9 @@ npx instant-mcp init https://api.example.com --token-env EXAMPLE_TOKEN --out my-
 2. **Works out the base URL.** `--base-url` if you gave it, otherwise the document's first absolute
    `servers` entry, otherwise the URL you gave. The output says which one was used. Check it: every
    request, and the credential, goes there.
-3. **Proposes credentials.** From the document's security schemes: a bearer token, or an API key in
-   a header. `--token-env` names the environment variable that holds the token. Without it the
+3. **Proposes credentials.** From the document's security schemes: a bearer token, an API key in
+   a header, or a username and password (HTTP Basic). `--token-env` names the environment variable that holds the token or the
+   password, and `--username-env` the one that holds the username. Without it the
    section is written as a comment. `init` never reads, asks for, or writes the token itself.
    On your own machine, `--keychain <service>/<account>` in its place names an entry of the
    operating system's keychain: see [Keep an API token in the keychain](keep-a-token-in-the-keychain.md).
@@ -114,5 +115,5 @@ comments.
 
 - It does not choose operations interactively; the options above work without a terminal.
 - It does not edit your MCP client's configuration; it prints the entry to paste.
-- It does not handle OAuth flows, HTTP basic authentication, or API keys in the query string. It
-  leaves a note in the file for each.
+- It does not handle OAuth flows that need a browser, or API keys in the query string. It leaves
+  a note in the file for each.

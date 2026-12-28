@@ -157,6 +157,16 @@ export type CredentialUnavailable =
       readonly keychain: string;
     }
   | {
+      /** The variable's value is one HTTP Basic cannot carry. */
+      readonly unavailable: "env-invalid";
+      readonly env: string;
+    }
+  | {
+      /** The keychain entry's value is one HTTP Basic cannot carry. */
+      readonly unavailable: "keychain-invalid";
+      readonly keychain: string;
+    }
+  | {
       /** The credential could not be obtained for this request. */
       readonly unavailable: "not-obtained";
     }

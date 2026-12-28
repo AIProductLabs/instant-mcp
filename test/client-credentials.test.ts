@@ -233,7 +233,7 @@ describe("configuration: credentials of type oauth2-client-credentials", () => {
     expect(JSON.stringify(issues)).not.toMatch(/hunter2|s3cr3t/);
   });
 
-  it("names the three types when the type is none of them", () => {
+  it("names every type when the type is none of them", () => {
     expect(
       issuesOf(() =>
         parseConfig(document({ type: "oauth2", env: "X" }), {
@@ -242,7 +242,7 @@ describe("configuration: credentials of type oauth2-client-credentials", () => {
         }),
       )[0]?.message,
     ).toBe(
-      "type must be 'bearer', 'header', 'oauth2-client-credentials' or 'person'",
+      "type must be 'bearer', 'header', 'basic', 'oauth2-client-credentials' or 'person'",
     );
   });
 });

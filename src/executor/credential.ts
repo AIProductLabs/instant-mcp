@@ -26,6 +26,21 @@ export function sameCredential(
   return true;
 }
 
+/**
+ * The forms in which an API can echo the value of a credential header: the
+ * value, the part after its scheme, and for HTTP Basic what that part
+ * encodes, the pair and the password.
+ */
+export function echoedForms(value: string): string[] {
+  const scheme = /^(bearer|basic)\s+/i.exec(value);
+  if (scheme === null) return [value];
+  const rest = value.slice(scheme[0].length);
+  if (scheme[1]?.toLowerCase() !== "basic") return [value, rest];
+  const pair = Buffer.from(rest, "base64").toString("utf8");
+  const colon = pair.indexOf(":");
+  return [value, rest, ...(colon < 0 ? [] : [pair, pair.slice(colon + 1)])];
+}
+
 /** A token is replaced this long before it expires, or a tenth of its life if that is less. */
 export const MAX_RENEW_MARGIN_MS = 60_000;
 

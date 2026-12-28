@@ -717,6 +717,33 @@ describe("serve --manage: what no manager tool accepts", () => {
     });
   });
 
+  it("proposes HTTP Basic only when the username is set too", async () => {
+    const basic = PETSTORE.replace("scheme: bearer", "scheme: basic");
+    expect(basic).not.toBe(PETSTORE);
+    const upstream = await api({ "/v1/openapi.yaml": basic });
+    const env = { INSTANT_MCP_TOKEN: TOKEN };
+    const config = join(tempDir(), "c.yaml");
+    await start(manageArgs(config), env, async (s) => {
+      const refused = await propose(s, upstream.origin, ["showPetById"]);
+      expect(refused.error).toContain("INSTANT_MCP_USERNAME, which is not set");
+    });
+    const { io } = await start(
+      manageArgs(config),
+      { ...env, INSTANT_MCP_USERNAME: "me" },
+      async (s) => {
+        const made = await propose(s, upstream.origin, ["showPetById"]);
+        expect(made.value["credential"]).toEqual({
+          env: "INSTANT_MCP_TOKEN",
+          usernameEnv: "INSTANT_MCP_USERNAME",
+          sentAs: "basic",
+        });
+      },
+    );
+    expect(io.err).toContain(
+      "INSTANT_MCP_USERNAME and INSTANT_MCP_TOKEN and sent as a username and password",
+    );
+  });
+
   it("names itself instant-mcp, or what INSTANT_MCP_NAME says, before a file exists", async () => {
     const names: (string | undefined)[] = [];
     for (const env of [{}, { INSTANT_MCP_NAME: "weather" }]) {

@@ -7,6 +7,7 @@ import type { HttpSettings } from "../config/index.js";
 import type { HttpMethod } from "../openapi/index.js";
 import type { CallLimiter, CallSlot } from "./call-limit.js";
 import type { ExecutorErrorCode, OperationResult } from "./result.js";
+import { echoedForms } from "./credential.js";
 import { emptyRecord, setOwn } from "./own.js";
 import {
   HttpClientError,
@@ -33,6 +34,10 @@ export function unavailableMessage(reason: CredentialUnavailable): string {
       return `the upstream credential is not available (environment variable ${reason.env} is unset or empty)`;
     case "keychain-missing":
       return `the upstream credential is not available (the keychain has no entry named ${reason.keychain}; store it with: instant-mcp secret set ${reason.keychain})`;
+    case "env-invalid":
+      return `the upstream credential cannot be sent (the value of environment variable ${reason.env} has a character HTTP Basic does not allow there)`;
+    case "keychain-invalid":
+      return `the upstream credential cannot be sent (the value of the keychain entry ${reason.keychain} has a character HTTP Basic does not allow there)`;
     case "not-obtained":
       return "the upstream credential could not be obtained";
     case "token-endpoint": {
@@ -212,12 +217,8 @@ export async function exchange(
       return refuse("credential-unavailable", unavailableMessage(resolved));
     }
     // The values sent are redacted whatever the provider lists.
-    for (const value of Object.values(resolved.headers)) {
-      secrets.push(value);
-      // A bearer token can be echoed without its scheme prefix.
-      const scheme = /^bearer\s+/i.exec(value);
-      if (scheme) secrets.push(value.slice(scheme[0].length));
-    }
+    for (const value of Object.values(resolved.headers))
+      secrets.push(...echoedForms(value));
     return resolved;
   };
 

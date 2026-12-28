@@ -463,6 +463,27 @@ const fixedHeaders = z
     }
   });
 
+/** The `credentials.type` that sends a username and a password (RFC 7617). */
+export const BASIC_CREDENTIALS = "basic";
+
+/**
+ * Why HTTP Basic cannot carry a value, or undefined when it can. The first
+ * ":" ends the username, so a username cannot contain one, and neither value
+ * may contain a control character (RFC 7617, section 2). The value is never
+ * in the message.
+ */
+export function basicValueProblem(
+  part: "username" | "password",
+  value: string,
+): string | undefined {
+  if (part === "username" && value.includes(":"))
+    return "must not contain ':', which ends the username in HTTP Basic";
+  // eslint-disable-next-line no-control-regex
+  if (/[\u0000-\u001f\u007f]/.test(value))
+    return "must not contain a line break or other control character";
+  return undefined;
+}
+
 /** The `credentials.type` that obtains its token from a token endpoint. */
 export const OAUTH_CLIENT_CREDENTIALS = "oauth2-client-credentials";
 
@@ -558,6 +579,116 @@ const ONE_SOURCE = {
   allOf: [{ oneOf: [oneSource("env"), oneSource("keychain")] }],
 };
 
+// The username comes from one of three places, and the password from one of
+// three. JSON Schema says so with two `oneOf`, as for the other types.
+const BASIC_SOURCES = {
+  allOf: [
+    {
+      oneOf: [
+        oneSource("username"),
+        oneSource("usernameEnv"),
+        oneSource("usernameKeychain"),
+      ],
+    },
+    {
+      oneOf: [
+        oneSource("env"),
+        oneSource("keychain"),
+        oneSource("emptyPassword"),
+      ],
+    },
+  ],
+};
+
+const basicCredentials = z
+  .strictObject({
+    type: z
+      .literal(BASIC_CREDENTIALS)
+      .describe(
+        'Sends a username and a password as "Authorization: Basic <base64 of username:password>", encoded as UTF-8.',
+      ),
+    username: z
+      .string({ error: "must be a string" })
+      .max(MAX_AUTH_VALUE_LENGTH, { error: "is too long" })
+      .superRefine((value, ctx) => {
+        const problem = basicValueProblem("username", value);
+        if (problem !== undefined)
+          ctx.addIssue({ code: "custom", message: problem });
+      })
+      .optional()
+      .describe(
+        "The username as it is, when it is not a secret, such as an account id. It may be empty and must not contain ':'. Give username, usernameEnv or usernameKeychain, one of them.",
+      ),
+    usernameEnv: envVarName
+      .optional()
+      .describe(
+        "Name of the environment variable that holds the username, for an API that takes its key there. The value is treated as a secret.",
+      ),
+    usernameKeychain: keychainName
+      .optional()
+      .describe(
+        "Name of an entry in the operating system's keychain that holds the username, as <service>/<account>. The value is treated as a secret.",
+      ),
+    env: envVarName
+      .optional()
+      .describe(
+        "Name of the environment variable that holds the password. The password itself never goes in this file. Give env, keychain or emptyPassword, one of them.",
+      ),
+    keychain: keychainName
+      .optional()
+      .describe(
+        "Name of an entry in the operating system's keychain that holds the password, as <service>/<account>, stored with 'instant-mcp secret set'.",
+      ),
+    emptyPassword: z
+      .literal(true, { error: "must be true, or left out" })
+      .optional()
+      .describe(
+        "Set true for an API that takes its key as the username and no password. The username is then the secret, so it comes from usernameEnv or usernameKeychain.",
+      ),
+  })
+  .meta(BASIC_SOURCES);
+
+/** What is wrong with the places a `basic` section names, if anything. */
+function basicSourceIssues(
+  value: z.output<typeof basicCredentials>,
+): { path: string[]; message: string }[] {
+  const issues: { path: string[]; message: string }[] = [];
+  const given = (keys: readonly (keyof typeof value)[]) =>
+    keys.filter((key) => value[key] !== undefined);
+  const username = given(["username", "usernameEnv", "usernameKeychain"]);
+  const password = given(["env", "keychain", "emptyPassword"]);
+  if (username.length === 0)
+    issues.push({
+      path: ["username"],
+      message: "is required, unless usernameEnv or usernameKeychain is given",
+    });
+  else if (username.length > 1)
+    issues.push({
+      path: [],
+      message: `must have one of username, usernameEnv and usernameKeychain, not ${username.join(" and ")}`,
+    });
+  if (password.length === 0)
+    issues.push({
+      path: ["env"],
+      message:
+        "is required, unless keychain is given, or emptyPassword: true for an API that takes no password",
+    });
+  else if (password.length > 1)
+    issues.push({
+      path: [],
+      message: `must have one of env, keychain and emptyPassword, not ${password.join(" and ")}`,
+    });
+  // Nothing else in the section could be the secret, and a secret never goes
+  // in the file.
+  if (value.emptyPassword === true && value.username !== undefined)
+    issues.push({
+      path: ["username"],
+      message:
+        "must not be written here with emptyPassword: true: the username is then the secret, so name it with usernameEnv or usernameKeychain",
+    });
+  return issues;
+}
+
 const credentials = z
   .discriminatedUnion(
     "type",
@@ -583,6 +714,7 @@ const credentials = z
           ),
         })
         .meta(ONE_SOURCE),
+      basicCredentials,
       z.strictObject({
         type: z
           .literal(OAUTH_CLIENT_CREDENTIALS)
@@ -630,7 +762,7 @@ const credentials = z
       }),
     ],
     {
-      error: `type must be 'bearer', 'header', '${OAUTH_CLIENT_CREDENTIALS}' or '${PERSON_CREDENTIALS}'`,
+      error: `type must be 'bearer', 'header', '${BASIC_CREDENTIALS}', '${OAUTH_CLIENT_CREDENTIALS}' or '${PERSON_CREDENTIALS}'`,
     },
   )
   .superRefine((value, ctx) => {
@@ -641,6 +773,11 @@ const credentials = z
       value.type === PERSON_CREDENTIALS
     )
       return;
+    if (value.type === BASIC_CREDENTIALS) {
+      for (const issue of basicSourceIssues(value))
+        ctx.addIssue({ code: "custom", ...issue });
+      return;
+    }
     if (value.env !== undefined && value.keychain !== undefined)
       ctx.addIssue({
         code: "custom",
@@ -659,6 +796,20 @@ const credentials = z
       // No key that is present but undefined.
       const { audience, ...rest } = value;
       return audience === undefined ? rest : { ...rest, audience };
+    }
+    if (value.type === BASIC_CREDENTIALS) {
+      const { type, username, usernameEnv, usernameKeychain } = value;
+      const user =
+        usernameEnv !== undefined
+          ? { usernameEnv }
+          : usernameKeychain !== undefined
+            ? { usernameKeychain }
+            : { username: username ?? "" };
+      return value.emptyPassword === true
+        ? { type, ...user, emptyPassword: true }
+        : value.keychain !== undefined
+          ? { type, ...user, keychain: value.keychain }
+          : { type, ...user, env: value.env ?? "" };
     }
     const how =
       value.type === "bearer"
@@ -2017,6 +2168,41 @@ export type ValueCredentialsRef = (
 ) &
   CredentialSource;
 
+/** Where the username of a `basic` credential comes from. Exactly one is set. */
+export type BasicUsername =
+  | {
+      /** The username itself: not a secret. May be empty. */
+      readonly username: string;
+      readonly usernameEnv?: undefined;
+      readonly usernameKeychain?: undefined;
+    }
+  | {
+      readonly usernameEnv: string;
+      readonly username?: undefined;
+      readonly usernameKeychain?: undefined;
+    }
+  | {
+      readonly usernameKeychain: string;
+      readonly username?: undefined;
+      readonly usernameEnv?: undefined;
+    };
+
+/**
+ * A username and a password, sent as HTTP Basic (RFC 7617). `env` and
+ * `keychain` name the password; `emptyPassword` says that there is none.
+ */
+export type BasicCredentialsRef = {
+  readonly type: typeof BASIC_CREDENTIALS;
+} & BasicUsername &
+  (
+    | (CredentialSource & { readonly emptyPassword?: undefined })
+    | {
+        readonly emptyPassword: true;
+        readonly env?: undefined;
+        readonly keychain?: undefined;
+      }
+  );
+
 /** A token obtained with the OAuth 2.0 client credentials grant (RFC 6749, 4.4). */
 export interface OAuthClientCredentialsRef {
   readonly type: typeof OAUTH_CLIENT_CREDENTIALS;
@@ -2045,7 +2231,20 @@ export interface PersonCredentialsRef {
 }
 
 export type CredentialsRef =
-  ValueCredentialsRef | OAuthClientCredentialsRef | PersonCredentialsRef;
+  | ValueCredentialsRef
+  | BasicCredentialsRef
+  | OAuthClientCredentialsRef
+  | PersonCredentialsRef;
+
+/** One place a `credentials` section reads a value from. */
+export interface CredentialPlace {
+  /** The field of the section that names it. */
+  readonly field: string;
+  /** The variable's or the keychain entry's name. */
+  readonly name: string;
+  /** Why a value found there cannot be sent, never quoting it. */
+  readonly problem?: (value: string) => string | undefined;
+}
 
 /**
  * The environment variables a `credentials` section reads, in the order it
@@ -2053,9 +2252,58 @@ export type CredentialsRef =
  * own token.
  */
 export function credentialEnvNames(ref: CredentialsRef): readonly string[] {
+  // One variable may be named twice; it is asked for once.
+  return [...new Set(credentialEnvPlaces(ref).map(({ name }) => name))];
+}
+
+/** The same variables, each with the field that names it. */
+export function credentialEnvPlaces(
+  ref: CredentialsRef,
+): readonly CredentialPlace[] {
   if (ref.type === OAUTH_CLIENT_CREDENTIALS)
-    return [ref.clientIdEnv, ref.clientSecretEnv];
-  return ref.env === undefined ? [] : [ref.env];
+    return [
+      { field: "clientIdEnv", name: ref.clientIdEnv },
+      { field: "clientSecretEnv", name: ref.clientSecretEnv },
+    ];
+  return places(ref, "env");
+}
+
+/** The keychain entries a `credentials` section reads. Usually none or one. */
+export function credentialKeychainPlaces(
+  ref: CredentialsRef | undefined,
+): readonly CredentialPlace[] {
+  return ref === undefined ? [] : places(ref, "keychain");
+}
+
+function places(
+  ref: CredentialsRef,
+  source: "env" | "keychain",
+): CredentialPlace[] {
+  const name = ref[source];
+  if (ref.type !== BASIC_CREDENTIALS)
+    return name === undefined ? [] : [{ field: source, name }];
+  const field = source === "env" ? "usernameEnv" : "usernameKeychain";
+  const username = ref[field];
+  return [
+    ...(username === undefined
+      ? []
+      : [
+          {
+            field,
+            name: username,
+            problem: (value: string) => basicValueProblem("username", value),
+          },
+        ]),
+    ...(name === undefined
+      ? []
+      : [
+          {
+            field: source,
+            name,
+            problem: (value: string) => basicValueProblem("password", value),
+          },
+        ]),
+  ];
 }
 
 export interface HttpSettings {

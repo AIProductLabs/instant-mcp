@@ -5,6 +5,7 @@ import type { z } from "zod";
 import { ConfigError, type ConfigIssue } from "./errors.js";
 import {
   configDocumentSchema,
+  credentialEnvPlaces,
   OAUTH_CLIENT_CREDENTIALS,
   PERSON_CREDENTIALS,
   UPSTREAM_AUTH,
@@ -202,25 +203,20 @@ export function parseConfig(
   // A keychain entry is looked for by whatever starts the server: the
   // loader reads no keychain.
   if (credentials !== undefined && requireCredentialEnv) {
-    const named =
-      credentials.type === OAUTH_CLIENT_CREDENTIALS
-        ? ([
-            ["clientIdEnv", credentials.clientIdEnv],
-            ["clientSecretEnv", credentials.clientSecretEnv],
-          ] as const)
-        : credentials.env !== undefined
-          ? ([["env", credentials.env]] as const)
-          : [];
-    const unset = named.filter(([, name]) => readEnv(env, name) === undefined);
-    if (unset.length > 0) {
-      throw new ConfigError(
-        source,
-        unset.map(([field, name]) => ({
-          path: `credentials.${field}`,
-          message: `environment variable ${name} is not set`,
-        })),
-      );
-    }
+    const wrong = credentialEnvPlaces(credentials).flatMap((place) => {
+      const { field, name, problem } = place;
+      const value = readEnv(env, name);
+      const why = value === undefined ? "is not set" : problem?.(value);
+      return why === undefined
+        ? []
+        : [
+            {
+              path: `credentials.${field}`,
+              message: `environment variable ${name} ${why}`,
+            },
+          ];
+    });
+    if (wrong.length > 0) throw new ConfigError(source, wrong);
   }
 
   // An operation named here must be one the allowlist selects: the list

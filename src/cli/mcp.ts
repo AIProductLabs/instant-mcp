@@ -8,6 +8,7 @@ import { extname, join, resolve } from "node:path";
 import { toolNameFor } from "../catalog/index.js";
 import {
   configSchemaUrl,
+  credentialKeychainPlaces,
   DEFAULT_MAX_DOCUMENT_BYTES,
   DEFAULT_MAX_RESPONSE_BYTES,
   DEFAULT_TIMEOUT_MS,
@@ -122,7 +123,7 @@ async function fetchToolList(
         credentialProvider: credentialProviderFor(
           credentials,
           deps.env ?? process.env,
-          credentials.keychain === undefined
+          credentialKeychainPlaces(credentials).length === 0
             ? undefined
             : (deps.keychain ?? systemKeychain()),
           { http },

@@ -39,6 +39,7 @@ import {
   firstAbsoluteServer,
   normalizeBaseUrl,
   chooseCredentialScheme,
+  describeProposal,
   renderConfig,
   selectOperations,
   tagCounts,
@@ -89,6 +90,11 @@ export interface BuildArgs {
   /** Already normalized by {@link normalizeBaseUrl}. */
   readonly baseUrl?: string;
   readonly tokenEnv?: string;
+  /**
+   * The variable that holds the username, which asks for HTTP Basic. The
+   * password is then what `tokenEnv` or `keychain` names.
+   */
+  readonly usernameEnv?: string;
   /** A keychain entry to read the credential from, in place of a variable. */
   readonly keychain?: string;
   readonly operations: readonly string[];
@@ -349,7 +355,37 @@ export function openapiReference(outDir: string, file: string): string {
   return posix.startsWith("../") ? posix : `./${posix}`;
 }
 
+/**
+ * The variable a username is read from when `--username-env` was not given
+ * and the description asks for HTTP Basic.
+ */
+export const DEFAULT_USERNAME_ENV = "INSTANT_MCP_USERNAME";
+
 function credentialPlan(
+  choice: Extract<SchemeChoice, { ok: true }>,
+  args: Pick<BuildArgs, "tokenEnv" | "keychain" | "usernameEnv">,
+  defaultToken: BuildTarget["defaultToken"],
+): CredentialPlan {
+  const { usernameEnv } = args;
+  // Naming a username asks for HTTP Basic, whatever else is declared.
+  const basic = choice.schemes.find((s) => s.proposal?.type === "basic");
+  const plan =
+    usernameEnv === undefined
+      ? schemePlan(choice, args.tokenEnv, defaultToken, args.keychain)
+      : ({
+          state: "written",
+          proposal: { type: "basic" },
+          ...(args.keychain !== undefined
+            ? { keychain: args.keychain }
+            : { env: args.tokenEnv ?? defaultToken?.env ?? "" }),
+          ...(basic !== undefined && { scheme: basic }),
+        } satisfies CredentialPlan);
+  return plan.state === "written" && plan.proposal.type === "basic"
+    ? { ...plan, usernameEnv: usernameEnv ?? DEFAULT_USERNAME_ENV }
+    : plan;
+}
+
+function schemePlan(
   choice: Extract<SchemeChoice, { ok: true }>,
   tokenEnv: string | undefined,
   defaultToken: BuildTarget["defaultToken"],
@@ -377,7 +413,9 @@ function credentialPlan(
     tokenEnv === undefined &&
     defaultToken !== undefined &&
     usable?.proposal !== undefined &&
-    (defaultToken.present || choice.required)
+    (choice.required ||
+      (defaultToken.present &&
+        (usable.proposal.type !== "basic" || defaultToken.usernamePresent)))
   ) {
     return {
       state: "written",
@@ -411,6 +449,14 @@ function credentialPlan(
     : { state: "none" };
 }
 
+/** The variables a written credential is read from, the username's first. */
+export function planEnvNames(plan: CredentialPlan): readonly string[] {
+  if (plan.state !== "written") return [];
+  return [...new Set([plan.usernameEnv, plan.env])].filter(
+    (name) => name !== undefined,
+  );
+}
+
 function describeCredentials(plan: CredentialPlan): string[] {
   switch (plan.state) {
     case "none":
@@ -430,15 +476,15 @@ function describeCredentials(plan: CredentialPlan): string[] {
         ];
       return [
         `Credentials: written as a comment. The document asks for ${plan.scheme.name} (${plan.scheme.kind});`,
-        "  run again with --token-env <NAME>, or edit the file, if your calls need it",
+        `  run again with ${plan.proposal.type === "basic" ? "--username-env <NAME> and " : ""}--token-env <NAME>, or edit the file, if your calls need it`,
       ];
     case "written": {
-      const how =
-        plan.proposal.type === "bearer"
-          ? "bearer token"
-          : `${plan.proposal.header} header`;
       return [
-        `Credentials: ${how} from ${
+        `Credentials: ${describeProposal(plan.proposal)} from ${
+          plan.usernameEnv === undefined
+            ? ""
+            : `the environment variable ${plan.usernameEnv} and `
+        }${
           plan.keychain !== undefined
             ? `the keychain entry ${plan.keychain}`
             : `the environment variable ${plan.env}`
@@ -465,24 +511,29 @@ function serverName(title: string): string {
 export function clientSetup(
   name: string,
   configPath: string,
-  env: string | undefined,
+  envs: readonly string[],
   platform: NodeJS.Platform,
 ): string[] {
   // A POSIX shell expands the variable, so the token is not in the command.
   // cmd and PowerShell write a variable differently from each other, so on
   // Windows the command has a placeholder, as the entry above it does.
-  const token =
-    env === undefined
-      ? ""
-      : platform === "win32"
-        ? `-e ${quoteArg(`${env}=<your token>`, platform)} `
-        : `-e ${env}="$${env}" `;
+  const placeholder = (env: string) =>
+    envs.length === 1 ? "<your token>" : `<value of ${env}>`;
+  const token = envs
+    .map((env) =>
+      platform === "win32"
+        ? `-e ${quoteArg(`${env}=${placeholder(env)}`, platform)} `
+        : `-e ${env}="$${env}" `,
+    )
+    .join("");
   const entry = {
     mcpServers: {
       [name]: {
         command: "npx",
         args: ["-y", "instant-mcp", "serve", "--config", configPath],
-        ...(env !== undefined && { env: { [env]: "<your token>" } }),
+        ...(envs.length > 0 && {
+          env: Object.fromEntries(envs.map((env) => [env, placeholder(env)])),
+        }),
       },
     },
   };
@@ -539,9 +590,14 @@ export interface BuildTarget {
   /**
    * The variable a credential is read from when `--token-env` was not given,
    * and whether it is set. Without this the section is a comment until a
-   * variable is named.
+   * variable is named. `usernamePresent`: whether {@link DEFAULT_USERNAME_ENV}
+   * is set too, which HTTP Basic also needs.
    */
-  readonly defaultToken?: { readonly env: string; readonly present: boolean };
+  readonly defaultToken?: {
+    readonly env: string;
+    readonly present: boolean;
+    readonly usernamePresent: boolean;
+  };
   /** The command named in the file's first lines. Default: instant-mcp init. */
   readonly generatedBy?: string;
 }
@@ -634,12 +690,7 @@ export function buildConfiguration(
 
   const choice = chooseCredentialScheme(document, selection.selected);
   if (!choice.ok) return fail("credential-conflict", choice.message);
-  const credentials = credentialPlan(
-    choice,
-    args.tokenEnv,
-    target.defaultToken,
-    args.keychain,
-  );
+  const credentials = credentialPlan(choice, args, target.defaultToken);
 
   const text = renderConfig({
     description,
@@ -962,7 +1013,7 @@ export async function writeFiles(
  */
 function credentialFields(plan: CredentialPlan): Record<string, unknown> {
   const proposal = (p: CredentialProposal) =>
-    p.type === "bearer" ? { type: p.type } : { type: p.type, header: p.header };
+    p.type === "header" ? { type: p.type, header: p.header } : { type: p.type };
   switch (plan.state) {
     case "none":
       return { state: plan.state };
@@ -986,6 +1037,9 @@ function credentialFields(plan: CredentialPlan): Record<string, unknown> {
         ...(plan.keychain !== undefined
           ? { keychain: plan.keychain }
           : { env: plan.env }),
+        ...(plan.usernameEnv !== undefined && {
+          usernameEnv: plan.usernameEnv,
+        }),
         ...proposal(plan.proposal),
         ...(plan.scheme !== undefined && { scheme: plan.scheme.name }),
       };
@@ -1045,8 +1099,7 @@ export async function initCommand(
   const { summary, sizeWarning } = built.value;
 
   const sha256 = sha256Hex(bytes);
-  const credentialEnv =
-    credentials.state === "written" ? credentials.env : undefined;
+  const credentialEnvs = planEnvNames(credentials);
   const credentialKeychain =
     credentials.state === "written" ? credentials.keychain : undefined;
   const reads = description.operations.filter((op) => !op.isWrite).length;
@@ -1168,6 +1221,9 @@ export async function initCommand(
       ...(args.baseUrl !== undefined
         ? ["--base-url", quoteArg(args.baseUrl, platform)]
         : []),
+      ...(args.usernameEnv !== undefined
+        ? ["--username-env", args.usernameEnv]
+        : []),
       ...(args.tokenEnv !== undefined ? ["--token-env", args.tokenEnv] : []),
       ...(args.keychain !== undefined ? ["--keychain", args.keychain] : []),
       ...(args.allowPrivateNetwork ? ["--allow-private-network"] : []),
@@ -1211,12 +1267,13 @@ export async function initCommand(
     );
     out.warn({ code: "tool-list-too-large", message: sizeWarning });
   }
-  if (credentialEnv !== undefined)
+  if (credentialEnvs.length > 0)
     lines.push(
       "",
-      `Set ${credentialEnv} in the environment before running validate or serve. Its value is never written to a file.`,
+      `Set ${credentialEnvs.join(" and ")} in the environment before running validate or serve. ${credentialEnvs.length > 1 ? "Their values are" : "Its value is"} never written to a file.`,
       // On a desktop, the token need not be in the client's entry at all.
-      ...(KEYCHAIN_PLATFORMS.includes(platform)
+      ...(credentialKeychain === undefined &&
+      KEYCHAIN_PLATFORMS.includes(platform)
         ? [
             `Or keep it in the operating system's keychain, so that no file holds it: run init again with --keychain <service>/<account> (for example --keychain instant-mcp/${serverName(description.title)}) and --force.`,
           ]
@@ -1226,14 +1283,14 @@ export async function initCommand(
     lines.push(
       "",
       `Store the credential before running validate or serve: instant-mcp secret set ${credentialKeychain}`,
-      "It is kept in the operating system's keychain: no file holds it, and the client entry below needs no token.",
+      `It is kept in the operating system's keychain: no file holds it, and the client entry below needs no ${credentialEnvs.length > 0 ? "password" : "token"}.`,
     );
   lines.push(
     "",
     ...clientSetup(
       serverName(description.title),
       configPath,
-      credentialEnv,
+      credentialEnvs,
       platform,
     ),
     ...preview,

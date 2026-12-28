@@ -1,4 +1,5 @@
 import {
+  BASIC_CREDENTIALS,
   DEFAULT_TIMEOUT_MS,
   OAUTH_CLIENT_CREDENTIALS,
   PERSON_CREDENTIALS,
@@ -11,6 +12,7 @@ import {
   type Keychain,
   type SecretName,
 } from "../keychain/index.js";
+import { BASIC_PART, BasicCredentialProvider } from "./basic-credentials.js";
 import { OAuthClientCredentialsProvider } from "./client-credentials.js";
 import { sameCredential } from "./credential.js";
 import type {
@@ -236,9 +238,17 @@ export function credentialProviderFor(
         httpClient: options.httpClient,
       }),
     });
-  return ref.keychain !== undefined
-    ? new KeychainCredentialProvider(ref, keychain)
-    : new EnvCredentialProvider(ref, env);
+  if (ref.type === BASIC_CREDENTIALS)
+    return new BasicCredentialProvider(ref, (source) =>
+      valueProviderFor({ type: "header", header: BASIC_PART, ...source }),
+    );
+  return valueProviderFor(ref);
+
+  function valueProviderFor(value: ValueCredentialsRef): CredentialProvider {
+    return value.keychain !== undefined
+      ? new KeychainCredentialProvider(value, keychain)
+      : new EnvCredentialProvider(value, env);
+  }
 }
 
 /** Default cache: stores nothing. */

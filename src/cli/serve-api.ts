@@ -12,6 +12,7 @@ import { extname, isAbsolute, join, resolve } from "node:path";
 import { parse as parseYaml } from "yaml";
 import {
   ConfigError,
+  credentialEnvPlaces,
   DEFAULT_MAX_DOCUMENT_BYTES,
   DEFAULT_TIMEOUT_MS,
   ENV_OVERRIDES,
@@ -29,11 +30,13 @@ import { defaultFileName, pinUrl, replaceFile } from "./fetch.js";
 import {
   buildConfiguration,
   choices,
+  DEFAULT_USERNAME_ENV,
   CONFIG_FILE_NAME,
   display,
   locateByUrl,
   locateFile,
   parseDescription,
+  planEnvNames,
   URL_SCHEME,
   type BuildArgs,
   type Located,
@@ -514,6 +517,7 @@ export async function prepareApi(
       defaultToken: {
         env: DEFAULT_TOKEN_ENV,
         present: envValue(env, DEFAULT_TOKEN_ENV) !== undefined,
+        usernamePresent: envValue(env, DEFAULT_USERNAME_ENV) !== undefined,
       },
       generatedBy: fromEnv
         ? `instant-mcp serve with ${API_ENV}`
@@ -575,6 +579,9 @@ export async function prepareApi(
     if (!(error instanceof ConfigError)) throw error;
     return fail(error.message);
   }
+  // Built without --keychain, so a written credential names variables: one,
+  // or the username's and the password's.
+  const credentialEnvs = planEnvNames(credentials);
   const effectiveBaseUrl = openApiSettings(config).baseUrl;
   const overridden = envValue(env, BASE_URL_ENV) !== undefined;
 
@@ -586,7 +593,7 @@ export async function prepareApi(
     if (new URL(effectiveBaseUrl).origin !== given) {
       const sent =
         credentials.state === "written"
-          ? ` and the credential in ${credentials.env}`
+          ? ` and the credential in ${credentialEnvs.join(" and ")}`
           : "";
       if (overridden) {
         notes.push(
@@ -596,7 +603,7 @@ export async function prepareApi(
         // Printing sends nothing anywhere; the file is what gets reviewed.
         if (credentials.state === "written" && !args.printConfig)
           return fail(
-            `the description from ${given} says the API is served at ${effectiveBaseUrl}, a different origin, and the credential in ${credentials.env} would be sent there. If that is right, ${fromEnv ? `set ${BASE_URL_ENV}=` : "pass --base-url "}${effectiveBaseUrl}`,
+            `the description from ${given} says the API is served at ${effectiveBaseUrl}, a different origin, and the credential in ${credentialEnvs.join(" and ")} would be sent there. If that is right, ${fromEnv ? `set ${BASE_URL_ENV}=` : "pass --base-url "}${effectiveBaseUrl}`,
           );
         notes.push(
           `the description says the API is served at ${effectiveBaseUrl}, a different origin from ${given}; calls${sent} go there`,
@@ -605,24 +612,43 @@ export async function prepareApi(
     }
   }
 
-  // Built without --keychain, so a written credential names a variable.
-  if (credentials.state === "written" && credentials.env !== undefined) {
-    if (!args.printConfig && envValue(env, credentials.env) === undefined)
+  if (credentials.state === "written") {
+    const basic = credentials.proposal.type === "basic";
+    const unset = args.printConfig
+      ? undefined
+      : credentialEnvs.find((name) => envValue(env, name) === undefined);
+    if (unset !== undefined)
       return fail(
         (credentials.scheme !== undefined
           ? `the API description declares ${credentials.scheme.name} (${credentials.scheme.kind}), and`
-          : "--token-env names a credential, and") +
-          ` the environment variable ${credentials.env} is not set. ` +
+          : `${args.usernameEnv !== undefined ? "--username-env" : "--token-env"} names a credential, and`) +
+          (basic
+            ? ` it is a username and a password, read from ${credentialEnvs.join(" and ")};`
+            : "") +
+          ` the environment variable ${unset} is not set. ` +
           (fromEnv
             ? "Set it in the service's environment, as a secret"
             : 'Set it in the client entry\'s "env"' +
-              (args.tokenEnv === undefined
-                ? ", or name another variable with --token-env <NAME>"
-                : "")),
+              (unset === credentials.usernameEnv
+                ? args.usernameEnv === undefined
+                  ? ", or name another variable with --username-env <NAME>"
+                  : ""
+                : args.tokenEnv === undefined
+                  ? ", or name another variable with --token-env <NAME>"
+                  : "")) +
+          (basic && unset === credentials.env
+            ? ". For an API that takes no password, use a configuration file with emptyPassword: true under credentials"
+            : ""),
       );
+    if (!args.printConfig && config.credentials !== undefined)
+      for (const { name, problem } of credentialEnvPlaces(config.credentials)) {
+        const why = problem?.(envValue(env, name) ?? "");
+        if (why !== undefined)
+          return fail(`the value of the environment variable ${name} ${why}`);
+      }
   } else if (credentials.state === "commented") {
     notes.push(
-      `no credential is sent: the description offers ${credentials.scheme.name} (${credentials.scheme.kind}) without requiring it for these operations. Set ${DEFAULT_TOKEN_ENV} to send one`,
+      `no credential is sent: the description offers ${credentials.scheme.name} (${credentials.scheme.kind}) without requiring it for these operations. Set ${credentials.proposal.type === "basic" ? `${DEFAULT_USERNAME_ENV} and ` : ""}${DEFAULT_TOKEN_ENV} to send one`,
     );
   } else {
     if (credentials.state === "unsupported")
@@ -633,7 +659,7 @@ export async function prepareApi(
       );
     if (envValue(env, DEFAULT_TOKEN_ENV) !== undefined)
       notes.push(
-        `${DEFAULT_TOKEN_ENV} is set but not sent: the description declares no bearer or header API-key security. ` +
+        `${DEFAULT_TOKEN_ENV} is set but not sent: the description declares no bearer, HTTP Basic or header API-key security. ` +
           (fromEnv
             ? "To send it anyway, use a configuration file with a credentials section"
             : `Pass --token-env ${DEFAULT_TOKEN_ENV} to send it as a bearer token`),

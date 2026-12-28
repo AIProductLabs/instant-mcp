@@ -95,9 +95,13 @@ store:
 | `operations.<id>.response.select` | no | List of paths to keep in a successful JSON result; everything else is left out. See [Response shaping](#response-shaping). |
 | `operations.<id>.response.omit` | no  | List of paths to leave out of a successful JSON result. With `select` as well, `select` applies first. |
 | `operations.<id>.response.maxBytes` | no | Cut the operation's successful JSON result to its first `maxBytes` bytes, after `select` and `omit`. Integer from 1 to 104857600. |
-| `credentials.type`         | no       | `bearer` (sends `Authorization: Bearer <value>`), `header` (sends the value in `credentials.header`), `oauth2-client-credentials` (obtains a short-lived access token from `credentials.tokenUrl` and sends it as a bearer token; see [OAuth client credentials](#oauth-client-credentials)), or `person` (the token of the person who signed in, with `server.auth.type: upstream` only, and with no other field; see [Per-person sign-in](#per-person-sign-in)). |
-| `credentials.env`          | with `type: bearer` or `header`, unless `keychain` is given | Name of the environment variable holding the secret. The variable must be set and non-empty when the configuration loads. Its value is read again when a request is made and never stored in the loaded configuration. |
+| `credentials.type`         | no       | `bearer` (sends `Authorization: Bearer <value>`), `header` (sends the value in `credentials.header`), `basic` (sends a username and a password as `Authorization: Basic`; see [Username and password](#username-and-password)), `oauth2-client-credentials` (obtains a short-lived access token from `credentials.tokenUrl` and sends it as a bearer token; see [OAuth client credentials](#oauth-client-credentials)), or `person` (the token of the person who signed in, with `server.auth.type: upstream` only, and with no other field; see [Per-person sign-in](#per-person-sign-in)). |
+| `credentials.env`          | with `type: bearer`, `header` or `basic`, unless `keychain` (or, for `basic`, `emptyPassword`) is given | Name of the environment variable holding the secret; for `basic`, the password. The variable must be set and non-empty when the configuration loads. Its value is read again when a request is made and never stored in the loaded configuration. |
 | `credentials.keychain`     | in place of `env` | Name of an entry in the operating system's keychain, as `<service>/<account>`, for example `instant-mcp/github`. `instant-mcp secret set` stores it. For a server on your own machine; see [The operating system's keychain](#the-operating-systems-keychain). Exactly one of `env` and `keychain` is given. Not with `type: oauth2-client-credentials`. |
+| `credentials.username`     | with `type: basic`, or one of the next two | The username as it is, when it is not a secret, such as an account id. At most 2048 characters. It may be empty (`""`), and must not contain `:` or a control character. |
+| `credentials.usernameEnv`  | in place of `username` | Name of the environment variable holding the username, for an API that takes its key there. The value is redacted like a password, and is refused at startup when it contains `:`. |
+| `credentials.usernameKeychain` | in place of `username` | Name of an entry in the operating system's keychain holding the username, as `<service>/<account>`. The rules are those of `usernameEnv`. |
+| `credentials.emptyPassword` | in place of `env` or `keychain` | With `type: basic`: `true` for an API that takes its key as the username and no password. No other value is accepted, and `username` is refused beside it: the key is a secret. |
 | `credentials.tokenUrl`     | with `type: oauth2-client-credentials` | The authorization server's token endpoint: an absolute `https` URL without user info or a fragment. Plain `http` is accepted only with `http.allowPrivateNetwork: true`, and a private, loopback or link-local address is refused without it. The client secret is sent there and nowhere else. |
 | `credentials.clientIdEnv`  | with `type: oauth2-client-credentials` | Name of the environment variable holding the client id. Must be set and non-empty when the configuration loads. |
 | `credentials.clientSecretEnv` | with `type: oauth2-client-credentials` | Name of the environment variable holding the client secret. Must be set and non-empty when the configuration loads. The secret itself never goes in the file. |
@@ -173,6 +177,31 @@ api:
 - **They replace a parameter.** When an operation has a header parameter with the same name (in any case), the fixed value is sent and the tool does not offer the parameter.
 - **`validate` says when one is missing.** It warns (`header-not-configured` with `--json`) when an exposed operation needs several headers together and the configuration does not send all of them.
 
+### Username and password
+
+For an API that signs in with HTTP Basic (RFC 7617):
+
+```yaml
+credentials:
+  type: basic
+  username: my-account # or usernameEnv: EXAMPLE_ACCOUNT
+  env: EXAMPLE_PASSWORD
+```
+
+Some APIs take the key as the username and want no password. That is said, never assumed: a password variable that is empty is an error.
+
+```yaml
+credentials:
+  type: basic
+  usernameEnv: EXAMPLE_API_KEY
+  emptyPassword: true
+```
+
+- **What is sent.** `Authorization: Basic` and the base64 form of `username:password`, encoded as UTF-8. It goes to `api.baseUrl` only, under the same rules as the other credentials.
+- **What is refused at startup.** A username that contains `:`, which would end it early, and a username or password with a line break or other control character. The error names the field and the variable or keychain entry, never the value.
+- **What is never shown.** The password, `username:password` and its base64 form are not logged, and are replaced with `[REDACTED]` in a tool result. A username from `usernameEnv` or `usernameKeychain` is too. One written in the file as `username` is not a secret and is not redacted, so use it for an account id that the API's answers contain.
+- **From a description.** `init` and `serve --api` propose this type when the operations take HTTP Basic (`http` with `basic`, or `basic` in Swagger 2.0) and share no other credential. The username is then read from `INSTANT_MCP_USERNAME`, or from the variable `--username-env` names. Given explicitly, `--username-env` asks for HTTP Basic whatever the description declares.
+
 ### OAuth client credentials
 
 For an API that has no long-lived token and issues short-lived access tokens for a client id and secret (the OAuth 2.0 client credentials grant, RFC 6749 section 4.4):
@@ -197,7 +226,7 @@ credentials:
 
 ### `validate --check-credentials`
 
-`validate` makes no network request by default. With `--check-credentials` and credentials of type `oauth2-client-credentials`, it asks the token endpoint for a token, as the first tool call would, prints `Credentials: the token endpoint <url> gave an access token`, and exits 1 with the reason when none is given. The token is dropped and never printed, and the API itself is not called. For `bearer` and `header` there is nothing to ask: the line says that the variable is set.
+`validate` makes no network request by default. With `--check-credentials` and credentials of type `oauth2-client-credentials`, it asks the token endpoint for a token, as the first tool call would, prints `Credentials: the token endpoint <url> gave an access token`, and exits 1 with the reason when none is given. The token is dropped and never printed, and the API itself is not called. For `bearer`, `header` and `basic` there is nothing to ask: the line says that the values are there.
 
 
 ### Editor support
@@ -1002,7 +1031,8 @@ Runs with no configuration file. It takes the argument `init` takes and builds t
 | `--operations <id>,<id>...` | Expose exactly these operationIds. A write operation is an error.                                                                               |
 | `--tag <name>`              | Expose the read operations with this tag. May be repeated.                                                                                      |
 | `--max-operations <n>`      | Most read operations to expose when neither of the two above is given. Default 20. Above it the server does not start and prints the choices.   |
-| `--token-env <NAME>`        | The environment variable that holds the credential. Default `INSTANT_MCP_TOKEN`.                                                                |
+| `--token-env <NAME>`        | The environment variable that holds the credential; for HTTP Basic, the password. Default `INSTANT_MCP_TOKEN`.                                                                |
+| `--username-env <NAME>` | Send HTTP Basic, with the username from this variable. Default, when the description asks for HTTP Basic: `INSTANT_MCP_USERNAME`. |
 | `--base-url <url>`          | Where the API is served. Default: the document's first absolute `servers` entry, then the URL argument.                                         |
 | `--refresh`                 | Download the description again and use it from now on.                                                                                          |
 | `--print-config`            | Write the generated configuration to stdout, save a copy of the description in the current directory for it to refer to, and exit. Needs no credential.                                                                     |
@@ -1013,8 +1043,8 @@ Rules:
 
 - **Read operations only.** GET, HEAD and OPTIONS. No flag enables a write; that needs a configuration file with `allowWrite: true`.
 - **The cache.** One directory per URL under `$XDG_CACHE_HOME/instant-mcp` or `~/.cache/instant-mcp` (Linux), `~/Library/Caches/instant-mcp` (macOS), or `%LOCALAPPDATA%\instant-mcp\Cache` (Windows); `INSTANT_MCP_CACHE_DIR` overrides it. An entry holds the description, a record of its URL and SHA-256, and the last generated `instant-mcp.yaml`. After the first start no network request is made at startup. A cached description whose hash no longer matches the record stops startup. Cached descriptions are never rewritten: `--refresh` saves the new one under a name that carries its hash, a configuration from `--print-config` refers to its own copy outside the cache, and `refresh --write` refuses a configuration whose `api.openapi` is a cached description. No credential value is written there.
-- **Which scheme.** The credential is sent with the scheme the exposed operations take, by their own `security` or the document's, not the first one the document declares. Two schemes that put the same thing on the wire (a bearer token and OAuth) count as one. If the exposed operations need different credentials, the server does not start.
-- **The credential.** When the description declares a bearer token, OAuth, or an API key in a header, the value is read from the variable above. If the exposed operations require it (their `security`, or the document's, has no alternative that needs no credential) and the variable is not set, the server does not start. If it is only offered, it is sent when the variable is set. `--token-env` given explicitly always sends the variable, as a bearer token when the description has no usable scheme.
+- **Which scheme.** The credential is sent with the scheme the exposed operations take, by their own `security` or the document's, not the first one the document declares. Two schemes that put the same thing on the wire (a bearer token and OAuth) count as one. HTTP Basic is used only when the operations share no other credential. If the exposed operations need different credentials, the server does not start.
+- **The credential.** When the description declares a bearer token, OAuth, or an API key in a header, the value is read from the variable above. For HTTP Basic that value is the password, and the username is read from `INSTANT_MCP_USERNAME` or the variable `--username-env` names; both have to be set. An API that takes no password needs a configuration file, with `emptyPassword: true`. If the exposed operations require it (their `security`, or the document's, has no alternative that needs no credential) and the variable is not set, the server does not start. If it is only offered, it is sent when the variable is set. `--token-env` given explicitly always sends the variable, as a bearer token when the description has no usable scheme.
 - **The base URL.** If it comes from the description's `servers` and is on another origin than the URL given, and a credential would be sent, the server does not start until `--base-url` names it. `--print-config` still prints the configuration, and says on stderr where the credential would go.
 - **stdio only.** `--transport http`, `--host` and `--port` are refused; `server.auth` exists only in a configuration file.
 - The [environment-variable overrides](#environment-variable-overrides) apply as they do to a file. The base-URL rule above is applied to the URL after `INSTANT_MCP_BASE_URL`: an override is yours, like `--base-url`, so it is accepted, and the log says so when it points to another origin.
@@ -1032,6 +1062,7 @@ With neither `--config` nor `--api`, and `INSTANT_MCP_API` set, `serve` is confi
 | `INSTANT_MCP_TAGS`                                          | Expose the read operations with these tags, separated by commas.                                                                                        |
 | `INSTANT_MCP_API_SHA256`                                    | The SHA-256 the description must have, as 64 hexadecimal characters. A description with another hash stops startup.                                     |
 | `INSTANT_MCP_TOKEN`                                         | The upstream credential, sent the way the description declares. The rules are those of `serve --api` without `--token-env`.                             |
+| `INSTANT_MCP_USERNAME` | The username, when the description declares HTTP Basic. `INSTANT_MCP_TOKEN` is then the password. |
 | `INSTANT_MCP_BASE_URL`                                      | Where the API is served, as `--base-url`. Required for a local file whose description has no absolute `servers` entry.                                  |
 | `INSTANT_MCP_NAME` | The name the server gives itself to a client: `server.name`. Default `instant-mcp`. See [The server's name](#the-servers-name). |
 | `INSTANT_MCP_TRANSPORT`                                     | `stdio` (default) or `http`. `--transport` overrides it.                                                                                                |
@@ -1048,7 +1079,7 @@ Rules:
 - **The rules of `serve --api` hold.** Read operations only, and no variable enables a write. More read operations than the limit (20) with neither `INSTANT_MCP_OPERATIONS` nor `INSTANT_MCP_TAGS` stops startup and prints the choices. The credential and base-URL rules are the same; where `serve --api` says to pass `--base-url`, set `INSTANT_MCP_BASE_URL`.
 - **The description is downloaded at every start.** A host's disk may not persist, so nothing is taken from an earlier start. The startup log always prints the description's SHA-256, so it can be copied into `INSTANT_MCP_API_SHA256`. With that set, a description that does not match stops startup, the log shows the expected and the actual hash, and the description is not saved. A local file is checked the same way. The download is saved in the [cache directory](#instant-mcp-serve---api-url-or-file) before it is loaded, so that directory must be writable; `INSTANT_MCP_CACHE_DIR` moves it.
 - **HTTP needs inbound authentication to leave loopback**, as with a file. Without `INSTANT_MCP_SERVER_TOKEN` or the two OAuth variables, the server listens on a loopback address only. OAuth `requiredScopes`, `writeScopes`, `impliedScopes`, `tokens`, `allow`, `resource`, several tokens, and `server.cors` need a configuration file.
-- **One place decides.** `INSTANT_MCP_API` together with `--config` or `--api` is an error that names both; it is never merged. With `--config` or `--api`, the variables in this table other than `INSTANT_MCP_BASE_URL`, `INSTANT_MCP_NAME`, `INSTANT_MCP_TOKEN` and `INSTANT_MCP_SERVER_TOKEN` are not read, and a warning lists the ones that are set. `INSTANT_MCP_TOKEN` and `INSTANT_MCP_SERVER_TOKEN` are read with a file only when the file names them in `credentials.env` or `server.auth.env`. So with a file, no variable changes the allowlist, `allowWrite`, credentials, or `allowPrivateNetwork`.
+- **One place decides.** `INSTANT_MCP_API` together with `--config` or `--api` is an error that names both; it is never merged. With `--config` or `--api`, the variables in this table other than `INSTANT_MCP_BASE_URL`, `INSTANT_MCP_NAME`, `INSTANT_MCP_TOKEN`, `INSTANT_MCP_USERNAME` and `INSTANT_MCP_SERVER_TOKEN` are not read, and a warning lists the ones that are set. `INSTANT_MCP_TOKEN` and `INSTANT_MCP_SERVER_TOKEN` are read with a file only when the file names them in `credentials.env` or `server.auth.env`. So with a file, no variable changes the allowlist, `allowWrite`, credentials, or `allowPrivateNetwork`.
 - **The environment is the configuration.** With no file, whoever controls the service's environment controls what is exposed, where requests go, and who may connect.
 
 An AWS Lambda function (the package's `instant-mcp/lambda` entry, see [Deploy to AWS Lambda](../deploy/lambda/README.md)) reads these variables too, under stricter rules. `INSTANT_MCP_API` must be a local file: a URL is refused, and nothing is downloaded or written. `INSTANT_MCP_API_SHA256` is required. One of `INSTANT_MCP_SERVER_TOKEN` and the two OAuth variables is required, because a function has no loopback address. `INSTANT_MCP_TRANSPORT`, `INSTANT_MCP_HOST` and `PORT` are not read. A function that breaks one of these rules answers every request `503` and logs the reason.
