@@ -15,6 +15,7 @@ Available after 0.5.0. The library needs Node.js 22.12 or later and is an ES mod
 | [`loadApiDescription(source, options)`](#loadapidescription) | Loads an OpenAPI or Swagger document from a file, a URL or a string. |
 | [`loadToolSnapshot(config)`](#loadtoolsnapshot) | For a configuration with `api.mcp`: the tools of the MCP server, from the pinned snapshot on disk. |
 | [`loadGraphqlOperations(config)`](#loadgraphqloperations) | For a configuration with `api.graphql`: the operations of your GraphQL document, validated against the pinned schema snapshot on disk. |
+| [`loadDescribedOperations(config)`](#loaddescribedoperations) | For a configuration whose operations each have a `request`: those calls, from the configuration itself. |
 | [`buildCatalog(config, description)`](#buildcatalog) | The tools a configuration would expose, and what it leaves out. |
 | [`createRuntime(config, options)`](#createruntime) | The part of `serve` that runs tools. |
 | [`createMcpServer(runtime, options)`](#createmcpserver) | An MCP server for a transport of your own. |
@@ -156,6 +157,20 @@ const catalog = buildCatalog(loaded.config, description);
 
 A runtime for such a configuration lists the tools, but does not call them yet: a call is refused with `request-rejected` and nothing is sent.
 
+## `loadDescribedOperations`
+
+For a configuration whose operations each have a [`request`](configuration.md#a-call-described-by-hand): returns those calls as operations. No file is read and nothing is requested.
+
+```ts
+import { buildCatalog, loadConfig, loadDescribedOperations } from "instant-mcp";
+
+const loaded = await loadConfig("instant-mcp.yaml");
+if (!loaded.ok) throw new Error("not valid");
+const catalog = buildCatalog(loaded.config, await loadDescribedOperations(loaded.config));
+```
+
+It rejects with a `TypeError` for any other configuration. In such a configuration `api.openapi`, `api.mcp` and `api.graphql` are all undefined.
+
 ## `buildCatalog`
 
 Answers "what would an agent be given?" without starting anything.
@@ -165,8 +180,7 @@ import { buildCatalog, loadApiDescription, loadConfig } from "instant-mcp";
 
 const loaded = await loadConfig("examples/nws/instant-mcp.yaml");
 if (!loaded.ok) throw new Error("not valid");
-if (loaded.config.api.mcp !== undefined || loaded.config.api.graphql !== undefined)
-  throw new Error("not an API");
+if (loaded.config.api.openapi === undefined) throw new Error("no API description");
 const description = await loadApiDescription(loaded.config.api.openapi);
 
 const catalog = buildCatalog(loaded.config, description);

@@ -289,6 +289,10 @@ export async function initPresetCommand(
     return broken("it names an MCP server, which a preset does not");
   if (config.api.graphql !== undefined)
     return broken("it names a GraphQL endpoint, which a preset does not");
+  if (config.api.openapi === undefined)
+    return broken(
+      "it describes its operations by hand, which a preset does not",
+    );
   const pin = config.api.source;
   if (pin?.sha256 === undefined)
     return broken("it does not say where its description is downloaded from");

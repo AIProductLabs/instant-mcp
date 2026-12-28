@@ -175,7 +175,7 @@ export function executorByKind(
 
 export interface RuntimeOptions {
   readonly config: RuntimeConfig;
-  /** Default: {@link OpenApiFileSource} on `config.api.openapi`. */
+  /** Default: the source `config.api` names, see {@link defaultSource}. */
   readonly source?: ApiDescriptionSource;
   /** Default: {@link AllowlistPolicyProvider} on `config.operations`. */
   readonly policy?: PolicyProvider;
@@ -623,8 +623,9 @@ async function graphqlExecutors(
 
 /**
  * Where the operations of a configuration come from: its OpenAPI document,
- * the snapshot of its MCP server, or its GraphQL schema snapshot and
- * documents. The code for the last two, and the GraphQL library, is loaded
+ * the snapshot of its MCP server, its GraphQL schema snapshot and
+ * documents, or the `request` sections of its entries. The code for an MCP
+ * server and for GraphQL, and the GraphQL library, is loaded
  * only for a configuration that has `api.mcp` or `api.graphql`.
  */
 async function defaultSource(
@@ -650,6 +651,10 @@ async function defaultSource(
         maxBytes: api.maxDocumentBytes,
       }),
     });
+  }
+  if (api.openapi === undefined) {
+    const { DescribedSource } = await import("../described/source.js");
+    return new DescribedSource({ ...config, api });
   }
   return new OpenApiFileSource(api.openapi, {
     ...(api.maxDocumentBytes !== undefined && {

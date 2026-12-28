@@ -48,6 +48,14 @@ export default defineConfig({
           functions: 99,
           lines: 97,
         },
+        // Calls described by hand in the configuration: what is refused at
+        // startup.
+        "src/described/**": {
+          statements: 97,
+          branches: 96,
+          functions: 99,
+          lines: 98,
+        },
         // The connection to an MCP upstream: the one place a request to it
         // is made, and the client that keeps its session.
         "src/mcp-upstream/**": {

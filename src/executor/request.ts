@@ -9,6 +9,7 @@ import { ArgumentError } from "./argument-error.js";
 import type { ToolArguments } from "./arguments.js";
 import { encodeForm } from "./form.js";
 import { emptyRecord, setOwn } from "./own.js";
+import { describedBody } from "./template.js";
 
 export { ArgumentError };
 
@@ -74,10 +75,15 @@ function parts(
  */
 function encode(param: NormalizedParameter, raw: string): string {
   try {
-    return encodeURIComponent(raw).replaceAll("'", "%27");
+    return encodeComponent(raw);
   } catch {
     throw new ArgumentError(`${label(param)} is not valid Unicode text`);
   }
+}
+
+/** Throws a `URIError` for text with half a surrogate pair. */
+function encodeComponent(raw: string): string {
+  return encodeURIComponent(raw).replaceAll("'", "%27");
 }
 
 // eslint-disable-next-line no-control-regex
@@ -247,10 +253,11 @@ export function buildRequest(
   );
   const path = `${basePathOf(base)}${expanded}`;
 
+  const { described } = operation;
   const pairs: [string, string][] = [];
-  for (const p of byLocation("query")) {
+  const addArgument = (p: NormalizedParameter): void => {
     const value = valueOf(p);
-    if (value === undefined || value === null) continue;
+    if (value === undefined || value === null) return;
     const added = serializeQuery(p, value);
     if (
       credentialParameter !== undefined &&
@@ -259,7 +266,27 @@ export function buildRequest(
       throw new ArgumentError(
         `${label(p)} must not set ${quote(credentialParameter)}, which carries the credential`,
       );
+    // The keys of an object are sent as names of their own. In a call
+    // described by hand one of them must not set what the operator wrote.
+    const own = encode(p, p.name);
+    const taken = described?.query.find(({ name }) =>
+      added.some(([k]) => k !== own && sameQueryName(queryPairName(k), name)),
+    );
+    if (taken !== undefined)
+      throw new ArgumentError(
+        `${label(p)} must not set ${quote(taken.name)}, which is another parameter`,
+      );
     pairs.push(...added);
+  };
+  if (described === undefined) byLocation("query").forEach(addArgument);
+  else {
+    const byName = new Map(byLocation("query").map((p) => [p.name, p]));
+    for (const { name, value } of described.query) {
+      const p = byName.get(name);
+      if (value !== undefined)
+        pairs.push([encodeComponent(name), encodeComponent(value)]);
+      else if (p !== undefined) addArgument(p);
+    }
   }
   const search = pairs.map(([k, v]) => `${k}=${v}`).join("&");
 
@@ -269,6 +296,8 @@ export function buildRequest(
     if (value === undefined || value === null) continue;
     setOwn(headers, p.name.toLowerCase(), serializeHeader(p, value));
   }
+  for (const [name, value] of described?.headers ?? [])
+    setOwn(headers, name, value);
 
   const url = new URL(`${base.origin}${path}${search ? `?${search}` : ""}`);
   // The URL parser must not have rewritten anything (dot segments, encoding).
@@ -287,7 +316,12 @@ export function buildRequest(
     method: operation.method,
     url,
     headers,
-    ...(operation.requestBody !== undefined &&
+    ...(described?.body !== undefined && {
+      body: describedBody(described.body, args.body),
+      contentType: described.body.contentType,
+    }),
+    ...(described === undefined &&
+      operation.requestBody !== undefined &&
       args.body !== undefined && {
         body: new TextEncoder().encode(
           operation.requestBody.form === undefined

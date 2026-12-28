@@ -363,7 +363,9 @@
           "enum": [
             "OpenAPI 3.0",
             "OpenAPI 3.1",
-            "Swagger 2.0"
+            "Swagger 2.0",
+            "Google Discovery",
+            "Configuration"
           ]
         }
       },

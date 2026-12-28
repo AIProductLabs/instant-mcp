@@ -3,6 +3,7 @@ import { dirname, extname, resolve } from "node:path";
 import { parse as parseYaml, YAMLParseError } from "yaml";
 import type { z } from "zod";
 import { ConfigError, type ConfigIssue } from "./errors.js";
+import { describeOperation } from "../described/describe.js";
 import {
   configDocumentSchema,
   credentialEnvPlaces,
@@ -152,7 +153,7 @@ export function parseConfig(
       });
   }
 
-  issues.push(...apiShapeIssues(doc));
+  issues.push(...requestNameIssues(doc), ...apiShapeIssues(doc));
 
   // reportInput only lets toIssue tell a missing field from a wrong one;
   // inputs are never copied into ConfigIssue.
@@ -200,6 +201,18 @@ export function parseConfig(
   if (upstream.length > 0) throw new ConfigError(source, upstream);
   const pairing = personSignInIssues(parsed);
   if (pairing.length > 0) throw new ConfigError(source, pairing);
+  const described = [...parsed.operations].flatMap(([id, policy]) => {
+    const { request } = policy;
+    if (request === undefined) return [];
+    const result = describeOperation(id, { ...policy, request }, credentials);
+    return result.ok
+      ? []
+      : result.issues.map(({ path, message }) => ({
+          path: formatPath(["operations", id, ...path]),
+          message,
+        }));
+  });
+  if (described.length > 0) throw new ConfigError(source, described);
 
   // A keychain entry is looked for by whatever starts the server: the
   // loader reads no keychain.
@@ -261,23 +274,31 @@ export function parseConfig(
               },
               maxDocumentBytes: parsed.api.maxDocumentBytes,
             }
-          : {
-              // apiShapeIssues stopped a document that has neither.
-              openapi: resolve(dirname(source), parsed.api.openapi ?? ""),
-              baseUrl: parsed.api.baseUrl ?? "",
-              ...(parsed.api.headers !== undefined && {
-                headers: parsed.api.headers,
-              }),
-              maxDocumentBytes: parsed.api.maxDocumentBytes,
-              ...(parsed.api.source !== undefined && {
-                source: {
-                  url: parsed.api.source.url,
-                  ...(parsed.api.source.sha256 !== undefined && {
-                    sha256: parsed.api.source.sha256,
-                  }),
-                },
-              }),
-            },
+          : parsed.api.openapi === undefined
+            ? {
+                // The operations have a `request`: apiShapeIssues stopped a
+                // document that has neither, or no base URL.
+                baseUrl: parsed.api.baseUrl ?? "",
+                ...(parsed.api.headers !== undefined && {
+                  headers: parsed.api.headers,
+                }),
+              }
+            : {
+                openapi: resolve(dirname(source), parsed.api.openapi),
+                baseUrl: parsed.api.baseUrl ?? "",
+                ...(parsed.api.headers !== undefined && {
+                  headers: parsed.api.headers,
+                }),
+                maxDocumentBytes: parsed.api.maxDocumentBytes,
+                ...(parsed.api.source !== undefined && {
+                  source: {
+                    url: parsed.api.source.url,
+                    ...(parsed.api.source.sha256 !== undefined && {
+                      sha256: parsed.api.source.sha256,
+                    }),
+                  },
+                }),
+              },
     operations: parsed.operations,
     http: parsed.http,
     server: parsed.server,
@@ -338,6 +359,39 @@ function personSignInIssues(
   return issues;
 }
 
+function hasRequest(entry: unknown): boolean {
+  return isPlainObject(entry) && Object.hasOwn(entry, "request");
+}
+
+/**
+ * A `__proto__` key in the mappings of a `request`, which Zod's record
+ * parser would drop without a message. One inside `body.json` is found when
+ * the body is read.
+ */
+function requestNameIssues(doc: unknown): ConfigIssue[] {
+  const operations = getIn(doc, ["operations"]);
+  if (!isPlainObject(operations)) return [];
+  return Object.entries(operations).flatMap(([id, entry]) =>
+    [["query"], ["headers"], ["inputs"], ["body", "form"]].flatMap((path) => {
+      const mapping = getIn(entry, ["request", ...path]);
+      return isPlainObject(mapping) && Object.hasOwn(mapping, "__proto__")
+        ? [
+            {
+              path: formatPath([
+                "operations",
+                id,
+                "request",
+                ...path,
+                "__proto__",
+              ]),
+              message: "is not a valid name",
+            },
+          ]
+        : [];
+    }),
+  );
+}
+
 /**
  * `api` names an API (`openapi` with `baseUrl`), an MCP server (`mcp`) or a
  * GraphQL endpoint (`graphql`): one of them. Read from the document as it
@@ -348,6 +402,34 @@ function apiShapeIssues(doc: unknown): ConfigIssue[] {
   const api = isPlainObject(doc) ? doc["api"] : undefined;
   if (!isPlainObject(api)) return [];
   const has = (key: string) => Object.hasOwn(api, key) && api[key] != null;
+  const operations = isPlainObject(doc) ? doc["operations"] : undefined;
+  const entries = isPlainObject(operations) ? Object.entries(operations) : [];
+  const described = entries.filter(([, entry]) => hasRequest(entry));
+  if (described.length > 0) {
+    const other = ["openapi", "mcp", "graphql"].find((key) => has(key));
+    if (other !== undefined)
+      return described.map(([id]) => ({
+        path: formatPath(["operations", id, "request"]),
+        message: `is not used with api.${other}: choose one, api.${other} or operations that each have a request`,
+      }));
+    return [
+      ...(has("baseUrl")
+        ? []
+        : [{ path: "api.baseUrl", message: "is required" }]),
+      ...["source", "maxDocumentBytes"].filter(has).map((key) => ({
+        path: `api.${key}`,
+        message:
+          "is not used when the operations have a request: there is no document",
+      })),
+      ...entries
+        .filter(([, entry]) => !hasRequest(entry))
+        .map(([id]) => ({
+          path: formatPath(["operations", id, "request"]),
+          message:
+            "is required: another operation has one, and there is no api.openapi to find this one in",
+        })),
+    ];
+  }
   if (has("graphql"))
     return ["openapi", "baseUrl", "headers", "source", "mcp"]
       .filter((key) => has(key))
@@ -416,11 +498,11 @@ function mcpUpstreamIssues(
     // An API operation is a read or a write by its method. An entry that
     // called a POST a read would let it be sent twice.
     for (const [id, policy] of parsed.operations)
-      if (policy.access !== undefined)
+      if (policy.access !== undefined && policy.request === undefined)
         issues.push({
           path: `${formatPath(["operations", id])}.access`,
           message:
-            "is only used with api.mcp or api.graphql; for an API the HTTP method decides what is a write",
+            "is only used with api.mcp, api.graphql or a request; for an API the HTTP method decides what is a write",
         });
     return issues;
   }

@@ -8,6 +8,7 @@ with [Getting started](../getting-started.md). Every field is described in the
 | --------------------------------------------------- | -------------------------------------------------------- |
 | Use GitHub or another common API without choosing operations myself | [Start from a preset](start-from-a-preset.md) |
 | Create a configuration for my own API               | [Start from an API URL](start-from-an-api-url.md)        |
+| Use an API that publishes no description            | [Describe an API that has no description](describe-an-api-by-hand.md) |
 | Add an API to a client with no configuration file   | [Run from an API URL](run-from-an-api-url.md)            |
 | Let the agent set up an API, with my approval       | [Add an API from inside the chat](add-an-api-from-chat.md) |
 | Give an agent a few tools of an MCP server that already exists | [Use an MCP server as the upstream](use-an-mcp-server.md) |

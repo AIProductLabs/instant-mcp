@@ -123,7 +123,7 @@ export function summaryLines(input: SummaryInput): string[] {
   const listed = exposure.listed;
   const lines = [
     `Configuration: ${input.source}`,
-    `API: ${description.title} ${description.version}`,
+    `API: ${description.title} ${description.version}`.trimEnd(),
     `Description format: ${description.format}`,
     `Upstream: ${input.baseUrl}`,
     "",

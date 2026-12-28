@@ -23,6 +23,7 @@ export type {
   BearerAuthRef,
   ConfigIssue,
   CredentialsRef,
+  DescribedApiSettings,
   GraphqlApiSettings,
   GraphqlUpstreamSettings,
   HttpSettings,
@@ -31,6 +32,8 @@ export type {
   OAuthAuthRef,
   OpenApiSettings,
   OperationPolicy,
+  RequestInput,
+  RequestSettings,
   ResponseOptions,
   RuntimeConfig,
   ServerAuthRef,
@@ -45,6 +48,7 @@ export type {
 // API descriptions.
 export {
   loadApiDescription,
+  loadDescribedOperations,
   loadGraphqlOperations,
   loadToolSnapshot,
   type DescriptionSource,
@@ -53,6 +57,8 @@ export {
 } from "./lib/description.js";
 export type {
   ApiDescription,
+  BodyTemplate,
+  DescribedCall,
   DescriptionFormat,
   FormField,
   GraphqlInputSchema,
@@ -60,6 +66,7 @@ export type {
   GraphqlOperationType,
   HttpMethod,
   JsonSchema,
+  JsonValue,
   LoadWarning,
   LoadWarningCode,
   McpInputSchema,

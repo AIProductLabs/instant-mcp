@@ -194,6 +194,12 @@ export async function refreshCommand(
       deps,
     );
   }
+  if (config.api.openapi === undefined)
+    return fail(
+      "nothing-to-download",
+      `the operations of ${config.source} are described in the file itself, with request, so there is no description to download or pin. ` +
+        "Change the file when the API changes, and check it with 'instant-mcp validate'.",
+    );
   const pin = config.api.source;
   if (pin === undefined) {
     return fail(

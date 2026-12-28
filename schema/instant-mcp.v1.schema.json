@@ -14,7 +14,7 @@
       "type": "object",
       "properties": {
         "openapi": {
-          "description": "Path to a local OpenAPI document. URLs are rejected. A relative path resolves from the directory of the configuration file. Required unless api.mcp is set.",
+          "description": "Path to a local OpenAPI document. URLs are rejected. A relative path resolves from the directory of the configuration file. Required unless api.mcp or api.graphql is set, or the operations are described with request.",
           "type": "string",
           "minLength": 1,
           "not": {
@@ -169,6 +169,19 @@
             },
             {
               "properties": {
+                "baseUrl": {},
+                "openapi": false,
+                "maxDocumentBytes": false,
+                "source": false,
+                "mcp": false,
+                "graphql": false
+              },
+              "required": [
+                "baseUrl"
+              ]
+            },
+            {
+              "properties": {
                 "mcp": {},
                 "openapi": false,
                 "baseUrl": false,
@@ -199,7 +212,7 @@
     },
     "operations": {
       "title": "operations",
-      "description": "Allowlist keyed by operationId, exactly as the OpenAPI document writes it; at least one entry. Operations not listed here are never exposed. With api.mcp the keys are the names of the MCP server's tools; with api.graphql, the names of the operations in api.graphql.documents.",
+      "description": "Allowlist keyed by operationId, exactly as the OpenAPI document writes it; at least one entry. Operations not listed here are never exposed. With api.mcp the keys are the names of the MCP server's tools; with api.graphql, the names of the operations in api.graphql.documents. With request, the key is the name you give the operation.",
       "minProperties": 1,
       "type": "object",
       "propertyNames": {
@@ -254,7 +267,7 @@
                 "additionalProperties": false
               },
               "access": {
-                "description": "With api.mcp: whether the tool of the MCP server is a read or a write. Without it the tool is a write, whatever the server says of it, and needs allowWrite: true. With api.graphql: write makes a query a write; a mutation is always one, and read is refused for it. With api.openapi the HTTP method decides, and access is refused.",
+                "description": "With api.mcp: whether the tool of the MCP server is a read or a write. Without it the tool is a write, whatever the server says of it, and needs allowWrite: true. With api.graphql: write makes a query a write; a mutation is always one, and read is refused for it. With request: write makes a GET or HEAD a write, for an API where one changes something. With api.openapi the HTTP method decides, and access is refused.",
                 "type": "string",
                 "enum": [
                   "read",
@@ -271,6 +284,261 @@
                 "minLength": 1,
                 "type": "string",
                 "maxLength": 4096
+              },
+              "request": {
+                "title": "operations.<id>.request",
+                "description": "The HTTP call this operation is, described by hand, for an API that publishes no description. With it on every entry there is no api.openapi; only api.baseUrl is needed.",
+                "type": "object",
+                "properties": {
+                  "method": {
+                    "type": "string",
+                    "enum": [
+                      "GET",
+                      "HEAD",
+                      "POST",
+                      "PUT",
+                      "PATCH",
+                      "DELETE"
+                    ],
+                    "description": "The HTTP method. Every method except GET and HEAD is a write and needs allowWrite: true."
+                  },
+                  "path": {
+                    "type": "string",
+                    "allOf": [
+                      {
+                        "type": "string",
+                        "pattern": "^\\/(?!\\/)"
+                      },
+                      {
+                        "type": "string",
+                        "pattern": "^[^?#]*$"
+                      }
+                    ],
+                    "description": "The path under api.baseUrl, starting with '/'. {name} is an input; one input fills one path segment or part of one."
+                  },
+                  "query": {
+                    "description": "Query parameters, by the name the API gives them.",
+                    "type": "object",
+                    "propertyNames": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 128
+                    },
+                    "additionalProperties": {
+                      "type": "string",
+                      "description": "An input, as \"{name}\" in quotes, or fixed text that is always sent and that the agent does not see. \"{{name}}\" is the text {name}."
+                    }
+                  },
+                  "headers": {
+                    "description": "Headers of this call. A fixed value is not a secret. The names api.headers refuses are refused here, and a header here wins over the same one in api.headers.",
+                    "type": "object",
+                    "propertyNames": {
+                      "type": "string",
+                      "maxLength": 128,
+                      "pattern": "^[!#$%&'*+.^_`|~0-9A-Za-z-]+$"
+                    },
+                    "additionalProperties": {
+                      "type": "string",
+                      "description": "An input, as \"{name}\" in quotes, or fixed text that is always sent and that the agent does not see. \"{{name}}\" is the text {name}."
+                    }
+                  },
+                  "body": {
+                    "description": "What is sent as the body. Not with GET or HEAD.",
+                    "type": "object",
+                    "properties": {
+                      "json": {
+                        "description": "A JSON body: any value, in which the string \"{name}\" is replaced by that input, as a value."
+                      },
+                      "form": {
+                        "description": "A form body (application/x-www-form-urlencoded): a mapping of field to an input or fixed text, or a list of them, which repeats the field.",
+                        "minProperties": 1,
+                        "type": "object",
+                        "propertyNames": {
+                          "type": "string",
+                          "minLength": 1
+                        },
+                        "additionalProperties": {
+                          "anyOf": [
+                            {
+                              "type": "string"
+                            },
+                            {
+                              "type": "array",
+                              "items": {
+                                "type": "string"
+                              }
+                            }
+                          ],
+                          "description": "An input, as \"{name}\" in quotes, or fixed text that is always sent and that the agent does not see. \"{{name}}\" is the text {name}."
+                        }
+                      },
+                      "contentType": {
+                        "description": "The media type sent. With json: application/json (the default) or an application/...+json type. With form it can only be application/x-www-form-urlencoded.",
+                        "type": "string"
+                      }
+                    },
+                    "additionalProperties": false,
+                    "allOf": [
+                      {
+                        "oneOf": [
+                          {
+                            "properties": {
+                              "json": {},
+                              "form": false
+                            },
+                            "required": [
+                              "json"
+                            ]
+                          },
+                          {
+                            "properties": {
+                              "form": {},
+                              "json": false
+                            },
+                            "required": [
+                              "form"
+                            ]
+                          }
+                        ]
+                      }
+                    ]
+                  },
+                  "inputs": {
+                    "description": "Every input the agent gives. Each is used exactly once in path, query, headers or body.",
+                    "type": "object",
+                    "propertyNames": {
+                      "type": "string",
+                      "pattern": "^[A-Za-z0-9_][A-Za-z0-9_.-]{0,63}$"
+                    },
+                    "additionalProperties": {
+                      "type": "object",
+                      "properties": {
+                        "type": {
+                          "description": "What the agent gives. Required unless schema is set.",
+                          "type": "string",
+                          "enum": [
+                            "string",
+                            "integer",
+                            "number",
+                            "boolean",
+                            "array",
+                            "object"
+                          ]
+                        },
+                        "description": {
+                          "description": "What the input is, for the agent.",
+                          "type": "string"
+                        },
+                        "enum": {
+                          "description": "The only values accepted.",
+                          "minItems": 1,
+                          "type": "array",
+                          "items": {
+                            "anyOf": [
+                              {
+                                "type": "string",
+                                "maxLength": 1024
+                              },
+                              {
+                                "type": "number"
+                              },
+                              {
+                                "type": "boolean"
+                              }
+                            ]
+                          }
+                        },
+                        "format": {
+                          "description": "A hint for the agent, such as date. It is not checked.",
+                          "type": "string"
+                        },
+                        "pattern": {
+                          "description": "A regular expression a string must match.",
+                          "type": "string"
+                        },
+                        "minimum": {
+                          "description": "The smallest number accepted.",
+                          "type": "number"
+                        },
+                        "maximum": {
+                          "description": "The largest number accepted.",
+                          "type": "number"
+                        },
+                        "minLength": {
+                          "description": "The fewest characters a string may have.",
+                          "type": "integer",
+                          "minimum": 0,
+                          "maximum": 9007199254740991
+                        },
+                        "maxLength": {
+                          "description": "The most characters a string may have.",
+                          "type": "integer",
+                          "minimum": 0,
+                          "maximum": 9007199254740991
+                        },
+                        "items": {
+                          "description": "The JSON Schema of each entry of an array.",
+                          "type": "object",
+                          "propertyNames": {
+                            "type": "string"
+                          },
+                          "additionalProperties": true
+                        },
+                        "optional": {
+                          "description": "true lets the agent leave the input out; what it stands for is then not sent. Without it the input is required.",
+                          "type": "boolean"
+                        },
+                        "schema": {
+                          "description": "A whole JSON Schema for the input, in place of type and the limits. $ref is refused.",
+                          "type": "object",
+                          "propertyNames": {
+                            "type": "string"
+                          },
+                          "additionalProperties": true
+                        }
+                      },
+                      "additionalProperties": false,
+                      "allOf": [
+                        {
+                          "oneOf": [
+                            {
+                              "properties": {
+                                "type": {},
+                                "schema": false
+                              },
+                              "required": [
+                                "type"
+                              ]
+                            },
+                            {
+                              "properties": {
+                                "schema": {},
+                                "type": false,
+                                "enum": false,
+                                "format": false,
+                                "pattern": false,
+                                "minimum": false,
+                                "maximum": false,
+                                "minLength": false,
+                                "maxLength": false,
+                                "items": false
+                              },
+                              "required": [
+                                "schema"
+                              ]
+                            }
+                          ]
+                        }
+                      ],
+                      "description": "One input: its type and its limits."
+                    }
+                  }
+                },
+                "required": [
+                  "method",
+                  "path"
+                ],
+                "additionalProperties": false
               }
             },
             "additionalProperties": false

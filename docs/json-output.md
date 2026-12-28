@@ -263,6 +263,7 @@ The same commands, for a GraphQL endpoint ([configuration](configuration.md#a-gr
 | `preset-out-of-date` | `init <preset>` | The description the preset names no longer has an operation the preset allowlists, or has it as a write. Nothing was written. |
 | `invalid-preset` | `init <preset>` | The preset itself cannot be used. A fault in the package; please report it. |
 | `no-source-url`, `cached-description`, `pin-update-failed` | `refresh` | `api.source.url` is not set; `api.openapi` is in the `serve --api` cache, which `refresh` does not rewrite; `api.source.sha256` (or `api.mcp.sha256`) could not be set in the configuration file. |
+| `nothing-to-download` | `refresh` | The operations are described in the configuration itself, with `request`. |
 | `credential-unavailable`, `upstream-refused`, `upstream-http`, `upstream-error`, `upstream-protocol`, `invalid-response`, `response-too-large`, `timeout`, `network`, `blocked-destination`, `redirect-refused`, `too-many-redirects` | `init --mcp`, `operations --mcp`, `refresh` with `api.mcp` | The tool list of the MCP server could not be read: no credential; a 401 or 403; another error status; a JSON-RPC error; no protocol revision in common; an answer that is not JSON-RPC, is too long or came too late; no connection; a private address; a redirect that was not followed. Nothing was written. |
 
 ## Warning codes
@@ -276,6 +277,8 @@ The same commands, for a GraphQL endpoint ([configuration](configuration.md#a-gr
 | `preset-document-limit-raised` | `init <preset>` | The description is larger than the preset allows and was downloaded because `--max-document-bytes` allowed it. The configuration sets `api.maxDocumentBytes` to that value, so `validate` and `serve` load it. |
 | `tool-list-too-large` | `init`, `validate` | The tool list is estimated above the limit (`--max-tool-tokens` for `validate`). |
 | `response-path-unmatched` | `validate` | A `response.select` or `response.omit` path matches nothing in the response the description documents, or in the output schema of a tool of an MCP server. |
+| `response-path-unchecked` | `validate` | An operation described by hand, with `request`, has `response.select` or `response.omit`. Nothing describes its response, so the paths are not checked. |
+| `operation-not-described` | `validate` | An operation described by hand has no `description`, so the agent is told only its method and path. |
 | `header-not-configured` | `validate` | An exposed operation needs several headers together, as the description's `security` says, and the configuration does not send all of them. |
 | `credential-in-url` | `validate` | `credentials.type` is `query`: the key is in the URL of every request, and the API and any proxy in between may log it. |
 | `local-unreadable`, `local-invalid` | `refresh` | The local document cannot be read, or does not load, so operations were not compared. |

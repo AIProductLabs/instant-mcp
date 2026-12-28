@@ -68,12 +68,13 @@ const loaded = new WeakSet<ApiDescription<Operation>>();
 
 /**
  * Throws unless `description` came from {@link loadApiDescription},
- * {@link loadToolSnapshot} or {@link loadGraphqlOperations}.
+ * {@link loadToolSnapshot}, {@link loadGraphqlOperations} or
+ * {@link loadDescribedOperations}.
  */
 export function assertLoaded(description: ApiDescription<Operation>): void {
   if (!loaded.has(description))
     throw new TypeError(
-      "the description must be the object loadApiDescription, loadToolSnapshot or loadGraphqlOperations returned: " +
+      "the description must be the object loadApiDescription, loadToolSnapshot, loadGraphqlOperations or loadDescribedOperations returned: " +
         "a description is validated when it is loaded, and a copy or a hand-made one was not",
     );
 }
@@ -158,6 +159,31 @@ export async function loadGraphqlOperations(
     }),
   }).load();
   return markLoaded(description);
+}
+
+/**
+ * For a configuration whose operations each have a `request`: return those
+ * calls as operations. No file is read and nothing is requested: the calls
+ * are in the configuration.
+ *
+ * Rejects with `CatalogError` when a call cannot be one, which `loadConfig`
+ * and `validateConfig` have already checked, and with a `TypeError` for any
+ * other configuration.
+ */
+export async function loadDescribedOperations(
+  config: RuntimeConfig,
+): Promise<ApiDescription> {
+  const { api } = config;
+  if (
+    api.mcp !== undefined ||
+    api.graphql !== undefined ||
+    api.openapi !== undefined
+  )
+    throw new TypeError(
+      "the operations of the configuration have no request: loadApiDescription, loadToolSnapshot or loadGraphqlOperations reads its description",
+    );
+  const { DescribedSource } = await import("../described/source.js");
+  return markLoaded(await new DescribedSource({ ...config, api }).load());
 }
 
 function sniff(bytes: Uint8Array): DocumentFormat {
