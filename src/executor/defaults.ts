@@ -3,6 +3,7 @@ import {
   DEFAULT_TIMEOUT_MS,
   OAUTH_CLIENT_CREDENTIALS,
   PERSON_CREDENTIALS,
+  QUERY_CREDENTIALS,
   type CredentialsRef,
   type HttpSettings,
   type ValueCredentialsRef,
@@ -29,17 +30,22 @@ import type {
 
 type Env = Readonly<Record<string, string | undefined>>;
 
-function headersFor(
+function appliedFor(
   ref: ValueCredentialsRef,
   value: string,
-): AppliedCredential["headers"] {
-  return ref.type === "bearer"
-    ? { authorization: `Bearer ${value}` }
-    : { [ref.header.toLowerCase()]: value };
+): AppliedCredential {
+  switch (ref.type) {
+    case "bearer":
+      return { headers: { authorization: `Bearer ${value}` } };
+    case "header":
+      return { headers: { [ref.header.toLowerCase()]: value } };
+    case QUERY_CREDENTIALS:
+      return { headers: {}, query: { [ref.parameter]: value } };
+  }
 }
 
 /**
- * A `bearer` or `header` credential: one value, read from an environment
+ * A `bearer`, `header` or `query` credential: one value, read from an environment
  * variable on every call and sent the same way for every caller. It has no
  * `invalidate`: a value the upstream refuses stays refused until the
  * operator changes it.
@@ -63,7 +69,7 @@ export class EnvCredentialProvider implements CredentialProvider {
     const value = this.#value();
     if (value === undefined)
       return Promise.resolve({ unavailable: "env-unset", env: this.ref.env });
-    return Promise.resolve({ headers: headersFor(this.ref, value) });
+    return Promise.resolve(appliedFor(this.ref, value));
   }
 
   secrets(): readonly string[] {
@@ -86,7 +92,7 @@ export interface KeychainCredentialOptions {
 }
 
 /**
- * A `bearer` or `header` credential whose value is an entry in the
+ * A `bearer`, `header` or `query` credential whose value is an entry in the
  * operating system's keychain. It is read when a call needs it and kept in
  * memory for a short time, since a read starts the keychain's own tool. A
  * 401 from the upstream reads it again at once: when the entry was changed,
@@ -153,7 +159,7 @@ export class KeychainCredentialProvider implements CredentialProvider {
     }
     return value === undefined
       ? { unavailable: "keychain-missing", keychain: this.ref.keychain }
-      : { headers: headersFor(this.ref, value) };
+      : appliedFor(this.ref, value);
   }
 
   async invalidate(
@@ -165,10 +171,7 @@ export class KeychainCredentialProvider implements CredentialProvider {
     if (
       context?.refused !== undefined &&
       refused !== undefined &&
-      !sameCredential(
-        { headers: headersFor(this.ref, refused) },
-        context.refused,
-      )
+      !sameCredential(appliedFor(this.ref, refused), context.refused)
     )
       return true;
     // A value read a moment ago is what the keychain holds: a server whose

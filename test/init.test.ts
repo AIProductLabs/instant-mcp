@@ -954,7 +954,8 @@ describe("init: credentials", () => {
     const { dir, code, io } = await initWith(
       schemes({
         digest: { type: "http", scheme: "digest" },
-        query: { type: "apiKey", in: "query", name: "key" },
+        cookie: { type: "apiKey", in: "cookie", name: "key" },
+        pasted: { type: "apiKey", in: "query", name: "?key=" },
         hostile: { type: "apiKey", in: "header", name: "Host" },
       }),
     );

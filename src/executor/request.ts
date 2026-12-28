@@ -3,6 +3,7 @@ import type {
   NormalizedOperation,
   NormalizedParameter,
 } from "../openapi/index.js";
+import { queryPairName, sameQueryName } from "../openapi/query-name.js";
 import { quote } from "../openapi/sanitize.js";
 import { ArgumentError } from "./argument-error.js";
 import type { ToolArguments } from "./arguments.js";
@@ -211,11 +212,15 @@ export function isWithinBase(url: URL, base: URL): boolean {
  * path template. Arguments only fill template variables, query pairs, header
  * values, and the body; the result is checked to still be on the
  * configured origin and base path.
+ *
+ * `credentialParameter` is the query parameter that carries the credential.
+ * No argument may set it, also not through the keys of an object parameter.
  */
 export function buildRequest(
   baseUrl: string,
   operation: NormalizedOperation,
   args: ToolArguments,
+  credentialParameter?: string,
 ): PreparedRequest {
   const base = new URL(baseUrl);
   const byLocation = (loc: NormalizedParameter["in"]) =>
@@ -246,7 +251,15 @@ export function buildRequest(
   for (const p of byLocation("query")) {
     const value = valueOf(p);
     if (value === undefined || value === null) continue;
-    pairs.push(...serializeQuery(p, value));
+    const added = serializeQuery(p, value);
+    if (
+      credentialParameter !== undefined &&
+      added.some(([k]) => sameQueryName(queryPairName(k), credentialParameter))
+    )
+      throw new ArgumentError(
+        `${label(p)} must not set ${quote(credentialParameter)}, which carries the credential`,
+      );
+    pairs.push(...added);
   }
   const search = pairs.map(([k, v]) => `${k}=${v}`).join("&");
 

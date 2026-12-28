@@ -15,10 +15,12 @@ import {
   BASIC_CREDENTIALS,
   ConfigError,
   credentialEnvNames,
+  credentialParameter,
   DEFAULT_MAX_DOCUMENT_BYTES,
   DEFAULT_TIMEOUT_MS,
   OAUTH_CLIENT_CREDENTIALS,
   PERSON_CREDENTIALS,
+  QUERY_CREDENTIALS,
   parseConfig,
   setSourceSha256,
   type CredentialsRef,
@@ -141,6 +143,7 @@ function credentialFields(
       : { env: ref.env }),
     type: ref.type,
     ...(ref.type === "header" && { header: ref.header }),
+    ...(ref.type === QUERY_CREDENTIALS && { parameter: ref.parameter }),
   };
 }
 
@@ -156,8 +159,7 @@ function describeCredentials(ref: CredentialsRef | undefined): string {
         ? ""
         : ` from the environment: ${credentialEnvNames(ref).join(" and ")}`
     }`;
-  const how = ref.type === "bearer" ? "bearer token" : `${ref.header} header`;
-  return `Credentials: ${how} from ${
+  return `Credentials: ${describeProposal(ref)} from ${
     ref.keychain !== undefined
       ? `the keychain entry ${ref.keychain}`
       : `the environment variable ${ref.env}`
@@ -348,6 +350,7 @@ export async function initPresetCommand(
     catalog = buildToolCatalog({
       description,
       operations: config.operations,
+      credentialParameter: credentialParameter(config.credentials),
       ...(config.api.headers !== undefined && {
         fixedHeaders: config.api.headers,
       }),

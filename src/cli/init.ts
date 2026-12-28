@@ -27,9 +27,11 @@ import {
 import {
   ConfigError,
   configSchemaUrl,
+  credentialParameter,
   DEFAULT_MAX_DOCUMENT_BYTES,
   DEFAULT_TIMEOUT_MS,
   parseConfig,
+  QUERY_CREDENTIAL_RISK,
   type RuntimeConfig,
   openApiSettings,
 } from "../config/index.js";
@@ -40,6 +42,7 @@ import {
   normalizeBaseUrl,
   chooseCredentialScheme,
   describeProposal,
+  headerPreferred,
   renderConfig,
   selectOperations,
   tagCounts,
@@ -380,9 +383,16 @@ function credentialPlan(
             : { env: args.tokenEnv ?? defaultToken?.env ?? "" }),
           ...(basic !== undefined && { scheme: basic }),
         } satisfies CredentialPlan);
-  return plan.state === "written" && plan.proposal.type === "basic"
-    ? { ...plan, usernameEnv: usernameEnv ?? DEFAULT_USERNAME_ENV }
-    : plan;
+  if (plan.state !== "written" && plan.state !== "commented") return plan;
+  const { insteadOfQuery } = choice;
+  return {
+    ...plan,
+    ...(plan.state === "written" &&
+      plan.proposal.type === "basic" && {
+        usernameEnv: usernameEnv ?? DEFAULT_USERNAME_ENV,
+      }),
+    ...(insteadOfQuery !== undefined && { insteadOfQuery }),
+  };
 }
 
 function schemePlan(
@@ -458,6 +468,19 @@ export function planEnvNames(plan: CredentialPlan): readonly string[] {
 }
 
 function describeCredentials(plan: CredentialPlan): string[] {
+  const lines = credentialSummary(plan);
+  if (plan.state !== "written" && plan.state !== "commented") return lines;
+  if (plan.proposal.type === "query")
+    lines.push(
+      `  The key is sent in the URL, because these operations offer no other way: ${QUERY_CREDENTIAL_RISK}.`,
+      "  If the API also accepts the key in a header, use type: header in the file instead",
+    );
+  if (plan.insteadOfQuery !== undefined)
+    lines.push(`  ${headerPreferred(plan.insteadOfQuery)}`);
+  return lines;
+}
+
+function credentialSummary(plan: CredentialPlan): string[] {
   switch (plan.state) {
     case "none":
       return ["Credentials: none (the document declares no security scheme)"];
@@ -748,6 +771,7 @@ export function buildConfiguration(
       const catalog = buildToolCatalog({
         description,
         operations: config.operations,
+        credentialParameter: credentialParameter(config.credentials),
       });
       const size = toolListSize(catalog.tools);
       sizeWarning = toolListWarning(size, DEFAULT_MAX_TOOL_TOKENS);
@@ -1013,7 +1037,11 @@ export async function writeFiles(
  */
 function credentialFields(plan: CredentialPlan): Record<string, unknown> {
   const proposal = (p: CredentialProposal) =>
-    p.type === "header" ? { type: p.type, header: p.header } : { type: p.type };
+    p.type === "header"
+      ? { type: p.type, header: p.header }
+      : p.type === "query"
+        ? { type: p.type, parameter: p.parameter }
+        : { type: p.type };
   switch (plan.state) {
     case "none":
       return { state: plan.state };

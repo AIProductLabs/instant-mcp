@@ -51,6 +51,22 @@ credentials:
 Store the username and the password as they are: Instant MCP joins and encodes them. See
 [Username and password](../configuration.md#username-and-password).
 
+For an API that accepts its key only in the URL (`?api_key=...`):
+
+```yaml
+credentials:
+  type: query
+  parameter: api_key
+  env: MY_API_KEY
+```
+
+**Use this last.** A key in the URL can be written to the logs of the API and of any proxy in
+between, and Instant MCP cannot prevent that. Look in the API's documentation for a header first;
+many APIs accept both. Instant MCP keeps the key out of its own log, errors and results, does not
+offer the parameter to the agent, and `validate` warns about it. If you use it, choose a key with
+the least access the API offers, and replace it from time to time. See
+[A key in the query](../configuration.md#a-key-in-the-query).
+
 For an API that gives you a client id and secret and issues short-lived tokens, use
 `type: oauth2-client-credentials`:
 [Call an API that issues short-lived tokens](use-oauth-client-credentials.md).

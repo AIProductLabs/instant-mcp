@@ -44,6 +44,11 @@ export interface ApiExecutorOptions {
    */
   readonly headers?: Readonly<Record<string, string>>;
   /**
+   * The query parameter the credential is sent in, if it is sent in one. A
+   * call whose arguments would set it is refused.
+   */
+  readonly credentialParameter?: string;
+  /**
    * The `response` section of each operation that has one, by operationId.
    * It shapes that operation's successful JSON results.
    */
@@ -158,7 +163,12 @@ export class ApiExecutor {
 
     let prepared;
     try {
-      prepared = buildRequest(this.options.baseUrl, operation, checked.args);
+      prepared = buildRequest(
+        this.options.baseUrl,
+        operation,
+        checked.args,
+        this.options.credentialParameter,
+      );
     } catch (error) {
       if (error instanceof ArgumentError)
         return reject("invalid-arguments", error.message);

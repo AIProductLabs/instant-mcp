@@ -8,7 +8,11 @@ import {
   type ToolAnnotations,
   type ToolInputSchema,
 } from "../catalog/index.js";
-import type { RuntimeConfig, ToolMode } from "../config/index.js";
+import {
+  credentialParameter,
+  type RuntimeConfig,
+  type ToolMode,
+} from "../config/index.js";
 import {
   isHttpOperation,
   operationKind,
@@ -125,6 +129,7 @@ export function buildCatalog(
   const catalog = buildToolCatalog({
     description,
     operations: config.operations,
+    credentialParameter: credentialParameter(config.credentials),
     ...(config.api.headers !== undefined && {
       fixedHeaders: config.api.headers,
     }),

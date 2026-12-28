@@ -514,11 +514,16 @@
               "enum": [
                 "bearer",
                 "header",
-                "basic"
+                "basic",
+                "query"
               ]
             },
             "header": {
               "type": "string"
+            },
+            "parameter": {
+              "type": "string",
+              "description": "With type query: the query parameter the key is sent in."
             },
             "scheme": {
               "type": "string"
@@ -729,11 +734,16 @@
                   "enum": [
                     "bearer",
                     "header",
-                    "basic"
+                    "basic",
+                    "query"
                   ]
                 },
                 "header": {
                   "type": "string"
+                },
+                "parameter": {
+                  "type": "string",
+                  "description": "With type query: the query parameter the key is sent in."
                 },
                 "required": {
                   "type": [

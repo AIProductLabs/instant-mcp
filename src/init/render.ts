@@ -1,6 +1,7 @@
 // The text of the configuration file `init` writes. It is YAML written line
 // by line, so every operation can sit on its own line, selected or commented
 // out. Text from the document only ever lands in a quoted key or a comment.
+import { QUERY_CREDENTIAL_RISK } from "../config/index.js";
 import { yamlSchemaComment } from "../config/json-schema.js";
 import type { ApiDescription, NormalizedOperation } from "../openapi/index.js";
 import { sanitizeLine } from "../openapi/sanitize.js";
@@ -40,6 +41,8 @@ export type CredentialPlan =
       readonly scheme?: SecurityScheme;
       /** With a `basic` proposal: the variable that holds the username. */
       readonly usernameEnv?: string;
+      /** The query scheme that was passed over for this one. */
+      readonly insteadOfQuery?: SecurityScheme;
     } & (
       | { readonly env: string; readonly keychain?: undefined }
       | { readonly keychain: string; readonly env?: undefined }
@@ -55,6 +58,8 @@ export type CredentialPlan =
        * and renewed, in place of a token the operator would fetch by hand.
        */
       readonly clientCredentials?: ClientCredentialsProposal;
+      /** The query scheme that was passed over for this one. */
+      readonly insteadOfQuery?: SecurityScheme;
     }
   /** A note only: the document's schemes are ones instant-mcp cannot send. */
   | {
@@ -85,7 +90,14 @@ export function describeProposal(proposal: CredentialProposal): string {
       return `${proposal.header} header`;
     case "basic":
       return "username and password (HTTP Basic)";
+    case "query":
+      return `${proposal.parameter} query parameter`;
   }
+}
+
+/** Why a header was chosen over the query parameter a document also offers. */
+export function headerPreferred(inQuery: SecurityScheme): string {
+  return `The document also offers ${inQuery.name} (${inQuery.kind}). A header is better: a key in the URL can be written to the logs of the API and of any proxy in between`;
 }
 
 /** A double-quoted YAML scalar in printable ASCII. A JSON string is a YAML string. */
@@ -119,6 +131,19 @@ function operationLine(op: NormalizedOperation, selected: boolean): string {
 }
 
 function credentialLines(plan: CredentialPlan): string[] {
+  const lines = credentialSection(plan);
+  if (!("insteadOfQuery" in plan) || plan.insteadOfQuery === undefined)
+    return lines;
+  const { name, kind } = plan.insteadOfQuery;
+  return [
+    `# The document also offers ${comment(name)} (${comment(kind)}).`,
+    "# A header is better: a key in the URL can be written to the logs of the API",
+    "# and of any proxy in between.",
+    ...lines,
+  ];
+}
+
+function credentialSection(plan: CredentialPlan): string[] {
   if (plan.state === "none") {
     return [
       "# No credentials section: the document declares no security scheme. To add",
@@ -132,8 +157,8 @@ function credentialLines(plan: CredentialPlan): string[] {
     return [
       `# No credentials section: the document asks for ${kinds},`,
       "# which init cannot set up. instant-mcp sends a bearer token, one header, a",
-      "# username and password, or a token it gets with OAuth client credentials;",
-      "# see docs/how-to/add-credentials.md.",
+      "# username and password, a key in the query, or a token it gets with OAuth",
+      "# client credentials; see docs/how-to/add-credentials.md.",
     ];
   }
   const { proposal } = plan;
@@ -156,6 +181,14 @@ function credentialLines(plan: CredentialPlan): string[] {
           `  usernameEnv: ${yamlScalar(usernameEnv)}`,
           "  # The password. For an API that takes only a key, as the username, put",
           '  # "emptyPassword: true" in place of this line.',
+        ];
+      case "query":
+        return [
+          "  # The key is sent in the URL, because these operations offer no other way:",
+          `  # ${QUERY_CREDENTIAL_RISK}.`,
+          "  # If the API also accepts the key in a header, use type: header instead.",
+          `  type: query # adds "${comment(proposal.parameter)}=<value of ${name}>" to the URL`,
+          `  parameter: ${yamlString(proposal.parameter)}`,
         ];
     }
   };
@@ -202,6 +235,13 @@ function credentialLines(plan: CredentialPlan): string[] {
         : [`#   scopes: [${scopes.map(yamlString).join(", ")}]`]),
     ];
   }
+  if (proposal.type === "query")
+    return [
+      `# The document asks for a credential: ${comment(plan.scheme.name)} (${comment(plan.scheme.kind)}).`,
+      '# If your calls need it, remove the first "# " from the lines below and name',
+      "# the environment variable that holds it, or run init again with --token-env.",
+      ...section("YOUR_TOKEN_VARIABLE").map((line) => `# ${line}`),
+    ];
   if (proposal.type === "basic")
     return [
       `# The document asks for a credential: ${comment(plan.scheme.name)} (${comment(plan.scheme.kind)}).`,

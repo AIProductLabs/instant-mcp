@@ -241,7 +241,8 @@ shared.
 `bearer` with an access token, and per-person sign-in (#136), as the Calendar example in the guide
 does today. An API key goes in the `header` type as `x-goog-api-key`: Google answered a made-up
 key in that header with "API key not valid", so it reads it there. A working key has not been
-tried. A key in the query is not supported, so that it is in no URL.
+tried. A key in the query is not used, so that it is in no URL (since
+[266](../266-query-credentials/spec.md) it can be configured, and is not recommended here).
 
 Service account keys (a signed JWT exchanged for a token) are not supported and are a credential
 type, not a source. The guide says how to obtain a token without one.

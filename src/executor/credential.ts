@@ -2,28 +2,62 @@
  * What credential providers share: telling two credentials apart, and when
  * a token that expires is replaced.
  */
+import { queryPairName, sameQueryName } from "../openapi/query-name.js";
 import type { AppliedCredential } from "./types.js";
 
 /**
- * Whether two credentials put the same headers on a request. Header names
- * are compared without regard to case, values exactly.
+ * Whether two credentials put the same headers and query parameters on a
+ * request. Header names are compared without regard to case, all else exactly.
  */
 export function sameCredential(
   a: AppliedCredential,
   b: AppliedCredential,
 ): boolean {
   const lower = (credential: AppliedCredential) =>
-    new Map(
-      Object.entries(credential.headers).map(([name, value]) => [
-        name.toLowerCase(),
-        value,
-      ]),
-    );
+    new Map([
+      ...Object.entries(credential.headers).map(
+        ([name, value]) => [`header ${name.toLowerCase()}`, value] as const,
+      ),
+      ...Object.entries(credential.query ?? {}).map(
+        ([name, value]) => [`query ${name}`, value] as const,
+      ),
+    ]);
   const left = lower(a);
   const right = lower(b);
   if (left.size !== right.size) return false;
   for (const [name, value] of left) if (right.get(name) !== value) return false;
   return true;
+}
+
+/**
+ * The URL to send: `url` with the credential's query parameters, each there
+ * once. A pair of the same name already in it, which a redirect can carry,
+ * is left out. The rest of the query is not written again, so its encoding
+ * stays as it was. `url` itself is not changed.
+ */
+export function withCredentialQuery(
+  url: URL,
+  credential: AppliedCredential,
+): URL {
+  const added = Object.entries(credential.query ?? {});
+  if (added.length === 0) return url;
+  const kept = url.search
+    .replace(/^\?/, "")
+    .split("&")
+    .filter(
+      (pair) =>
+        pair !== "" &&
+        !added.some(([name]) => sameQueryName(queryPairName(pair), name)),
+    );
+  const sent = new URL(url);
+  sent.search = [
+    ...kept,
+    ...added.map(
+      ([name, value]) =>
+        `${encodeURIComponent(name)}=${encodeURIComponent(value).replaceAll("'", "%27")}`,
+    ),
+  ].join("&");
+  return sent;
 }
 
 /**

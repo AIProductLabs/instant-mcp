@@ -115,8 +115,9 @@ credentials:
   env: GOOGLE_API_KEY
 ```
 
-A key in the query (`?key=`) is not supported, so the key is never in a URL or a log, and the
-`key` parameter of the document is not offered to the agent.
+Google also accepts the key in the query (`?key=`). Do not use `type: query` for it: the key would
+be in every URL, which proxies and servers write to their logs, and the header does the same without
+that. The `key` parameter of the document is not offered to the agent.
 
 ### 4. Check it, then call one tool
 
