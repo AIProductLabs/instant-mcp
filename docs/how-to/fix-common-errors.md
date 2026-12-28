@@ -167,6 +167,20 @@ Printed after `instant-mcp init:`. See [Start from a preset](start-from-a-preset
 | `the preset '<name>' cannot be used` | The preset in this installation is faulty. Report it, with the output of `npx instant-mcp --version`. |
 | A download error: a time limit, an HTTP status, an address that is refused | The description could not be downloaded from the address the preset names. Check that this machine can reach it; a proxy that rewrites the download is refused like any other answer that is not the document. |
 
+### Importing a Postman collection
+
+Printed after `instant-mcp import:`. See [Import a Postman collection](import-a-postman-collection.md).
+
+| Message | What to change |
+| ------- | -------------- |
+| `the file is not valid JSON`, `the file is not a Postman collection: ...` | Give the file Postman exports for a collection, not an environment. The file's text is not repeated: it may hold secrets. |
+| `only Postman Collection Format 2.1 is supported; ...` | Export the collection again, as Collection v2.1. |
+| `the requests go to N hosts, and a document describes one API: ...` | Add `--host` with one of the hosts listed, as it is written there, in quotes. |
+| `no request goes to a host given with --host; ...` | Write the host as the message lists it, without `https://` and without a path. |
+| `no request can be imported: ...` | The message gives the reason for the first five requests. |
+| `--out is the collection itself; name another file` | Give `--out` another name. |
+| `the converted document does not load, so nothing was written: ...` | The collection has something the converter let through and the loader refuses, most often its size. Remove that request from the collection, or [open an issue](https://github.com/AIProductLabs/instant-mcp/issues). |
+
 ### Running from an API URL
 
 These come from `instant-mcp serve --api`. See [Run from an API URL](run-from-an-api-url.md).

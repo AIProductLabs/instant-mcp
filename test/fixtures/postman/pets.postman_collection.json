@@ -1,0 +1,141 @@
+{
+  "info": {
+    "name": "Pets",
+    "description": "Ask Ana for access. Her key is kennel-master-key-9.",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "auth": {
+    "type": "bearer",
+    "bearer": [
+      { "key": "token", "value": "kennel-master-key-9", "type": "string" }
+    ]
+  },
+  "event": [
+    {
+      "listen": "prerequest",
+      "script": { "exec": ["pm.environment.set('t', 'script-secret-1');"] }
+    }
+  ],
+  "variable": [
+    { "key": "baseUrl", "value": "https://internal-7.example.com/v1" },
+    { "key": "signing", "value": "variable-secret-2", "type": "secret" }
+  ],
+  "item": [
+    {
+      "name": "Pets",
+      "item": [
+        {
+          "name": "List pets",
+          "request": {
+            "method": "GET",
+            "description": "Lists pets. Try it with variable-secret-2.",
+            "header": [
+              { "key": "X-Api-Key", "value": "header-secret-3" },
+              {
+                "key": "X-Trace",
+                "value": "trace-value-4",
+                "description": "Any text"
+              },
+              { "key": "Accept", "value": "application/json" }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/pets?limit=10&adopted=false&page_token=page-secret-5&access_token=query-secret-6",
+              "host": ["{{baseUrl}}"],
+              "path": ["pets"],
+              "query": [
+                { "key": "limit", "value": "10", "description": "How many" },
+                { "key": "adopted", "value": "false", "disabled": true },
+                { "key": "page_token", "value": "page-secret-5" },
+                { "key": "sig2", "value": "{{apiKey}}" },
+                { "key": "access_token", "value": "query-secret-6" }
+              ]
+            }
+          },
+          "response": [
+            { "name": "ok", "body": "{\"token\":\"response-secret-7\"}" }
+          ]
+        },
+        {
+          "name": "Get a pet",
+          "event": [
+            {
+              "listen": "test",
+              "script": { "exec": "throw 'script-secret-8'" }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "url": {
+              "raw": "{{baseUrl}}/pets/:petId/{{part name}}",
+              "host": ["{{baseUrl}}"],
+              "path": ["pets", ":petId", "{{part name}}"],
+              "variable": [
+                {
+                  "key": "petId",
+                  "value": "pet-secret-9",
+                  "description": "The pet's id"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "name": "Add a pet",
+          "request": {
+            "auth": {
+              "type": "basic",
+              "basic": [
+                { "key": "username", "value": "ana-the-owner" },
+                { "key": "password", "value": "basic-secret-10" }
+              ]
+            },
+            "method": "POST",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  // the name\n  \"name\": \"body-secret-11\",\n  \"age\": {{age}},\n  \"weight\": 4,\n  \"tags\": [{ \"id\": 1 }, { \"id\": 2, \"label\": \"x\" }],\n  \"chip\": null\n}",
+              "options": { "raw": { "language": "json" } }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/pets",
+              "host": ["{{baseUrl}}"],
+              "path": ["pets"]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "Log in",
+      "request": {
+        "method": "POST",
+        "body": {
+          "mode": "urlencoded",
+          "urlencoded": [
+            { "key": "user", "value": "form-secret-12" },
+            { "key": "password", "value": "hunter" },
+            { "key": "remember", "value": "true" }
+          ]
+        },
+        "url": "{{baseUrl}}/login"
+      }
+    },
+    {
+      "name": "Upload",
+      "request": {
+        "method": "POST",
+        "body": {
+          "mode": "formdata",
+          "formdata": [{ "key": "f", "type": "file", "src": "/home/ana/f" }]
+        },
+        "url": "{{baseUrl}}/upload"
+      }
+    },
+    {
+      "name": "Hook AbCd1234EfGh5678IjKl",
+      "request": {
+        "method": "POST",
+        "url": "{{baseUrl}}/hooks/AbCd1234EfGh5678IjKl"
+      }
+    }
+  ]
+}

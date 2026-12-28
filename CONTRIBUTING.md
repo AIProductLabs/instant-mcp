@@ -188,6 +188,7 @@ Locally the report is `coverage/index.html`. Coverage is measured by V8 over eve
 | `src/openapi` | 97 | 94 | 98 | 97 |
 | `src/discovery` | 94 | 88 | 99 | 97 |
 | `src/described` | 97 | 96 | 99 | 98 |
+| `src/postman` | 98 | 95 | 99 | 99 |
 | `src/mcp-upstream` | 96 | 94 | 99 | 98 |
 | `src/transport/upstream` | 95 | 91 | 92 | 97 |
 | `src/auth-server` | 95 | 91 | 99 | 98 |
@@ -201,7 +202,8 @@ Locally the report is `coverage/index.html`. Coverage is measured by V8 over eve
   may run), `src/executor` (request building, address checks, redaction), `src/openapi`
   (sanitizing, reference resolution), `src/discovery` (what keeps a Google Discovery document's
   paths to one segment per variable and its credential parameters out of the arguments), `src/described`
-  (what a call written in the configuration may be), and `src/mcp-upstream` with `src/transport/upstream` (the
+  (what a call written in the configuration may be), `src/postman` (what keeps a collection's secrets
+  out of the document), and `src/mcp-upstream` with `src/transport/upstream` (the
   connection to an MCP server as the upstream: one destination, redirects, limits, redaction), and
   `src/store` with `src/auth-server` (the encryption of stored credentials, and what per-person
   sign-in keeps in it). The floor of a directory applies to its files taken

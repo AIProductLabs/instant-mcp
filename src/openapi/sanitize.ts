@@ -23,6 +23,11 @@ export function hasUnsafeNameChars(value: string): boolean {
   return UNSAFE_NAME_CHARS.test(value);
 }
 
+/** The text without the characters that `sanitizeText` takes out. */
+export function withoutHiddenChars(value: string): string {
+  return value.replace(UNSAFE_CHARS, "");
+}
+
 export const MAX_SUMMARY_LENGTH = 256;
 export const MAX_DESCRIPTION_LENGTH = 4096;
 
@@ -62,7 +67,7 @@ export function sanitizeLine(
   // Hidden characters go first: one between two spaces would otherwise leave
   // both spaces behind.
   return sanitizeText(
-    value.replace(UNSAFE_CHARS, "").replace(/\s+/g, " "),
+    withoutHiddenChars(value).replace(/\s+/g, " "),
     maxLength,
   );
 }
