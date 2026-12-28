@@ -328,6 +328,7 @@ Error (invalid-arguments): the upload is larger than the limit of 1048576 bytes 
 Error (invalid-arguments): form field "file": content is not valid base64; use the standard alphabet with padding, without line breaks or a "data:" prefix
 Error (invalid-arguments): form field "file": filename must be a name of 1 to 255 bytes, without "/", "\", a quote, a line break or a control character
 Error (invalid-arguments): form field "photo": contentType must be one media type, such as image/png, that the API accepts: image/*
+Error (invalid-arguments): form field "file": text is sent as UTF-8, and the file's type is "text/csv; charset=iso-8859-1"; give the content as base64, in that charset
 Error (invalid-arguments): invalid arguments: /body/file must be object
 ```
 

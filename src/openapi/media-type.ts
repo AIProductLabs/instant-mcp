@@ -44,6 +44,16 @@ export function isTypeRange(type: string): boolean {
   );
 }
 
+/**
+ * True unless the type names a charset other than UTF-8, the one that text is
+ * written in: a receiver would read other characters.
+ */
+export function isUtf8Type(type: string): boolean {
+  return [...type.matchAll(/;\s*charset\s*=\s*"?([^";\s]*)/gi)].every(
+    ([, charset]) => /^utf-?8$/i.test(charset ?? ""),
+  );
+}
+
 /** True for `application/json` and `application/...+json`. */
 export function isJsonType(type: string): boolean {
   return JSON_MEDIA_TYPE.test(type) || isJsonSuffixType(type);

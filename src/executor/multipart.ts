@@ -5,7 +5,12 @@
 // caller passed; nothing here reads a path.
 import { randomBytes } from "node:crypto";
 import type { FormField } from "../openapi/index.js";
-import { isPartName, isPartType, typeMatches } from "../openapi/media-type.js";
+import {
+  isPartName,
+  isPartType,
+  isUtf8Type,
+  typeMatches,
+} from "../openapi/media-type.js";
 import { quote } from "../openapi/sanitize.js";
 import { ArgumentError } from "./argument-error.js";
 import { scalarText, writeFields } from "./form.js";
@@ -73,6 +78,10 @@ class Parts {
     const type = fileType(file, allowed, field);
     let data: Buffer;
     if (file.encoding === "text") {
+      if (!isUtf8Type(type))
+        throw new ArgumentError(
+          `${field}: text is sent as UTF-8, and the file's type is ${quote(type)}; give the content as base64, in that charset`,
+        );
       this.check(Buffer.byteLength(file.content));
       data = utf8(file.content, `${field}: the file's content`);
     } else {

@@ -69,6 +69,10 @@ input schema.
   stays, with a warning.
 - **The order of preference** is JSON, `+json`, a URL-encoded form, multipart. Multipart comes
   before a URL-encoded form when it takes a file, which the other cannot carry.
+- **Text is UTF-8.** A `charset` other than that is not converted: a text or JSON field is left out,
+  and a file must be given as base64.
+- **`allOf` is read as a whole**: when any part of it says a string is a file, the field is one, and
+  what the others say of the string is dropped.
 - **A part header the description requires** is not supported, and the field is left out.
 
 ## Run against a real API

@@ -3,7 +3,11 @@
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import type { HttpSettings, RuntimeConfig } from "../src/config/index.js";
-import type { HttpClient, HttpRequest } from "../src/executor/index.js";
+import {
+  ArgumentValidator,
+  type HttpClient,
+  type HttpRequest,
+} from "../src/executor/index.js";
 import { encodeForm } from "../src/executor/form.js";
 import { encodeMultipart } from "../src/executor/multipart.js";
 import {
@@ -358,6 +362,13 @@ describe("file uploads: what the description says", () => {
     normalizeOpenApiDocument({
       openapi: version,
       info: { title: "t", version: "1" },
+      components: {
+        headers: {
+          Optional: { schema: { type: "string" } },
+          Signature: { $ref: "#/components/headers/Target" },
+          Target: { required: true, schema: { type: "string" } },
+        },
+      },
       paths: {
         "/x": {
           post: {
@@ -480,6 +491,48 @@ describe("file uploads: what the description says", () => {
       0,
     ],
     [
+      "a file inside a string",
+      { type: "string", maxLength: 5, allOf: [binary] },
+      { contentType: "image/png" },
+      part(files("image/png")),
+      0,
+    ],
+    [
+      "a string and a file that both apply",
+      { allOf: [{ type: "string" }, { format: "binary" }] },
+      undefined,
+      part(files()),
+      0,
+    ],
+    [
+      "an annotated reference to a file that says nothing",
+      { description: "d", allOf: [{ title: "t" }] },
+      undefined,
+      part(files()),
+      0,
+    ],
+    [
+      "a UTF-8 charset",
+      { type: "string" },
+      { contentType: 'text/plain; charset="UTF-8"' },
+      part({ text: { contentType: 'text/plain; charset="UTF-8"' } }),
+      0,
+    ],
+    [
+      "a file with another charset",
+      binary,
+      { contentType: "text/csv; charset=iso-8859-1" },
+      part(files("text/csv; charset=iso-8859-1")),
+      0,
+    ],
+    [
+      "an optional header by reference",
+      binary,
+      { headers: { "X-A": { $ref: "#/components/headers/Optional" } } },
+      part(files()),
+      0,
+    ],
+    [
       "a type range",
       binary,
       { contentType: "image/*" },
@@ -549,12 +602,140 @@ describe("file uploads: what the description says", () => {
       binary,
       { headers: { "X-A": { required: true } } },
     ],
+    [
+      "a required header by reference",
+      binary,
+      { headers: { "X-A": { $ref: "#/components/headers/Signature" } } },
+    ],
+    [
+      "a header reference to nothing",
+      binary,
+      { headers: { "X-A": { $ref: "#/components/headers/None" } } },
+    ],
+    [
+      "text in another charset",
+      { type: "string" },
+      { contentType: "text/plain; charset=iso-8859-1" },
+    ],
+    [
+      "JSON in another charset",
+      { type: "object" },
+      { contentType: "application/json; charset=utf-16" },
+    ],
+    [
+      "a file that is encoded text",
+      { allOf: [binary, { contentEncoding: "base64" }] },
+      undefined,
+    ],
     ["an unknown style", { type: "string" }, { style: "pipeDelimited" }],
   ])("leaves out %s", (_name, schema, encoding) => {
     const result = field(schema, encoding);
     expect(result.field).toBeUndefined();
     expect(result.warnings).toHaveLength(1);
     expect(result.warnings[0]).toContain('"f"');
+  });
+
+  // The schema the agent is given, and not only the kind of part, must take
+  // the file: a constraint on the original string must not remain around it.
+  const accepts = (body: Json, values: Record<string, unknown>[]) => {
+    const operation = load({ [MULTIPART]: { schema: body } }).operations[0];
+    if (operation === undefined) throw new Error("not loaded");
+    const validator = new ArgumentValidator();
+    return values.map(
+      (value) => validator.check(operation, { body: value }).ok,
+    );
+  };
+  const str: Json = { type: "string" };
+  it.each<[string, Json, boolean, boolean]>([
+    ["string around a file", { ...str, allOf: [binary] }, false, false],
+    ["string beside a file", { allOf: [str, binary] }, false, false],
+    ["nested allOf", { ...str, allOf: [{ allOf: [binary] }] }, false, false],
+    [
+      "an enum beside a file",
+      { allOf: [binary, { enum: ["a"] }] },
+      false,
+      false,
+    ],
+    [
+      "string around alternatives",
+      { ...str, oneOf: [binary, { format: "uri" }] },
+      true,
+      false,
+    ],
+    [
+      "string beside alternatives",
+      { allOf: [str, { anyOf: [binary, { maxLength: 9 }] }] },
+      true,
+      false,
+    ],
+    [
+      "an alternative with no type",
+      { oneOf: [binary, { format: "uri" }] },
+      true,
+      false,
+    ],
+    ["an untyped file", { anyOf: [{ format: "binary" }, str] }, true, false],
+    ["an alternative of anything", { oneOf: [binary, true] }, true, false],
+    [
+      "an alternative the type excludes",
+      { ...str, oneOf: [binary, { type: "array", items: binary }] },
+      false,
+      false,
+    ],
+    [
+      "one or several",
+      {
+        oneOf: [
+          { ...str, allOf: [binary] },
+          { type: "array", items: binary },
+        ],
+      },
+      false,
+      true,
+    ],
+  ])("accepts a file: %s", (_name, schema, asText, asList) => {
+    const file = text("a");
+    expect(
+      accepts({ type: "object", properties: { f: schema } }, [
+        { f: file },
+        { f: "x" },
+        { f: [file] },
+        { f: { path: "/etc/passwd" } },
+      ]),
+    ).toEqual([true, asText, asList, false]);
+  });
+
+  it("accepts a list of files that allOf describes twice", () => {
+    const list = (items: Json): Json => ({ type: "array", items });
+    expect(
+      accepts(
+        {
+          type: "object",
+          properties: { f: { allOf: [list(binary), list(str)] } },
+        },
+        [{ f: [text("a")] }, { f: ["x"] }],
+      ),
+    ).toEqual([true, false]);
+  });
+
+  it("accepts a file that two parts of the body's allOf declare", () => {
+    const body = (f: Json): Json => ({
+      type: "object",
+      properties: { f, g: str },
+    });
+    for (const allOf of [
+      [body(str), body(binary)],
+      [body(binary), body(str)],
+    ])
+      expect(accepts({ allOf }, [{ f: text("a") }, { f: "x" }])).toEqual([
+        true,
+        false,
+      ]);
+    expect(
+      accepts({ anyOf: [{ allOf: [body(str), body(binary)] }, false] }, [
+        { f: text("a") },
+      ]),
+    ).toEqual([true]);
   });
 
   it("leaves out a field whose name a part cannot carry", () => {
@@ -655,6 +836,28 @@ describe("encodeMultipart", () => {
     expect(readMultipart(contentType, body).parts[0]?.contentType).toBe(
       "image/webp",
     );
+  });
+
+  it("sends text as UTF-8 only, and bytes in any charset", () => {
+    const contentType = "text/csv; charset=iso-8859-1";
+    for (const f of [file, field({ file: { contentTypes: [contentType] } })]) {
+      const given = f === file ? { contentType } : {};
+      expect(() => encode(f, { ...text("a", "é"), ...given })).toThrow(
+        "give the content as base64",
+      );
+      const sent = encode(f, {
+        filename: "a",
+        content: Buffer.from("é", "latin1").toString("base64"),
+        encoding: "base64",
+        ...given,
+      });
+      expect(readMultipart(sent.contentType, sent.body).parts[0]).toEqual({
+        name: "f",
+        filename: "a",
+        contentType,
+        data: Buffer.from([0xe9]),
+      });
+    }
   });
 
   it("draws another boundary when the content has the first one", () => {

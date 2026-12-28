@@ -3,9 +3,13 @@
 // own headers, or the call is refused.
 import * as fc from "fast-check";
 import { describe, expect, it } from "vitest";
-import { ArgumentError } from "../../src/executor/index.js";
+import { ArgumentError, ArgumentValidator } from "../../src/executor/index.js";
 import { encodeMultipart } from "../../src/executor/multipart.js";
-import type { FormField } from "../../src/openapi/index.js";
+import {
+  normalizeOpenApiDocument,
+  type FormField,
+} from "../../src/openapi/index.js";
+import type { Json } from "../../src/openapi/refs.js";
 import { readMultipart } from "../helpers/multipart.js";
 import { check, hostileString, RUNS, TIMEOUT_MS } from "./support.js";
 
@@ -182,6 +186,84 @@ describe("encodeMultipart: properties", () => {
             else expect(limited().body).toHaveLength(whole.body.length);
           },
         ),
+      );
+    },
+    TIMEOUT_MS,
+  );
+});
+
+/** Schemas that a file satisfies: strings, composed in any way around one. */
+const constraint = fc.constantFrom<Json>(
+  {},
+  { type: "string" },
+  { type: ["string", "null"] },
+  { maxLength: 5 },
+  { description: "d" },
+);
+const fileSchema: fc.Arbitrary<Json> = fc.letrec<{ file: Json }>((tie) => ({
+  file: fc.oneof(
+    { maxDepth: 4 },
+    fc.constantFrom<Json>(
+      { type: "string", format: "binary" },
+      { format: "binary" },
+      { type: "string", contentMediaType: "image/png" },
+    ),
+    fc
+      .tuple(constraint, tie("file"), constraint, fc.boolean())
+      .map(([around, file, beside, first]): Json => ({
+        ...(around as Record<string, Json>),
+        allOf: first ? [file, beside] : [beside, file],
+      })),
+    fc
+      .tuple(
+        constraint,
+        tie("file"),
+        fc.constantFrom("anyOf", "oneOf"),
+        fc.constantFrom<Json>(
+          { type: "string" },
+          { format: "uri" },
+          { type: "null" },
+        ),
+      )
+      .map(([around, file, key, other]): Json => ({
+        ...(around as Record<string, Json>),
+        [key]: [file, other],
+      })),
+  ),
+})).file;
+
+describe("file fields: properties", () => {
+  it(
+    "accept a file, however the schema is composed",
+    async () => {
+      await check(
+        fc.property(fileSchema, (schema) => {
+          const operation = normalizeOpenApiDocument({
+            openapi: "3.1.0",
+            info: { title: "t", version: "1" },
+            paths: {
+              "/x": {
+                post: {
+                  operationId: "x",
+                  requestBody: {
+                    content: {
+                      "multipart/form-data": {
+                        schema: { type: "object", properties: { f: schema } },
+                      },
+                    },
+                  },
+                  responses: {},
+                },
+              },
+            },
+          }).operations[0];
+          expect(operation?.requestBody?.form?.[0]?.part?.file).toBeDefined();
+          if (operation === undefined) return;
+          const f = { filename: "a", content: "x", encoding: "text" };
+          expect(
+            new ArgumentValidator().check(operation, { body: { f } }),
+          ).toMatchObject({ ok: true });
+        }),
       );
     },
     TIMEOUT_MS,

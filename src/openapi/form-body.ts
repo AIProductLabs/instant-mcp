@@ -8,6 +8,8 @@
 import { isPartName } from "./media-type.js";
 import {
   COMPOSITION,
+  conjuncts,
+  mergeDeclarations,
   PartReader,
   partTypes,
   type MultipartRules,
@@ -115,7 +117,7 @@ function multipartEncoding(
       ? encoding[name]
       : undefined;
   const entry = isObject(raw) ? raw : {};
-  const read = partTypes(entry);
+  const read = partTypes(entry, rules.resolve);
   if ("reason" in read) return { ok: false, reason: read.reason };
   const part = new PartReader(read.types, rules.untypedIsFile);
   const styled =
@@ -247,16 +249,6 @@ function fieldSchema(
   return how.part.takesFiles ? file : narrow(schema, how.allowed);
 }
 
-/** A body schema and what `allOf` adds to it: all of it always applies. */
-function conjuncts(schema: JsonSchema): SchemaObject[] {
-  if (typeof schema === "boolean") return [];
-  const all = schema["allOf"];
-  return [
-    schema,
-    ...(Array.isArray(all) ? (all as JsonSchema[]).flatMap(conjuncts) : []),
-  ];
-}
-
 function requiredNames(part: SchemaObject): string[] {
   const list = part["required"];
   return Array.isArray(list)
@@ -328,7 +320,8 @@ class FieldReader {
           ? how.reason
           : how.style === "deepObject"
             ? 'style "deepObject" is defined only for an object of plain values'
-            : "the description defines no encoding for its nested value",
+            : (how.part?.reason ??
+              "the description defines no encoding for its nested value"),
       );
     return part;
   }
@@ -443,7 +436,8 @@ export function formBody(
   multipart?: MultipartRules,
 ): FormBody {
   // A `readOnly` property is not required in a request.
-  const source = requestSchema(inlined);
+  const request = requestSchema(inlined);
+  const source = multipart === undefined ? request : mergeDeclarations(request);
   const bodyType = asObject(source)?.["type"];
   if (
     typeof source === "boolean" ||

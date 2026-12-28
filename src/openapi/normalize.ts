@@ -801,6 +801,7 @@ function normalizeRequestBody(
           // Swagger 2.0 has a `collectionFormat` here, written as a style.
           styles: ctx.swagger2 || !ctx.openapi30,
           untypedIsFile: !ctx.openapi30,
+          resolve: (value) => derefObject(ctx.root, value),
         })
       : formBody(schema, encoding);
   const finish = (type: BodyType, form: FormBody): NormalizedRequestBody => {

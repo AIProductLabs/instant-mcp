@@ -7,9 +7,10 @@ import {
   isJsonType,
   isPartType,
   isTypeRange,
+  isUtf8Type,
   typeMatches,
 } from "./media-type.js";
-import { isObject, type Json } from "./refs.js";
+import { isObject, UnsupportedConstructError, type Json } from "./refs.js";
 import { quote } from "./sanitize.js";
 import type { FormPart, JsonSchema } from "./types.js";
 
@@ -30,6 +31,8 @@ export interface MultipartRules {
   readonly styles: boolean;
   /** A schema that says nothing is a binary file (OpenAPI 3.1). */
   readonly untypedIsFile: boolean;
+  /** Follows a reference in the description. */
+  readonly resolve: (value: Json) => Json;
 }
 
 const ANNOTATIONS: ReadonlySet<string> = new Set([
@@ -43,6 +46,14 @@ const ANNOTATIONS: ReadonlySet<string> = new Set([
   "$comment",
   "contentMediaType",
 ]);
+
+const STRUCTURE = [
+  "properties",
+  "patternProperties",
+  "additionalProperties",
+  "items",
+  "prefixItems",
+];
 
 const has = (schema: SchemaObject, keys: readonly string[]): boolean =>
   keys.some((key) => Object.hasOwn(schema, key));
@@ -62,6 +73,141 @@ function isFile(schema: SchemaObject): boolean {
   // OpenAPI 3.1: bytes that are not encoded. JSON in a string is text.
   const media = schema["contentMediaType"];
   return typeof media === "string" && !isJsonType(media);
+}
+
+/** A schema and what `allOf` adds to it: all of it always applies. */
+export function conjuncts(schema: JsonSchema): SchemaObject[] {
+  if (typeof schema === "boolean") return [];
+  const all = schema["allOf"];
+  return [
+    schema,
+    ...(Array.isArray(all) ? (all as JsonSchema[]).flatMap(conjuncts) : []),
+  ];
+}
+
+const ALTERNATIVES = ["anyOf", "oneOf"] as const;
+const SCALARS = ["string", "number", "boolean"];
+
+function alternatives(schema: SchemaObject): JsonSchema[] {
+  return ALTERNATIVES.flatMap((key) =>
+    Array.isArray(schema[key]) ? (schema[key] as JsonSchema[]) : [],
+  );
+}
+
+/** True when the schema is a file, or one of its alternatives is. */
+function mayBeFile(schema: JsonSchema): boolean {
+  return conjuncts(schema).some(
+    (part) => isFile(part) || alternatives(part).some(mayBeFile),
+  );
+}
+
+/** The types all of a schema's conjuncts allow; undefined when none says. */
+function commonTypes(schema: JsonSchema): readonly unknown[] | undefined {
+  return conjuncts(schema)
+    .map(typesOf)
+    .reduce(
+      (common, types) =>
+        common === undefined || types === undefined
+          ? (common ?? types)
+          : common.filter((type) => types.includes(type)),
+      undefined,
+    );
+}
+
+/**
+ * Moves the type that is written next to alternatives into them. A file
+ * becomes an object, so `type: string` around it would refuse every file; and
+ * an alternative that names no type would accept the file's object too.
+ */
+function typeAlternatives(
+  schema: JsonSchema,
+  types: readonly unknown[] | undefined,
+): JsonSchema {
+  if (typeof schema === "boolean") return schema;
+  const out: Record<string, unknown> = { ...schema };
+  if (types !== undefined) delete out["type"];
+  if (Array.isArray(schema["allOf"]))
+    out["allOf"] = (schema["allOf"] as JsonSchema[]).map((part) =>
+      typeAlternatives(part, types),
+    );
+  for (const key of ALTERNATIVES) {
+    const list = schema[key];
+    if (!Array.isArray(list) || !(list as JsonSchema[]).some(mayBeFile))
+      continue;
+    out[key] = (list as JsonSchema[]).map((item): JsonSchema => {
+      if (item === false) return item;
+      // A file is a string, whether or not it says so.
+      if (conjuncts(item).some(isFile) && commonTypes(item) === undefined)
+        return types?.includes("string") === false ? false : item;
+      const own = commonTypes(item);
+      if (own !== undefined)
+        // A type the schema around it excludes can never be given.
+        return types === undefined ||
+          own.length === 0 ||
+          own.some((type) => types.includes(type))
+          ? item
+          : false;
+      const structured = conjuncts(item).some(
+        (part) =>
+          has(part, STRUCTURE) ||
+          (types === undefined && alternatives(part).length > 0),
+      );
+      return structured
+        ? item
+        : { ...(item === true ? {} : item), type: types ?? SCALARS };
+    });
+  }
+  return out;
+}
+
+/** Lists that all apply: each gets what the others say of its items. */
+function mergeItems(schema: JsonSchema): JsonSchema {
+  const items = conjuncts(schema).flatMap((part) =>
+    isObject(part["items"]) ? [part["items"] as JsonSchema] : [],
+  );
+  if (items.length < 2) return schema;
+  const visit = (part: JsonSchema): JsonSchema =>
+    typeof part === "boolean"
+      ? part
+      : {
+          ...part,
+          ...(isObject(part["items"]) && { items: { allOf: items } }),
+          ...(Array.isArray(part["allOf"]) && {
+            allOf: (part["allOf"] as JsonSchema[]).map(visit),
+          }),
+        };
+  return visit(schema);
+}
+
+/**
+ * The body schema with every field that several parts of an `allOf` declare
+ * described the same way in each: by all of them.
+ */
+export function mergeDeclarations(schema: JsonSchema): JsonSchema {
+  if (typeof schema === "boolean") return schema;
+  const found = new Map<string, JsonSchema[]>();
+  for (const part of conjuncts(schema))
+    if (isObject(part["properties"]))
+      for (const [name, value] of Object.entries(part["properties"]))
+        found.set(name, [...(found.get(name) ?? []), value as JsonSchema]);
+  const visit = (part: JsonSchema): JsonSchema => {
+    if (typeof part === "boolean") return part;
+    const out: Record<string, unknown> = { ...part };
+    if (isObject(part["properties"]))
+      out["properties"] = Object.fromEntries(
+        Object.entries(part["properties"]).map(([name, value]) => {
+          const all = found.get(name) ?? [];
+          return [name, all.length > 1 ? { allOf: all } : value];
+        }),
+      );
+    if (Array.isArray(part["allOf"]))
+      out["allOf"] = (part["allOf"] as JsonSchema[]).map(visit);
+    for (const key of ALTERNATIVES)
+      if (Array.isArray(part[key]))
+        out[key] = (part[key] as JsonSchema[]).map(mergeDeclarations);
+    return out;
+  };
+  return visit(schema);
 }
 
 function fileSchema(
@@ -120,18 +266,26 @@ function fileSchema(
 /** The media types an Encoding Object lists, or why the field cannot be sent. */
 export function partTypes(
   entry: Readonly<Record<string, Json>>,
+  resolve: (value: Json) => Json,
 ): { types: readonly string[] | undefined } | { reason: string } {
   const { contentType, headers } = entry;
   if (isObject(headers)) {
-    for (const [name, header] of Object.entries(headers))
-      if (
-        name.toLowerCase() !== "content-type" &&
-        isObject(header) &&
-        header["required"] === true
-      )
+    for (const [name, raw] of Object.entries(headers)) {
+      if (name.toLowerCase() === "content-type") continue;
+      let header: Json;
+      try {
+        header = resolve(raw);
+      } catch (error) {
+        if (!(error instanceof UnsupportedConstructError)) throw error;
+        return {
+          reason: `the part header ${quote(name)} of its encoding cannot be read: ${error.message}`,
+        };
+      }
+      if (isObject(header) && header["required"] === true)
         return {
           reason: `its encoding requires the part header ${quote(name)}, which is not supported`,
         };
+    }
   }
   if (contentType === undefined) return { types: undefined };
   const types =
@@ -197,12 +351,24 @@ export class PartReader {
     };
   }
 
-  /** The one type every part has, when the description says so. */
+  /** Why a schema of this field was not taken. */
+  get reason(): string {
+    const other = this.types?.find((type) => !isUtf8Type(type));
+    return other === undefined
+      ? "the description defines no encoding for its value in a multipart body"
+      : `its encoding has contentType ${quote(other)}, and text is sent as UTF-8 only`;
+  }
+
+  /**
+   * True when the description gives no type, or one that passes the test and
+   * whose text is UTF-8.
+   */
   private single(test: (type: string) => boolean): boolean {
     const { types } = this;
     return (
       types === undefined ||
-      (types.length === 1 && types.every((t) => isPartType(t) && test(t)))
+      (types.length === 1 &&
+        types.every((t) => isPartType(t) && isUtf8Type(t) && test(t)))
     );
   }
 
@@ -249,21 +415,38 @@ export class PartReader {
   }
 
   private read(
-    schema: JsonSchema,
+    source: JsonSchema,
     inList: boolean,
     composed: boolean,
   ): JsonSchema | undefined {
-    if (typeof schema === "boolean") return schema ? schema : undefined;
-    if (isFile(schema))
-      return Object.hasOwn(schema, "contentEncoding")
+    if (typeof source === "boolean") return source ? source : undefined;
+    // What is a file is decided by everything that applies, and the file's
+    // schema replaces all of it: it describes a string, not the object.
+    const all = conjuncts(source);
+    const common = commonTypes(source);
+    // The outermost annotation wins.
+    const merged = (): SchemaObject =>
+      Object.assign({}, ...[...all].reverse()) as SchemaObject;
+    if (all.some(isFile))
+      return (common !== undefined && !common.includes("string")) ||
+        all.some((part) => has(part, ["contentEncoding", ...STRUCTURE]))
         ? undefined
-        : this.takeFile(schema);
+        : this.takeFile(merged());
     if (
       this.untypedIsFile &&
       !composed &&
-      Object.keys(schema).every((key) => ANNOTATIONS.has(key))
+      all.every((part) =>
+        Object.keys(part).every(
+          (key) => key === "allOf" || ANNOTATIONS.has(key),
+        ),
+      )
     )
-      return this.takeFile(schema);
+      return this.takeFile(merged());
+    const schema = (
+      mayBeFile(source) && (common?.includes("string") ?? true)
+        ? typeAlternatives(source, common)
+        : mergeItems(source)
+    ) as SchemaObject;
     // Text in an encoding needs a header that says so, which is deprecated.
     if (Object.hasOwn(schema, "contentEncoding")) return undefined;
 
