@@ -133,18 +133,18 @@ GraphQL.
 | XSD | Input schema |
 | --- | --- |
 | `sequence`, `all` | An object, closed. The order is not the agent's concern: the writer uses the schema's. |
-| `minOccurs`, `maxOccurs` | Required or not; an array when more than one is allowed |
+| `minOccurs`, `maxOccurs` | Required or not; an array when more than one is allowed, with the limits as `minItems` and `maxItems` |
 | `choice` | Each branch is optional, and the description says that one is given. The writer refuses two, or none when one is needed. |
-| `extension`, `restriction` | The fields of the base, then its own |
+| `extension` of a complex type | The fields of the base, then its own |
+| `restriction` of a complex type | Its own elements **in place of** the base's, since a restriction states again what it keeps. Attributes are inherited, except one it states again or prohibits. With `simpleContent`, the base's text with the limits of both. |
 | `group`, `attributeGroup` | Their content |
 | Attribute | A field with the attribute's name; `<name>_attribute` when an element has that name |
 | Text beside attributes | The field `value` |
 | Simple types | String, boolean, or integer up to 32 bits. `long`, `integer` and `decimal` are strings of digits, so that no id or amount is rounded. |
-| `enumeration`, `length`, `minLength`, `maxLength`, `minInclusive`, `maxInclusive` | The JSON Schema keyword |
-| `pattern` | Added to the description. XSD's expressions are not JavaScript's. |
+| Limits on a value | See [Limits on a value](#limits-on-a-value) |
 | `list` | An array |
 | `fixed` | Written by the writer, and not shown |
-| `nillable` | `null` is accepted, and written as `xsi:nil="true"` |
+| `nillable` | `null` is accepted, and written as `xsi:nil="true"` with the required `fixed` attributes. **Not when the type has a required attribute that is not `fixed`**: `null` has no place for its value and the element would be invalid. Then only a full value is accepted, and `validate` says so. |
 | Recursion, and a type used twice | `$defs` with a local `$ref`, as for GraphQL |
 | `documentation` | The description, cleaned as other text from an upstream is |
 
@@ -154,9 +154,30 @@ a repeated `choice` or `sequence` of several elements, and two elements of one n
 - In a part that can be left out, that part is not offered, and `validate` lists it.
 - In a required part, the operation is unusable, and the message names the part.
 
-A type that others extend, and that is not abstract, is offered as itself: the agent cannot
+A type that others derive from, and that is not abstract, is offered as itself: the agent cannot
 send a derived one. `validate` says so. A substitution group is offered as its head element, unless
 that is abstract.
+
+### Limits on a value
+
+A JSON Schema keyword is used only where it means the same as the XSD one. `minimum` does nothing to a
+string, and a `long` or a `decimal` is a string here. So the executor checks the other limits itself, after
+the input schema and before anything is sent. A value that breaks one is `invalid-arguments`.
+
+| Limit | Checked by |
+| --- | --- |
+| `enumeration` | The keyword `enum` |
+| `length`, `minLength`, `maxLength` on text | `minLength`, `maxLength` |
+| The same on a `list` | `minItems`, `maxItems` |
+| The same on `base64Binary` and `hexBinary` | The executor, which counts bytes and not characters |
+| `minInclusive`, `maxInclusive`, `minExclusive`, `maxExclusive` on an integer up to 32 bits, `float` or `double` | `minimum`, `maximum`, `exclusiveMinimum`, `exclusiveMaximum` |
+| The same on `long`, `integer`, `decimal` and the types made from them | The executor. It compares the digits as text, never as a floating-point number, so nothing is rounded. |
+| The range of a built-in type, such as `unsignedLong` or `nonNegativeInteger` | As the two rows above |
+| `totalDigits`, `fractionDigits` | The executor |
+| `pattern`, and a range on a date, a time or a duration | **Not checked.** The service decides. XSD's expressions are not JavaScript's, and dates without a time zone have no full order. |
+
+Every limit that the input schema does not carry is in the field's description, also when the executor
+checks it, so that the agent knows it before the call.
 
 **Size.** The limits of GraphQL hold: 256 KiB and 64 levels for an input schema. None of the services
 tried reached the first; the largest was 78 KB, eBay's `AddOrder`. That is still far too much for a
@@ -172,7 +193,8 @@ One `POST` to `api.soap.url`:
 | Action | `SOAPAction: "…"`, sent also when empty | In `Content-Type`; left out when empty |
 | Envelope namespace | `http://schemas.xmlsoap.org/soap/envelope/` | `http://www.w3.org/2003/05/soap-envelope` |
 
-- Arguments are checked against the input schema first. Nothing is sent when they do not fit.
+- Arguments are checked against the input schema and the other [limits](#limits-on-a-value) first.
+  Nothing is sent when they do not fit.
 - **The envelope is built from the schema and the arguments.** Every name comes from the snapshot. An
   argument is only ever the text of an element or an attribute, written by the escaping of #290, and
   a character XML cannot carry is refused.
@@ -200,12 +222,13 @@ often is wrong: Workday's is the word `Human_Resources`, and the VAT service's i
 The conversion is that of #291, with these additions:
 
 - **Lists come from the schema.** An element that may repeat is always an array, also when there is one.
-  For a type that others extend, it is an array when it may repeat in any of them.
+  For a type that others derive from, it is an array when it may repeat in any of them.
 - **The result starts inside the answer's element**, so a path is `CountryInfo.Languages.tLanguage[].sName`
   and not `Envelope.Body.…`. `select`, `omit` and `maxBytes` work, and `validate` checks the paths
   against the schema.
 - **Values stay text.** `007` is `"007"`, as in #291.
-- `xsi:nil="true"` is `null`.
+- `xsi:nil="true"` is `null`. An element that also has other attributes is an object with them and
+  `"@nil": "true"`, so that they are not lost.
 - `response.xmlToJson` is refused, because the answer is always converted.
 - SOAP headers of the answer are dropped.
 
@@ -311,7 +334,8 @@ The fixtures and the public services are in [plan.md](plan.md#fixtures-and-the-r
 - **FR-004**: An operation MUST be a write unless its entry says `access: read`, and MUST be a tool only
   when it is a read or has `allowWrite: true`.
 - **FR-005**: What a schema says and the input cannot express MUST be left out with a warning, or make the
-  operation unusable. It MUST NOT be offered as something else.
+  operation unusable. It MUST NOT be offered as something else. A limit on a value that is not checked
+  before the call MUST be in the description.
 - **FR-006**: Every element and attribute name in an envelope MUST come from the snapshot. A value MUST be
   escaped, and one XML cannot carry MUST be refused.
 - **FR-007**: A `Fault` in the envelope's namespace MUST be an error whatever the status.
@@ -320,6 +344,8 @@ The fixtures and the public services are in [plan.md](plan.md#fixtures-and-the-r
 - **FR-010**: Secrets MUST be redacted in faults and results, also in their XML-escaped form, and a header
   that carries a credential MUST NOT be offered to the agent.
 - **FR-011**: The calls MUST ship with a how-to guide that shows a complete configuration.
+- **FR-012**: A limit MUST be checked by a JSON Schema keyword only where the keyword applies to the type
+  the input has. A range or a number of digits on a number held as text MUST be checked without rounding.
 
 ## Decisions for the reviewer
 

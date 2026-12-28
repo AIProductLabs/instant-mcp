@@ -54,6 +54,8 @@ before descriptions. Services with a SOAP 1.1 and a 1.2 port are counted once.
 - **The address needs its own key.** `api.baseUrl` drops the final `/` of PayPal's address.
 - **`xs:list` of an enumeration, and `decimal` with no fraction digits**, were wrong in the first
   run of P3 and were found by the check against the schemas. That check belongs in the tests.
+- **Limits are common on numbers held as text.** Workday's schema has 126 lower bounds and 190 limits on
+  digits, all on `decimal`. ONVIF limits the bytes of `hexBinary`, and Bing Ads the range of a duration.
 - **The choice of sign-in reaches fewer services than expected.** Four of the five large ones have a
   header of their own.
 
@@ -62,9 +64,12 @@ before descriptions. Services with a SOAP 1.1 and a 1.2 port are counted once.
 - No service with a sign-in was called. For the five large services only the files were read.
 - No internal enterprise service was tried. The ten are public and may be tidier or larger than those.
 - WS-Security, `xsi:nil`, the snapshot, imports from another origin and the configuration were not
-  prototyped. Neither were strings for `long` and `decimal`: the prototype used numbers.
+  prototyped. Neither were strings for `long` and `decimal`, nor the checks of their limits: the prototype
+  used numbers.
 - For P3, `any` was removed from eBay's schemas, because libxml2 refuses them as ambiguous. The writer
   never sends it.
+- No schema tried restricts a complex type or has a nillable element with a required attribute, so those
+  rules come from the XSD specification alone.
 - Memory was not measured. Reading eBay's 3.9 MB took 1.6 seconds with the download, once, on one
   machine.
 - Whether an agent uses these tools well was not tested.
@@ -75,7 +80,8 @@ before descriptions. Services with a SOAP 1.1 and a 1.2 port are counted once.
 then needs no new download, and what the operator approved is what the service published.
 
 **One small model between XSD and its three uses**: the input schema, the writer and the list rule. Order,
-namespaces and occurrence are read from it, so the three cannot disagree.
+namespaces, occurrence and limits are read from it, so the three cannot disagree. A limit that JSON
+Schema cannot check stays in the model, and the executor checks it.
 
 **The writer shares the escaping of `src/executor/xml.ts`, not its template.** The template is fixed at
 load. This writer walks the schema and the arguments together.
@@ -104,6 +110,12 @@ load. This writer walks the schema and the arguments together.
 
 - A WSDL with a SOAP 1.1 and a 1.2 port, two imported schemas and one included, and an import cycle.
 - One schema for each row of "From XSD to the tool's input", and one for each refusal.
+- A restriction of a complex type that drops an optional element, narrows a list, and keeps, changes and
+  prohibits an attribute.
+- Each row of "Limits on a value", with a value on both sides of the limit: `-1` for a `decimal` from 0, a
+  `long` above 2^53 next to its bound, and a `base64Binary` whose bytes fit and whose characters do not.
+- A nillable element with no attribute, with a required one, and with a required `fixed` one, in the input
+  and in the answer.
 - An rpc/encoded service, a WSDL 2.0 file, a file without a `service`, and overloaded names.
 - Imports from another origin, from a private address, with a redirect, with a `DOCTYPE`, and over
   each limit.
