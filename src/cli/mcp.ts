@@ -684,7 +684,7 @@ function refreshLines(
       );
       if (text.hiddenOnly)
         lines.push(
-          `  The two differ only in characters that are not shown (control, bidi or zero-width characters, or white space).`,
+          `  The two differ only in characters that are not shown (control, bidi, zero-width or tag characters, or white space).`,
         );
     }
     if (schemaChanged)

@@ -3,14 +3,24 @@
 // can hide or reorder text.
 
 // C0/C1 controls except tab and newline, bidi embeddings/overrides/isolates,
-// zero-width characters, and the BOM.
+// zero-width characters, the BOM, and Unicode's tag characters. Tags spell
+// ASCII text that most programs do not show and a model can read. The flags of
+// regions (Scotland's, for example) are written with them and lose them too,
+// leaving a black flag: keeping tags after U+1F3F4 would let any text through.
+const UNSAFE_NAME_CHARS =
+  // eslint-disable-next-line no-control-regex
+  /[\u0000-\u001F\u007F-\u009F\u200B-\u200F\u202A-\u202E\u2060-\u2069\uFEFF\u{E0000}-\u{E007F}]/u;
+
+// The same but for tab and newline, and with surrogates that are not part of a
+// pair: removing a character from between two of them would join them, and the
+// pair could be a tag character.
 const UNSAFE_CHARS =
   // eslint-disable-next-line no-control-regex
-  /[\u0000-\u0008\u000B-\u001F\u007F-\u009F\u200B-\u200F\u202A-\u202E\u2060-\u2069\uFEFF]/g;
+  /[\u0000-\u0008\u000B-\u001F\u007F-\u009F\u200B-\u200F\u202A-\u202E\u2060-\u2069\uFEFF\uD800-\uDFFF\u{E0000}-\u{E007F}]/gu;
 
-/** True when a name (not prose) contains any control, bidi, or zero-width character. */
+/** True when a name (not prose) contains any control, bidi, zero-width, or tag character. */
 export function hasUnsafeNameChars(value: string): boolean {
-  return /[\t\n]/.test(value) || new RegExp(UNSAFE_CHARS.source).test(value);
+  return UNSAFE_NAME_CHARS.test(value);
 }
 
 export const MAX_SUMMARY_LENGTH = 256;
