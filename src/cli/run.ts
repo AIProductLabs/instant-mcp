@@ -163,7 +163,10 @@ import {
   credentialInUrlWarning,
   missingHeaderWarnings,
 } from "./header-check.js";
-import { responsePathWarnings } from "./response-check.js";
+import {
+  describedCallWarnings,
+  responsePathWarnings,
+} from "./response-check.js";
 import { readVersion } from "./version.js";
 
 export interface CliIo {
@@ -381,7 +384,9 @@ Exits non-zero if anything is invalid. For a configuration with api.mcp, the
 snapshot of the MCP server's tools is read in place of an OpenAPI document,
 and the server is not contacted. For one with api.graphql, the schema
 snapshot and your document are read, each operation is validated against the
-snapshot, and the endpoint is not contacted.
+snapshot, and the endpoint is not contacted. A configuration whose operations
+have a request has no other file: each request is checked, and the API is not
+contacted.
 
 Each tool is listed with the size of its entry in the tools/list result an MCP
 client receives, in bytes, and the approximate number of tokens that takes in
@@ -639,6 +644,9 @@ it still validates, which of its variables' types changed, and which fields
 it selects became deprecated or changed type; other changes are counted.
 --write saves the new snapshot and sets api.graphql.sha256; your document
 and the operations are never changed.
+
+A configuration whose operations have a request has no description, so there
+is nothing to download and refresh says so.
 
 Options:
   -c, --config <path>             Configuration file (YAML or JSON)
@@ -2328,6 +2336,18 @@ async function load(
       io.stderr(`instant-mcp ${command}: ${message}\n`);
       return { failed: [{ code: "graphql-upstream-not-managed", message }] };
     }
+    // Nor calls described by hand: a builder must not write a request.
+    if (
+      manage &&
+      config.api.mcp === undefined &&
+      config.api.graphql === undefined &&
+      config.api.openapi === undefined
+    ) {
+      const message =
+        "a configuration whose operations have a request cannot be served with --manage: the calls are the ones you wrote, which the manager does not write. Run it with serve --config";
+      io.stderr(`instant-mcp ${command}: ${message}\n`);
+      return { failed: [{ code: "described-calls-not-managed", message }] };
+    }
     // A keychain entry is looked for now, as a credential's variable is
     // when the file is read: a server that cannot call the API does not
     // start. Nothing touches a keychain unless the configuration names one.
@@ -2495,6 +2515,10 @@ async function validate(
   for (const line of responsePathWarnings(config, runtime.description)) {
     out.warn({ code: "response-path-unmatched", message: line });
     io.stderr(`instant-mcp validate: warning: ${line}\n`);
+  }
+  for (const { code, message } of describedCallWarnings(config)) {
+    out.warn({ code, message });
+    io.stderr(`instant-mcp validate: warning: ${message}\n`);
   }
   const inUrl = credentialInUrlWarning(config);
   if (inUrl !== undefined) {

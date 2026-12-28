@@ -841,7 +841,9 @@ describe("a custom Content-Type", () => {
   });
 });
 
-describe("large collections", () => {
+// The default limit of 5 seconds is too close to what linear work takes on a
+// busy CI machine with coverage.
+describe("large collections", { timeout: 30_000 }, () => {
   const range = (n: number) => Array.from({ length: n }, (_, i) => i);
 
   // Each took time that grew with the square of the size: minutes here.
@@ -893,12 +895,14 @@ describe("large collections", () => {
     expect(convertCollection(root).operations).toBe(1);
   });
 
+  // Large enough that comparing the whole value at every place takes longer
+  // than the limit: at a third of this size that took only 5 seconds.
   it("looks for a long value in a text that almost holds it everywhere", () => {
-    const value = `${"a".repeat(500_000)}b`;
+    const value = `${"a".repeat(1_500_000)}b`;
     const root = parseCollection(
       JSON.stringify(
         collection(
-          [request("A", "h/a", { description: "a".repeat(1_000_000) })],
+          [request("A", "h/a", { description: "a".repeat(3_000_000) })],
           { variable: [{ key: "v", value }] },
         ),
       ),

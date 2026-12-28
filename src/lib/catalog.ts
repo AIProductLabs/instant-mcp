@@ -115,7 +115,8 @@ function isOperation(value: unknown): value is Operation {
  *
  * `description` must be the object `loadApiDescription` returned or, for a
  * configuration with `api.mcp`, the one `loadToolSnapshot` returned (with
- * `api.graphql`, `loadGraphqlOperations`). Throws
+ * `api.graphql`, `loadGraphqlOperations`; with operations that have a
+ * `request`, `loadDescribedOperations`). Throws
  * `CatalogError` (code `invalid-catalog`, one line per problem in `issues`)
  * when the configuration cannot be applied to the description: an operationId
  * that is not in it, two operations with one tool name, or an operation no

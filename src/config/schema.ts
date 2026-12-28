@@ -316,6 +316,396 @@ const operationResponse = z
   )
   .optional();
 
+const envVarName = z
+  .string({ error: "must be an environment variable name" })
+  .regex(ENV_VAR_NAME, {
+    error: "must be a valid environment variable name (letters, digits, _)",
+  });
+
+const headerName = z
+  .string({ error: "must be an HTTP header name" })
+  .regex(HEADER_NAME, { error: "must be a valid HTTP header name" })
+  .refine((v) => !RESERVED_HEADERS.has(v.toLowerCase()), {
+    error: "must not be a header managed by the HTTP client",
+  });
+
+/**
+ * Headers sent with every API request. The name is the key, so an error names
+ * the header by its path and never quotes the value. That a name is not the
+ * one `credentials` uses is checked by the loader, which sees both sections.
+ */
+const fixedHeaderName = z
+  .string()
+  .regex(HEADER_NAME, { error: "must be a valid HTTP header name" })
+  .max(MAX_HEADER_NAME_LENGTH, { error: "is too long" });
+
+/** Refuses the names a mapping of headers must not have. */
+function fixedHeaderIssues(
+  value: Readonly<Record<string, unknown>>,
+  ctx: z.core.$RefinementCtx,
+): void {
+  const seen = new Set<string>();
+  for (const name of Object.keys(value)) {
+    const lower = name.toLowerCase();
+    const message =
+      lower === "authorization"
+        ? "must not be set here; use the credentials section, which keeps the secret out of this file"
+        : RESERVED_HEADERS.has(lower) || OWN_HEADERS.has(lower)
+          ? "must not be a header managed by the HTTP client"
+          : seen.has(lower)
+            ? "is given twice; header names do not differ by case"
+            : undefined;
+    seen.add(lower);
+    if (message !== undefined)
+      ctx.addIssue({ code: "custom", path: [name], message });
+  }
+}
+
+const fixedHeaders = z
+  .record(
+    fixedHeaderName,
+    z
+      .string({ error: "must be a string; write a number or a date in quotes" })
+      .max(2048, { error: "is too long" })
+      .regex(FIXED_HEADER_VALUE, {
+        error:
+          "must be printable ASCII without line breaks, not empty, and with no space at either end",
+      })
+      .describe(
+        "The value sent in the header named by the key. It is not a secret: use credentials for one.",
+      ),
+    { error: "must be a mapping of header names to strings" },
+  )
+  .superRefine(fixedHeaderIssues);
+
+/** The methods a `request` can have. */
+export const REQUEST_METHODS = [
+  "GET",
+  "HEAD",
+  "POST",
+  "PUT",
+  "PATCH",
+  "DELETE",
+] as const;
+
+/** What an input of a `request` can be. */
+export const INPUT_TYPES = [
+  "string",
+  "integer",
+  "number",
+  "boolean",
+  "array",
+  "object",
+] as const;
+
+/** The name of an input, as it is written between the braces. */
+const INPUT_NAME = /^[A-Za-z0-9_][A-Za-z0-9_.-]{0,63}$/;
+
+/** What to say of `text: {text}`, which YAML reads as a mapping. */
+export const UNQUOTED_REFERENCE =
+  'must be written in quotes, as "{name}": without them YAML reads a mapping, not an input';
+
+/** True for what YAML makes of `{name}` without quotes: one key, no value. */
+export function isUnquotedReference(value: unknown): boolean {
+  if (typeof value !== "object" || value === null || Array.isArray(value))
+    return false;
+  const values: unknown[] = Object.values(value);
+  return values.length === 1 && values[0] === null;
+}
+
+// A number would be sent as YAML read it: 1.10 as 1.1.
+const requestText = z.string({
+  error: (issue) =>
+    isUnquotedReference(issue.input)
+      ? UNQUOTED_REFERENCE
+      : "must be a string; write a number, true or false in quotes",
+});
+
+const requestLength = z
+  .number({ error: "must be a number" })
+  .int({ error: "must be an integer" })
+  .nonnegative({ error: "must not be negative" });
+
+const jsonSchemaMapping = z
+  .record(z.string(), z.unknown(), {
+    error: "must be a JSON Schema, written as a mapping",
+  })
+  .meta({ additionalProperties: true });
+
+const MAX_ENUM_TEXT_LENGTH = 1024;
+
+/** The keys of an input that `schema` stands in place of. */
+const SHORT_INPUT_KEYS = [
+  "type",
+  "enum",
+  "format",
+  "pattern",
+  "minimum",
+  "maximum",
+  "minLength",
+  "maxLength",
+  "items",
+] as const;
+
+/** The types a limit means something for. */
+const LIMIT_TYPES: Readonly<
+  Partial<Record<(typeof SHORT_INPUT_KEYS)[number], readonly string[]>>
+> = {
+  pattern: ["string"],
+  minLength: ["string"],
+  maxLength: ["string"],
+  minimum: ["integer", "number"],
+  maximum: ["integer", "number"],
+  items: ["array"],
+};
+
+const requestInput = z
+  .strictObject(
+    {
+      type: z
+        .enum(INPUT_TYPES, {
+          error: `must be one of ${INPUT_TYPES.join(", ")}`,
+        })
+        .optional()
+        .describe("What the agent gives. Required unless schema is set."),
+      description: z
+        .string({ error: "must be a string" })
+        .optional()
+        .describe("What the input is, for the agent."),
+      enum: z
+        .array(
+          z.union(
+            [
+              z.string().max(MAX_ENUM_TEXT_LENGTH, { error: "is too long" }),
+              z.number(),
+              z.boolean(),
+            ],
+            { error: "must be a string, a number, or true or false" },
+          ),
+          { error: "must be a list of values" },
+        )
+        .min(1, { error: "must list at least one value" })
+        .optional()
+        .describe("The only values accepted."),
+      format: z
+        .string({ error: "must be a string" })
+        .optional()
+        .describe("A hint for the agent, such as date. It is not checked."),
+      pattern: z
+        .string({ error: "must be a regular expression, as a string" })
+        .optional()
+        .describe("A regular expression a string must match."),
+      minimum: z
+        .number({ error: "must be a number" })
+        .optional()
+        .describe("The smallest number accepted."),
+      maximum: z
+        .number({ error: "must be a number" })
+        .optional()
+        .describe("The largest number accepted."),
+      minLength: requestLength
+        .optional()
+        .describe("The fewest characters a string may have."),
+      maxLength: requestLength
+        .optional()
+        .describe("The most characters a string may have."),
+      items: jsonSchemaMapping
+        .optional()
+        .describe("The JSON Schema of each entry of an array."),
+      optional: z
+        .boolean({ error: "must be true or false" })
+        .optional()
+        .describe(
+          "true lets the agent leave the input out; what it stands for is then not sent. Without it the input is required.",
+        ),
+      schema: jsonSchemaMapping
+        .optional()
+        .describe(
+          "A whole JSON Schema for the input, in place of type and the limits. $ref is refused.",
+        ),
+    },
+    { error: "must be a mapping with type, or with schema" },
+  )
+  .superRefine((input, ctx) => {
+    if (input.schema !== undefined) {
+      for (const key of SHORT_INPUT_KEYS)
+        if (input[key] !== undefined)
+          ctx.addIssue({
+            code: "custom",
+            path: [key],
+            message: "is not used with schema: write it inside schema",
+          });
+      return;
+    }
+    const { type } = input;
+    if (type === undefined) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["type"],
+        message: "is required, unless schema is set",
+      });
+      return;
+    }
+    for (const key of SHORT_INPUT_KEYS) {
+      const types = LIMIT_TYPES[key];
+      if (input[key] !== undefined && types?.includes(type) === false)
+        ctx.addIssue({
+          code: "custom",
+          path: [key],
+          message: `is only used with type ${types.join(" or ")}`,
+        });
+    }
+  })
+  .meta({
+    allOf: [
+      {
+        oneOf: [
+          { properties: { type: {}, schema: false }, required: ["type"] },
+          {
+            properties: {
+              schema: {},
+              ...Object.fromEntries(SHORT_INPUT_KEYS.map((k) => [k, false])),
+            },
+            required: ["schema"],
+          },
+        ],
+      },
+    ],
+  });
+
+const REFERENCE_TEXT =
+  'An input, as "{name}" in quotes, or fixed text that is always sent and that the agent does not see. "{{name}}" is the text {name}.';
+
+const requestBody = z
+  .strictObject(
+    {
+      json: z
+        .unknown()
+        .optional()
+        .describe(
+          'A JSON body: any value, in which the string "{name}" is replaced by that input, as a value.',
+        ),
+      form: z
+        .record(
+          z.string().min(1, { error: "must not be empty" }),
+          z
+            .union([requestText, z.array(requestText)], {
+              error: (issue) =>
+                isUnquotedReference(issue.input)
+                  ? UNQUOTED_REFERENCE
+                  : "must be a string or a list of strings; write a number, true or false in quotes",
+            })
+            .describe(REFERENCE_TEXT),
+          { error: "must be a mapping of field names to strings" },
+        )
+        .refine((v) => Object.keys(v).length > 0, {
+          error: "must have at least one field",
+        })
+        .optional()
+        .describe(
+          "A form body (application/x-www-form-urlencoded): a mapping of field to an input or fixed text, or a list of them, which repeats the field.",
+        )
+        .meta({ minProperties: 1 }),
+      contentType: z
+        .string({ error: "must be a string" })
+        .optional()
+        .describe(
+          "The media type sent. With json: application/json (the default) or an application/...+json type. With form it can only be application/x-www-form-urlencoded.",
+        ),
+    },
+    { error: "must be a mapping with json or form" },
+  )
+  .superRefine((body, ctx) => {
+    const given = (["json", "form"] as const).filter(
+      (key) => body[key] !== undefined,
+    );
+    if (given.length !== 1)
+      ctx.addIssue({
+        code: "custom",
+        message:
+          given.length === 0
+            ? "must have json or form"
+            : "must have json or form, not both",
+      });
+  })
+  .meta({
+    allOf: [
+      {
+        oneOf: [
+          { properties: { json: {}, form: false }, required: ["json"] },
+          { properties: { form: {}, json: false }, required: ["form"] },
+        ],
+      },
+    ],
+  });
+
+const operationRequest = z.strictObject(
+  {
+    method: z
+      .enum(REQUEST_METHODS, {
+        error: `must be one of ${REQUEST_METHODS.join(", ")}`,
+      })
+      .describe(
+        "The HTTP method. Every method except GET and HEAD is a write and needs allowWrite: true.",
+      ),
+    path: z
+      .string({ error: "must be a string" })
+      .regex(/^\/(?!\/)/, { error: "must start with one '/'" })
+      .regex(/^[^?#]*$/, {
+        error:
+          "must not have a query or a fragment; write parameters under query",
+      })
+      .describe(
+        "The path under api.baseUrl, starting with '/'. {name} is an input; one input fills one path segment or part of one.",
+      ),
+    query: z
+      .record(
+        z
+          .string()
+          .min(1, { error: "must not be empty" })
+          .max(128, { error: "is too long" }),
+        requestText.describe(REFERENCE_TEXT),
+        { error: "must be a mapping of parameter names to strings" },
+      )
+      .optional()
+      .describe("Query parameters, by the name the API gives them."),
+    headers: z
+      .record(fixedHeaderName, requestText.describe(REFERENCE_TEXT), {
+        error: "must be a mapping of header names to strings",
+      })
+      .superRefine(fixedHeaderIssues)
+      .optional()
+      .describe(
+        "Headers of this call. A fixed value is not a secret. The names api.headers refuses are refused here, and a header here wins over the same one in api.headers.",
+      ),
+    body: requestBody
+      .optional()
+      .describe("What is sent as the body. Not with GET or HEAD."),
+    inputs: z
+      .record(
+        z.string().regex(INPUT_NAME),
+        requestInput.describe("One input: its type and its limits."),
+        {
+          error: (issue) =>
+            issue.code === "invalid_key"
+              ? "must be 1 to 64 letters (A-Z, a-z), digits, '_', '-' or '.', and not start with '-' or '.'"
+              : "must be a mapping of input names to their type",
+        },
+      )
+      .optional()
+      .describe(
+        "Every input the agent gives. Each is used exactly once in path, query, headers or body.",
+      ),
+  },
+  { error: "must be a mapping with method and path" },
+);
+
+/** The `request` section of an entry, as it is written. */
+export type RequestSettings = z.output<typeof operationRequest>;
+
+/** One input of a `request`. */
+export type RequestInput = z.output<typeof requestInput>;
+
 /** What `operations.<id>.access` can say. */
 export const OPERATION_ACCESS = ["read", "write"] as const;
 
@@ -337,7 +727,7 @@ const operationPolicy = z
       .enum(OPERATION_ACCESS, { error: "must be read or write" })
       .optional()
       .describe(
-        "With api.mcp: whether the tool of the MCP server is a read or a write. Without it the tool is a write, whatever the server says of it, and needs allowWrite: true. With api.graphql: write makes a query a write; a mutation is always one, and read is refused for it. With api.openapi the HTTP method decides, and access is refused.",
+        "With api.mcp: whether the tool of the MCP server is a read or a write. Without it the tool is a write, whatever the server says of it, and needs allowWrite: true. With api.graphql: write makes a query a write; a mutation is always one, and read is refused for it. With request: write makes a GET or HEAD a write, for an API where one changes something. With api.openapi the HTTP method decides, and access is refused.",
       ),
     name: z
       .string({ error: "must be a string" })
@@ -362,6 +752,11 @@ const operationPolicy = z
         "The description a client is given for this tool, in place of the one from the API description or the MCP server.",
       )
       .meta({ minLength: 1 }),
+    request: operationRequest.optional().meta({
+      title: "operations.<id>.request",
+      description:
+        "The HTTP call this operation is, described by hand, for an API that publishes no description. With it on every entry there is no api.openapi; only api.baseUrl is needed.",
+    }),
   })
   .nullable()
   .transform((v): OperationPolicy => {
@@ -376,6 +771,7 @@ const operationPolicy = z
       ...(v?.access !== undefined && { access: v.access }),
       ...(v?.name !== undefined && { name: v.name }),
       ...(v?.description !== undefined && { description: v.description }),
+      ...(v?.request !== undefined && { request: v.request }),
       ...(shaped && {
         response: {
           ...(response.select !== undefined && { select: response.select }),
@@ -411,60 +807,6 @@ const operations = z.preprocess(
     )
     .meta({ minProperties: 1 }),
 );
-
-const envVarName = z
-  .string({ error: "must be an environment variable name" })
-  .regex(ENV_VAR_NAME, {
-    error: "must be a valid environment variable name (letters, digits, _)",
-  });
-
-const headerName = z
-  .string({ error: "must be an HTTP header name" })
-  .regex(HEADER_NAME, { error: "must be a valid HTTP header name" })
-  .refine((v) => !RESERVED_HEADERS.has(v.toLowerCase()), {
-    error: "must not be a header managed by the HTTP client",
-  });
-
-/**
- * Headers sent with every API request. The name is the key, so an error names
- * the header by its path and never quotes the value. That a name is not the
- * one `credentials` uses is checked by the loader, which sees both sections.
- */
-const fixedHeaders = z
-  .record(
-    z
-      .string()
-      .regex(HEADER_NAME, { error: "must be a valid HTTP header name" })
-      .max(MAX_HEADER_NAME_LENGTH, { error: "is too long" }),
-    z
-      .string({ error: "must be a string; write a number or a date in quotes" })
-      .max(2048, { error: "is too long" })
-      .regex(FIXED_HEADER_VALUE, {
-        error:
-          "must be printable ASCII without line breaks, not empty, and with no space at either end",
-      })
-      .describe(
-        "The value sent in the header named by the key. It is not a secret: use credentials for one.",
-      ),
-    { error: "must be a mapping of header names to strings" },
-  )
-  .superRefine((value, ctx) => {
-    const seen = new Set<string>();
-    for (const name of Object.keys(value)) {
-      const lower = name.toLowerCase();
-      const message =
-        lower === "authorization"
-          ? "must not be set here; use the credentials section, which keeps the secret out of this file"
-          : RESERVED_HEADERS.has(lower) || OWN_HEADERS.has(lower)
-            ? "must not be a header managed by the HTTP client"
-            : seen.has(lower)
-              ? "is given twice; header names do not differ by case"
-              : undefined;
-      seen.add(lower);
-      if (message !== undefined)
-        ctx.addIssue({ code: "custom", path: [name], message });
-    }
-  });
 
 /** The `credentials.type` that sends a username and a password (RFC 7617). */
 export const BASIC_CREDENTIALS = "basic";
@@ -2051,7 +2393,7 @@ export const configDocumentSchema = z.strictObject({
         openapi: openapiPath
           .optional()
           .describe(
-            "Path to a local OpenAPI document. URLs are rejected. A relative path resolves from the directory of the configuration file. Required unless api.mcp is set.",
+            "Path to a local OpenAPI document. URLs are rejected. A relative path resolves from the directory of the configuration file. Required unless api.mcp or api.graphql is set, or the operations are described with request.",
           ),
         baseUrl: baseUrl
           .optional()
@@ -2109,6 +2451,18 @@ export const configDocumentSchema = z.strictObject({
               required: ["openapi", "baseUrl"],
             },
             {
+              // The operations are described with `request`.
+              properties: {
+                baseUrl: {},
+                openapi: false,
+                maxDocumentBytes: false,
+                source: false,
+                mcp: false,
+                graphql: false,
+              },
+              required: ["baseUrl"],
+            },
+            {
               properties: {
                 mcp: {},
                 openapi: false,
@@ -2137,7 +2491,7 @@ export const configDocumentSchema = z.strictObject({
   operations: operations.meta({
     title: "operations",
     description:
-      "Allowlist keyed by operationId, exactly as the OpenAPI document writes it; at least one entry. Operations not listed here are never exposed. With api.mcp the keys are the names of the MCP server's tools; with api.graphql, the names of the operations in api.graphql.documents.",
+      "Allowlist keyed by operationId, exactly as the OpenAPI document writes it; at least one entry. Operations not listed here are never exposed. With api.mcp the keys are the names of the MCP server's tools; with api.graphql, the names of the operations in api.graphql.documents. With request, the key is the name you give the operation.",
   }),
   credentials: credentials.optional().meta({
     title: "credentials",
@@ -2172,7 +2526,7 @@ export interface OperationPolicy {
    * With `api.mcp`: what the operator says the tool is. Absent means a
    * write: nothing the MCP server says of its own tool makes it a read.
    * With `api.graphql`: `write` makes a query a write; `read` is refused
-   * for a mutation.
+   * for a mutation. With `request`: `write` makes a `GET` a write.
    */
   readonly access?: (typeof OPERATION_ACCESS)[number];
   /**
@@ -2184,6 +2538,8 @@ export interface OperationPolicy {
   readonly description?: string;
   /** How the operation's successful JSON results are cut down, when set. */
   readonly response?: ResponseOptions;
+  /** The HTTP call, described by hand, when no API description names it. */
+  readonly request?: RequestSettings;
 }
 
 export type ToolMode = (typeof TOOL_MODES)[number];
@@ -2640,12 +2996,30 @@ export interface GraphqlApiSettings {
   readonly mcp?: undefined;
 }
 
+/**
+ * `api` for an API whose operations are described by hand, in the `request`
+ * section of each entry. It has no document.
+ */
+export interface DescribedApiSettings {
+  /** Normalized upstream origin plus optional base path, without trailing slash. */
+  readonly baseUrl: string;
+  /** See {@link OpenApiSettings.headers}. */
+  readonly headers?: Readonly<Record<string, string>>;
+  /** Not used: there is no document. */
+  readonly maxDocumentBytes?: number;
+  readonly openapi?: undefined;
+  readonly source?: undefined;
+  readonly mcp?: undefined;
+  readonly graphql?: undefined;
+}
+
 /** What a configuration's `api` can name. */
-export type ApiSettings = OpenApiSettings | McpApiSettings | GraphqlApiSettings;
+export type ApiSettings =
+  OpenApiSettings | DescribedApiSettings | McpApiSettings | GraphqlApiSettings;
 
 /**
- * The `api` of a configuration that names an API. Throws for one that names
- * an MCP server: for the code that reads an OpenAPI document and has no
+ * The `api` of a configuration that names an API description. Throws for any
+ * other: for the code that reads an OpenAPI document and has no
  * meaning for anything else.
  */
 export function openApiSettings(config: {
@@ -2659,6 +3033,10 @@ export function openApiSettings(config: {
     throw new TypeError(
       "this configuration names a GraphQL endpoint (api.graphql), not an API",
     );
+  if (config.api.openapi === undefined)
+    throw new TypeError(
+      "this configuration describes its operations by hand (request), and has no API description",
+    );
   return config.api;
 }
 
@@ -2668,8 +3046,9 @@ export interface RuntimeConfig {
   /** Absolute path of the configuration file this was loaded from. */
   readonly source: string;
   /**
-   * An API (`openapi` with `baseUrl`), an MCP server (`mcp`), or a GraphQL
-   * endpoint (`graphql`): one of them.
+   * An API (`openapi` with `baseUrl`, or `baseUrl` alone when the operations
+   * have a `request`), an MCP server (`mcp`), or a GraphQL endpoint
+   * (`graphql`): one of them.
    */
   readonly api: ApiSettings;
   /** Allowlist keyed by operationId. Operations not present are not exposed. */

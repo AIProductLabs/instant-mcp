@@ -71,7 +71,7 @@ store:
 | Field                      | Required | Rules                                                                                                                                                                                                                       |
 | -------------------------- | -------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `version`                  | yes      | Must be `1`.                                                                                                                                                                                                                |
-| `api.openapi`              | unless `api.mcp` or `api.graphql` | Path to a local OpenAPI 3.0 or 3.1, [Swagger 2.0](#swagger-20-descriptions) or [Google Discovery](#google-discovery-documents) document. URLs are rejected. Relative paths resolve from the directory of the configuration file.                                                                                                   |
+| `api.openapi`              | unless `api.mcp`, `api.graphql`, or operations with a `request` | Path to a local OpenAPI 3.0 or 3.1, [Swagger 2.0](#swagger-20-descriptions) or [Google Discovery](#google-discovery-documents) document. URLs are rejected. Relative paths resolve from the directory of the configuration file.                                                                                                   |
 | `api.baseUrl`              | unless `api.mcp` or `api.graphql` | Absolute `http` or `https` URL: scheme, host, optional port, optional base path. No user info, query, or fragment. A trailing slash is removed.                                                                              |
 | `api.headers` | no | Map of headers sent with every request to `api.baseUrl`, next to the credential. The values are **not secret**: use `credentials` for a secret. Not with `api.mcp`. See [Fixed headers](#fixed-headers). |
 | `api.headers.<id>` | no | `<id>` is here the header's name. The value is a string of 1 to 2048 printable ASCII characters, without a line break and without a space at either end; write a number in quotes. Rejected: `Authorization`, the header `credentials` uses, the headers the HTTP client manages (`Host`, `Content-Length`, `Connection`, `Cookie`, `Content-Type`, `Accept`, `Accept-Encoding`, `User-Agent`, and similar), and a name given twice. |
@@ -89,12 +89,35 @@ store:
 | `api.graphql.schemaUrl` | no | An `http` or `https` URL of a published schema (SDL, or an introspection result in JSON). `init` and `refresh` download it without a credential, in place of sending the introspection query to `api.graphql.url`. |
 | `operations`               | yes      | Mapping of operationId to options; at least one entry. An empty entry (`listPets:`) or `{}` means read access only.                                                                                                         |
 | `operations.<id>.allowWrite` | no     | `true` lets the operation use non-safe methods. Default `false`.                                                                                                                                                            |
-| `operations.<id>.access` | no | With `api.mcp`: `read` or `write`. Without it the tool is a write, whatever the MCP server says of it. With `api.graphql`: `write` makes a query a write; a mutation is always one, and `read` is refused for it. With `api.openapi` the HTTP method decides, and the field is refused. |
+| `operations.<id>.access` | no | With a `request`: `write` makes a `GET` or `HEAD` a write, for an API where one changes something; `read` is refused for the other methods. With `api.mcp`: `read` or `write`. Without it the tool is a write, whatever the MCP server says of it. With `api.graphql`: `write` makes a query a write; a mutation is always one, and `read` is refused for it. With `api.openapi` the HTTP method decides, and the field is refused. |
 | `operations.<id>.name` | no | The name a client is given for the tool, in place of the one made from the operationId. 1 to 128 characters of `A-Z a-z 0-9 _ - .`. See [Choosing a tool's name](#choosing-a-tools-name). |
 | `operations.<id>.description` | no | The description a client is given for the tool, in place of the one from the API description or the MCP server. At most 4096 characters. |
 | `operations.<id>.response.select` | no | List of paths to keep in a successful JSON result; everything else is left out. See [Response shaping](#response-shaping). |
 | `operations.<id>.response.omit` | no  | List of paths to leave out of a successful JSON result. With `select` as well, `select` applies first. |
 | `operations.<id>.response.maxBytes` | no | Cut the operation's successful JSON result to its first `maxBytes` bytes, after `select` and `omit`. Integer from 1 to 104857600. |
+| `operations.<id>.request.method` | with `request` | `GET`, `HEAD`, `POST`, `PUT`, `PATCH` or `DELETE`. Every method except `GET` and `HEAD` is a write and needs `allowWrite: true`. See [A call described by hand](#a-call-described-by-hand), also for the rows below. |
+| `operations.<id>.request.path` | with `request` | The path under `api.baseUrl`, starting with one `/`. `{name}` is an input. No host, query, fragment, or `.` or `..` segment. |
+| `operations.<id>.request.query` | no | Map of query parameters sent with the call. |
+| `operations.<id>.request.query.<id>` | no | `<id>` is here the parameter's name. The value is an input, as `"{name}"`, or fixed text. A number is written in quotes. Not the parameter `credentials.parameter` names. |
+| `operations.<id>.request.headers` | no | Map of headers sent with the call. A header here wins over the same one in `api.headers`. |
+| `operations.<id>.request.headers.<id>` | no | `<id>` is here the header's name. The value is an input, as `"{name}"`, or fixed text. The names and texts that `api.headers` refuses are refused. Not secret. |
+| `operations.<id>.request.body.json` | one of `json` and `form`, with `body` | A JSON body: any value, in which the text `"{name}"` is replaced by that input. Not with `GET` or `HEAD`. |
+| `operations.<id>.request.body.form` | one of `json` and `form`, with `body` | A form body: a map of at least one field. Not with `GET` or `HEAD`. |
+| `operations.<id>.request.body.form.<id>` | no | `<id>` is here the field's name. The value is an input, as `"{name}"`, fixed text, or a list of these, which repeats the field. |
+| `operations.<id>.request.body.contentType` | no | With `json`: `application/json` (the default) or an `application/...+json` type. With `form` only `application/x-www-form-urlencoded`. |
+| `operations.<id>.request.inputs` | when there is one | Map of everything the agent gives. Each input is used exactly once, in `path`, `query`, `headers` or `body`. |
+| `operations.<id>.request.inputs.<id>.type` | unless `schema` | `string`, `integer`, `number`, `boolean`, `array` or `object`. `<id>` is here the input's name: 1 to 64 characters of `A-Z a-z 0-9 _ - .`, not starting with `-` or `.`. |
+| `operations.<id>.request.inputs.<id>.description` | no | What the input is, for the agent. |
+| `operations.<id>.request.inputs.<id>.optional` | no | `true` lets the agent leave the input out. Default: it is required. Not for an input in the path. |
+| `operations.<id>.request.inputs.<id>.enum` | no | List of the only values accepted: strings, numbers, `true` or `false`, of the input's type. |
+| `operations.<id>.request.inputs.<id>.format` | no | A hint for the agent, such as `date`. It is not checked. |
+| `operations.<id>.request.inputs.<id>.pattern` | no | With `type: string`: a regular expression the value must match. |
+| `operations.<id>.request.inputs.<id>.minLength` | no | With `type: string`: the fewest characters. |
+| `operations.<id>.request.inputs.<id>.maxLength` | no | With `type: string`: the most characters. |
+| `operations.<id>.request.inputs.<id>.minimum` | no | With `type: integer` or `number`: the smallest value. |
+| `operations.<id>.request.inputs.<id>.maximum` | no | With `type: integer` or `number`: the largest value. |
+| `operations.<id>.request.inputs.<id>.items` | no | With `type: array`: the JSON Schema of each entry. |
+| `operations.<id>.request.inputs.<id>.schema` | in place of `type` | A whole JSON Schema, in place of `type` and the limits above. `$ref` is refused. |
 | `credentials.type`         | no       | `bearer` (sends `Authorization: Bearer <value>`), `header` (sends the value in `credentials.header`), `query` (sends the value in the URL, as the query parameter `credentials.parameter`, where it can end up in logs; see [A key in the query](#a-key-in-the-query)), `basic` (sends a username and a password as `Authorization: Basic`; see [Username and password](#username-and-password)), `oauth2-client-credentials` (obtains a short-lived access token from `credentials.tokenUrl` and sends it as a bearer token; see [OAuth client credentials](#oauth-client-credentials)), or `person` (the token of the person who signed in, with `server.auth.type: upstream` only, and with no other field; see [Per-person sign-in](#per-person-sign-in)). |
 | `credentials.env`          | with `type: bearer`, `header`, `query` or `basic`, unless `keychain` (or, for `basic`, `emptyPassword`) is given | Name of the environment variable holding the secret; for `basic`, the password. The variable must be set and non-empty when the configuration loads. Its value is read again when a request is made and never stored in the loaded configuration. |
 | `credentials.keychain`     | in place of `env` | Name of an entry in the operating system's keychain, as `<service>/<account>`, for example `instant-mcp/github`. `instant-mcp secret set` stores it. For a server on your own machine; see [The operating system's keychain](#the-operating-systems-keychain). Exactly one of `env` and `keychain` is given. Not with `type: oauth2-client-credentials`. |
@@ -320,6 +343,60 @@ In the tool's input a file is an object:
 - **`style` and `explode`** in a field's `encoding` work as in the table above for OpenAPI 3.1, and `collectionFormat` does for Swagger 2.0. OpenAPI 3.0 ignores them in a multipart body. A file ignores them always.
 - **What is left out**, with a warning, or skips the operation when it is required: a list inside a list; a `contains` beside a `prefixItems` with files; an `encoding` with another `contentType` than the table allows, with a `charset` other than UTF-8 for text or JSON, or with a part header that is required; a string with a `contentEncoding`; a file with a `contentMediaType` that is not valid, or is `multipart/*` or `message/*`; a field whose name has a quote or a backslash. A field that takes a file or an object takes only the one declared first. What `enum`, `const`, `not`, `if`, `dependentSchemas` or `patternProperties` say of a file is not checked before the call, with a warning; an `if` that depends on a file is dropped with its `then` and `else`.
 
+### A call described by hand
+
+For an API that publishes no description, the call is written in the configuration, as the `request` of its entry under `operations`:
+
+```yaml
+version: 1
+api:
+  baseUrl: https://billing.example.com/api
+operations:
+  listInvoices:
+    description: Invoices of one customer, newest first.
+    request:
+      method: GET
+      path: /invoices
+      query:
+        customer: "{customer}"
+        limit: "{limit}"
+        format: json # always sent; the agent does not see it
+      inputs:
+        customer: { type: string }
+        limit: { type: integer, maximum: 100, optional: true }
+  addNote:
+    description: Adds a note to an invoice.
+    allowWrite: true
+    request:
+      method: POST
+      path: /invoices/{number}/notes
+      body:
+        json:
+          note: { text: "{text}" }
+          source: agent
+      inputs:
+        number: { type: string }
+        text: { type: string }
+credentials:
+  type: bearer
+  env: BILLING_TOKEN
+```
+
+The agent gets two tools. `listInvoices` takes `customer` and `limit`; `addNote` takes `number` and `body`, an object with `text`. [Describe an API that has no description](how-to/describe-an-api-by-hand.md) is the guide.
+
+- **An input is a whole value, in quotes: `"{name}"`.** The argument takes its place as a value, so it cannot change what is around it. `"Hello {name}"` is refused. Only `path` is a template: `/files/{name}.pdf` works, and an argument with `/`, `\` or `..` is refused, as for any operation. `"{{name}}"` is the text `{name}`.
+- **The quotes are needed.** Without them YAML reads `{name}` as a mapping. The error says so. For the same reason `{ "a": null }` alone, a mapping with one member that is null, cannot be written in a body.
+- **Fixed values** are sent as written. The agent does not see them and no argument changes them: an object given for a query parameter is refused when one of its keys is another parameter of the call. In `query`, `headers` and `form` they are text, so a number is written in quotes. **They are not secrets**: they are in the file and are not redacted. A secret goes in `credentials`.
+- **What the agent sees.** For `path`, `query` and `headers`, the name the API uses; for a body, the input's name, inside `body`. A call whose body has no input has no `body` argument, and the body is still sent.
+- **An optional input left out** leaves out its query parameter, header or field, or its member or list entry in a JSON body. A header of the same name in `api.headers` is then sent.
+- **In a form**, an input is a plain value or a list of them, which repeats the field. An object, a null and an empty list are refused (`invalid-arguments`).
+- **Reads and writes.** `GET` and `HEAD` are reads; every other method needs `allowWrite: true`. For a `GET` that changes something, write `access: write`: it then needs `allowWrite: true` too and is never sent twice.
+- **Several entries can have the same method and path**, for an API where every call is `POST /rpc`.
+- **A mistake stops startup** and names its place, such as `operations.addNote.request.body.json.note.text`. This includes an input that is not declared, not used, or used twice.
+- **`validate`** checks every call and contacts nothing. It warns about a call without a `description`, and about `response` paths, which it cannot check.
+- **Not with** `api.openapi`, `api.mcp` or `api.graphql`: then every entry needs a `request`. `api.source` and `api.maxDocumentBytes` are refused.
+- **Not supported**: XML and multipart bodies, `serve --manage`, and `serve` from the environment (`env` refuses the file). `refresh` says that there is nothing to download.
+
 ### Operations without an operationId
 
 `operationId` is optional in OpenAPI. An operation that has none gets an id made from its method and path, and is used like any other: the configuration can name it, and a write still needs `allowWrite: true`. `instant-mcp operations` lists the ids and marks these "made id" (`"madeId": true` with `--json`).
@@ -432,7 +509,7 @@ operations:
 - **A path that matches nothing is not an error at call time.** The field is not in the result. With `select`, a response in which no path matches gives `{}`. A key applies to objects only and `[]` to arrays only: `periods.name` does not look inside the array.
 - **`maxBytes`** cuts the result to its first `maxBytes` bytes of UTF-8, never inside a character. It applies after `select` and `omit`, and on its own.
 - **A malformed path stops startup.** The error names the operation and the path's position in its list (`operations.gridpoint_forecast.response.select[0]`), the rule, and the character. Like every configuration error, it does not repeat the value.
-- **`validate` warns about a path the description rules out.** If the OpenAPI document describes the operation's successful JSON responses and none of them has anything at the path, `validate` prints a warning on stderr and still exits 0. A description that does not say enough (no response schema, an open object) gives no warning.
+- **`validate` warns about a path the description rules out.** If the OpenAPI document describes the operation's successful JSON responses and none of them has anything at the path, `validate` prints a warning on stderr and still exits 0. A description that does not say enough (no response schema, an open object) gives no warning. For [a call described by hand](#a-call-described-by-hand) it warns that the paths cannot be checked.
 
 **What is shaped.** Only a response with a 2xx status, a `Content-Type` of `application/json` or one ending in `+json`, and a body. It is shaped after `http.maxResponseBytes` and after the credential is redacted, and the result is redacted again.
 
@@ -1163,7 +1240,7 @@ An AWS Lambda function (the package's `instant-mcp/lambda` entry, see [Deploy to
 
 Prints, as `NAME=value` lines on stdout, the variables that make `serve` from the environment expose what a read-only configuration exposes. `INSTANT_MCP_API` is `api.source.url`, or the path of the local document when the file records no URL; `INSTANT_MCP_API_SHA256` is the hash of the local document; `INSTANT_MCP_BASE_URL` is `api.baseUrl`. No secret is read or printed: stderr names the variables to set them in.
 
-A configuration that says something no variable can say is refused with exit status 1, and nothing is printed: an operation with `allowWrite: true`, a `response` section or a `name` other than the one made from its operationId, `api.headers`, `http.maxCallsPerMinute`, `server.cors`, more than one `server.auth` token, OAuth `requiredScopes`, `writeScopes`, `impliedScopes`, `tokens` or `allow`, a `resource` that differs from the audience, or `allowPrivateNetwork`, a credential of type `oauth2-client-credentials`, and a credential sent another way than the OpenAPI document declares for the selected operations. A write operation listed without `allowWrite` is not exposed by the file and is left out.
+A configuration that says something no variable can say is refused with exit status 1, and nothing is printed: operations with a `request`, an operation with `allowWrite: true`, a `response` section or a `name` other than the one made from its operationId, `api.headers`, `http.maxCallsPerMinute`, `server.cors`, more than one `server.auth` token, OAuth `requiredScopes`, `writeScopes`, `impliedScopes`, `tokens` or `allow`, a `resource` that differs from the audience, or `allowPrivateNetwork`, a credential of type `oauth2-client-credentials`, and a credential sent another way than the OpenAPI document declares for the selected operations. A write operation listed without `allowWrite` is not exposed by the file and is left out.
 
 ### `instant-mcp fetch <url>`
 
@@ -1218,6 +1295,7 @@ Downloads `api.source.url` again and compares it with the local file.
 - A file that is replaced keeps its permission bits. The same holds for `fetch --force`.
 - `refresh` does not change the allowlist. If an allowlisted operation was removed, `validate` fails until you remove or replace the entry.
 - If the configuration names an operation by [an id that was made](#operations-without-an-operationid) and the new document gives it an `operationId`, `refresh` says so and which id to write in place of the made one.
+- With [calls described by hand](#a-call-described-by-hand) there is nothing to download, and `refresh` says so.
 - `refresh` does not read the upstream credential, so `credentials.env` does not have to be set, and a `credentials.keychain` entry is not looked for.
 - `--json` prints the result as one JSON document: whether the document changed, the old and new SHA-256, and the operations added, removed and changed, as lists. See [JSON output for scripts and tools](json-output.md).
 

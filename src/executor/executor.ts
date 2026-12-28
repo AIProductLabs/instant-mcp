@@ -185,8 +185,17 @@ export class ApiExecutor {
     });
     if (prepared.contentType !== undefined)
       headers["content-type"] = prepared.contentType;
-    for (const [name, value] of Object.entries(this.options.headers ?? {}))
-      setOwn(headers, name.toLowerCase(), value);
+    for (const [name, value] of Object.entries(this.options.headers ?? {})) {
+      const lower = name.toLowerCase();
+      // What the operator wrote for this one call wins over what they wrote
+      // for every call. Nothing of an API description does.
+      if (
+        operation.described !== undefined &&
+        Object.hasOwn(prepared.headers, lower)
+      )
+        continue;
+      setOwn(headers, lower, value);
+    }
 
     const exchanged = await exchange({
       request: {

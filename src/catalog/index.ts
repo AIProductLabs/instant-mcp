@@ -333,7 +333,12 @@ function withoutOwnParameters(
 ): Operation {
   if (!isHttpOperation(operation)) return operation;
   const parameters = operation.parameters.filter((p) => {
-    if (p.in === "header") return !fixed.has(p.name.toLowerCase());
+    // An input of a call described by hand is the operator's own, and wins
+    // over the same header in `api.headers`.
+    if (p.in === "header")
+      return (
+        operation.described !== undefined || !fixed.has(p.name.toLowerCase())
+      );
     return (
       p.in !== "query" ||
       credentialParameter === undefined ||
@@ -604,6 +609,10 @@ const DESTRUCTIVE_METHODS: ReadonlySet<HttpMethod> = new Set<HttpMethod>([
   "PUT",
   "PATCH",
   "DELETE",
+  // A read by its method, unless the operator said that it is a write
+  // (`access: write`), such as `GET /delete?id=1`.
+  "GET",
+  "HEAD",
 ]);
 const IDEMPOTENT_WRITE_METHODS: ReadonlySet<HttpMethod> = new Set<HttpMethod>([
   "PUT",

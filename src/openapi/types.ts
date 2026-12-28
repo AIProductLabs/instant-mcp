@@ -94,6 +94,55 @@ export interface NormalizedRequestBody {
   readonly schema: JsonSchema;
 }
 
+/** A value of a JSON document. */
+export type JsonValue =
+  | string
+  | number
+  | boolean
+  | null
+  | readonly JsonValue[]
+  | { readonly [member: string]: JsonValue };
+
+/**
+ * The body of a call described by hand, as a value with places for inputs.
+ * An argument takes the place of an `input` node as a value; it is never put
+ * into text.
+ */
+export type BodyTemplate =
+  | { readonly kind: "fixed"; readonly value: JsonValue }
+  | {
+      readonly kind: "input";
+      readonly name: string;
+      /** Left out with its member or list entry when it is not given. */
+      readonly optional: boolean;
+    }
+  | {
+      readonly kind: "object";
+      readonly members: readonly (readonly [string, BodyTemplate])[];
+    }
+  | { readonly kind: "list"; readonly items: readonly BodyTemplate[] };
+
+/**
+ * What the operator's `request` section adds to an operation. It comes from
+ * the configuration only: the OpenAPI loader never sets it, so an API
+ * description cannot.
+ */
+export interface DescribedCall {
+  /**
+   * Every query parameter, in the order written. One with a `value` is
+   * always sent as it is; the others are in `parameters`.
+   */
+  readonly query: readonly { readonly name: string; readonly value?: string }[];
+  /** Headers that are always sent, by lower-case name. */
+  readonly headers: readonly (readonly [string, string])[];
+  /** Sent with every call, also when the operation has no body argument. */
+  readonly body?: {
+    readonly format: "json" | "form";
+    readonly contentType: string;
+    readonly template: BodyTemplate;
+  };
+}
+
 /**
  * What an operation is run as: `http` is one request to an API, `mcp` is one
  * `tools/call` to an MCP server, and `graphql` is one operation the operator
@@ -144,6 +193,11 @@ export interface NormalizedOperation {
    * say which header the configuration does not send.
    */
   readonly documentedSecurity?: readonly SecurityAlternative[];
+  /**
+   * Present for a call described in the configuration (`request`), and for
+   * nothing else.
+   */
+  readonly described?: DescribedCall;
 }
 
 /**
@@ -331,7 +385,9 @@ export type DescriptionFormat =
   /** The snapshot of an MCP server's tool definitions (`api.mcp`). */
   | "MCP tool list"
   /** A GraphQL schema snapshot and the operator's documents (`api.graphql`). */
-  | "GraphQL";
+  | "GraphQL"
+  /** Calls described by hand, in the `request` sections of the configuration. */
+  | "Configuration";
 
 /**
  * What a source gives. `O` is the kind of its operations: an OpenAPI

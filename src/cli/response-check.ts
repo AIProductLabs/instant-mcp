@@ -71,6 +71,38 @@ export function responsePathWarnings(
   return warnings;
 }
 
+/**
+ * What `validate` says of calls described by hand: a tool without a
+ * description, and response paths nothing can be compared with.
+ */
+export function describedCallWarnings(
+  config: RuntimeConfig,
+): { readonly code: string; readonly message: string }[] {
+  return [...config.operations].flatMap(([id, policy]) => {
+    const { request, response, description } = policy;
+    if (request === undefined) return [];
+    const at = `operations.${operationKey(id)}`;
+    return [
+      ...(description === undefined
+        ? [
+            {
+              code: "operation-not-described",
+              message: `${at} has no description, so the agent is told only "${request.method} ${request.path}"; say what the call does and when to use it`,
+            },
+          ]
+        : []),
+      ...(response?.select !== undefined || response?.omit !== undefined
+        ? [
+            {
+              code: "response-path-unchecked",
+              message: `${at}.response: the paths cannot be checked, because nothing describes the response of a call described by hand; call the tool once and look at what it returns`,
+            },
+          ]
+        : []),
+    ];
+  });
+}
+
 function operationKey(id: string): string {
   return /^[A-Za-z_$][\w$]*$/.test(id) ? id : `[${JSON.stringify(id)}]`;
 }
