@@ -39,4 +39,4 @@ issue with a spec directory of its own.
 - [x] T014 GraphQL: the kind, the configuration, the snapshot and the documents ([#228](../228-graphql-kind/spec.md))
 - [x] T015 GraphQL: calls ([#230](../230-graphql-calls/spec.md))
 - [ ] T016 GraphQL guide, with the run by hand
-- [ ] T017 `import postman`
+- [x] T017 `import postman` ([#270](../270-import-postman/spec.md))

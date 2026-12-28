@@ -48,6 +48,14 @@ export default defineConfig({
           functions: 99,
           lines: 97,
         },
+        // The Postman import: what keeps a collection's secrets out of the
+        // document and off the terminal.
+        "src/postman/**": {
+          statements: 98,
+          branches: 95,
+          functions: 99,
+          lines: 99,
+        },
         // The connection to an MCP upstream: the one place a request to it
         // is made, and the client that keeps its session.
         "src/mcp-upstream/**": {
