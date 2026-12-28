@@ -85,6 +85,11 @@ import {
   reachableUrl,
 } from "./connect.js";
 import { exists, fetchCommand, refreshCommand } from "./fetch.js";
+import {
+  DEFAULT_IMPORT_FILE,
+  IMPORT_FORMATS,
+  importPostmanCommand,
+} from "./import.js";
 import { MANAGER_TOOL_NAMES } from "../manage/index.js";
 import { DEFAULT_USERNAME_ENV, initCommand } from "./init.js";
 import {
@@ -215,6 +220,8 @@ Commands:
   fetch            Download an OpenAPI document, check it, and print its SHA-256
   refresh          Download api.source.url again, or read an MCP server's
                    tool list or a GraphQL schema again, and show what changed
+  import           Write an OpenAPI document from a Postman collection, with
+                   schemas guessed from its examples, for you to review
   token            Print a new random token for server.auth
   install          Add a configuration to an MCP client (Claude Desktop,
                    Claude Code, Cursor, VS Code)
@@ -642,6 +649,33 @@ Options:
                                   (overrides api.maxDocumentBytes; at most
                                   ${MAX_DOCUMENT_BYTES_LIMIT})
       --json                      Print the result as one JSON document
+  -h, --help                      Show help
+`;
+
+const IMPORT_HELP = `Usage: instant-mcp import postman <file> [--out <file>] [--force]
+                         [--host <host>[,<host>...]] [--max-document-bytes <n>]
+
+Write an OpenAPI document from a Postman collection (format 2.1), once. A
+collection has no types and does not say what is required, so the schemas are
+guessed from its examples and marked x-inferred: review the file before use.
+
+Scripts are never run. auth blocks, saved variables, example values and
+example responses are not copied. A {{variable}} in a path becomes a
+parameter. The document does not say where the API is: give init the base URL.
+Prints what was left out and what to check.
+
+Options:
+  -o, --out <file>                Where to write it. Default: ${DEFAULT_IMPORT_FILE}.
+                                  A .json file is written as JSON, anything
+                                  else as YAML
+      --force                     Replace the file if it exists
+      --host <host>[,<host>...]   Import only the requests to these hosts, as
+                                  the collection writes them, such as
+                                  api.example.com or {{baseUrl}}. Needed when
+                                  the requests go to more than one
+      --max-document-bytes <n>    Largest collection to read, in bytes
+                                  (default ${DEFAULT_MAX_DOCUMENT_BYTES}; at most
+                                  ${MAX_DOCUMENT_BYTES_LIMIT})
   -h, --help                      Show help
 `;
 
@@ -1080,6 +1114,13 @@ const COMMANDS: Readonly<Record<string, CommandSpec>> = {
       "json",
     ],
   },
+  import: {
+    help: IMPORT_HELP,
+    options: ["out", "force", "host", "max-document-bytes"],
+    positional: "format",
+    secondPositional: true,
+    checksOwnArguments: true,
+  },
   token: { help: TOKEN_HELP, options: [] },
   install: {
     help: INSTALL_HELP,
@@ -1462,6 +1503,26 @@ async function runCommand(
     port = parsePort(values.port);
     if (port === undefined)
       return usage(`--port must be an integer from 0 to ${MAX_PORT}`);
+  }
+
+  if (command === "import") {
+    if (positional !== "postman")
+      return usage(`<format> is required: one of ${IMPORT_FORMATS.join(", ")}`);
+    const file = rest[1];
+    if (file === undefined || file === "") return usage("<file> is required");
+    if (values.out === "") return usage("--out must not be empty");
+    const hosts = values.host?.split(",").map((host) => host.trim());
+    return importPostmanCommand(
+      {
+        file,
+        ...(values.out !== undefined && { out: values.out }),
+        force: values.force ?? false,
+        ...(hosts !== undefined && { hosts }),
+        ...(maxDocumentBytes !== undefined && { maxDocumentBytes }),
+      },
+      io,
+      deps,
+    );
   }
 
   if (command === "token") {

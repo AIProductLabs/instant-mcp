@@ -1134,6 +1134,21 @@ Downloads the document once, checks that it loads (the same loader and limits as
 | `--max-document-bytes <n>`   | Largest document to download. Default 5242880 (5 MiB), at most 67108864 (64 MiB).                                                                             |
 | `--json`                     | Print the saved path, the URL, the SHA-256 and the size as one JSON document. See [JSON output for scripts and tools](json-output.md).                        |
 
+### `instant-mcp import postman <file>`
+
+```sh
+npx instant-mcp import postman ./collection.json --out openapi.yaml
+```
+
+Writes an OpenAPI document from a Postman collection (format 2.1), once, for a person to review. The guide is [Import a Postman collection](how-to/import-a-postman-collection.md). Schemas are guessed from the examples and marked `x-inferred: true`, which changes nothing when the file is loaded. Scripts are never run; `auth` blocks, saved variables, example values and example responses are not copied; a header or query parameter that carries a credential is dropped. `{{variable}}` and `:variable` in a path become path parameters. The document has no `servers`, so `init` needs `--base-url`. The command prints what was left out and what to check.
+
+| Option                       | Meaning                                                                                      |
+| ---------------------------- | -------------------------------------------------------------------------------------------- |
+| `-o`, `--out <file>`         | Where to write it. Default `openapi.yaml`. A `.json` file is written as JSON, anything else as YAML. |
+| `--force`                    | Replace the file if it already exists. The collection itself is never replaced.              |
+| `--host <host>[,<host>...]`  | Import only the requests to these hosts, as the collection writes them (`api.example.com`, `{{baseUrl}}`). Needed when the requests go to more than one. |
+| `--max-document-bytes <n>`   | Largest collection to read. Default 5242880 (5 MiB), at most 67108864 (64 MiB).              |
+
 ### The pin
 
 When `api.source.sha256` is set, `validate` and `serve` compute the SHA-256 of the file at `api.openapi` and exit with status 1 if it differs. The message names the expected and the actual hash. The hash is taken over the bytes of the file, so any edit changes it, including reformatting. If you edit the file on purpose, review the change and put the new hash in the configuration.

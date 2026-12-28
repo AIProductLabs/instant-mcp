@@ -244,6 +244,7 @@ Until 1.0 the configuration schema may still change, in a minor version and with
 | Swagger 2.0 (OpenAPI 2.0) descriptions                                   | Available since 0.4.0; see [Swagger 2.0 descriptions](docs/configuration.md#swagger-20-descriptions) |
 | Form bodies (`application/x-www-form-urlencoded`) and `+json` bodies      | Available after 0.14.1; see [Request bodies](docs/configuration.md#request-bodies) |
 | Google Discovery documents, for Google APIs that publish no OpenAPI description | Available after 0.10.0; see [Google Discovery documents](docs/configuration.md#google-discovery-documents) |
+| `import postman`: write an OpenAPI file from a Postman collection, to review | Available after 0.14.1; see [Import a Postman collection](docs/how-to/import-a-postman-collection.md) |
 | Bearer, header and username-and-password (HTTP Basic) credentials        | Available                                                               |
 | `fetch` and `refresh`: download a description and pin it by hash         | Available                                                               |
 | `init`: create a configuration from an API URL                           | Available                                                               |

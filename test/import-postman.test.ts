@@ -1,0 +1,495 @@
+// `instant-mcp import postman` (specs/270-import-postman): what is written,
+// what is refused, and that no value of the collection gets out.
+import {
+  existsSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { parse } from "yaml";
+import { run } from "../src/cli/run.js";
+import { loadOpenApiBytes } from "../src/openapi/index.js";
+import {
+  convertCollection,
+  parseCollection,
+  PostmanImportError,
+} from "../src/postman/index.js";
+
+const FIXTURE = new URL(
+  "./fixtures/postman/pets.postman_collection.json",
+  import.meta.url,
+);
+const SCHEMA =
+  "https://schema.getpostman.com/json/collection/v2.1.0/collection.json";
+
+let dir: string;
+beforeEach(() => {
+  dir = mkdtempSync(join(tmpdir(), "import-postman-"));
+});
+afterEach(() => rmSync(dir, { recursive: true, force: true }));
+
+async function cli(...args: string[]) {
+  let out = "";
+  let err = "";
+  const status = await run(
+    ["import", ...args],
+    { stdout: (t) => void (out += t), stderr: (t) => void (err += t) },
+    { cwd: dir, env: {} },
+  );
+  return { status, out, err };
+}
+
+function save(collection: unknown, name = "c.json"): string {
+  writeFileSync(
+    join(dir, name),
+    typeof collection === "string" ? collection : JSON.stringify(collection),
+  );
+  return name;
+}
+
+const collection = (item: unknown[], more: object = {}) => ({
+  info: { name: "Test", schema: SCHEMA },
+  item,
+  ...more,
+});
+const request = (name: string, url: unknown, more: object = {}) => ({
+  name,
+  request: { method: "GET", url, ...more },
+});
+
+/** Converts, and reads the result with the loader. */
+function convert(item: unknown[], options: { hosts?: string[] } = {}) {
+  const converted = convertCollection(
+    parseCollection(JSON.stringify(collection(item))),
+    options,
+  );
+  const bytes = new TextEncoder().encode(JSON.stringify(converted.document));
+  const loaded = loadOpenApiBytes(bytes, "json");
+  expect(loaded.warnings).toEqual([]);
+  return { ...converted, loaded: loaded.operations };
+}
+
+const body = (raw: string, more: object = {}) => ({
+  method: "POST",
+  body: { mode: "raw", raw },
+  ...more,
+});
+
+describe("the fixture with scripts, secrets and variables", () => {
+  const import_ = () => {
+    save(readFileSync(FIXTURE, "utf8"));
+    return cli("postman", "c.json");
+  };
+
+  it("puts no secret in the file or on the terminal", async () => {
+    const { status, out, err } = await import_();
+    expect(err).toBe("");
+    expect(status).toBe(0);
+    const everything = readFileSync(join(dir, "openapi.yaml"), "utf8") + out;
+    for (const secret of [
+      "secret",
+      "kennel-master-key-9",
+      "internal-7",
+      "trace-value-4",
+      "ana-the-owner",
+      "hunter",
+      "/home/ana",
+      "AbCd1234EfGh5678IjKl",
+    ])
+      expect(everything).not.toContain(secret);
+  });
+
+  it("writes operations with made ids and inferred schemas", async () => {
+    await import_();
+    const document = parse(
+      readFileSync(join(dir, "openapi.yaml"), "utf8"),
+    ) as Record<string, unknown>;
+    expect(document).not.toHaveProperty("servers");
+    expect(document).not.toHaveProperty("components");
+    expect(document["paths"]).toMatchObject({
+      "/pets": {
+        get: {
+          operationId: "listPets",
+          tags: ["Pets"],
+          description: "Lists pets. Try it with [removed].",
+          parameters: [
+            {
+              name: "limit",
+              in: "query",
+              description: "How many",
+              "x-inferred": true,
+              schema: { type: "number" },
+            },
+            { name: "adopted", in: "query", schema: { type: "boolean" } },
+            { name: "page_token", in: "query", schema: { type: "string" } },
+            { name: "X-Trace", in: "header", schema: { type: "string" } },
+          ],
+        },
+        post: {
+          operationId: "addAPet",
+          requestBody: {
+            "x-inferred": true,
+            content: {
+              "application/json": {
+                schema: {
+                  type: "object",
+                  properties: {
+                    name: { type: "string" },
+                    age: {},
+                    weight: { type: "number" },
+                    tags: {
+                      type: "array",
+                      items: {
+                        type: "object",
+                        properties: {
+                          id: { type: "number" },
+                          label: { type: "string" },
+                        },
+                      },
+                    },
+                    chip: {},
+                  },
+                },
+              },
+            },
+          },
+        },
+      },
+      "/pets/{petId}/{part_name}": {
+        get: {
+          parameters: [
+            { name: "petId", required: true, description: "The pet's id" },
+            { name: "part_name", required: true },
+          ],
+        },
+      },
+      "/hooks/{hooks_value}": {},
+    });
+  });
+
+  it("says what was left out and what to check", async () => {
+    const { out } = await import_();
+    expect(out).toContain("Operations: 5");
+    expect(out).toContain("Upload: its body is a multipart form");
+    expect(out).toContain("the header X-Api-Key, which carries a credential");
+    expect(out).toContain("the query parameter access_token, which");
+    expect(out).toContain("the query parameter sig2, which");
+    expect(out).toContain("2 script(s): none was run");
+    expect(out).toContain("2 auth block(s)");
+    expect(out).toContain("the form field password looks like a credential");
+    expect(out).toContain("is now the parameter {hooks_value}");
+    expect(out).toContain("The requests go to {{baseUrl}}.");
+  });
+});
+
+describe("the command", () => {
+  const good = collection([request("Get", "https://api.example.com/a")]);
+
+  it("does not overwrite a file without --force", async () => {
+    save(good);
+    writeFileSync(join(dir, "openapi.yaml"), "mine");
+    const refused = await cli("postman", "c.json");
+    expect(refused.status).toBe(1);
+    expect(refused.err).toContain("--force");
+    expect(readFileSync(join(dir, "openapi.yaml"), "utf8")).toBe("mine");
+    expect((await cli("postman", "c.json", "--force")).status).toBe(0);
+    expect(readFileSync(join(dir, "openapi.yaml"), "utf8")).toContain("/a");
+  });
+
+  it("never replaces the collection, even with --force", async () => {
+    save(good);
+    const { status, err } = await cli(
+      ...["postman", "c.json", "--out", "./c.json", "--force"],
+    );
+    expect(status).toBe(1);
+    expect(err).toContain("--out is the collection itself");
+  });
+
+  it("writes JSON to a .json file, and init and validate accept it", async () => {
+    save(good);
+    expect((await cli("postman", "c.json", "-o", "api.json")).status).toBe(0);
+    JSON.parse(readFileSync(join(dir, "api.json"), "utf8"));
+    let err = "";
+    const io = { stdout: () => {}, stderr: (t: string) => void (err += t) };
+    const deps = { cwd: dir, env: {} };
+    expect(await run(["init", "api.json"], io, deps)).toBe(1);
+    expect(err).toContain("--base-url");
+    const base = ["--base-url", "https://api.example.com"];
+    expect(await run(["init", "api.json", ...base], io, deps)).toBe(0);
+    const config = ["validate", "--config", join(dir, "instant-mcp.yaml")];
+    expect(await run(config, io, deps)).toBe(0);
+  });
+
+  it.each([
+    [["postman"], "<file> is required"],
+    [["postman", ""], "<file> is required"],
+    [[], "<format> is required"],
+    [["har", "c.json"], "<format> is required"],
+    [["postman", "a", "b"], "unexpected argument"],
+    [["postman", "c.json", "--out", ""], "--out must not be empty"],
+    [["postman", "c.json", "--json"], "--json is not valid here"],
+  ])("refuses the arguments %j", async (args, message) => {
+    const { status, err } = await cli(...args);
+    expect(status).toBe(2);
+    expect(err).toContain(message);
+  });
+
+  it("does not quote a file it cannot read", async () => {
+    save('{"token": "sk-very-secret" oops');
+    const { status, err } = await cli("postman", "c.json");
+    expect(status).toBe(1);
+    expect(err).toBe("instant-mcp import: the file is not valid JSON\n");
+    expect((await cli("postman", "none.json")).err).toContain("cannot read");
+    const small = ["--max-document-bytes", "5"];
+    expect((await cli("postman", "c.json", ...small)).err).toContain(
+      "larger than 5 bytes",
+    );
+    const nowhere = ["--out", "no/dir/x.yaml"];
+    save(good);
+    expect((await cli("postman", "c.json", ...nowhere)).err).toContain(
+      "cannot write",
+    );
+  });
+
+  it("writes nothing when nothing can be imported", async () => {
+    save(collection([request("Up", "{{u}}/a", { method: "COPY" })]));
+    const { status, err } = await cli("postman", "c.json");
+    expect(status).toBe(1);
+    expect(err).toContain('no request can be imported: "Up": its method');
+    expect(existsSync(join(dir, "openapi.yaml"))).toBe(false);
+  });
+});
+
+describe("the format", () => {
+  it.each([
+    ["{}", "not-a-collection"],
+    ["[1]", "not-a-collection"],
+    ["nope", "parse-error"],
+    [
+      JSON.stringify({
+        info: { schema: SCHEMA.replace("v2.1.0", "v2.0.0") },
+        item: [],
+      }),
+      "unsupported-version",
+    ],
+    [JSON.stringify({ info: {}, item: [] }), "unsupported-version"],
+  ])("refuses %s", (text, code) => {
+    let caught: unknown;
+    try {
+      parseCollection(text);
+    } catch (error) {
+      caught = error;
+    }
+    expect(caught).toBeInstanceOf(PostmanImportError);
+    expect((caught as PostmanImportError).code).toBe(code);
+  });
+
+  it("refuses an empty collection and folders without end", () => {
+    expect(() => convert([])).toThrow("has no requests");
+    let deep: object = request("a", "h/a");
+    for (let i = 0; i < 100; i++) deep = { name: "f", item: [deep] };
+    expect(() => convert([deep])).toThrow("nested deeper");
+  });
+});
+
+describe("hosts", () => {
+  const two = [
+    request("A", "https://user:pw-1@api.example.com:8443/a?x=1#top"),
+    request("B", { raw: "{{Auth}}/b", host: "{{Auth}}", path: "/b" }),
+    request("C", { raw: "https://API.example.com:8443/c" }),
+  ];
+
+  it("refuses several until one is named, without a password", () => {
+    expect(() => convert(two)).toThrow(
+      "api.example.com:8443 (2), {{Auth}} (1). Name the one",
+    );
+    const one = convert(two, { hosts: ["api.example.com:8443"] });
+    expect(one.loaded.map((op) => op.pathTemplate)).toEqual(["/a", "/c"]);
+    expect(one.leftOut).toEqual([
+      { request: "B", reason: "it goes to another host, {{Auth}}" },
+    ]);
+    const both = { hosts: ["api.example.com:8443", "{{auth}}"] };
+    expect(convert(two, both).operations).toBe(3);
+    expect(() => convert(two, { hosts: ["x"] })).toThrow("no request goes to");
+  });
+});
+
+describe("paths", () => {
+  const paths = (...urls: string[]) =>
+    convert(urls.map((url, i) => request(`r${i}`, `h${url}`))).loaded.map(
+      (op) => op.pathTemplate,
+    );
+
+  it.each([
+    ["/2/tweets/{{id}}.json", "/2/tweets/{id}.json"],
+    ["/a/{id}/{{id}}", "/a/{id}/{id}"],
+    ["/a/{{x y}}/{{x_y}}", "/a/{x_y}/{x_y_2}"],
+    ["/a/{{$guid}}", "/a/{guid}"],
+    ["/pets/12345", "/pets/{pets_value}"],
+    ["/2010-04-01/calls", "/2010-04-01/calls"],
+    ["/points/40.7,-73.8", "/points/{points_value}"],
+    ["/a b/\ud800", "/a%20b/%EF%BF%BD"],
+    ["/a/", "/a/"],
+    ["", "/"],
+    ["/u/6f9619ff-8b86-d011-b42d-00cf4fc964ff", "/u/{u_value}"],
+  ])("%s is %s", (url, template) => {
+    expect(paths(url)).toEqual([template]);
+  });
+
+  it("leaves out a dot segment and a second request for the same path", () => {
+    const { leftOut } = convert([
+      request("One", "h/a/{{x}}"),
+      request("Two", "h/a/:y"),
+      request("Up", "h/a/%2e./b"),
+      request("None", undefined),
+      { name: "No request" },
+      "junk",
+    ]);
+    expect(leftOut.map(({ request: name }) => name)).toEqual([
+      "Two",
+      "Up",
+      "None",
+    ]);
+  });
+
+  it("points out a credential in the path", () => {
+    const { check } = convert([request("Me", "h/bot{{token}}/getMe")]);
+    expect(check[0]?.reason).toContain("the path parameter token looks like");
+  });
+});
+
+describe("operation ids", () => {
+  it("come from the name, or from method and path when it is shared", () => {
+    const { loaded } = convert([
+      request("GET all Pets' names", "h/a"),
+      request("Same", "h/b"),
+      request("Same", "h/c"),
+      request("https://h/d?x", "h/d"),
+      request("Größe", "h/e"),
+      request("1st", "h/f"),
+    ]);
+    expect(loaded.map((op) => op.operationId)).toEqual([
+      "getAllPetsNames",
+      "get_b",
+      "get_c",
+      "get_d",
+      "get_e",
+      "get_f",
+    ]);
+  });
+});
+
+describe("parameters and bodies", () => {
+  it("keeps names that are not credentials and drops those that cannot be used", () => {
+    const { loaded, dropped, check } = convert([
+      request("Q", "h/q?ids=1&ids=2&next_token=a&{{k}}=v&api_key=z&=&n=007", {
+        header: "X-One: 1\nAuthorization: Bearer abc\nBad Name: 2\nHost: h\nX",
+      }),
+    ]);
+    expect(loaded[0]?.parameters.map((p) => p.name)).toEqual([
+      "ids",
+      "next_token",
+      "n",
+      "X-One",
+      "X",
+    ]);
+    expect(loaded[0]?.parameters[2]?.schema).toEqual({ type: "string" });
+    expect(dropped).toHaveLength(4);
+    expect(check[0]?.reason).toContain("ids is repeated");
+  });
+
+  it.each([
+    ["XML", body("<a/>"), "not JSON"],
+    [
+      "typed text",
+      body("{}", { header: [{ key: "Content-Type", value: "text/plain" }] }),
+      "not JSON",
+    ],
+    ["GraphQL", { method: "POST", body: { mode: "graphql" } }, "--graphql"],
+    ["a file", { method: "POST", body: { mode: "file" } }, "is a file"],
+  ])("leaves out a request with %s", (_, more, reason) => {
+    const { leftOut } = convert([
+      request("Kept", "h/kept"),
+      request("Gone", "h/gone", more),
+    ]);
+    expect(leftOut[0]?.reason).toContain(reason);
+  });
+
+  const schemaOf = (more: object) =>
+    convert([request("B", "h/b", more)]).loaded[0]?.requestBody;
+
+  it("reads a body as Postman lets one be written", () => {
+    const text =
+      '{ "u": "http://x/{{a}}\\"//", /* c */ "n": {{n}}, "m": [1, "a"], "e": [] } // end';
+    expect(schemaOf(body(text))?.schema).toMatchObject({
+      properties: {
+        u: { type: "string" },
+        n: {},
+        m: { type: "array", items: {} },
+        e: { type: "array", items: {} },
+      },
+    });
+    const patch = {
+      key: "Content-Type",
+      value: "application/merge-patch+json",
+    };
+    expect(schemaOf(body("{}", { header: [patch] }))?.contentType).toBe(
+      "application/merge-patch+json",
+    );
+  });
+
+  it("accepts any JSON where the example says nothing", () => {
+    const json = { options: { raw: { language: "json" } } };
+    for (const raw of ["{ /* open", "{{ open", "{{body}}", '{"a":'])
+      expect(
+        schemaOf({ method: "POST", body: { mode: "raw", raw, ...json } }),
+      ).toMatchObject({ schema: {}, contentType: "application/json" });
+    expect(schemaOf(body(" "))).toBeUndefined();
+    for (const mode of ["formdata", "urlencoded", "other"])
+      expect(schemaOf({ method: "POST", body: { mode } })).toBeUndefined();
+  });
+
+  it("drops a body key that is a secret or a random id", () => {
+    const { document, dropped } = convert([
+      request("B", "h/b", body('{"AbCd1234EfGh5678":1,"ok":1,"secret":"x"}')),
+    ]);
+    expect(JSON.stringify(document)).not.toContain("AbCd1234");
+    expect(dropped).toHaveLength(1);
+  });
+
+  it("reads a form written as text, and drops the body of a GET", () => {
+    const form = { mode: "urlencoded", urlencoded: "a=1&b=x" };
+    expect(schemaOf({ method: "POST", body: form })?.schema).toMatchObject({
+      properties: { a: { type: "number" }, b: { type: "string" } },
+    });
+    expect(convert([request("G", "h/g", { body: form })]).dropped).toEqual([
+      { request: "G", reason: "the body of a GET request" },
+    ]);
+  });
+});
+
+describe("secrets in prose", () => {
+  it("removes a Basic password given in clear, and leaves other words", () => {
+    const value = `Basic ${Buffer.from("rex:p4ss").toString("base64")}`;
+    const { document } = convert([
+      request("Basic auth", "h/a", {
+        header: [{ key: "Authorization", value }],
+        description: {
+          content: "Use rex and p4ss, not p4ssport. T-rex is ok.",
+        },
+      }),
+    ]);
+    expect(document["paths"]).toMatchObject({
+      "/a": {
+        get: {
+          summary: "Basic auth",
+          description: "Use rex and [removed], not p4ssport. T-rex is ok.",
+        },
+      },
+    });
+  });
+});
