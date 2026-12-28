@@ -1,9 +1,0 @@
-import { load, index, operations } from "./wsdl.mjs"; import { Model, ToSchema, write } from "./xsd.mjs"; import { xmlToJson } from "./read.ts";
-const [, , url, op, args, ver = "1.1"] = process.argv; const w = load(url), m = index(w), model = new Model(m);
-const port = operations(w).find((p) => p.version === ver && p.ops.length); const o = port.ops.find((x) => x.name === op); const el = model.elementRef(o.input[0].element); new ToSchema(model).type(el.type);
-const p = new Map(); const ns = (u) => { if (!p.has(u)) p.set(u, "n" + p.size); return p.get(u); }; const E = ver === "1.2" ? "http://www.w3.org/2003/05/soap-envelope" : "http://schemas.xmlsoap.org/soap/envelope/";
-const inner = write(model, el, JSON.parse(args), ns); const body = `<e:Envelope xmlns:e="${E}" ${[...p].map(([u, k]) => `xmlns:${k}="${u}"`).join(" ")}><e:Body>${inner}</e:Body></e:Envelope>`;
-const headers = ver === "1.2" ? { "content-type": `application/soap+xml; charset=utf-8; action="${o.action}"` } : { "content-type": "text/xml; charset=utf-8", soapaction: `"${o.action}"` };
-const r = await fetch(port.address.replace("http://ec.", "https://ec."), { method: "POST", headers, body, signal: AbortSignal.timeout(30000) }); const text = await r.text();
-const isList = (path) => { if (path.length < 4) return false; let type = model.elementRef(o.output[0].element).type; let e; for (const n of path.slice(3)) { e = undefined; const walk = (x, many) => { if (x.kind === "el") { if (x.name === n) e = { ...x, max: many ? Infinity : x.max }; } else x.items?.forEach((i) => walk(i, many || x.max > 1)); }; const t = model.type(type); (t.content ?? []).forEach((c) => walk(c, false)); if (!e) return false; type = e.type; } return e.max > 1; };
-console.log(op, args, ver, "->", r.status, JSON.stringify(xmlToJson(text, isList)).slice(0, 420));
