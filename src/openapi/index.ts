@@ -43,6 +43,7 @@ export {
   type ApiDescription,
   type ApiDescriptionSource,
   type DescriptionFormat,
+  type FormField,
   type GraphqlInputSchema,
   type GraphqlOperation,
   type GraphqlOperationType,

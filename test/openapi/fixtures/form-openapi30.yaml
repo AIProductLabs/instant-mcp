@@ -1,0 +1,72 @@
+# Form bodies in OpenAPI 3.0, with nested objects and arrays. form-openapi31.yaml
+# is the same API in 3.1.
+openapi: 3.0.3
+info: { title: Forms, version: "1" }
+paths:
+  /customers:
+    post:
+      operationId: createCustomer
+      requestBody:
+        required: true
+        content:
+          application/x-www-form-urlencoded:
+            schema: { $ref: "#/components/schemas/Customer" }
+            encoding:
+              metadata: { style: deepObject, explode: true }
+              address: { style: deepObject }
+              size: { style: form }
+              range: { style: form, explode: false }
+              codes: { explode: false }
+              shipping: { style: deepObject, explode: true }
+              flags: { style: pipeDelimited }
+      responses: {}
+  /orders:
+    post:
+      operationId: createOrder
+      requestBody:
+        required: true
+        content:
+          application/x-www-form-urlencoded:
+            schema:
+              type: object
+              required: [items]
+              properties:
+                items:
+                  {
+                    type: array,
+                    items: { $ref: "#/components/schemas/Address" },
+                  }
+      responses: {}
+components:
+  schemas:
+    Address:
+      type: object
+      properties: { city: { type: string }, zip: { type: string } }
+    Customer:
+      type: object
+      required: [email]
+      properties:
+        email: { type: string }
+        note: { type: string, nullable: true }
+        tags: { type: array, items: { type: string } }
+        codes: { type: array, items: { type: integer } }
+        metadata:
+          anyOf:
+            - { type: object, additionalProperties: { type: string } }
+            - { type: array, items: { type: string } }
+        address: { $ref: "#/components/schemas/Address" }
+        size:
+          {
+            type: object,
+            properties: { w: { type: integer }, h: { type: integer } },
+          }
+        range:
+          {
+            type: object,
+            properties: { from: { type: integer }, to: { type: integer } },
+          }
+        billing: { $ref: "#/components/schemas/Address" }
+        shipping:
+          type: object
+          properties: { address: { $ref: "#/components/schemas/Address" } }
+        flags: { type: array, items: { type: string } }

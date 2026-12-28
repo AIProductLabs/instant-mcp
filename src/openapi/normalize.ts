@@ -11,7 +11,13 @@ import {
   type ResolveLimits,
   type SchemaBudget,
 } from "./refs.js";
+import { formBody, isEmptyForm } from "./form-body.js";
 import { madeOperationId } from "./made-id.js";
+import {
+  FORM_MEDIA_TYPE,
+  isJsonSuffixType,
+  JSON_MEDIA_TYPE,
+} from "./media-type.js";
 import { documentedResponse } from "./response-schema.js";
 import { documentedSecurity } from "./security.js";
 import {
@@ -522,7 +528,14 @@ function swagger2RequestBody(
   if (!isObject(ctx.root)) return undefined;
   const body = convertBody(ctx.root, operation, bodyParams, formParams);
   switch (body.kind) {
-    case "json":
+    case "body":
+      if (body.ignored !== undefined) {
+        ctx.warnings.push({
+          code: "ignored-request-body",
+          message: `${ctx.label}: ${body.ignored}`,
+          operation: ctx.label,
+        });
+      }
       return body.requestBody;
     case "invalid":
       throw new OperationSkip("invalid-operation", body.message);
@@ -701,7 +714,24 @@ function parameterSerialization(
   return { style, explode: rawExplode ?? style === "form" };
 }
 
-const JSON_MEDIA_TYPE = /^application\/json\s*(;.*)?$/i;
+/**
+ * The media type of a body that can be sent, in order of preference: JSON,
+ * then the first `+json` type, then a form.
+ */
+function bodyMediaType(
+  content: JsonObject,
+): { key: string; contentType: string } | undefined {
+  const types = Object.keys(content);
+  const json = types.find((type) => JSON_MEDIA_TYPE.test(type));
+  if (json !== undefined) return { key: json, contentType: "application/json" };
+  const suffixed = types.find(isJsonSuffixType);
+  if (suffixed !== undefined)
+    return { key: suffixed, contentType: suffixed.trim() };
+  const form = types.find((type) => FORM_MEDIA_TYPE.test(type));
+  return form === undefined
+    ? undefined
+    : { key: form, contentType: "application/x-www-form-urlencoded" };
+}
 
 function normalizeRequestBody(
   ctx: OperationContext,
@@ -716,23 +746,26 @@ function normalizeRequestBody(
     );
   }
   const required = body["required"] === true;
-  const jsonKey = Object.keys(body["content"]).find((type) =>
-    JSON_MEDIA_TYPE.test(type),
-  );
-  if (jsonKey === undefined) {
-    if (required) {
-      throw new UnsupportedConstructError(
-        "required requestBody has no application/json media type",
-      );
-    }
+  const warn = (message: string): void => {
     ctx.warnings.push({
       code: "ignored-request-body",
-      message: `${ctx.label}: optional requestBody has no application/json media type and was ignored`,
+      message: `${ctx.label}: ${message}`,
       operation: ctx.label,
     });
+  };
+  const type = bodyMediaType(body["content"]);
+  if (type === undefined) {
+    if (required) {
+      throw new UnsupportedConstructError(
+        "required requestBody has no JSON or form (application/x-www-form-urlencoded) media type",
+      );
+    }
+    warn(
+      "optional requestBody has no JSON or form (application/x-www-form-urlencoded) media type and was ignored",
+    );
     return undefined;
   }
-  const media = derefObject(ctx.root, body["content"][jsonKey] as Json);
+  const media = derefObject(ctx.root, body["content"][type.key] as Json);
   if (!isObject(media))
     throw new OperationSkip(
       "invalid-operation",
@@ -742,10 +775,24 @@ function normalizeRequestBody(
   const schema =
     media["schema"] === undefined ? {} : inlineSchema(media["schema"], ctx);
   const description = sanitizeText(body["description"], MAX_DESCRIPTION_LENGTH);
-  return {
+  const common = {
     required,
-    contentType: "application/json",
+    contentType: type.contentType,
     ...(description !== undefined && { description }),
-    schema,
   };
+  if (type.contentType !== "application/x-www-form-urlencoded")
+    return { ...common, schema };
+
+  // Some descriptions give every operation a form without fields.
+  if (!required && isEmptyForm(schema)) return undefined;
+  let form;
+  try {
+    form = formBody(schema, media["encoding"]);
+  } catch (error) {
+    if (required || !(error instanceof UnsupportedConstructError)) throw error;
+    warn(`the optional form body was ignored: ${error.message}`);
+    return undefined;
+  }
+  form.notes.forEach(warn);
+  return { ...common, schema: form.schema, form: form.fields };
 }

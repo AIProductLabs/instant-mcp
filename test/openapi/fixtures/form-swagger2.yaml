@@ -1,0 +1,59 @@
+# Form bodies in Swagger 2.0: `in: formData` parameters.
+swagger: "2.0"
+info: { title: Forms, version: "1" }
+consumes: [application/x-www-form-urlencoded]
+paths:
+  /customers:
+    post:
+      operationId: createCustomer
+      parameters:
+        - {
+            name: email,
+            in: formData,
+            type: string,
+            required: true,
+            description: Where to write,
+          }
+        - {
+            name: tags,
+            in: formData,
+            type: array,
+            items: { type: string },
+            collectionFormat: multi,
+          }
+        - { name: codes, in: formData, type: array, items: { type: integer } }
+        - {
+            name: flags,
+            in: formData,
+            type: array,
+            items: { type: string },
+            collectionFormat: pipes,
+          }
+        - {
+            name: grid,
+            in: formData,
+            type: array,
+            items: { type: array, items: { type: string } },
+          }
+        - { name: photo, in: formData, type: file }
+      responses: {}
+  /flags:
+    post:
+      operationId: setFlags
+      parameters:
+        - {
+            name: flags,
+            in: formData,
+            type: array,
+            items: { type: string },
+            collectionFormat: tsv,
+            required: true,
+          }
+      responses: {}
+  /photo:
+    post:
+      operationId: setPhoto
+      parameters:
+        - { name: photo, in: formData, type: file, required: true }
+        - { name: title, in: formData, type: string }
+      responses: {}

@@ -201,16 +201,19 @@ describe("Swagger 2.0: the same operations as the OpenAPI 3 form", () => {
       "api_key",
       "petId",
     ]);
-    // Optional form bodies cannot be sent; the operations load without them.
+    // `uploadFile` consumes multipart only; the operation loads without it.
     expect(byId.get("uploadFile")?.requestBody).toBeUndefined();
-    expect(byId.get("updatePetWithForm")?.requestBody).toBeUndefined();
+    expect(byId.get("updatePetWithForm")?.requestBody).toMatchObject({
+      required: false,
+      contentType: "application/x-www-form-urlencoded",
+      form: [{ name: "name" }, { name: "status" }],
+    });
     expect(api.warnings.map((w) => [w.code, w.operation])).toEqual(
       expect.arrayContaining([
         ["ignored-request-body", "POST /pet/{petId}/uploadImage"],
-        ["ignored-request-body", "POST /pet/{petId}"],
       ]),
     );
-    expect(api.warnings).toHaveLength(2);
+    expect(api.warnings).toHaveLength(1);
   });
 });
 
@@ -445,9 +448,11 @@ describe("Swagger 2.0: request body", () => {
     expect(api.warnings[0]?.message).toContain("file upload");
   });
 
-  it("skips an operation that needs a form body", () => {
+  it("skips an operation that needs a multipart form body", () => {
     const api = load(
-      post([{ name: "name", in: "formData", type: "string", required: true }]),
+      post([{ name: "name", in: "formData", type: "string", required: true }], {
+        consumes: ["multipart/form-data"],
+      }),
     );
     expect(api.operations).toEqual([]);
     expect(api.warnings[0]?.code).toBe("unsupported-construct");

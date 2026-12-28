@@ -172,8 +172,8 @@ export class ApiExecutor {
       "user-agent": this.userAgent,
       accept: "application/json, */*;q=0.5",
     });
-    if (prepared.body !== undefined)
-      headers["content-type"] = "application/json";
+    if (prepared.contentType !== undefined)
+      headers["content-type"] = prepared.contentType;
     for (const [name, value] of Object.entries(this.options.headers ?? {}))
       setOwn(headers, name.toLowerCase(), value);
 

@@ -5,6 +5,11 @@
 // file or follows a reference; the document is untrusted.
 
 import { convertDiscovery, isDiscovery } from "../discovery/convert.js";
+import {
+  FORM_MEDIA_TYPE,
+  isJsonSuffixType,
+  JSON_MEDIA_TYPE,
+} from "./media-type.js";
 import { isObject, type Json, type JsonObject } from "./refs.js";
 import { quote } from "./sanitize.js";
 import {
@@ -144,8 +149,6 @@ export function convertParameter(param: JsonObject): Converted<JsonObject> {
   return { ok: true, value: out };
 }
 
-const JSON_MEDIA_TYPE = /^application\/json\s*(;.*)?$/i;
-
 /** The media types an operation sends: its own `consumes`, else the document's. */
 function consumes(root: JsonObject, operation: JsonObject): string[] {
   const own = operation["consumes"];
@@ -159,17 +162,29 @@ function consumes(root: JsonObject, operation: JsonObject): string[] {
 export type ConvertedBody =
   /** No body, or an optional one that cannot be sent. */
   | { readonly kind: "none"; readonly ignored?: string }
-  /** An OpenAPI 3.0 Request Body Object with an `application/json` media type. */
-  | { readonly kind: "json"; readonly requestBody: JsonObject }
+  /** An OpenAPI 3.0 Request Body Object with one media type. */
+  | {
+      readonly kind: "body";
+      readonly requestBody: JsonObject;
+      /** What was left out of it. */
+      readonly ignored?: string;
+    }
   /** A required body that cannot be sent; the operation is skipped. */
   | { readonly kind: "unsupported"; readonly message: string }
   | { readonly kind: "invalid"; readonly message: string };
 
+function shownTypes(types: readonly string[]): string {
+  return types
+    .slice(0, 4)
+    .map((type) => quote(type))
+    .join(", ");
+}
+
 /**
  * Turn the `in: body` and `in: formData` parameters of a 2.0 operation into
- * a request body. Only a JSON body can be sent. A form body (URL-encoded or
- * multipart, including file uploads) and a body the operation consumes only
- * as something other than JSON, such as XML, are not converted.
+ * a request body: JSON, a `+json` type, or a URL-encoded form. A multipart
+ * form, a file, and a body the operation consumes only as something else,
+ * such as XML, are not converted.
  */
 export function convertBody(
   root: JsonObject,
@@ -186,54 +201,115 @@ export function convertBody(
       message: 'both "in: body" and "in: formData" parameters',
     };
   }
-
-  if (formParams.length > 0) {
-    const upload = formParams.some((param) => param["type"] === "file");
-    const what = upload
-      ? "a file upload (formData parameter of type file)"
-      : "a form body (formData parameters)";
-    if (formParams.some((param) => param["required"] === true)) {
-      return {
-        kind: "unsupported",
-        message: `the operation needs ${what}; only an application/json body is supported`,
-      };
-    }
-    return {
-      kind: "none",
-      ignored: `${what} is optional, is not supported, and was ignored`,
-    };
-  }
+  const types = consumes(root, operation);
+  if (formParams.length > 0) return convertForm(types, formParams);
 
   if (body === undefined) return { kind: "none" };
   const required = body["required"] === true;
-  const types = consumes(root, operation);
   // With no `consumes` at all, a body with a schema is JSON: that is what
   // 2.0 tooling sends, and the 3.x form of the document says the same.
-  if (types.length > 0 && !types.some((type) => JSON_MEDIA_TYPE.test(type))) {
-    const shown = types
-      .slice(0, 4)
-      .map((type) => quote(type))
-      .join(", ");
+  const type =
+    types.length === 0 || types.some((t) => JSON_MEDIA_TYPE.test(t))
+      ? "application/json"
+      : types.find(isJsonSuffixType);
+  if (type === undefined) {
+    const shown = shownTypes(types);
     if (required) {
       return {
         kind: "unsupported",
-        message: `the required body is sent as ${shown}; only application/json is supported`,
+        message: `the required body is sent as ${shown}; only JSON is supported`,
       };
     }
     return {
       kind: "none",
-      ignored: `the optional body is sent as ${shown}, not application/json, and was ignored`,
+      ignored: `the optional body is sent as ${shown}, not JSON, and was ignored`,
     };
   }
   const media: JsonObject = {};
   if (body["schema"] !== undefined) media["schema"] = body["schema"];
   const requestBody: JsonObject = {
     required,
-    content: { "application/json": media },
+    content: { [type]: media },
   };
   if (body["description"] !== undefined)
     requestBody["description"] = body["description"];
-  return { kind: "json", requestBody };
+  return { kind: "body", requestBody };
+}
+
+/** The `formData` parameters as a URL-encoded body with one property each. */
+function convertForm(
+  types: readonly string[],
+  params: readonly JsonObject[],
+): ConvertedBody {
+  const required = params.filter((param) => param["required"] === true);
+  const cannot = (what: string): ConvertedBody =>
+    required.length > 0
+      ? { kind: "unsupported", message: `the operation needs ${what}` }
+      : {
+          kind: "none",
+          ignored: `the optional body was ignored: it is ${what}`,
+        };
+  const files = params.filter((param) => param["type"] === "file");
+  if (files.length === params.length || files.some((f) => required.includes(f)))
+    return cannot(
+      "a file upload (formData parameter of type file), which is not supported",
+    );
+  // With no `consumes`, a form without a file is URL-encoded, as 2.0 tooling
+  // sends it. When `consumes` names other types only, it is not sent as one.
+  if (types.length > 0 && !types.some((type) => FORM_MEDIA_TYPE.test(type)))
+    return cannot(
+      `a form body sent as ${shownTypes(types)}; only application/x-www-form-urlencoded is supported`,
+    );
+
+  const properties: [string, Json][] = [];
+  const encoding: [string, Json][] = [];
+  for (const param of params) {
+    if (files.includes(param)) continue;
+    const name = param["name"] as string;
+    if (typeof param["type"] !== "string")
+      return {
+        kind: "invalid",
+        message: `form field ${quote(name)} has no "type"`,
+      };
+    const schema = inlineParameterSchema(param);
+    if (param["description"] !== undefined)
+      schema["description"] = param["description"];
+    properties.push([name, schema]);
+    if (param["type"] === "array") {
+      const format = param["collectionFormat"] ?? "csv";
+      encoding.push([
+        name,
+        format === "csv" || format === "multi"
+          ? { style: "form", explode: format === "multi" }
+          : // Not a style: the form's reader refuses it, naming the field.
+            {
+              style: `collectionFormat ${typeof format === "string" ? format : "(not a string)"}`,
+            },
+      ]);
+    }
+  }
+  // Object.fromEntries: a field named `__proto__` stays an ordinary member.
+  const schema: JsonObject = {
+    type: "object",
+    properties: Object.fromEntries(properties),
+  };
+  if (required.length > 0)
+    schema["required"] = required.map((param) => param["name"] as string);
+  return {
+    kind: "body",
+    requestBody: {
+      required: required.length > 0,
+      content: {
+        "application/x-www-form-urlencoded": {
+          schema,
+          encoding: Object.fromEntries(encoding),
+        },
+      },
+    },
+    ...(files.length > 0 && {
+      ignored: `form field ${files.map((f) => quote(f["name"])).join(", ")} is an optional file upload, is not supported, and was left out`,
+    }),
+  };
 }
 
 /** The host and scheme of the URL a document was downloaded from. */

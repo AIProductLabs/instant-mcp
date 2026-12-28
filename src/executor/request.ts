@@ -4,13 +4,12 @@ import type {
   NormalizedParameter,
 } from "../openapi/index.js";
 import { quote } from "../openapi/sanitize.js";
+import { ArgumentError } from "./argument-error.js";
 import type { ToolArguments } from "./arguments.js";
+import { encodeForm } from "./form.js";
 import { emptyRecord, setOwn } from "./own.js";
 
-/** A tool argument that cannot be turned into a safe request. */
-export class ArgumentError extends Error {
-  override readonly name = "ArgumentError";
-}
+export { ArgumentError };
 
 /** The built URL left the configured origin or base path. Never expected. */
 export class OriginPinError extends Error {
@@ -23,6 +22,8 @@ export interface PreparedRequest {
   /** Lower-case header names from header parameters. */
   readonly headers: Record<string, string>;
   readonly body?: Uint8Array;
+  /** The media type of `body`; present when there is one. */
+  readonly contentType?: string;
 }
 
 type Scalar = string | number | boolean;
@@ -208,7 +209,7 @@ export function isWithinBase(url: URL, base: URL): boolean {
 /**
  * Build the upstream request from the configured base URL and the operation's
  * path template. Arguments only fill template variables, query pairs, header
- * values, and the JSON body; the result is checked to still be on the
+ * values, and the body; the result is checked to still be on the
  * configured origin and base path.
  */
 export function buildRequest(
@@ -275,7 +276,12 @@ export function buildRequest(
     headers,
     ...(operation.requestBody !== undefined &&
       args.body !== undefined && {
-        body: new TextEncoder().encode(JSON.stringify(args.body)),
+        body: new TextEncoder().encode(
+          operation.requestBody.form === undefined
+            ? JSON.stringify(args.body)
+            : encodeForm(args.body, operation.requestBody.form),
+        ),
+        contentType: operation.requestBody.contentType,
       }),
   };
 }

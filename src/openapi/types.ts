@@ -41,10 +41,26 @@ export interface NormalizedParameter {
   readonly schema: JsonSchema;
 }
 
+/** How one field of a form body is written (OpenAPI's Encoding Object). */
+export interface FormField {
+  readonly name: string;
+  readonly style: "form" | "deepObject";
+  /** Always true for `deepObject`. */
+  readonly explode: boolean;
+}
+
 export interface NormalizedRequestBody {
   readonly required: boolean;
-  /** Only `application/json` is supported in the MVP. */
-  readonly contentType: "application/json";
+  /**
+   * The media type sent: `application/json`, an `application/...+json` type
+   * as the description names it, or `application/x-www-form-urlencoded`.
+   */
+  readonly contentType: string;
+  /**
+   * The fields of an `application/x-www-form-urlencoded` body. Present for
+   * a form only; without it the body is sent as JSON.
+   */
+  readonly form?: readonly FormField[];
   readonly description?: string;
   /** Self-contained JSON Schema: every local `$ref` is inlined. */
   readonly schema: JsonSchema;

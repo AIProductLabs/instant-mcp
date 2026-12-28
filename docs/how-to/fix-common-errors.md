@@ -307,6 +307,17 @@ you expect to work; if those are refused too, correct the description file.
 
 A path value containing `/`, `\`, or `..` is always refused, whatever the schema says.
 
+For an API that takes a form, these are refused too, because a form cannot carry the value or the
+API would read another one ([Request bodies](../configuration.md#request-bodies)):
+
+```text
+Error (invalid-arguments): form field "note" has a null, which a form cannot carry; leave it out
+Error (invalid-arguments): form field "tags" is empty, which a form cannot carry; leave it out
+Error (invalid-arguments): form field "codes" is sent as a comma-separated list, so its values must not contain a comma
+Error (invalid-arguments): form field "size" has a nested value the description defines no encoding for
+Error (invalid-arguments): form field "size" has the key "email", which would set another field
+```
+
 ### An HTTP status that is not 2xx
 
 ```text
