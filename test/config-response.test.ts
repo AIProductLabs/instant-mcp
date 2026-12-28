@@ -59,6 +59,59 @@ describe("operations.<id>.response", () => {
     expect(config.operations.get("point")).toEqual({ allowWrite: false });
   });
 
+  it("loads xmlToJson, and treats false as not there", () => {
+    expect(
+      load({ a: { response: { xmlToJson: true } } }).operations.get("a"),
+    ).toEqual({ allowWrite: false, response: { xmlToJson: true } });
+    expect(
+      load({ a: { response: { xmlToJson: false } } }).operations.get("a"),
+    ).toEqual({ allowWrite: false });
+    expect(issues({ a: { response: { xmlToJson: "yes" } } })).toEqual([
+      {
+        path: "operations.a.response.xmlToJson",
+        message: "must be true or false",
+      },
+    ]);
+  });
+
+  it.each([
+    ["api.mcp", { mcp: { url: "https://mcp.example.com/mcp" } }],
+    ["api.graphql", { graphql: { url: "https://api.example.com/graphql" } }],
+  ])("refuses xmlToJson with %s", (name, api) => {
+    const upstream = Object.values(api)[0];
+    const pin = "a".repeat(64);
+    let found: readonly { path: string; message: string }[] = [];
+    try {
+      parseConfig(
+        {
+          version: 1,
+          api: {
+            [name.slice(4)]: {
+              ...upstream,
+              ...(name === "api.mcp"
+                ? { tools: "./tools.json", sha256: pin }
+                : {
+                    schema: "./schema.json",
+                    sha256: pin,
+                    documents: "./operations.graphql",
+                  }),
+            },
+          },
+          operations: { a: { response: { xmlToJson: true } } },
+        },
+        { source: SOURCE, env: {} },
+      );
+    } catch (error) {
+      found = (error as ConfigError).issues;
+    }
+    expect(found).toEqual([
+      {
+        path: "operations.a.response.xmlToJson",
+        message: `is not used with ${name}: only an HTTP API answers in XML`,
+      },
+    ]);
+  });
+
   it("treats an empty section as no section", () => {
     expect(load({ a: { response: {} } }).operations.get("a")).toEqual({
       allowWrite: false,
@@ -122,7 +175,7 @@ describe("operations.<id>.response", () => {
     expect(issues({ a: { response: ["a"] } })).toEqual([
       {
         path: "operations.a.response",
-        message: "must be a mapping with select, omit, or maxBytes",
+        message: "must be a mapping with select, omit, maxBytes, or xmlToJson",
       },
     ]);
   });

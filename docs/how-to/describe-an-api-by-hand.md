@@ -161,7 +161,7 @@ the error is only in the body the agent reads.
 
 ## What it does not do
 
-- XML and multipart bodies, and XML answers as anything but text.
+- XML and multipart bodies. An XML answer can be [turned into JSON](shape-a-response.md#an-answer-in-xml).
 - An input inside a longer text, outside `path`.
 - `serve --manage` and `serve` from environment variables. Use `serve --config`.
 - `fetch` and `refresh`: there is no document to download. When the API changes, change the file.

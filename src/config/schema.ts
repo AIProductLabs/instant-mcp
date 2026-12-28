@@ -311,8 +311,14 @@ const operationResponse = z
         .describe(
           "Cut this operation's successful JSON result to its first maxBytes bytes, after select and omit.",
         ),
+      xmlToJson: z
+        .boolean({ error: "must be true or false" })
+        .optional()
+        .describe(
+          "true turns a successful XML response into JSON, before select, omit and maxBytes. '[]' after an element's name in select or omit makes it an array also when there is one. An XML response that cannot be converted is returned as text with a note. Not with api.mcp or api.graphql. Default: false.",
+        ),
     },
-    { error: "must be a mapping with select, omit, or maxBytes" },
+    { error: "must be a mapping with select, omit, maxBytes, or xmlToJson" },
   )
   .optional();
 
@@ -721,7 +727,7 @@ const operationPolicy = z
     response: operationResponse.meta({
       title: "operations.<id>.response",
       description:
-        "Return only part of this operation's successful JSON responses. Error responses and responses that are not JSON are returned as they are.",
+        "Return only part of this operation's successful JSON responses. Error responses and responses that are not JSON are returned as they are; xmlToJson turns an XML response into JSON first.",
     }),
     access: z
       .enum(OPERATION_ACCESS, { error: "must be read or write" })
@@ -765,7 +771,8 @@ const operationPolicy = z
       response !== undefined &&
       (response.select !== undefined ||
         response.omit !== undefined ||
-        response.maxBytes !== undefined);
+        response.maxBytes !== undefined ||
+        response.xmlToJson === true);
     return {
       allowWrite: v?.allowWrite ?? false,
       ...(v?.access !== undefined && { access: v.access }),
@@ -779,6 +786,7 @@ const operationPolicy = z
           ...(response.maxBytes !== undefined && {
             maxBytes: response.maxBytes,
           }),
+          ...(response.xmlToJson === true && { xmlToJson: true }),
         },
       }),
     };

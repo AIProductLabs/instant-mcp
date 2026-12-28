@@ -122,12 +122,56 @@ and `returnedBytes` is what the agent received.
 {"event":"tool-call","operationId":"gridpoint_forecast","durationMs":285,"method":"GET","path":"/gridpoints/TOP/31,80/forecast","status":200,"outcome":"ok","responseBytes":12891,"truncated":false,"returnedBytes":1483}
 ```
 
+## An answer in XML
+
+An XML answer is returned as text, and `select` cannot be used on it. With `xmlToJson: true` it is
+turned into JSON first. This is the European Central Bank's list of exchange rates, which has no
+OpenAPI document, so the call is [described by hand](describe-an-api-by-hand.md):
+
+```yaml
+version: 1
+api:
+  baseUrl: https://www.ecb.europa.eu/stats/eurofxref
+operations:
+  dailyRates:
+    description: Euro reference rates of the last working day.
+    request:
+      method: GET
+      path: /eurofxref-daily.xml
+    response:
+      xmlToJson: true
+      select:
+        - Envelope.Cube.Cube[].@time
+        - Envelope.Cube.Cube[].Cube[].@currency
+        - Envelope.Cube.Cube[].Cube[].@rate
+      maxBytes: 300
+```
+
+A path starts with the name of the root element. Prefixes are left out (`gesmes:Envelope` is
+`Envelope`), and an attribute is `@name`. **Write `[]` after every element that can be there more
+than once**: it then is an array also when there is one, as the outer `Cube[]` is here. Call the
+tool once without `select` to see the names. The result:
+
+```text
+HTTP 200 OK
+Content-Type: application/json
+
+{"Envelope":{"Cube":{"Cube":[{"@time":"2026-12-28","Cube":[{"@currency":"USD","@rate":"1.0677"},{"@currency":"JPY","@rate":"173.58"},{"@currency":"CZK","@rate":"24.518"},{"@currency":"DKK","@rate":"7.4747"},{"@currency":"GBP","@rate":"0.83538"},{"@currency":"HUF","@rate":"365.85"},{"@currency":"PLN"
+
+[response shaped by the server configuration: fields were left out and the result was cut to its first 300 bytes; 300 of 1217 bytes returned]
+```
+
+Every value is text: `007` stays `"007"`. An answer that cannot be converted, for example one with
+a `DOCTYPE`, is returned as text with a line that says why. All the rules are in
+[An XML answer as JSON](../configuration.md#an-xml-answer-as-json).
+
 ## What is never shaped
 
 - **Errors.** A response with a status other than 2xx is returned as the API sent it, so the agent
   sees the real error.
-- **Responses that are not JSON.** Text, HTML, XML and the rest pass through unchanged. A response
-  counts as JSON when its `Content-Type` is `application/json` or ends in `+json`.
+- **Responses that are not JSON.** Text, HTML and the rest pass through unchanged, and so does XML
+  without `xmlToJson`. A response counts as JSON when its `Content-Type` is `application/json` or
+  ends in `+json`.
 - **Values.** Fields are kept or left out. Nothing is renamed, converted, or summarized.
 
 ## Related
@@ -137,4 +181,5 @@ and `returnedBytes` is what the agent received.
 - [Read the logs](read-the-logs.md)
 
 The commands in this guide were run against a build of this repository after `instant-mcp` 0.4.0,
-and the output shown is what that build printed.
+and the output shown is what that build printed. The XML example was run on
+2026-12-28 against a build after 0.15.0.

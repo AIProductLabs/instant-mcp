@@ -1,10 +1,20 @@
 import { JSON_RESPONSE_TYPE } from "../openapi/response-schema.js";
 import { sanitizeLine } from "../openapi/sanitize.js";
-import { shapingNote, type ResponseShaper } from "../response/index.js";
+import {
+  shapingNote,
+  type ResponseShaper,
+  type ShapedBody,
+} from "../response/index.js";
+import { decodeXml } from "../xml/decode.js";
+// Types only: the module loads the XML parser.
+import type { XmlProblem, xmlToJson } from "../xml/read.js";
 import type { HttpResponse } from "./types.js";
 
 const TEXT_TYPE =
   /^(text\/[^;]+|application\/(json|[^;]*\+json|xml|[^;]*\+xml|javascript|x-www-form-urlencoded|yaml|x-yaml|problem\+json))\s*(;|$)/i;
+
+/** `text/xml`, `application/xml` and every `+xml` type. */
+const XML_TYPE = /^(text\/xml|application\/(xml|[^;\s]*\+xml))\s*(;|$)/i;
 
 export type ExecutorErrorCode =
   | "invalid-arguments"
@@ -65,7 +75,10 @@ export interface OperationResult {
   readonly status?: number;
   /** The response's status text, cut to one line. With `status` only. */
   readonly statusText?: string;
-  /** The response's `Content-Type`, cut to one line. */
+  /**
+   * The response's `Content-Type`, cut to one line. `application/json` for
+   * an XML answer that `response.xmlToJson` turned into JSON.
+   */
   readonly contentType?: string;
   /**
    * The text for the agent: the response body (a binary body is summarized,
@@ -175,6 +188,97 @@ export function redactPath(path: string, secrets: readonly string[]): string {
   return redact(decoded, secrets) === decoded ? out : REDACTED;
 }
 
+/** Each secret, plus the ways an XML writer escapes it in text or a value. */
+function xmlForms(secrets: readonly string[]): string[] {
+  return secrets.flatMap((secret) => {
+    const text = secret
+      .replaceAll("&", "&amp;")
+      .replaceAll("<", "&lt;")
+      .replaceAll(">", "&gt;");
+    const value = text.replaceAll('"', "&quot;");
+    return [
+      secret,
+      text,
+      value,
+      value.replaceAll("'", "&apos;"),
+      value.replaceAll("'", "&#39;"),
+    ];
+  });
+}
+
+const NOT_CONVERTED: Readonly<
+  Record<XmlProblem | "cut-off" | "character-set", string>
+> = {
+  "cut-off": "it was cut at http.maxResponseBytes",
+  "character-set": "its character set is not known",
+  doctype: "it has a DOCTYPE, which is refused",
+  "too-deep": "its elements are nested too deeply",
+  "not-well-formed": "it is not well-formed XML",
+};
+
+interface ConvertedXml {
+  /** The body is JSON now. */
+  readonly converted: boolean;
+  readonly shaped: ShapedBody;
+  readonly note: string | undefined;
+}
+
+/**
+ * Turn an XML answer into JSON and shape it. An answer that cannot be
+ * converted keeps its text, with a note that says why. Secrets are redacted
+ * before the conversion, so an answer that stays text is clean, and after
+ * it, because a character reference in XML becomes the character.
+ */
+function convertXml(
+  response: HttpResponse,
+  contentType: string,
+  secrets: readonly string[],
+  shaper: ResponseShaper,
+  read: typeof xmlToJson,
+): ConvertedXml {
+  const decoded = decodeXml(response.body, contentType);
+  const text = redact(decoded.text, xmlForms(secrets));
+  const result = response.truncated
+    ? ({ ok: false, problem: "cut-off" } as const)
+    : !decoded.known
+      ? ({ ok: false, problem: "character-set" } as const)
+      : read(text, (path) => shaper.isList(path));
+  if (!result.ok) {
+    const shaped = shaper.cut(text);
+    const cut = shaped.cut
+      ? `; the result was cut to its first ${shaper.maxBytes} bytes`
+      : "";
+    return {
+      converted: false,
+      shaped,
+      note: `[XML answer not converted to JSON: ${NOT_CONVERTED[result.problem]}${cut}]`,
+    };
+  }
+  const json = redact(JSON.stringify(result.value), secrets);
+  const shaped = shaper.shape(json, (out) => redact(out, secrets));
+  // Compared with the JSON, not the XML: the note says what was left out.
+  const size = new TextEncoder().encode(json).byteLength;
+  return {
+    converted: true,
+    shaped,
+    note: shapingNote(shaped, size, shaper.maxBytes),
+  };
+}
+
+/**
+ * Whether {@link renderResponse} needs the XML reader for `response`. The
+ * caller loads it then, and only then.
+ */
+export function needsXmlReader(
+  response: HttpResponse,
+  shaper: ResponseShaper | undefined,
+): boolean {
+  return (
+    shaper?.xmlToJson === true &&
+    XML_TYPE.test(sanitizeLine(response.headers["content-type"], 200) ?? "")
+  );
+}
+
 export interface RenderedResponse {
   readonly result: OperationResult;
   /** Size of the body in `result`, when `shaper` applied to it. */
@@ -191,20 +295,23 @@ export interface RenderedResponse {
  *
  * `shaper` is the operation's response shaping, if it has any. It applies to
  * a 2xx response with a JSON content type and a body, after the size limit
- * and after redaction; every other response is left as it is.
+ * and after redaction. With `readXml` it applies to an XML answer as well,
+ * once that is JSON: pass it when {@link needsXmlReader} says so. Every other
+ * response is left as it is.
  */
 export function renderResponse(
   response: HttpResponse,
   maxResponseBytes: number,
   secrets: readonly string[] = [],
   shaper?: ResponseShaper,
+  readXml?: typeof xmlToJson,
 ): RenderedResponse {
   // Kept apart from "no status text": a status text that sanitizes to
   // nothing is "", which a front end can still tell from none.
   const statusText = response.statusText
     ? (sanitizeLine(response.statusText, 100) ?? "")
     : undefined;
-  const contentType = sanitizeLine(response.headers["content-type"], 200);
+  let contentType = sanitizeLine(response.headers["content-type"], 200);
 
   const ok = response.status >= 200 && response.status < 300;
   let body: string;
@@ -212,6 +319,17 @@ export function renderResponse(
   let returnedBytes: number | undefined;
   if (response.body.byteLength === 0) {
     body = "(empty body)";
+  } else if (
+    ok &&
+    shaper !== undefined &&
+    readXml !== undefined &&
+    contentType !== undefined
+  ) {
+    const xml = convertXml(response, contentType, secrets, shaper, readXml);
+    body = xml.shaped.text;
+    returnedBytes = xml.shaped.bytes;
+    note = xml.note;
+    if (xml.converted) contentType = "application/json";
   } else if (contentType === undefined || TEXT_TYPE.test(contentType)) {
     body = new TextDecoder("utf-8", { fatal: false }).decode(response.body);
     if (

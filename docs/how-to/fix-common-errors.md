@@ -68,6 +68,7 @@ These follow `Invalid configuration in <file>:`, one per line, each starting wit
 | `tools.names: must be 'strict'; leave it out for the default names` | `strict` is the only value. See [Names for strict clients](../configuration.md#names-for-strict-clients). |
 | `tools.direct[N]: must be an operationId listed under operations` | The entry at that position (counted from 0) names an operation the allowlist does not select. `tools.direct` chooses how an allowlisted operation is presented; add the operation under `operations`, or remove it from the list. |
 | `operations.<id>.response.select[N]: is not a valid path: ... at character N` (also `.omit[N]`) | The path at that position in the list (counted from 0) is not written as the [path syntax](../configuration.md#response-shaping) requires: keys joined by `.`, with `[]` after a key for an array. The message gives the rule and the character; it does not repeat the path. |
+| `operations.<id>.response.xmlToJson: is not used with api.mcp: only an HTTP API answers in XML` (also `api.graphql`) | Remove `xmlToJson`. The other `response` settings work there. |
 | `credentials.env: is required, unless keychain is given` | `credentials` names where the secret comes from: add `env`, or `keychain` for an entry in the operating system's keychain. |
 | `credentials: must have env or keychain, not both` | Keep one. The secret comes from one place. |
 | `credentials.keychain: must be <service>/<account>: ...` | The name of a keychain entry, such as `instant-mcp/github`, not the token: [Keep an API token in the keychain](keep-a-token-in-the-keychain.md). |
@@ -417,6 +418,11 @@ anything.
 A result ending in `[response truncated: only the first N bytes are shown]` is not an error: the
 body was longer than `http.maxResponseBytes`. Raise the limit, or have the agent ask for less (a
 smaller page, fewer fields).
+
+A result ending in `[XML answer not converted to JSON: ...]` is not an error either:
+[`response.xmlToJson`](../configuration.md#an-xml-answer-as-json) is on, and the answer could not be
+converted, so it is the API's text. The line says why. For an answer that was cut, raise
+`http.maxResponseBytes`; the other reasons are in what the API sends.
 
 ## Check it worked
 
