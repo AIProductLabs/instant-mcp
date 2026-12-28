@@ -1,5 +1,10 @@
 import type { ToolCatalog } from "../catalog/index.js";
-import type { RuntimeConfig } from "../config/index.js";
+import {
+  credentialParameter,
+  QUERY_CREDENTIAL_RISK,
+  QUERY_CREDENTIALS,
+  type RuntimeConfig,
+} from "../config/index.js";
 import {
   isHttpOperation,
   type Operation,
@@ -8,6 +13,16 @@ import {
 import { quote } from "../openapi/sanitize.js";
 
 const MAX_NAMED_OPERATIONS = 5;
+
+/** What to say of a credential that is sent in the URL. */
+export function credentialInUrlWarning(
+  config: RuntimeConfig,
+): string | undefined {
+  const parameter = credentialParameter(config.credentials);
+  return parameter === undefined
+    ? undefined
+    : `the key is in the URL of every request, as the query parameter ${parameter}: ${QUERY_CREDENTIAL_RISK}. If the API accepts it in a header, use credentials.type: header or bearer`;
+}
 
 /**
  * One warning for each set of headers that exposed operations need together
@@ -25,7 +40,8 @@ export function missingHeaderWarnings(
   const sent = new Set(
     Object.keys(config.api.headers ?? {}).map((name) => name.toLowerCase()),
   );
-  if (credentials !== undefined)
+  // A key in the query is in no header.
+  if (credentials !== undefined && credentials.type !== QUERY_CREDENTIALS)
     sent.add(
       credentials.type === "header"
         ? credentials.header.toLowerCase()

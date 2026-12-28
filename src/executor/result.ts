@@ -100,6 +100,40 @@ export function redact(text: string, secrets: readonly string[]): string {
   return out;
 }
 
+/** Percent-encodes each of `characters` that `text` still has as it is. */
+function escaping(text: string, characters: RegExp): string {
+  return text.replace(
+    characters,
+    (ch) => `%${ch.charCodeAt(0).toString(16).toUpperCase()}`,
+  );
+}
+
+/**
+ * A secret as the usual encoders write it in a URL. They agree on most
+ * characters and differ on a few punctuation marks and the space.
+ */
+function percentEncoded(secret: string): string[] {
+  const component = encodeURIComponent(secret);
+  const strict = escaping(component, /[!'()*]/g);
+  const once = [
+    component,
+    // The request builder also encodes "'"; see `encode` in request.ts.
+    escaping(component, /'/g),
+    // RFC 3986 to the letter, and the same with "/" left alone.
+    strict,
+    strict.replaceAll("%2F", "/"),
+    // A form: "+" for a space, "*" left alone, "~" encoded or not.
+    escaping(component, /[!'()~]/g).replaceAll("%20", "+"),
+    strict.replaceAll("%20", "+"),
+  ];
+  return once.flatMap((form) => [
+    form,
+    form.replace(/%[0-9A-F]{2}/g, (escape) => escape.toLowerCase()),
+    // A URL inside the query of another one, such as a sign-in page's.
+    encodeURIComponent(form),
+  ]);
+}
+
 /**
  * Each secret as written, plus the forms it takes once it has been encoded:
  * percent-encoded as a URL component (the way a path or query argument is
@@ -112,13 +146,13 @@ export function encodedForms(secrets: readonly string[]): string[] {
   const forms = new Set<string>();
   for (const secret of secrets) {
     if (secret === "") continue;
-    const component = encodeURIComponent(secret);
+    const json = JSON.stringify(secret).slice(1, -1);
     for (const form of [
       secret,
-      component,
-      // The request builder also encodes "'"; see `encode` in request.ts.
-      component.replaceAll("'", "%27"),
-      JSON.stringify(secret).slice(1, -1),
+      ...percentEncoded(secret),
+      json,
+      // Some JSON writers escape "/" too.
+      json.replaceAll("/", "\\/"),
     ])
       forms.add(form);
   }

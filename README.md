@@ -1,4 +1,4 @@
-# Instant MCP
+# <picture><source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/AIProductLabs/instant-mcp/main/assets/brand/vector/instant-mcp-wordmark-dark.svg"><img alt="Instant MCP" src="https://raw.githubusercontent.com/AIProductLabs/instant-mcp/main/assets/brand/vector/instant-mcp-wordmark-light.svg" width="340"></picture>
 
 [![npm version](https://img.shields.io/npm/v/instant-mcp)](https://www.npmjs.com/package/instant-mcp)
 [![CI](https://github.com/AIProductLabs/instant-mcp/actions/workflows/ci.yml/badge.svg)](https://github.com/AIProductLabs/instant-mcp/actions/workflows/ci.yml)
@@ -246,6 +246,7 @@ Until 1.0 the configuration schema may still change, in a minor version and with
 | File uploads (`multipart/form-data`)                                     | Available after 0.14.1; see [Upload a file](docs/how-to/upload-a-file.md) |
 | Google Discovery documents, for Google APIs that publish no OpenAPI description | Available after 0.10.0; see [Google Discovery documents](docs/configuration.md#google-discovery-documents) |
 | Bearer, header and username-and-password (HTTP Basic) credentials        | Available                                                               |
+| An API key in the query, for APIs that accept it nowhere else            | Available after 0.14.1; see [A key in the query](docs/configuration.md#a-key-in-the-query) |
 | `fetch` and `refresh`: download a description and pin it by hash         | Available                                                               |
 | `init`: create a configuration from an API URL                           | Available                                                               |
 | Presets: `init github`, `init nws` and `presets`, ready-made configurations for common APIs | Available after 0.6.0; see [Start from a preset](docs/how-to/start-from-a-preset.md) |

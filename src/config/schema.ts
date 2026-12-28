@@ -487,6 +487,30 @@ export function basicValueProblem(
   return undefined;
 }
 
+/** The `credentials.type` that sends the secret in the URL's query. */
+export const QUERY_CREDENTIALS = "query";
+
+// The characters a parameter name has in practice. "=", "&", "?" and "%" are
+// left out: they mean that part of a URL was pasted.
+const QUERY_PARAMETER_NAME = /^[A-Za-z0-9_.~$:@[\]-]{1,128}$/;
+
+/** True when `credentials.parameter` accepts this name. */
+export function isCredentialParameterName(value: string): boolean {
+  return QUERY_PARAMETER_NAME.test(value);
+}
+
+/** What sending a key in the query means, for every place that says so. */
+export const QUERY_CREDENTIAL_RISK =
+  "the API and any proxy in between may write it to their logs";
+
+/** Why a value should not be sent in the query, never quoting it. */
+function queryValueProblem(value: string): string | undefined {
+  // eslint-disable-next-line no-control-regex
+  return /[\u0000-\u001f\u007f]/.test(value)
+    ? "must not contain a line break or other control character"
+    : undefined;
+}
+
 /** The `credentials.type` that obtains its token from a token endpoint. */
 export const OAUTH_CLIENT_CREDENTIALS = "oauth2-client-credentials";
 
@@ -717,6 +741,25 @@ const credentials = z
           ),
         })
         .meta(ONE_SOURCE),
+      z
+        .strictObject({
+          type: z
+            .literal(QUERY_CREDENTIALS)
+            .describe(
+              `Sends the secret in the URL, as the query parameter named by credentials.parameter. Only for an API that takes its key in no other way: ${QUERY_CREDENTIAL_RISK}. Prefer 'header' or 'bearer' when the API accepts one.`,
+            ),
+          ...credentialSource,
+          parameter: z
+            .string({ error: "must be a query parameter name" })
+            .regex(QUERY_PARAMETER_NAME, {
+              error:
+                "must be the name of a query parameter alone, without '?', '=' or a value",
+            })
+            .describe(
+              "Query parameter name, for example api_key. A parameter of this name in the API description is not offered to the agent.",
+            ),
+        })
+        .meta(ONE_SOURCE),
       basicCredentials,
       z.strictObject({
         type: z
@@ -765,7 +808,7 @@ const credentials = z
       }),
     ],
     {
-      error: `type must be 'bearer', 'header', '${BASIC_CREDENTIALS}', '${OAUTH_CLIENT_CREDENTIALS}' or '${PERSON_CREDENTIALS}'`,
+      error: `type must be 'bearer', 'header', '${QUERY_CREDENTIALS}', '${BASIC_CREDENTIALS}', '${OAUTH_CLIENT_CREDENTIALS}' or '${PERSON_CREDENTIALS}'`,
     },
   )
   .superRefine((value, ctx) => {
@@ -817,7 +860,9 @@ const credentials = z
     const how =
       value.type === "bearer"
         ? { type: value.type }
-        : { type: value.type, header: value.header };
+        : value.type === "header"
+          ? { type: value.type, header: value.header }
+          : { type: value.type, parameter: value.parameter };
     return value.keychain !== undefined
       ? { ...how, keychain: value.keychain }
       : { ...how, env: value.env ?? "" };
@@ -2173,6 +2218,7 @@ export type CredentialSource =
 export type ValueCredentialsRef = (
   | { readonly type: "bearer" }
   | { readonly type: "header"; readonly header: string }
+  | { readonly type: typeof QUERY_CREDENTIALS; readonly parameter: string }
 ) &
   CredentialSource;
 
@@ -2244,6 +2290,13 @@ export type CredentialsRef =
   | OAuthClientCredentialsRef
   | PersonCredentialsRef;
 
+/** The query parameter a credential is sent in, when it is sent in one. */
+export function credentialParameter(
+  ref: CredentialsRef | undefined,
+): string | undefined {
+  return ref?.type === QUERY_CREDENTIALS ? ref.parameter : undefined;
+}
+
 /** One place a `credentials` section reads a value from. */
 export interface CredentialPlace {
   /** The field of the section that names it. */
@@ -2289,7 +2342,17 @@ function places(
 ): CredentialPlace[] {
   const name = ref[source];
   if (ref.type !== BASIC_CREDENTIALS)
-    return name === undefined ? [] : [{ field: source, name }];
+    return name === undefined
+      ? []
+      : [
+          {
+            field: source,
+            name,
+            ...(ref.type === QUERY_CREDENTIALS && {
+              problem: queryValueProblem,
+            }),
+          },
+        ];
   const field = source === "env" ? "usernameEnv" : "usernameKeychain";
   const username = ref[field];
   return [

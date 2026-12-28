@@ -24,6 +24,7 @@ import {
   type ServerSettings,
   OAUTH_CLIENT_CREDENTIALS,
   PERSON_CREDENTIALS,
+  QUERY_CREDENTIALS,
   UPSTREAM_AUTH,
 } from "../config/index.js";
 import {
@@ -581,10 +582,13 @@ function how(
   credential:
     | { readonly type: "bearer" }
     | { readonly type: "header"; readonly header: string }
-    | { readonly type: typeof BASIC_CREDENTIALS },
+    | { readonly type: typeof BASIC_CREDENTIALS }
+    | { readonly type: typeof QUERY_CREDENTIALS; readonly parameter: string },
 ): string {
   if (credential.type === BASIC_CREDENTIALS)
     return "a username and password (HTTP Basic)";
+  if (credential.type === QUERY_CREDENTIALS)
+    return `the ${credential.parameter} query parameter`;
   return credential.type === "bearer"
     ? "a bearer token"
     : `the ${credential.header.toLowerCase()} header`;

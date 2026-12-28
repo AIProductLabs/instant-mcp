@@ -3,6 +3,7 @@
 // untrusted; everything returned here is validated or reduced to one line.
 import {
   isCredentialHeaderName,
+  isCredentialParameterName,
   isScopeName,
   MAX_CREDENTIAL_SCOPES,
   tokenUrlProblem,
@@ -51,7 +52,8 @@ export function firstAbsoluteServer(document: Json): string | undefined {
 export type CredentialProposal =
   | { readonly type: "bearer" }
   | { readonly type: "header"; readonly header: string }
-  | { readonly type: "basic" };
+  | { readonly type: "basic" }
+  | { readonly type: "query"; readonly parameter: string };
 
 export interface SecurityScheme {
   /** The scheme's name in `components.securitySchemes`, as one line. */
@@ -233,10 +235,18 @@ export function requiresCredential(
 
 /** Two proposals with the same key are the same credential on the wire. */
 function proposalKey(proposal: CredentialProposal): string {
-  return proposal.type !== "header"
-    ? proposal.type
-    : `header:${proposal.header.toLowerCase()}`;
+  switch (proposal.type) {
+    case "header":
+      return `header:${proposal.header.toLowerCase()}`;
+    case "query":
+      return `${QUERY_KEY}${proposal.parameter}`;
+    default:
+      return proposal.type;
+  }
 }
+
+const QUERY_KEY = "query:";
+const isQueryKey = (key: string) => key.startsWith(QUERY_KEY);
 
 export type SchemeChoice =
   | {
@@ -247,6 +257,11 @@ export type SchemeChoice =
       readonly scheme?: SecurityScheme;
       /** Present when the chosen scheme has a client credentials flow. */
       readonly clientCredentials?: ClientCredentialsProposal;
+      /**
+       * A scheme that takes a key in the query, when the document declares
+       * one and the chosen scheme sends the credential in a header instead.
+       */
+      readonly insteadOfQuery?: SecurityScheme;
       /** True when one of the operations cannot be called without it. */
       readonly required: boolean;
     }
@@ -261,6 +276,8 @@ export type SchemeChoice =
  * choice to make and the reason is returned. With nothing required, the
  * first scheme instant-mcp can send is offered. HTTP Basic is chosen only
  * when no other credential will do: it needs two values where a token is one.
+ * A key in the query comes last, since it ends up in logs: it is chosen only
+ * when nothing that is sent in a header will do for any of the operations.
  */
 export function chooseCredentialScheme(
   document: Json,
@@ -311,6 +328,14 @@ export function chooseCredentialScheme(
     if (keys.size > 0) needs.push({ op, keys, names });
   }
 
+  // An operation that takes its key only in the query does not put the
+  // credential of the others in the URL: its own calls are refused upstream.
+  const inHeader = needs.flatMap((need) => {
+    const keys = new Set([...need.keys].filter((key) => !isQueryKey(key)));
+    return keys.size > 0 ? [{ ...need, keys }] : [];
+  });
+  if (inHeader.length > 0) needs = inHeader;
+
   const shared = () =>
     needs.reduce<Set<string> | undefined>(
       (acc, need) =>
@@ -335,7 +360,9 @@ export function chooseCredentialScheme(
         ? "a bearer token"
         : key === "basic"
           ? "a username and password"
-          : `the ${key.slice(7)} header`;
+          : isQueryKey(key)
+            ? `the ${key.slice(QUERY_KEY.length)} query parameter`
+            : `the ${key.slice(7)} header`;
     const shown = needs
       .slice(0, 4)
       .map(
@@ -357,10 +384,14 @@ export function chooseCredentialScheme(
       scheme.proposal !== undefined &&
       (common === undefined || common.has(proposalKey(scheme.proposal))),
   );
-  const tokens = matching.filter(
-    ({ scheme }) => scheme.proposal?.type !== "basic",
+  const rank = (type: CredentialProposal["type"] | undefined) =>
+    type === "query" ? 2 : type === "basic" ? 1 : 0;
+  const best = Math.min(
+    ...matching.map(({ scheme }) => rank(scheme.proposal?.type)),
   );
-  const sendable = tokens.length > 0 ? tokens : matching;
+  const sendable = matching.filter(
+    ({ scheme }) => rank(scheme.proposal?.type) === best,
+  );
   // The scheme the operations name comes before one that only sends the
   // same thing: a document can declare a scheme no selected operation uses.
   const namedByAll = (key: string) =>
@@ -378,10 +409,14 @@ export function chooseCredentialScheme(
     chosen !== undefined && namedByAll(chosen.key)
       ? chosen.scheme.clientCredentials
       : undefined;
+  const inQuery = schemes.find((s) => s.proposal?.type === "query");
   return {
     ok: true,
     schemes,
     ...(chosen !== undefined && { scheme: chosen.scheme }),
+    ...(chosen !== undefined &&
+      chosen.scheme.proposal?.type !== "query" &&
+      inQuery !== undefined && { insteadOfQuery: inQuery }),
     ...(chosen !== undefined &&
       flow !== undefined && {
         clientCredentials: {
@@ -458,6 +493,14 @@ function describeScheme(
   }
   if (type === "apiKey") {
     const header = raw["name"];
+    if (raw["in"] === "query" && typeof header === "string")
+      return isCredentialParameterName(header)
+        ? {
+            name,
+            kind: `API key in the ${header} query parameter`,
+            proposal: { type: "query", parameter: header },
+          }
+        : { name, kind: "API key in a query parameter that cannot be set" };
     if (raw["in"] !== "header" || typeof header !== "string")
       return { name, kind: "API key outside a header" };
     if (needsNoCredential(raw)) return undefined;

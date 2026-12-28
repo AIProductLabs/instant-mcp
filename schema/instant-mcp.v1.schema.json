@@ -392,6 +392,60 @@
           "properties": {
             "type": {
               "type": "string",
+              "const": "query",
+              "description": "Sends the secret in the URL, as the query parameter named by credentials.parameter. Only for an API that takes its key in no other way: the API and any proxy in between may write it to their logs. Prefer 'header' or 'bearer' when the API accepts one."
+            },
+            "env": {
+              "description": "Name of the environment variable that holds the secret. The secret itself never goes in this file. Give env or keychain, not both.",
+              "type": "string",
+              "pattern": "^[A-Za-z_][A-Za-z0-9_]*$"
+            },
+            "keychain": {
+              "description": "Name of an entry in the operating system's keychain, as <service>/<account>, stored with 'instant-mcp secret set'. For a server on a desktop; where there is no keychain (a container, a host), use env. Give env or keychain, not both.",
+              "type": "string",
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,63}\\/[A-Za-z0-9][A-Za-z0-9._-]{0,63}$"
+            },
+            "parameter": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9_.~$:@[\\]-]{1,128}$",
+              "description": "Query parameter name, for example api_key. A parameter of this name in the API description is not offered to the agent."
+            }
+          },
+          "required": [
+            "type",
+            "parameter"
+          ],
+          "additionalProperties": false,
+          "allOf": [
+            {
+              "oneOf": [
+                {
+                  "type": "object",
+                  "properties": {
+                    "env": {}
+                  },
+                  "required": [
+                    "env"
+                  ]
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "keychain": {}
+                  },
+                  "required": [
+                    "keychain"
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
               "const": "basic",
               "description": "Sends a username and a password as \"Authorization: Basic <base64 of username:password>\", encoded as UTF-8."
             },

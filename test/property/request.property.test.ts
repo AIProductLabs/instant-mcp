@@ -19,6 +19,7 @@ import {
   normalizeOpenApiDocument,
   type NormalizedOperation,
 } from "../../src/openapi/index.js";
+import { queryPairName, sameQueryName } from "../../src/openapi/query-name.js";
 import type { Json } from "../../src/openapi/refs.js";
 import { httpSettings } from "../executor/helpers.js";
 import { check, hostileString, RUNS, TIMEOUT_MS } from "./support.js";
@@ -648,6 +649,110 @@ describe("ApiExecutor: properties", () => {
         ),
       );
       expect(sent).toBeGreaterThan(RUNS / 10);
+    },
+    TIMEOUT_MS,
+  );
+});
+
+describe("a credential in the query (specs/266-query-credentials)", () => {
+  const KEY = "query-key-266/+ '&=";
+  const name = fc.constantFrom("api_key", "key", "$key", "a.b");
+  // The name itself and the ways a loose server reads as the same one.
+  const spelled = (parameter: string) =>
+    fc.oneof(
+      fc.constantFrom(
+        parameter,
+        parameter.toUpperCase(),
+        ` ${parameter}`,
+        `${parameter}[]`,
+        `${parameter}[0]`,
+        `${parameter}\u0000x`,
+        parameter.replace("_", "."),
+        `${parameter}=x&${parameter}`,
+        `x&${parameter}`,
+        encodeURIComponent(parameter),
+      ),
+      hostileString,
+    );
+  const scenario = name.chain((parameter) =>
+    fc.record({
+      parameter: fc.constant(parameter),
+      explode: fc.boolean(),
+      text: fc.oneof(
+        hostileString,
+        fc.constantFrom(
+          `&${parameter}=x`,
+          `x&${parameter}=x#`,
+          `;${parameter}=x`,
+        ),
+      ),
+      filter: fc.dictionary(spelled(parameter), hostileString, { maxKeys: 3 }),
+    }),
+  );
+
+  it(
+    "no argument changes, repeats or removes the parameter",
+    async () => {
+      let sent = 0;
+      let refused = 0;
+      await check(
+        fc.asyncProperty(
+          scenario,
+          async ({ parameter, explode, text, filter }) => {
+            const operation = load({
+              template: "/items",
+              params: [
+                { name: "q", in: "query", kind: "string", explode: undefined },
+                { name: "filter", in: "query", kind: "object", explode },
+              ],
+            });
+            if (operation === undefined) throw new Error("the operation loads");
+            const requests: HttpRequest[] = [];
+            const executor = new ApiExecutor({
+              baseUrl: "https://api.example.com/v1",
+              http: httpSettings(),
+              credentialParameter: parameter,
+              credentialProvider: new EnvCredentialProvider(
+                { type: "query", parameter, env: "K" },
+                { K: KEY },
+              ),
+              httpClient: {
+                send: (request) => {
+                  requests.push(request);
+                  return Promise.resolve({
+                    status: 200,
+                    statusText: "OK",
+                    headers: { "content-type": "text/plain" },
+                    body: new TextEncoder().encode(request.url.href),
+                    truncated: false,
+                  });
+                },
+              },
+            });
+            const result = await executor.execute(operation, {
+              query: { q: text, filter },
+            });
+            expect(result.body).not.toContain(KEY);
+            expect(result.body).not.toContain(encodeURIComponent(KEY));
+            const [request] = requests;
+            if (request === undefined) {
+              expect(result.errorCode).toBe("invalid-arguments");
+              refused++;
+              return;
+            }
+            sent++;
+            const same = request.url.search
+              .slice(1)
+              .split("&")
+              .filter((pair) => sameQueryName(queryPairName(pair), parameter));
+            expect(same).toHaveLength(1);
+            expect(request.url.searchParams.getAll(parameter)).toEqual([KEY]);
+          },
+        ),
+      );
+      // Both outcomes happened, so neither check was empty.
+      expect(sent).toBeGreaterThan(0);
+      expect(refused).toBeGreaterThan(0);
     },
     TIMEOUT_MS,
   );

@@ -56,6 +56,14 @@ const MCPB_INTEGRITY =
 
 const DESCRIPTION = join(ROOT, "examples", "nws", "openapi.json");
 const OPERATIONS = ["point", "gridpoint_forecast"];
+/** Copied into the bundle under the name the manifest's "icon" gives. */
+const ICON = join(
+  ROOT,
+  "assets",
+  "brand",
+  "marketplace",
+  "instant-mcp-icon-512.png",
+);
 
 function parseArgs(argv) {
   const options = { package: undefined, out: undefined };
@@ -120,6 +128,7 @@ function stageBundle(stage, spec) {
     );
   }
   cpSync(join(ROOT, "LICENSE"), join(stage, "LICENSE"));
+  cpSync(ICON, join(stage, "icon.png"));
   // "type": "module" is what makes Node.js read server/*.js as ES modules.
   writeFileSync(
     join(stage, "package.json"),
@@ -223,6 +232,8 @@ async function withServer(bundleDir, manifest, env, body) {
 /** Starts the unpacked bundle as Claude Desktop does. Throws on a failure. */
 async function smokeBundle(bundleDir, cacheDir) {
   const manifest = readJson(join(bundleDir, "manifest.json"));
+  if (!readFileSync(join(bundleDir, manifest.icon)).equals(readFileSync(ICON)))
+    throw new Error("the bundle's icon is not the brand icon");
   const variables = manifest.server.mcp_config.env;
   // A setting left empty reaches the server as the placeholder itself.
   const form = (values) => ({

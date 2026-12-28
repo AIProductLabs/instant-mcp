@@ -17,6 +17,7 @@ import {
   DEFAULT_TIMEOUT_MS,
   ENV_OVERRIDES,
   parseConfig,
+  QUERY_CREDENTIAL_RISK,
   type RuntimeConfig,
   openApiSettings,
 } from "../config/index.js";
@@ -25,6 +26,7 @@ import {
   readBoundedBytes,
   sha256Hex,
 } from "../openapi/index.js";
+import { headerPreferred } from "../init/index.js";
 import { CACHED_DOCUMENT_NAME, META_FILE_NAME } from "./description-cache.js";
 import { defaultFileName, pinUrl, replaceFile } from "./fetch.js";
 import {
@@ -646,6 +648,12 @@ export async function prepareApi(
         if (why !== undefined)
           return fail(`the value of the environment variable ${name} ${why}`);
       }
+    if (credentials.proposal.type === "query")
+      notes.push(
+        `the credential is sent in the URL, as the query parameter ${credentials.proposal.parameter}, because these operations offer no other way: ${QUERY_CREDENTIAL_RISK}`,
+      );
+    if (credentials.insteadOfQuery !== undefined)
+      notes.push(headerPreferred(credentials.insteadOfQuery));
   } else if (credentials.state === "commented") {
     notes.push(
       `no credential is sent: the description offers ${credentials.scheme.name} (${credentials.scheme.kind}) without requiring it for these operations. Set ${credentials.proposal.type === "basic" ? `${DEFAULT_USERNAME_ENV} and ` : ""}${DEFAULT_TOKEN_ENV} to send one`,
@@ -659,7 +667,7 @@ export async function prepareApi(
       );
     if (envValue(env, DEFAULT_TOKEN_ENV) !== undefined)
       notes.push(
-        `${DEFAULT_TOKEN_ENV} is set but not sent: the description declares no bearer, HTTP Basic or header API-key security. ` +
+        `${DEFAULT_TOKEN_ENV} is set but not sent: the description declares no bearer, HTTP Basic or API-key security that can be sent. ` +
           (fromEnv
             ? "To send it anyway, use a configuration file with a credentials section"
             : `Pass --token-env ${DEFAULT_TOKEN_ENV} to send it as a bearer token`),

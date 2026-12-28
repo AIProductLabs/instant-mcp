@@ -23,6 +23,7 @@ export {
 } from "./render-mcp.js";
 export {
   describeProposal,
+  headerPreferred,
   renderConfig,
   yamlString,
   type CredentialPlan,
