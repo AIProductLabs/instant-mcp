@@ -19,7 +19,7 @@ in [`docs/configuration.md`](../../docs/configuration.md), "An XML answer as JSO
    when there is nothing else.
 4. **The first bytes come before `Content-Type`** for the character set, as RFC 7303 says of a byte
    order mark. A declaration of UTF-16 that can be read one byte at a time is wrong, and the answer
-   is then read as UTF-8. An unknown character set is a reason not to convert.
+   is then read as UTF-8. An unknown character set is a reason not to convert, and so are bytes that are not valid in it.
 5. **A converted answer has the content type `application/json`** in the result, so that the agent
    is not told that JSON is XML. No line is added for the conversion alone.
 6. **An answer that stays text** keeps `maxBytes`, as a body that is not valid JSON does. The note

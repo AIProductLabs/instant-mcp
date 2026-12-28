@@ -32,8 +32,8 @@ describe("decodeXml", () => {
     ["big-endian, no mark", utf16be("<a>é</a>"), "text/xml; charset=utf-16"],
     ["UTF-8 that is declared as UTF-16", utf8(declaring("utf-16")), "text/xml"],
   ])("%s", (_name, bytes, contentType) => {
-    const { text, known } = decodeXml(bytes, contentType);
-    expect(known).toBe(true);
+    const { text, problem } = decodeXml(bytes, contentType);
+    expect(problem).toBeUndefined();
     expect(text).toContain("<a>é</a>");
     expect(text.startsWith("<")).toBe(true);
   });
@@ -41,7 +41,24 @@ describe("decodeXml", () => {
   it("says when it does not know the character set", () => {
     expect(decodeXml(utf8("<a>é</a>"), "text/xml; charset=x-none")).toEqual({
       text: "<a>é</a>",
-      known: false,
+      problem: "unknown-character-set",
+    });
+  });
+
+  it.each<[string, number[], string]>([
+    ["UTF-8", [0x3c, 0x61, 0x3e, 0xff, 0x3c, 0x2f, 0x61, 0x3e], "text/xml"],
+    ["UTF-16, half a pair", [0x3c, 0, 0x00, 0xd8, 0x3e, 0], "text/xml"],
+    ["UTF-16, an odd byte", [0x3c, 0, 0x61, 0, 0x3e], "text/xml"],
+    ["Shift_JIS", [0x3c, 0x61, 0x3e, 0x81], "text/xml; charset=shift_jis"],
+  ])("says when bytes are not valid in %s", (_name, bytes, contentType) => {
+    const decoded = decodeXml(new Uint8Array(bytes), contentType);
+    expect(decoded.problem).toBe("invalid-bytes");
+    expect(decoded.text).toMatch(/^<.*\ufffd/);
+  });
+
+  it("accepts U+FFFD that was sent", () => {
+    expect(decodeXml(utf8("<a>\ufffd</a>"), "text/xml")).toEqual({
+      text: "<a>\ufffd</a>",
     });
   });
 });

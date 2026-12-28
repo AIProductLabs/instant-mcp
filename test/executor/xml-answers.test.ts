@@ -65,6 +65,8 @@ describe("response.xmlToJson", () => {
     "text/xml",
     "application/xml; charset=utf-8",
     "application/atom+xml",
+    "image/svg+xml",
+    "model/x3d+xml; charset=utf-8",
   ])("converts %s, and says the body is JSON", async (type) => {
     const { result, entry } = await call(ORDER, ON, { type });
     expect(result.body).toBe('{"order":{"id":"007","item":{"sku":"a"}}}');
@@ -117,6 +119,22 @@ describe("response.xmlToJson", () => {
     expect(result.body).toBe(
       `${body}\n\n[XML answer not converted to JSON: ${why}]`,
     );
+  });
+
+  it("returns invalid bytes as text with a note, not as JSON", async () => {
+    const bytes = Buffer.from("<a>\xff</a>", "latin1");
+    const { result } = await call(bytes, ON);
+    expect(result.contentType).toBe("text/xml");
+    expect(result.body).toBe(
+      "<a>\ufffd</a>\n\n[XML answer not converted to JSON: it has bytes that are not valid in its character set]",
+    );
+  });
+
+  it("leaves image/svg+xml out without the option", async () => {
+    const { result } = await call("<svg/>", undefined, {
+      type: "image/svg+xml",
+    });
+    expect(result.body).toBe("(binary body of 6 bytes omitted)");
   });
 
   it("does not convert an answer that was cut, even one that parses", async () => {

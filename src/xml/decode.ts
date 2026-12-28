@@ -2,8 +2,12 @@
 
 export interface DecodedXml {
   readonly text: string;
-  /** False when the character set is not known; `text` is then read as UTF-8. */
-  readonly known: boolean;
+  /**
+   * Why `text` is not exactly what was sent: the character set is not known,
+   * and `text` is read as UTF-8, or some bytes are not valid in it, and
+   * `text` has U+FFFD in their place.
+   */
+  readonly problem?: "unknown-character-set" | "invalid-bytes";
 }
 
 /** What the first bytes say: a byte order mark, or `<` in UTF-16. */
@@ -34,9 +38,18 @@ function declared(bytes: Uint8Array): string | undefined {
 export function decodeXml(bytes: Uint8Array, contentType: string): DecodedXml {
   const charset = /;\s*charset\s*=\s*["']?([^\s"';]+)/i.exec(contentType)?.[1];
   const label = sniff(bytes) ?? charset ?? declared(bytes) ?? "utf-8";
+  let lenient;
   try {
-    return { text: new TextDecoder(label).decode(bytes), known: true };
+    lenient = new TextDecoder(label);
   } catch {
-    return { text: new TextDecoder().decode(bytes), known: false };
+    return {
+      text: new TextDecoder().decode(bytes),
+      problem: "unknown-character-set",
+    };
+  }
+  try {
+    return { text: new TextDecoder(label, { fatal: true }).decode(bytes) };
+  } catch {
+    return { text: lenient.decode(bytes), problem: "invalid-bytes" };
   }
 }

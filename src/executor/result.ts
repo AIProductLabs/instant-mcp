@@ -5,7 +5,7 @@ import {
   type ResponseShaper,
   type ShapedBody,
 } from "../response/index.js";
-import { decodeXml } from "../xml/decode.js";
+import { decodeXml, type DecodedXml } from "../xml/decode.js";
 // Types only: the module loads the XML parser.
 import type { XmlProblem, xmlToJson } from "../xml/read.js";
 import type { HttpResponse } from "./types.js";
@@ -13,8 +13,8 @@ import type { HttpResponse } from "./types.js";
 const TEXT_TYPE =
   /^(text\/[^;]+|application\/(json|[^;]*\+json|xml|[^;]*\+xml|javascript|x-www-form-urlencoded|yaml|x-yaml|problem\+json))\s*(;|$)/i;
 
-/** `text/xml`, `application/xml` and every `+xml` type. */
-const XML_TYPE = /^(text\/xml|application\/(xml|[^;\s]*\+xml))\s*(;|$)/i;
+/** `text/xml`, `application/xml` and every `+xml` type, `image/svg+xml` too. */
+const XML_TYPE = /^((text|application)\/xml|[^;\s/]+\/[^;\s/]*\+xml)\s*(;|$)/i;
 
 export type ExecutorErrorCode =
   | "invalid-arguments"
@@ -207,10 +207,11 @@ function xmlForms(secrets: readonly string[]): string[] {
 }
 
 const NOT_CONVERTED: Readonly<
-  Record<XmlProblem | "cut-off" | "character-set", string>
+  Record<XmlProblem | NonNullable<DecodedXml["problem"]> | "cut-off", string>
 > = {
   "cut-off": "it was cut at http.maxResponseBytes",
-  "character-set": "its character set is not known",
+  "unknown-character-set": "its character set is not known",
+  "invalid-bytes": "it has bytes that are not valid in its character set",
   doctype: "it has a DOCTYPE, which is refused",
   "too-deep": "its elements are nested too deeply",
   "not-well-formed": "it is not well-formed XML",
@@ -240,8 +241,8 @@ function convertXml(
   const text = redact(decoded.text, xmlForms(secrets));
   const result = response.truncated
     ? ({ ok: false, problem: "cut-off" } as const)
-    : !decoded.known
-      ? ({ ok: false, problem: "character-set" } as const)
+    : decoded.problem !== undefined
+      ? ({ ok: false, problem: decoded.problem } as const)
       : read(text, (path) => shaper.isList(path));
   if (!result.ok) {
     const shaped = shaper.cut(text);

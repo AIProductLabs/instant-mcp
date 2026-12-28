@@ -531,7 +531,7 @@ The log line of the call carries `responseBytes`, the size of the body the API s
 
 ### An XML answer as JSON
 
-With `response.xmlToJson: true` a successful XML answer (`text/xml`, `application/xml` or a `+xml` type) is turned into JSON, and `select`, `omit` and `maxBytes` then apply to it. It works for an operation of an OpenAPI document and for [a call described by hand](#a-call-described-by-hand). [Return only the fields an agent needs](how-to/shape-a-response.md#an-answer-in-xml) shows it.
+With `response.xmlToJson: true` a successful XML answer (`text/xml`, `application/xml` or any `+xml` type, such as `image/svg+xml`) is turned into JSON, and `select`, `omit` and `maxBytes` then apply to it. It works for an operation of an OpenAPI document and for [a call described by hand](#a-call-described-by-hand). [Return only the fields an agent needs](how-to/shape-a-response.md#an-answer-in-xml) shows it.
 
 ```yaml
 operations:
@@ -555,7 +555,7 @@ operations:
 
 - **Write `[]` for every element that is a list.** XML does not say whether an element there is one of is a list. Without `[]`, `order.item.sku` finds one item and nothing when there are two.
 - **The character set** is the one a byte order mark gives, then the `charset` of the `Content-Type`, then the XML declaration, then UTF-8.
-- **What is refused.** An answer with a `DOCTYPE`, so no entity can expand or load a file; with elements nested more than 64 deep; that is not well-formed; that has an unknown character set; or that was cut at `http.maxResponseBytes`. It is returned as text and `select` and `omit` do not apply; `maxBytes` does. The result ends with a line that says why: `[XML answer not converted to JSON: it has a DOCTYPE, which is refused]`.
+- **What is refused.** An answer with a `DOCTYPE`, so no entity can expand or load a file; with elements nested more than 64 deep; that is not well-formed; that has an unknown character set, or bytes that are not valid in its character set; or that was cut at `http.maxResponseBytes`. It is returned as text and `select` and `omit` do not apply; `maxBytes` does. The result ends with a line that says why: `[XML answer not converted to JSON: it has a DOCTYPE, which is refused]`.
 - **The result's `Content-Type`** is `application/json` when the answer was converted. The size in the line about shaping is compared with the JSON, and `responseBytes` in the log is the size of the XML.
 - **The credential is redacted** before the conversion and again after it.
 - **`validate` does not check the paths**, since no description says what the converted answer looks like.
