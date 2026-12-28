@@ -265,6 +265,13 @@ describe("validate and a response section", () => {
     );
   });
 
+  it("does not compare the paths of an XML answer with the JSON one", async () => {
+    const io = capture();
+    const path = writeConfig(["xmlToJson: true", "select:", "  - dwml.data[]"]);
+    expect(await run(["validate", "--config", path], io)).toBe(0);
+    expect(io.err).toBe("");
+  });
+
   it.each(["validate", "serve"])(
     "%s stops on a malformed path, naming the operation and the path",
     async (command) => {

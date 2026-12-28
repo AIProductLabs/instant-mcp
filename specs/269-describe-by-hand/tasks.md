@@ -34,4 +34,4 @@ issue with a spec directory of its own.
 
 - [ ] T012 Describe an HTTP call in the configuration
 - [ ] T013 XML request bodies
-- [ ] T014 XML answers as JSON
+- [x] T014 XML answers as JSON (#291)

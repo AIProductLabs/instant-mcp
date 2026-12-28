@@ -95,6 +95,7 @@ store:
 | `operations.<id>.response.select` | no | List of paths to keep in a successful JSON result; everything else is left out. See [Response shaping](#response-shaping). |
 | `operations.<id>.response.omit` | no  | List of paths to leave out of a successful JSON result. With `select` as well, `select` applies first. |
 | `operations.<id>.response.maxBytes` | no | Cut the operation's successful JSON result to its first `maxBytes` bytes, after `select` and `omit`. Integer from 1 to 104857600. |
+| `operations.<id>.response.xmlToJson` | no | `true` turns a successful XML answer into JSON, before `select`, `omit` and `maxBytes`. Default `false`: XML is returned as text. Not with `api.mcp` or `api.graphql`. See [An XML answer as JSON](#an-xml-answer-as-json). |
 | `operations.<id>.request.method` | with `request` | `GET`, `HEAD`, `POST`, `PUT`, `PATCH` or `DELETE`. Every method except `GET` and `HEAD` is a write and needs `allowWrite: true`. See [A call described by hand](#a-call-described-by-hand), also for the rows below. |
 | `operations.<id>.request.path` | with `request` | The path under `api.baseUrl`, starting with one `/`. `{name}` is an input. No host, query, fragment, or `.` or `..` segment. |
 | `operations.<id>.request.query` | no | Map of query parameters sent with the call. |
@@ -396,6 +397,7 @@ The agent gets two tools. `listInvoices` takes `customer` and `limit`; `addNote`
 - **A mistake stops startup** and names its place, such as `operations.addNote.request.body.json.note.text`. This includes an input that is not declared, not used, or used twice.
 - **`validate`** checks every call and contacts nothing. It warns about a call without a `description`, and about `response` paths, which it cannot check.
 - **Not with** `api.openapi`, `api.mcp` or `api.graphql`: then every entry needs a `request`. `api.source` and `api.maxDocumentBytes` are refused.
+- **An XML answer** is text, or JSON with [`response.xmlToJson`](#an-xml-answer-as-json).
 - **Not supported**: multipart bodies, `serve --manage`, and `serve` from the environment (`env` refuses the file). `refresh` says that there is nothing to download.
 
 #### XML bodies
@@ -423,7 +425,7 @@ body:
 - **Values are always escaped.** `&`, `<`, `>`, quotes, tabs and line breaks are written as references, so the service reads exactly the text that was given. A character XML 1.0 cannot carry, such as most control characters, is refused (`invalid-arguments`).
 - **Never written**: an XML declaration, a DTD, a comment, a processing instruction or CDATA.
 - **`contentType`** is sent as written and can have parameters. The body is always UTF-8, so another `charset` is refused. For a service that takes `text/xml`, write `text/xml; charset=utf-8`: some older ones read another character set without it.
-- **The answer** is returned as text. `response.select` and `response.omit` do not apply to XML.
+- **The answer** is returned as text, and `response.select` and `response.omit` do not apply to it, unless [`response.xmlToJson`](#an-xml-answer-as-json) turns it into JSON.
 
 ### Operations without an operationId
 
@@ -542,7 +544,7 @@ operations:
 **What is shaped.** Only a response with a 2xx status, a `Content-Type` of `application/json` or one ending in `+json`, and a body. It is shaped after `http.maxResponseBytes` and after the credential is redacted, and the result is redacted again.
 
 - An error response (any other status) is returned as the API sent it.
-- A response that is not JSON passes through unchanged.
+- A response that is not JSON passes through unchanged, except an XML one with [`xmlToJson`](#an-xml-answer-as-json).
 - A body that does not parse as JSON, which includes one cut off by `http.maxResponseBytes`, keeps all its fields; `maxBytes` still applies, and the result says the body was not shaped.
 - Numbers are written back as the API wrote them, so a 64-bit id or `1.10` is not rounded. Other values are written without the API's whitespace.
 - An operation without a `response` section behaves exactly as it did before.
@@ -554,6 +556,38 @@ operations:
 ```
 
 The log line of the call carries `responseBytes`, the size of the body the API sent, and `returnedBytes`, the size of the body the agent was given. `maxBytes` alone adds the line only when it cut something.
+
+### An XML answer as JSON
+
+With `response.xmlToJson: true` a successful XML answer (`text/xml`, `application/xml` or any `+xml` type, such as `image/svg+xml`) is turned into JSON, and `select`, `omit` and `maxBytes` then apply to it. It works for an operation of an OpenAPI document and for [a call described by hand](#a-call-described-by-hand). [Return only the fields an agent needs](how-to/shape-a-response.md#an-answer-in-xml) shows it.
+
+```yaml
+operations:
+  getOrder:
+    response:
+      xmlToJson: true
+      select:
+        - order.item[].sku
+```
+
+| XML | JSON |
+| --- | --- |
+| The root element | The one member of the result, so a path starts with its name |
+| An element with text only | A string, never a number or a boolean: `007` stays `"007"` |
+| An element with children or attributes | An object: attributes as `@name`, text beside them as `#text` |
+| A repeated element | An array |
+| An element named with `[]` in `select` or `omit` | Always an array, also when there is one |
+| An empty element | `""` |
+| A prefix, `xmlns` | Dropped: `soap:Body` is `Body`. Attributes of one element that then have the same name become an array. |
+| Comments, processing instructions, white space between elements | Dropped |
+
+- **Write `[]` for every element that is a list.** XML does not say whether an element there is one of is a list. Without `[]`, `order.item.sku` finds one item and nothing when there are two.
+- **The character set** is the one a byte order mark gives, then the `charset` of the `Content-Type`, then the XML declaration, then UTF-8.
+- **What is refused.** An answer with a `DOCTYPE`, so no entity can expand or load a file; with elements nested more than 64 deep; that is not well-formed; that has an unknown character set, or bytes that are not valid in its character set; or that was cut at `http.maxResponseBytes`. It is returned as text and `select` and `omit` do not apply; `maxBytes` does. The result ends with a line that says why: `[XML answer not converted to JSON: it has a DOCTYPE, which is refused]`.
+- **The result's `Content-Type`** is `application/json` when the answer was converted. The size in the line about shaping is compared with the JSON, and `responseBytes` in the log is the size of the XML.
+- **The credential is redacted** before the conversion and again after it.
+- **`validate` does not check the paths**, since no description says what the converted answer looks like.
+- An error response and a JSON answer are handled as without the option.
 
 Values are never transformed, renamed, or summarized, and results of several calls are never joined. `serve --api`, `serve` from the environment, and `env --config` have no way to state a `response` section; it needs a configuration file.
 

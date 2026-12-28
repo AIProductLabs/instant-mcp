@@ -467,6 +467,14 @@ function mcpUpstreamIssues(
 ): ConfigIssue[] {
   const issues: ConfigIssue[] = [];
   const graphql = parsed.api.graphql;
+  // Neither answers in XML, so the key would say what never happens.
+  if (graphql !== undefined || parsed.api.mcp !== undefined)
+    for (const [id, policy] of parsed.operations)
+      if (policy.response?.xmlToJson === true)
+        issues.push({
+          path: `${formatPath(["operations", id])}.response.xmlToJson`,
+          message: `is not used with ${graphql !== undefined ? "api.graphql" : "api.mcp"}: only an HTTP API answers in XML`,
+        });
   if (graphql !== undefined) {
     // Whether `access: read` names a mutation is known once the document is
     // read; the source refuses it then.

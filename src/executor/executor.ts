@@ -17,6 +17,7 @@ import {
   errorResult,
   redactPath,
   encodedForms,
+  needsXmlReader,
   renderResponse,
   type ExecutorErrorCode,
   type OperationResult,
@@ -50,7 +51,8 @@ export interface ApiExecutorOptions {
   readonly credentialParameter?: string;
   /**
    * The `response` section of each operation that has one, by operationId.
-   * It shapes that operation's successful JSON results.
+   * It shapes that operation's successful JSON results, and its XML ones
+   * with `xmlToJson`.
    */
   readonly responses?: ReadonlyMap<string, ResponseOptions>;
   /**
@@ -242,11 +244,16 @@ export class ApiExecutor {
     // An error response is never shaped: the agent sees what the API said.
     // An API that repeats the credential repeats it inside JSON or a URL,
     // where a quote, a backslash or a space is written another way.
+    const shaper = ok ? this.shapers.get(operation.operationId) : undefined;
+    const readXml = needsXmlReader(response, shaper)
+      ? (await import("../xml/read.js")).xmlToJson
+      : undefined;
     const rendered = renderResponse(
       response,
       this.options.http.maxResponseBytes,
       encodedForms(secrets),
-      ok ? this.shapers.get(operation.operationId) : undefined,
+      shaper,
+      readXml,
     );
     log({
       method,
