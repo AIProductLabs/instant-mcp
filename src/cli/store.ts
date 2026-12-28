@@ -47,7 +47,7 @@ export function time(ms: number): string {
 // What must not reach a terminal as it is: controls, and the characters that
 // hide or reorder text (the set src/openapi/sanitize.ts removes).
 const UNPRINTABLE =
-  /[\u007F-\u009F\u200B-\u200F\u202A-\u202E\u2060-\u2069\uFEFF]/g;
+  /[\u007F-\u009F\u200B-\u200F\u202A-\u202E\u2060-\u2069\uFEFF\u{E0000}-\u{E007F}]/gu;
 
 /**
  * An owner or a name in full, as a JSON string: nothing is cut or dropped,
@@ -58,7 +58,12 @@ const UNPRINTABLE =
 export function exact(text: string): string {
   return JSON.stringify(text).replace(
     UNPRINTABLE,
-    (char) => `\\u${char.charCodeAt(0).toString(16).padStart(4, "0")}`,
+    // One escape for each UTF-16 unit: a tag character has two.
+    (char) =>
+      char
+        .split("")
+        .map((unit) => `\\u${unit.charCodeAt(0).toString(16).padStart(4, "0")}`)
+        .join(""),
   );
 }
 

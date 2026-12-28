@@ -226,7 +226,7 @@ export function operationOf(
     };
   if (hasUnsafeNameChars(name))
     return {
-      rule: "its name contains a control, bidi or zero-width character",
+      rule: "its name contains a control, bidi, zero-width or tag character",
     };
   const execution = definition.execution;
   if (isObject(execution) && execution["taskSupport"] === "required")

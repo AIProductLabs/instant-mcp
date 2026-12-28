@@ -90,6 +90,8 @@ export const HOSTILE_STRINGS: readonly string[] = [
   "\u202eright-to-left",
   "\u2066isolate\u2069",
   "\ufeffbom",
+  "tag\u{E0001}\u{E0068}\u{E0069}\u{E007F}ged",
+  "\udb40\u200b\udc41split tag",
   "\u2028line\u2029para",
   "caf\u00e9",
   "\u65e5\u672c\u8a9e",

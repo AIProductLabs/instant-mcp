@@ -379,7 +379,7 @@ function normalizeOperation(ctx: OperationContext): NormalizedOperation {
   ) {
     throw new OperationSkip(
       "invalid-operation-id",
-      `operationId ${quote(operationId)} must be a non-empty string of at most ${MAX_OPERATION_ID_LENGTH} characters with no surrounding whitespace or control, bidi, or zero-width characters`,
+      `operationId ${quote(operationId)} must be a non-empty string of at most ${MAX_OPERATION_ID_LENGTH} characters with no surrounding whitespace or control, bidi, zero-width, or tag characters`,
     );
   }
 

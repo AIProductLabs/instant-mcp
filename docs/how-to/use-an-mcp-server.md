@@ -120,7 +120,7 @@ stays a comment, with a warning.
 Open the snapshot and read the `description` and the `inputSchema` of each tool you selected. This
 text is written by whoever runs the MCP server, and it is what the model will read as an
 instruction on how and when to use the tool. Instant MCP removes control characters and
-invisible characters from it and limits its size; it does not judge what it says. The pin means
+invisible characters (Unicode tag characters among them) from it and limits its size; it does not judge what it says. The pin means
 that the text you read now is the text the agent gets later. It does not make the text
 trustworthy.
 

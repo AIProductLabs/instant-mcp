@@ -442,7 +442,7 @@ describe("instant-mcp store list (review findings, PR #143)", () => {
 
   it("writes what a terminal would act on as an escape that reads back", async () => {
     const { config, path } = writeConfig();
-    const owner = "eve\u001b[2J\u202e\u009b\u200b\nKIND";
+    const owner = "eve\u001b[2J\u202e\u009b\u200b\u{E0041}\nKIND";
     const store = await FileSecretStore.open({
       path,
       keys: readStoreKeys(["K"], { K: generateStoreKey() }),
