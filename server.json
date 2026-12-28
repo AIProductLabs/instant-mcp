@@ -3,6 +3,18 @@
   "name": "io.github.AIProductLabs/instant-mcp",
   "title": "Instant MCP",
   "description": "Turn an OpenAPI API into an MCP server that gives AI assistants only the operations you choose.",
+  "icons": [
+    {
+      "src": "https://raw.githubusercontent.com/AIProductLabs/instant-mcp/main/assets/brand/marketplace/instant-mcp-icon-512.png",
+      "mimeType": "image/png",
+      "theme": "light"
+    },
+    {
+      "src": "https://raw.githubusercontent.com/AIProductLabs/instant-mcp/main/assets/brand/marketplace/instant-mcp-icon-dark-512.png",
+      "mimeType": "image/png",
+      "theme": "dark"
+    }
+  ],
   "repository": {
     "url": "https://github.com/AIProductLabs/instant-mcp",
     "source": "github"
