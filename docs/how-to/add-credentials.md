@@ -27,12 +27,36 @@ credentials:
   env: MY_API_TOKEN
 ```
 
+For an API that signs in with a username and a password (HTTP Basic), often an account id and a
+key:
+
+```yaml
+credentials:
+  type: basic
+  username: my-account
+  env: MY_API_PASSWORD
+```
+
+`username` is in the file as it is. If it is a secret too, name a variable that holds it with
+`usernameEnv` in place of `username`. Some APIs take the key as the username and no password; say
+so with `emptyPassword`:
+
+```yaml
+credentials:
+  type: basic
+  usernameEnv: MY_API_KEY
+  emptyPassword: true
+```
+
+Store the username and the password as they are: Instant MCP joins and encodes them. See
+[Username and password](../configuration.md#username-and-password).
+
 For an API that gives you a client id and secret and issues short-lived tokens, use
 `type: oauth2-client-credentials`:
 [Call an API that issues short-lived tokens](use-oauth-client-credentials.md).
 
 `env` is the variable's name; choose any name. The value is sent as it is, so store only the token
-or key, without a `Bearer` prefix. One configuration has one credential, and it is sent with every
+or key, without a `Bearer` or `Basic` prefix. One configuration has one credential, and it is sent with every
 operation.
 
 Do not put the secret itself in the file. A field such as `token` or `value` is rejected as an

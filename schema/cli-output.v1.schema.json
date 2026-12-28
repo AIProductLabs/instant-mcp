@@ -502,6 +502,10 @@
               "type": "string",
               "description": "Name of the environment variable. Never its value."
             },
+            "usernameEnv": {
+              "type": "string",
+              "description": "With type basic: name of the environment variable that holds the username; env or keychain then names the password. Never its value."
+            },
             "keychain": {
               "type": "string",
               "description": "Name of the entry in the operating system's keychain, when init was given --keychain; env is then absent. Never its value."
@@ -509,7 +513,8 @@
             "type": {
               "enum": [
                 "bearer",
-                "header"
+                "header",
+                "basic"
               ]
             },
             "header": {
@@ -723,7 +728,8 @@
                 "type": {
                   "enum": [
                     "bearer",
-                    "header"
+                    "header",
+                    "basic"
                   ]
                 },
                 "header": {

@@ -13,6 +13,7 @@
 // given. With --config, none of them changes anything.
 import { toolNameFor } from "../catalog/index.js";
 import {
+  BASIC_CREDENTIALS,
   ConfigError,
   DEFAULT_MAX_DOCUMENT_BYTES,
   DEFAULT_MAX_RESPONSE_BYTES,
@@ -36,7 +37,12 @@ import {
 } from "../init/index.js";
 import { sha256Hex } from "../openapi/index.js";
 import { DEFAULT_SERVER_TOKEN_ENV } from "./connect.js";
-import { buildConfiguration, locateFile, type Outcome } from "./init.js";
+import {
+  buildConfiguration,
+  DEFAULT_USERNAME_ENV,
+  locateFile,
+  type Outcome,
+} from "./init.js";
 import type { CliDeps, CliIo } from "./run.js";
 import {
   ALLOW_PRIVATE_NETWORK_ENV,
@@ -419,6 +425,13 @@ export async function envCommand(
     problems.push(
       `credentials.type: ${PERSON_CREDENTIALS}: from the environment the credential is one value for every caller, not each person's own`,
     );
+  } else if (
+    fileCredentials?.type === BASIC_CREDENTIALS &&
+    (fileCredentials.emptyPassword === true || fileCredentials.username === "")
+  ) {
+    problems.push(
+      `credentials: no variable states that the ${fileCredentials.emptyPassword === true ? "password" : "username"} is empty`,
+    );
   } else if (operations.length > 0) {
     const built = buildConfiguration(
       located.value,
@@ -437,6 +450,7 @@ export async function envCommand(
         defaultToken: {
           env: DEFAULT_TOKEN_ENV,
           present: fileCredentials !== undefined,
+          usernamePresent: fileCredentials?.type === BASIC_CREDENTIALS,
         },
       },
     );
@@ -496,6 +510,12 @@ export async function envCommand(
         [OAUTH_AUDIENCE_ENV, server.auth.audience],
       );
   }
+  // A username written in the file is not a secret.
+  if (
+    fileCredentials?.type === BASIC_CREDENTIALS &&
+    fileCredentials.username !== undefined
+  )
+    lines.push([DEFAULT_USERNAME_ENV, fileCredentials.username]);
   const unprintable = lines.find(([, value]) => /[\r\n]/.test(value));
   if (unprintable !== undefined)
     return fail(`the value for ${unprintable[0]} contains a line break`);
@@ -516,12 +536,24 @@ export async function envCommand(
     fileCredentials.type !== PERSON_CREDENTIALS
   )
     notes.push(
-      `not printed: the API's credential. Set ${DEFAULT_TOKEN_ENV} to it, as a secret` +
+      `not printed: the API's ${fileCredentials.type === BASIC_CREDENTIALS ? "password" : "credential"}. Set ${DEFAULT_TOKEN_ENV} to it, as a secret` +
         (fileCredentials.env === DEFAULT_TOKEN_ENV
           ? ""
           : fileCredentials.keychain !== undefined
             ? ` (the file reads it from the keychain entry ${fileCredentials.keychain}, and a host has no keychain)`
             : ` (the file reads it from ${fileCredentials.env})`),
+    );
+  if (
+    fileCredentials?.type === BASIC_CREDENTIALS &&
+    fileCredentials.username === undefined
+  )
+    notes.push(
+      `not printed: the username. Set ${DEFAULT_USERNAME_ENV} to it, as a secret` +
+        (fileCredentials.usernameEnv === DEFAULT_USERNAME_ENV
+          ? ""
+          : fileCredentials.usernameKeychain !== undefined
+            ? ` (the file reads it from the keychain entry ${fileCredentials.usernameKeychain}, and a host has no keychain)`
+            : ` (the file reads it from ${fileCredentials.usernameEnv})`),
     );
   if (server.transport === "http" && server.auth?.type === "bearer") {
     const name = server.auth.env[0] ?? DEFAULT_SERVER_TOKEN_ENV;
@@ -548,8 +580,11 @@ export async function envCommand(
 function how(
   credential:
     | { readonly type: "bearer" }
-    | { readonly type: "header"; readonly header: string },
+    | { readonly type: "header"; readonly header: string }
+    | { readonly type: typeof BASIC_CREDENTIALS },
 ): string {
+  if (credential.type === BASIC_CREDENTIALS)
+    return "a username and password (HTTP Basic)";
   return credential.type === "bearer"
     ? "a bearer token"
     : `the ${credential.header.toLowerCase()} header`;

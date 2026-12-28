@@ -8,6 +8,7 @@ import type { HttpSettings } from "../config/index.js";
 import {
   HttpClientError,
   NodeHttpClient,
+  echoedForms,
   redact,
   unavailableMessage,
   type CredentialProvider,
@@ -118,9 +119,7 @@ async function introspect(options: FetchSchemaOptions): Promise<FetchedSchema> {
       return failed("credential-unavailable", unavailableMessage(resolved));
     for (const [name, value] of Object.entries(resolved.headers)) {
       headers[name.toLowerCase()] = value;
-      secrets.push(value);
-      const scheme = /^bearer\s+/i.exec(value);
-      if (scheme) secrets.push(value.slice(scheme[0].length));
+      secrets.push(...echoedForms(value));
     }
     secrets.push(...provider.secrets({}));
   }

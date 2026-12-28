@@ -38,6 +38,8 @@ export type CredentialPlan =
       readonly state: "written";
       readonly proposal: CredentialProposal;
       readonly scheme?: SecurityScheme;
+      /** With a `basic` proposal: the variable that holds the username. */
+      readonly usernameEnv?: string;
     } & (
       | { readonly env: string; readonly keychain?: undefined }
       | { readonly keychain: string; readonly env?: undefined }
@@ -73,6 +75,18 @@ const RESERVED_WORDS = new Set([
   "n",
   "~",
 ]);
+
+/** How a proposed credential is sent, in a few words, for messages. */
+export function describeProposal(proposal: CredentialProposal): string {
+  switch (proposal.type) {
+    case "bearer":
+      return "bearer token";
+    case "header":
+      return `${proposal.header} header`;
+    case "basic":
+      return "username and password (HTTP Basic)";
+  }
+}
 
 /** A double-quoted YAML scalar in printable ASCII. A JSON string is a YAML string. */
 export function yamlString(value: string): string {
@@ -117,19 +131,41 @@ function credentialLines(plan: CredentialPlan): string[] {
       .join(", ");
     return [
       `# No credentials section: the document asks for ${kinds},`,
-      "# which init cannot set up. instant-mcp sends a bearer token, one header, or",
-      "# a token it gets with OAuth client credentials;",
+      "# which init cannot set up. instant-mcp sends a bearer token, one header, a",
+      "# username and password, or a token it gets with OAuth client credentials;",
       "# see docs/how-to/add-credentials.md.",
     ];
   }
-  const section = (name: string, source: "env" | "keychain" = "env") => [
+  const { proposal } = plan;
+  const how = (name: string, usernameEnv: string): string[] => {
+    switch (proposal.type) {
+      case "bearer":
+        return [
+          `  type: bearer # sends "Authorization: Bearer <value of ${name}>"`,
+        ];
+      case "header":
+        return [
+          `  type: header # sends "${comment(proposal.header)}: <value of ${name}>"`,
+          `  header: ${yamlString(proposal.header)}`,
+        ];
+      case "basic":
+        return [
+          "  type: basic # sends a username and a password",
+          "  # The variable that holds the username. A username that is not a secret",
+          '  # can be written here instead, as "username: <the username>".',
+          `  usernameEnv: ${yamlScalar(usernameEnv)}`,
+          "  # The password. For an API that takes only a key, as the username, put",
+          '  # "emptyPassword: true" in place of this line.',
+        ];
+    }
+  };
+  const section = (
+    name: string,
+    source: "env" | "keychain" = "env",
+    usernameEnv = "YOUR_USERNAME_VARIABLE",
+  ) => [
     "credentials:",
-    ...(plan.proposal.type === "bearer"
-      ? [`  type: bearer # sends "Authorization: Bearer <value of ${name}>"`]
-      : [
-          `  type: header # sends "${comment(plan.proposal.header)}: <value of ${name}>"`,
-          `  header: ${yamlString(plan.proposal.header)}`,
-        ]),
+    ...how(name, usernameEnv),
     `  ${source}: ${yamlScalar(name)}`,
   ];
   if (plan.state === "written") {
@@ -138,12 +174,12 @@ function credentialLines(plan: CredentialPlan): string[] {
           "# The name of the entry in the operating system's keychain that holds the",
           `# credential. Store it with: instant-mcp secret set ${plan.keychain}`,
           "# The value itself never goes in this file.",
-          ...section(plan.keychain, "keychain"),
+          ...section(plan.keychain, "keychain", plan.usernameEnv),
         ]
       : [
           "# The name of the environment variable that holds the credential. The value",
           "# itself never goes in this file.",
-          ...section(plan.env),
+          ...section(plan.env, "env", plan.usernameEnv),
         ];
   }
   if (plan.clientCredentials !== undefined) {
@@ -166,6 +202,14 @@ function credentialLines(plan: CredentialPlan): string[] {
         : [`#   scopes: [${scopes.map(yamlString).join(", ")}]`]),
     ];
   }
+  if (proposal.type === "basic")
+    return [
+      `# The document asks for a credential: ${comment(plan.scheme.name)} (${comment(plan.scheme.kind)}).`,
+      '# If your calls need it, remove the first "# " from the lines below and name',
+      "# the environment variables that hold the username and the password, or run",
+      "# init again with --username-env and --token-env.",
+      ...section("YOUR_PASSWORD_VARIABLE").map((line) => `# ${line}`),
+    ];
   return [
     `# The document asks for a credential: ${comment(plan.scheme.name)} (${comment(plan.scheme.kind)}).`,
     '# If your calls need it, remove the "# " from the lines below and name the',

@@ -22,6 +22,7 @@ export {
   type McpToolLine,
 } from "./render-mcp.js";
 export {
+  describeProposal,
   renderConfig,
   yamlString,
   type CredentialPlan,

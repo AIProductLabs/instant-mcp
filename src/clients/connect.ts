@@ -19,7 +19,7 @@ export type ConnectTarget =
        * a command.
        */
       command(value: (name: string) => string): ServerCommand;
-      /** The credential's variables: none, one, or a client id and secret. */
+      /** The credential's variables: none, one, or two (a client id and secret, a username and password). */
       readonly credentialEnvs: readonly string[];
       /** `instant-mcp install <client> ...` for the same entry. */
       install(client: string): string;

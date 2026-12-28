@@ -953,7 +953,7 @@ describe("init: credentials", () => {
   it("only notes schemes it cannot set up", async () => {
     const { dir, code, io } = await initWith(
       schemes({
-        basic: { type: "http", scheme: "basic" },
+        digest: { type: "http", scheme: "digest" },
         query: { type: "apiKey", in: "query", name: "key" },
         hostile: { type: "apiKey", in: "header", name: "Host" },
       }),
@@ -961,7 +961,7 @@ describe("init: credentials", () => {
     expect(code).toBe(0);
     expect(parsed(dir).credentials).toBeUndefined();
     expect(config(dir)).not.toContain("# credentials:");
-    expect(io.out).toContain("basic (HTTP basic)");
+    expect(io.out).toContain("digest (HTTP authentication)");
   });
 
   it("reads schemes from the document", () => {

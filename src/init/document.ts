@@ -50,7 +50,8 @@ export function firstAbsoluteServer(document: Json): string | undefined {
 /** A `credentials` section the configuration schema accepts, minus `env`. */
 export type CredentialProposal =
   | { readonly type: "bearer" }
-  | { readonly type: "header"; readonly header: string };
+  | { readonly type: "header"; readonly header: string }
+  | { readonly type: "basic" };
 
 export interface SecurityScheme {
   /** The scheme's name in `components.securitySchemes`, as one line. */
@@ -232,8 +233,8 @@ export function requiresCredential(
 
 /** Two proposals with the same key are the same credential on the wire. */
 function proposalKey(proposal: CredentialProposal): string {
-  return proposal.type === "bearer"
-    ? "bearer"
+  return proposal.type !== "header"
+    ? proposal.type
     : `header:${proposal.header.toLowerCase()}`;
 }
 
@@ -258,7 +259,8 @@ export type SchemeChoice =
  * credential must have an alternative the chosen scheme meets alone. When
  * the operations need credentials that one scheme cannot meet, there is no
  * choice to make and the reason is returned. With nothing required, the
- * first scheme instant-mcp can send is offered.
+ * first scheme instant-mcp can send is offered. HTTP Basic is chosen only
+ * when no other credential will do: it needs two values where a token is one.
  */
 export function chooseCredentialScheme(
   document: Json,
@@ -276,7 +278,7 @@ export function chooseCredentialScheme(
   // `names` are the schemes of those alternatives, by their key in the
   // document: two schemes can put the same thing on the wire and still be
   // different schemes, with different token endpoints and scopes.
-  const needs: {
+  let needs: {
     op: SecuredOperation;
     keys: Set<string>;
     names: Set<string>;
@@ -309,16 +311,31 @@ export function chooseCredentialScheme(
     if (keys.size > 0) needs.push({ op, keys, names });
   }
 
-  const common = needs.reduce<Set<string> | undefined>(
-    (acc, need) =>
-      acc === undefined
-        ? new Set(need.keys)
-        : new Set([...acc].filter((key) => need.keys.has(key))),
-    undefined,
-  );
+  const shared = () =>
+    needs.reduce<Set<string> | undefined>(
+      (acc, need) =>
+        acc === undefined
+          ? new Set(need.keys)
+          : new Set([...acc].filter((key) => need.keys.has(key))),
+      undefined,
+    );
+  let common = shared();
+  if (common?.size === 0) {
+    // Operations that take only HTTP Basic do not stop the others from
+    // sharing a token: the token is chosen, and those calls are refused
+    // upstream.
+    const all = needs;
+    needs = needs.filter(({ keys }) => [...keys].some((k) => k !== "basic"));
+    common = shared();
+    if (common?.size === 0) needs = all;
+  }
   if (common !== undefined && common.size === 0) {
     const describe = (key: string) =>
-      key === "bearer" ? "a bearer token" : `the ${key.slice(7)} header`;
+      key === "bearer"
+        ? "a bearer token"
+        : key === "basic"
+          ? "a username and password"
+          : `the ${key.slice(7)} header`;
     const shown = needs
       .slice(0, 4)
       .map(
@@ -335,11 +352,15 @@ export function chooseCredentialScheme(
         ". Select operations that share a credential with --operations or --tag",
     };
   }
-  const sendable = entries.filter(
+  const matching = entries.filter(
     ({ scheme }) =>
       scheme.proposal !== undefined &&
       (common === undefined || common.has(proposalKey(scheme.proposal))),
   );
+  const tokens = matching.filter(
+    ({ scheme }) => scheme.proposal?.type !== "basic",
+  );
+  const sendable = tokens.length > 0 ? tokens : matching;
   // The scheme the operations name comes before one that only sends the
   // same thing: a document can declare a scheme no selected operation uses.
   const namedByAll = (key: string) =>
@@ -431,10 +452,9 @@ function describeScheme(
       typeof raw["scheme"] === "string" ? raw["scheme"].toLowerCase() : "";
     if (scheme === "bearer")
       return { name, kind: "HTTP bearer token", proposal: { type: "bearer" } };
-    return {
-      name,
-      kind: scheme === "basic" ? "HTTP basic" : "HTTP authentication",
-    };
+    if (scheme === "basic")
+      return { name, kind: "HTTP basic", proposal: { type: "basic" } };
+    return { name, kind: "HTTP authentication" };
   }
   if (type === "apiKey") {
     const header = raw["name"];

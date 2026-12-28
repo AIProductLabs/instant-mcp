@@ -19,6 +19,7 @@ import { CatalogError } from "../catalog/index.js";
 import {
   ConfigError,
   credentialEnvNames,
+  credentialKeychainPlaces,
   LocalFileConfigProvider,
 } from "../config/index.js";
 import {
@@ -165,7 +166,7 @@ export async function installCommand(
 
   const name = args.name ?? serverNameFromTitle(title);
   // One variable for a bearer or header credential, two for OAuth client
-  // credentials, none for a keychain entry.
+  // credentials or a username and password, none for a keychain entry.
   const credentialEnvs =
     config.credentials === undefined
       ? []
@@ -173,10 +174,14 @@ export async function installCommand(
   const credentialEnv =
     credentialEnvs.length === 0 ? undefined : credentialEnvs.join(" and ");
   const several = credentialEnvs.length > 1;
-  const keychainEntry = config.credentials?.keychain;
-  if (keychainEntry !== undefined && args.copyEnv)
+  const keychainEntries = credentialKeychainPlaces(config.credentials).map(
+    ({ name }) => name,
+  );
+  // A username may be in a variable and its password in the keychain: then
+  // there is a value to copy.
+  if (keychainEntries.length > 0 && credentialEnvs.length === 0 && args.copyEnv)
     return fail(
-      `--copy-env: the configuration reads its credential from the keychain entry ${keychainEntry}, not from a variable, so there is nothing to copy. Run install without --copy-env`,
+      `--copy-env: the configuration reads its credential from the keychain ${keychainEntries.length > 1 ? "entries" : "entry"} ${keychainEntries.join(" and ")}, not from a variable, so there is nothing to copy. Run install without --copy-env`,
     );
   let secrets: Map<string, string> | undefined;
   if (credentialEnvs.length > 0 && args.copyEnv) {
@@ -258,7 +263,7 @@ export async function installCommand(
         (copied === undefined
           ? ""
           : `The value${several ? "s" : ""} of ${credentialEnv} ${several ? "were" : "was"} copied into ${client.label}'s configuration, which is plain text.\n`) +
-        keychainNote(keychainEntry) +
+        keychainNote(keychainEntries, credentialEnvs) +
         `${client.afterChange}\n`,
     );
     return 0;
@@ -289,7 +294,7 @@ export async function installCommand(
           path,
           where.platform,
         ) +
-        keychainNote(keychainEntry),
+        keychainNote(keychainEntries, credentialEnvs),
     );
     return 0;
   }
@@ -312,7 +317,7 @@ export async function installCommand(
         path,
         where.platform,
       ) +
-      keychainNote(keychainEntry) +
+      keychainNote(keychainEntries, credentialEnvs) +
       `${client.afterChange}\n`,
   );
   return 0;
@@ -412,7 +417,8 @@ function credentialNote(
           `Put the value there, in "env" in ${path}, before you use the server; or run install again with --copy-env --force.\n`) +
       keychainOffer(platform)
     );
-  // A client id and secret: the keychain holds one value, so it is not offered.
+  // Two values, such as a client id and secret: a keychain entry holds one
+  // value, so it is not offered.
   const all = names.join(" and ");
   return copied
     ? `The values of ${all} are copied into ${path}, which is a plain text file.\n`
@@ -421,11 +427,17 @@ function credentialNote(
 }
 
 /** For a configuration that names a keychain entry: the client holds no secret. */
-function keychainNote(entry: string | undefined): string {
-  return entry === undefined
-    ? ""
-    : `The configuration reads its credential from the keychain entry ${entry}, so the entry holds no token. ` +
-        `If you have not stored it yet, run: instant-mcp secret set ${entry}\n`;
+function keychainNote(
+  entries: readonly string[],
+  envs: readonly string[],
+): string {
+  if (entries.length === 0) return "";
+  const run = entries.map((entry) => `instant-mcp secret set ${entry}`);
+  const also = envs.length > 0 ? "also " : "";
+  return (
+    `The configuration ${also}reads its credential from the keychain ${entries.length > 1 ? "entries" : "entry"} ${entries.join(" and ")}, so the entry holds no ${envs.length > 0 ? "password" : "token"}. ` +
+    `If you have not stored it yet, run: ${run.join(" and ")}\n`
+  );
 }
 
 function errorCode(error: unknown): string {

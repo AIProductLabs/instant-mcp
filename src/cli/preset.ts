@@ -12,7 +12,9 @@ import {
   type ToolCatalog,
 } from "../catalog/index.js";
 import {
+  BASIC_CREDENTIALS,
   ConfigError,
+  credentialEnvNames,
   DEFAULT_MAX_DOCUMENT_BYTES,
   DEFAULT_TIMEOUT_MS,
   OAUTH_CLIENT_CREDENTIALS,
@@ -23,6 +25,7 @@ import {
   type RuntimeConfig,
 } from "../config/index.js";
 import { DescriptionFetchError, downloadDescription } from "../fetch/index.js";
+import { describeProposal } from "../init/index.js";
 import {
   formatForPath,
   loadOpenApiBytes,
@@ -125,7 +128,11 @@ function credentialFields(
   ref: CredentialsRef | undefined,
 ): Record<string, unknown> {
   if (ref === undefined) return { state: "none" };
-  if (ref.type === OAUTH_CLIENT_CREDENTIALS || ref.type === PERSON_CREDENTIALS)
+  if (
+    ref.type === OAUTH_CLIENT_CREDENTIALS ||
+    ref.type === PERSON_CREDENTIALS ||
+    ref.type === BASIC_CREDENTIALS
+  )
     return { state: "written" };
   return {
     state: "written",
@@ -143,6 +150,12 @@ function describeCredentials(ref: CredentialsRef | undefined): string {
     return `Credentials: a token from ${ref.tokenUrl}, with the client id and secret in the environment variables ${ref.clientIdEnv} and ${ref.clientSecretEnv}`;
   if (ref.type === PERSON_CREDENTIALS)
     return "Credentials: the token of each person who signs in (server.auth.type: upstream)";
+  if (ref.type === BASIC_CREDENTIALS)
+    return `Credentials: ${describeProposal({ type: ref.type })}${
+      credentialEnvNames(ref).length === 0
+        ? ""
+        : ` from the environment: ${credentialEnvNames(ref).join(" and ")}`
+    }`;
   const how = ref.type === "bearer" ? "bearer token" : `${ref.header} header`;
   return `Credentials: ${how} from ${
     ref.keychain !== undefined
@@ -493,10 +506,9 @@ export async function initPresetCommand(
     `What the preset exposes, and what its API asks of you: ${preset.readmePath}`,
   );
   const ref = config.credentials;
+  const credentialEnvs = ref === undefined ? [] : credentialEnvNames(ref);
   const credentialEnv =
-    ref !== undefined && ref.type !== OAUTH_CLIENT_CREDENTIALS
-      ? ref.env
-      : undefined;
+    credentialEnvs.length === 1 ? credentialEnvs[0] : undefined;
   if (credentialEnv !== undefined)
     lines.push(
       "",
@@ -507,14 +519,14 @@ export async function initPresetCommand(
           ]
         : []),
     );
-  if (ref?.type === OAUTH_CLIENT_CREDENTIALS)
+  if (credentialEnvs.length > 1)
     lines.push(
       "",
-      `Set ${ref.clientIdEnv} and ${ref.clientSecretEnv} in the environment before running validate or serve. Their values are never written to a file.`,
+      `Set ${credentialEnvs.join(" and ")} in the environment before running validate or serve. Their values are never written to a file.`,
     );
   lines.push(
     "",
-    ...clientSetup(preset.name, configPath, credentialEnv, platform),
+    ...clientSetup(preset.name, configPath, credentialEnvs, platform),
     ...(dryRun
       ? [
           "",

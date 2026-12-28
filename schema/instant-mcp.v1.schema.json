@@ -392,6 +392,114 @@
           "properties": {
             "type": {
               "type": "string",
+              "const": "basic",
+              "description": "Sends a username and a password as \"Authorization: Basic <base64 of username:password>\", encoded as UTF-8."
+            },
+            "username": {
+              "description": "The username as it is, when it is not a secret, such as an account id. It may be empty and must not contain ':'. Give username, usernameEnv or usernameKeychain, one of them.",
+              "type": "string",
+              "maxLength": 2048
+            },
+            "usernameEnv": {
+              "description": "Name of the environment variable that holds the username, for an API that takes its key there. The value is treated as a secret.",
+              "type": "string",
+              "pattern": "^[A-Za-z_][A-Za-z0-9_]*$"
+            },
+            "usernameKeychain": {
+              "description": "Name of an entry in the operating system's keychain that holds the username, as <service>/<account>. The value is treated as a secret.",
+              "type": "string",
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,63}\\/[A-Za-z0-9][A-Za-z0-9._-]{0,63}$"
+            },
+            "env": {
+              "description": "Name of the environment variable that holds the password. The password itself never goes in this file. Give env, keychain or emptyPassword, one of them.",
+              "type": "string",
+              "pattern": "^[A-Za-z_][A-Za-z0-9_]*$"
+            },
+            "keychain": {
+              "description": "Name of an entry in the operating system's keychain that holds the password, as <service>/<account>, stored with 'instant-mcp secret set'.",
+              "type": "string",
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,63}\\/[A-Za-z0-9][A-Za-z0-9._-]{0,63}$"
+            },
+            "emptyPassword": {
+              "description": "Set true for an API that takes its key as the username and no password. The username is then the secret, so it comes from usernameEnv or usernameKeychain.",
+              "type": "boolean",
+              "const": true
+            }
+          },
+          "required": [
+            "type"
+          ],
+          "additionalProperties": false,
+          "allOf": [
+            {
+              "oneOf": [
+                {
+                  "type": "object",
+                  "properties": {
+                    "username": {}
+                  },
+                  "required": [
+                    "username"
+                  ]
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "usernameEnv": {}
+                  },
+                  "required": [
+                    "usernameEnv"
+                  ]
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "usernameKeychain": {}
+                  },
+                  "required": [
+                    "usernameKeychain"
+                  ]
+                }
+              ]
+            },
+            {
+              "oneOf": [
+                {
+                  "type": "object",
+                  "properties": {
+                    "env": {}
+                  },
+                  "required": [
+                    "env"
+                  ]
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "keychain": {}
+                  },
+                  "required": [
+                    "keychain"
+                  ]
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "emptyPassword": {}
+                  },
+                  "required": [
+                    "emptyPassword"
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
               "const": "oauth2-client-credentials",
               "description": "Obtains a short-lived access token from tokenUrl with the OAuth 2.0 client credentials grant, and sends it as \"Authorization: Bearer <token>\". The token is kept in memory and replaced shortly before it expires."
             },

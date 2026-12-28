@@ -19,8 +19,12 @@ export {
 } from "./json-schema.js";
 export { setGraphqlSha256, setMcpSha256, setSourceSha256 } from "./pin.js";
 export {
+  BASIC_CREDENTIALS,
+  basicValueProblem,
   CONFIG_VERSION,
   credentialEnvNames,
+  credentialEnvPlaces,
+  credentialKeychainPlaces,
   DEFAULT_MAX_DOCUMENT_BYTES,
   DEFAULT_MAX_RESPONSE_BYTES,
   DEFAULT_STORE_UNUSED_DAYS,
@@ -46,8 +50,10 @@ export {
   UPSTREAM_AUTH,
   type ApiSettings,
   type ApiSourcePin,
+  type BasicCredentialsRef,
   type BearerAuthRef,
   type ClaimValue,
+  type CredentialPlace,
   type CredentialSource,
   type CredentialsRef,
   type OAuthClientCredentialsRef,

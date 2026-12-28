@@ -396,7 +396,7 @@ describe("the schema and the loader agree", () => {
       credentials: { type: "bearer", env: "API_TOKEN", value: "x" },
     }),
     "an unknown credentials type": base({
-      credentials: { type: "basic", env: "API_TOKEN" },
+      credentials: { type: "digest", env: "API_TOKEN" },
     }),
     "credentials without env": base({ credentials: { type: "bearer" } }),
     "header credentials without header": base({

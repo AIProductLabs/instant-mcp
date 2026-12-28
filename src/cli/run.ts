@@ -3,7 +3,9 @@ import { resolve } from "node:path";
 import { parseArgs } from "node:util";
 import { CatalogError } from "../catalog/index.js";
 import {
+  BASIC_CREDENTIALS,
   ConfigError,
+  credentialKeychainPlaces,
   DEFAULT_MAX_DOCUMENT_BYTES,
   MAX_DOCUMENT_BYTES_LIMIT,
   MAX_PORT,
@@ -12,6 +14,7 @@ import {
   UPSTREAM_AUTH,
   SERVER_TRANSPORTS,
   isEnvVarName,
+  type ConfigIssue,
   type RuntimeConfig,
   type ServerTransport,
   type UpstreamAuthRef,
@@ -83,7 +86,7 @@ import {
 } from "./connect.js";
 import { exists, fetchCommand, refreshCommand } from "./fetch.js";
 import { MANAGER_TOOL_NAMES } from "../manage/index.js";
-import { initCommand } from "./init.js";
+import { DEFAULT_USERNAME_ENV, initCommand } from "./init.js";
 import {
   initPresetCommand,
   presetsCommand,
@@ -243,7 +246,8 @@ const SERVE_HELP = `Usage: instant-mcp serve --config <path> [--transport stdio|
        instant-mcp serve --manage --config <path> [--allow-private-network]
        instant-mcp serve --api <url-or-file> [--operations <id>,<id>...]
                          [--tag <name>] [--max-operations <n>]
-                         [--token-env <NAME>] [--base-url <url>] [--refresh]
+                         [--token-env <NAME>] [--username-env <NAME>]
+                         [--base-url <url>] [--refresh]
                          [--print-config] [--allow-private-network]
                          [--max-document-bytes <n>]
        ${API_ENV}=<url-or-file> instant-mcp serve [--transport stdio|http]
@@ -262,8 +266,9 @@ OPTIONS) are exposed, over stdio. When the API has more read operations than
 the limit and neither --operations nor --tag is given, the server does not
 start and the choices are printed. When the description declares a bearer
 token or an API key in a header, its value is read from the variable
---token-env names (default ${DEFAULT_TOKEN_ENV}); it is never written
-anywhere.
+--token-env names (default ${DEFAULT_TOKEN_ENV}). For HTTP Basic that is the
+password, and the username is read from the variable --username-env names
+(default ${DEFAULT_USERNAME_ENV}). No value is written anywhere.
 
 Over stdio (the default), stdout carries the MCP protocol. Over http, the
 server answers Streamable HTTP on http://<host>:<port>/mcp and a health check
@@ -295,6 +300,7 @@ an error.
   ${TAGS_ENV}                OpenAPI tags to expose, separated by commas
   ${API_SHA256_ENV}          The SHA-256 the description must have
   ${DEFAULT_TOKEN_ENV}               The API's credential, when it declares one
+  ${DEFAULT_USERNAME_ENV}            The username, when it declares HTTP Basic
   ${TRANSPORT_ENV}           stdio (default) or http
   ${HOST_ENV}, PORT          Where http listens
   ${DEFAULT_SERVER_TOKEN_ENV}        The token callers of /mcp must send, or
@@ -338,8 +344,12 @@ Options with --api only:
                                   (may be repeated)
       --max-operations <n>        Most read operations to expose when neither
                                   --operations nor --tag is given (default ${DEFAULT_MAX_SELECTED_OPERATIONS})
-      --token-env <NAME>          Environment variable that holds the token
+      --token-env <NAME>          Environment variable that holds the token,
+                                  or the password of HTTP Basic
                                   (default ${DEFAULT_TOKEN_ENV})
+      --username-env <NAME>       Send HTTP Basic, with the username from this
+                                  variable (default, when the description asks
+                                  for HTTP Basic: ${DEFAULT_USERNAME_ENV})
       --base-url <url>            Where the API is served. Default: the
                                   document's first absolute servers entry,
                                   then the URL argument
@@ -392,7 +402,8 @@ Options:
 `;
 
 const INIT_HELP = `Usage: instant-mcp init <url-or-file> [--out <dir>] [--base-url <url>]
-                        [--token-env <NAME>] [--operations <id>,<id>...]
+                        [--token-env <NAME>] [--username-env <NAME>]
+                        [--operations <id>,<id>...]
                         [--tag <name>] [--max-operations <n>] [--force]
                         [--allow-private-network] [--max-document-bytes <n>]
                         [--dry-run] [--json]
@@ -466,7 +477,11 @@ Options:
       --base-url <url>            Where the API is served. Default: the
                                   document's first absolute servers entry,
                                   then the URL argument
-      --token-env <NAME>          Environment variable that holds the token
+      --token-env <NAME>          Environment variable that holds the token,
+                                  or the password of HTTP Basic
+      --username-env <NAME>       Send HTTP Basic, with the username from this
+                                  variable (default, when the description asks
+                                  for HTTP Basic: ${DEFAULT_USERNAME_ENV})
       --keychain <service>/<account>
                                   Read the token from this entry of the
                                   operating system's keychain instead of a
@@ -891,6 +906,7 @@ type OptionName =
   | "schema-url"
   | "documents"
   | "token-env"
+  | "username-env"
   | "keychain"
   | "operations"
   | "tag"
@@ -921,6 +937,7 @@ const API_ONLY_OPTIONS = [
   "allow-private-network",
   "base-url",
   "token-env",
+  "username-env",
   "operations",
   "tag",
   "max-operations",
@@ -949,6 +966,7 @@ const GRAPHQL_REFUSED_OPTIONS = [
 const PRESET_REFUSED_OPTIONS = [
   "base-url",
   "token-env",
+  "username-env",
   "keychain",
   "operations",
   "tag",
@@ -986,6 +1004,7 @@ const COMMANDS: Readonly<Record<string, CommandSpec>> = {
       "max-document-bytes",
       "base-url",
       "token-env",
+      "username-env",
       "keychain",
       "operations",
       "tag",
@@ -1174,6 +1193,7 @@ async function runCommand(
         "schema-url": { type: "string" },
         documents: { type: "string" },
         "token-env": { type: "string" },
+        "username-env": { type: "string" },
         keychain: { type: "string" },
         operations: { type: "string", multiple: true },
         tag: { type: "string", multiple: true },
@@ -1664,6 +1684,25 @@ async function runCommand(
     return usage(
       "--token-env must be the name of an environment variable (letters, digits, _), not a token",
     );
+  const usernameEnv = values["username-env"];
+  if (usernameEnv !== undefined) {
+    if (!isEnvVarName(usernameEnv))
+      return usage(
+        "--username-env must be the name of an environment variable (letters, digits, _), not a username",
+      );
+    if (mcpUrl !== undefined || graphqlUrl !== undefined)
+      return usage(
+        `--username-env is not used with --${mcpUrl !== undefined ? "mcp" : "graphql"}: the credential is sent as a bearer token`,
+      );
+    if (
+      command === "init" &&
+      tokenEnv === undefined &&
+      values.keychain === undefined
+    )
+      return usage(
+        "--username-env needs --token-env or --keychain, which names where the password is",
+      );
+  }
   const keychainEntry = values.keychain;
   if (keychainEntry !== undefined) {
     if (tokenEnv !== undefined)
@@ -1698,6 +1737,7 @@ async function runCommand(
     ...(maxDocumentBytes !== undefined && { maxDocumentBytes }),
     ...(baseUrl !== undefined && { baseUrl }),
     ...(tokenEnv !== undefined && { tokenEnv }),
+    ...(usernameEnv !== undefined && { usernameEnv }),
     ...(keychainEntry !== undefined && { keychain: keychainEntry }),
     operations,
     tags,
@@ -2227,15 +2267,17 @@ async function load(
     // A keychain entry is looked for now, as a credential's variable is
     // when the file is read: a server that cannot call the API does not
     // start. Nothing touches a keychain unless the configuration names one.
-    const entry = config.credentials?.keychain;
+    const entries = credentialKeychainPlaces(config.credentials);
     const keychain =
-      entry === undefined ? undefined : (deps.keychain ?? systemKeychain());
-    if (entry !== undefined && keychain !== undefined) {
-      const problem = await keychainProblem(entry, keychain);
-      if (problem !== undefined)
-        throw new ConfigError(config.source, [
-          { path: "credentials.keychain", message: problem },
-        ]);
+      entries.length === 0 ? undefined : (deps.keychain ?? systemKeychain());
+    if (keychain !== undefined) {
+      const issues: ConfigIssue[] = [];
+      for (const { field, name, problem } of entries) {
+        const message = await keychainProblem(name, keychain, problem);
+        if (message !== undefined)
+          issues.push({ path: `credentials.${field}`, message });
+      }
+      if (issues.length > 0) throw new ConfigError(config.source, issues);
     }
     // Credentials resolve from the same environment the configuration was
     // checked against, so an injected env is never mixed with process.env.
@@ -2305,6 +2347,11 @@ async function checkCredentials(
   if (ref.type === PERSON_CREDENTIALS)
     return {
       line: "Credentials: each person's own token, obtained when they sign in. There is nothing to check before someone does",
+      fields: { type: ref.type, checked: false },
+    };
+  if (ref.type === BASIC_CREDENTIALS)
+    return {
+      line: "Credentials: the username and the password are there. They are sent as they are, so there is nothing more to check without calling the API",
       fields: { type: ref.type, checked: false },
     };
   if (ref.type !== OAUTH_CLIENT_CREDENTIALS)

@@ -741,7 +741,7 @@ describe("Swagger 2.0: what init reads", () => {
         kind: "API key in the X-Api-Key header",
         proposal: { type: "header", header: "X-Api-Key" },
       },
-      { name: "login", kind: "HTTP basic" },
+      { name: "login", kind: "HTTP basic", proposal: { type: "basic" } },
       { name: "oauth", kind: "OAuth 2.0", proposal: { type: "bearer" } },
     ]);
     const choice = chooseCredentialScheme(document, [

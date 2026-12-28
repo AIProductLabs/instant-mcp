@@ -231,7 +231,9 @@ export async function operationsCommand(
       : `Credential: ${
           credential["type"] === "bearer"
             ? "bearer token"
-            : `${String(credential["header"])} header`
+            : credential["type"] === "basic"
+              ? "username and password (HTTP Basic)"
+              : `${String(credential["header"])} header`
         } (scheme ${String(credential["scheme"])})`,
     "",
     `Operations (${operations.length}: ${reads} read, ${operations.length - reads} write):`,

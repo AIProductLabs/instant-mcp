@@ -1025,7 +1025,7 @@ describe("serve --api: whether a credential is required", () => {
           bearer: { type: "http", scheme: "bearer" },
           oauth: { type: "oauth2", flows: {} },
           key: { type: "apiKey", in: "header", name: "X-Key" },
-          basic: { type: "http", scheme: "basic" },
+          digest: { type: "http", scheme: "digest" },
         },
       },
     });
@@ -1059,7 +1059,7 @@ describe("serve --api: whether a credential is required", () => {
     });
     // An operation only a scheme instant-mcp cannot send would satisfy does
     // not decide; nothing is required, and the first usable scheme is offered.
-    expect(pick(document([{ basic: [] }], []))).toEqual({
+    expect(pick(document([{ digest: [] }], []))).toEqual({
       name: "bearer",
       required: false,
     });

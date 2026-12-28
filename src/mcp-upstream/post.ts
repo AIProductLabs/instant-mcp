@@ -1,4 +1,5 @@
 import { unavailableMessage } from "../executor/executor.js";
+import { echoedForms } from "../executor/credential.js";
 import { emptyRecord, setOwn } from "../executor/own.js";
 import {
   HttpClientError,
@@ -428,12 +429,8 @@ export class UpstreamPoster {
         unavailableMessage(resolved),
       );
     // The values sent are redacted whatever the provider lists.
-    for (const value of Object.values(resolved.headers)) {
-      context.secrets.push(value);
-      // A bearer token can be echoed without its scheme prefix.
-      const scheme = /^bearer\s+/i.exec(value);
-      if (scheme) context.secrets.push(value.slice(scheme[0].length));
-    }
+    for (const value of Object.values(resolved.headers))
+      context.secrets.push(...echoedForms(value));
     context.applied = resolved;
     return resolved;
   }

@@ -112,20 +112,24 @@ export function keychainFailure(error: KeychainError): string {
 /**
  * Why a server whose configuration names `credentials.keychain` cannot
  * start, or undefined when the entry is there. The value is read and
- * dropped: only its presence is used.
+ * dropped: only its presence is used, and what `check` says of it.
  */
 export async function keychainProblem(
   name: string,
   keychain: Keychain,
+  check?: (value: string) => string | undefined,
 ): Promise<string | undefined> {
   const parsed = parseSecretName(name);
   // The schema checked the name; this is for a configuration built in code.
   if (parsed === undefined) return "is not a keychain entry name";
   try {
     const value = await keychain.get(parsed);
-    return value === undefined || value === ""
-      ? `${keychain.label} has no entry named ${name}. Store the secret with: instant-mcp secret set ${name}`
-      : undefined;
+    if (value === undefined || value === "")
+      return `${keychain.label} has no entry named ${name}. Store the secret with: instant-mcp secret set ${name}`;
+    const problem = check?.(value);
+    return problem === undefined
+      ? undefined
+      : `the value of the keychain entry ${name} ${problem}`;
   } catch (error) {
     if (!(error instanceof KeychainError)) throw error;
     return keychainFailure(error);
