@@ -4,7 +4,13 @@
 // it matches the registry's published schema, its description is the text of
 // the README's first sentence, and the command line it describes starts the
 // server. scripts/release-check.mjs checks that it agrees with package.json.
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
@@ -30,6 +36,7 @@ interface Argument {
 }
 
 interface ServerJson {
+  icons: { src: string }[];
   $schema: string;
   name: string;
   description: string;
@@ -125,6 +132,16 @@ describe("server.json", () => {
     }).compile(schema);
     validate(server);
     expect(validate.errors ?? []).toEqual([]);
+  });
+
+  it("links brand icons that are in this repository", () => {
+    const base =
+      "https://raw.githubusercontent.com/AIProductLabs/instant-mcp/main/";
+    expect(server.icons).toHaveLength(2);
+    for (const { src } of server.icons) {
+      expect(src.startsWith(base)).toBe(true);
+      expect(existsSync(join(ROOT, src.slice(base.length)))).toBe(true);
+    }
   });
 
   it("names the server in this repository's GitHub namespace", () => {
