@@ -784,8 +784,12 @@ describe("a mistake is named, with its place", () => {
       "body",
       /is not sent with GET/,
     ],
-    "two bodies": [post({ json: 1, form: { a: "b" } }), "body", /not both/],
-    "no body in body": [post({}), "body", /must have json or form/],
+    "two bodies": [
+      post({ json: 1, form: { a: "b" } }),
+      "body",
+      /must have only one of json, form and xml/,
+    ],
+    "no body in body": [post({}), "body", /must have json, form or xml/],
     "an empty JSON body": [
       post({ json: null }),
       "body.json",
@@ -950,9 +954,9 @@ describe("a mistake is named, with its place", () => {
   });
 
   it("a body kind there is not", () => {
-    expect(issuesOf(post({ xml: {} }))).toEqual([
-      "operations.op.request.body: unknown field 'xml'",
-      "operations.op.request.body: must have json or form",
+    expect(issuesOf(post({ multipart: {} }))).toEqual([
+      "operations.op.request.body: unknown field 'multipart'",
+      "operations.op.request.body: must have json, form or xml",
     ]);
   });
 

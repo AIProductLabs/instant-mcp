@@ -62,6 +62,8 @@ These follow `Invalid configuration in <file>:`, one per line, each starting wit
 | `operations.<id>.request...: must be written in quotes, as "{name}": ...` | Put quotes around the braces. Without them YAML reads a mapping. |
 | `operations.<id>.request...: the input {name} must be the whole value, ...` | An input cannot be part of a longer text, except in `path`. Let the agent give the whole text, or send the fixed part on its own. |
 | `operations.<id>.request...: the input {name} is not declared under inputs`, `...inputs.<name>: is not used: ...`, `is used N times; ...` | Each input is declared once under `inputs` and used once. See [A call described by hand](../configuration.md#a-call-described-by-hand). |
+| `operations.<id>.request.body.xml...: is not a valid XML name`, `has a prefix that is not declared: ...` | A key under `xml` is an element, `"@name"` or `"#text"`. Declare a prefix with `"@xmlns:prefix"` on the element or around it. See [XML bodies](../configuration.md#xml-bodies). |
+| `operations.<id>.request.body.xml...: must be a string; ...`, `must have a value; write "" for an empty one` | In XML every value is text. Write a number in quotes, and an empty element as `""`. |
 | `operations.<id>.request: is not used with api.openapi: ...` (also `api.mcp`, `api.graphql`) | One configuration has one source. Remove the `request`, or `api.openapi` and give every operation a `request`. |
 | `operations.<id>.name: must be 1 to 128 letters (A-Z, a-z), digits, '_', '-' or '.'` | A tool name cannot have a space, a slash or any other character. See [Choosing a tool's name](../configuration.md#choosing-a-tools-name). |
 | `tools.mode: must be 'direct' or 'search'`                 | Write one of the two. Without `tools`, the mode is `direct`.                                                                              |
@@ -340,6 +342,13 @@ Error (invalid-arguments): form field "tags" is empty, which a form cannot carry
 Error (invalid-arguments): form field "codes" is sent as a comma-separated list, so its values must not contain a comma
 Error (invalid-arguments): form field "size" has a nested value the description defines no encoding for
 Error (invalid-arguments): form field "size" has the key "email", which would set another field
+```
+
+For an [XML body](../configuration.md#xml-bodies), a value must be text that XML can carry:
+
+```text
+Error (invalid-arguments): body "note" has a character that XML cannot carry, such as a control character
+Error (invalid-arguments): body "note" must be a plain value here: a string, a number, or true or false
 ```
 
 For a [file](upload-a-file.md), the content must be in the call itself:

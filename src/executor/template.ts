@@ -7,6 +7,7 @@ import { quote } from "../openapi/sanitize.js";
 import { ArgumentError } from "./argument-error.js";
 import { encodeForm } from "./form.js";
 import { emptyRecord, setOwn } from "./own.js";
+import { writeXml } from "./xml.js";
 
 /** An optional input that was not given: its place is left out. */
 const LEFT_OUT = Symbol("left out");
@@ -65,8 +66,10 @@ export function describedBody(
 ): Uint8Array {
   const given = (args ?? {}) as Arguments;
   return new TextEncoder().encode(
-    body.format === "form"
-      ? form(body.template, given)
-      : JSON.stringify(fill(body.template, given)),
+    body.format === "xml"
+      ? writeXml(body.root, given)
+      : body.format === "form"
+        ? form(body.template, given)
+        : JSON.stringify(fill(body.template, given)),
   );
 }

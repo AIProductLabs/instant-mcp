@@ -376,8 +376,14 @@
                           "description": "An input, as \"{name}\" in quotes, or fixed text that is always sent and that the agent does not see. \"{{name}}\" is the text {name}."
                         }
                       },
+                      "xml": {
+                        "description": "An XML body: a mapping with one key, the root element. A key is an element, \"@name\" an attribute and \"#text\" the text beside attributes; a list repeats the element. A value is an input, as \"{name}\" in quotes, or fixed text.",
+                        "type": "object",
+                        "minProperties": 1,
+                        "maxProperties": 1
+                      },
                       "contentType": {
-                        "description": "The media type sent. With json: application/json (the default) or an application/...+json type. With form it can only be application/x-www-form-urlencoded.",
+                        "description": "The media type sent. With json: application/json (the default) or an application/...+json type. With form it can only be application/x-www-form-urlencoded. With xml: application/xml (the default), text/xml or a type that ends in +xml.",
                         "type": "string"
                       }
                     },
@@ -388,7 +394,8 @@
                           {
                             "properties": {
                               "json": {},
-                              "form": false
+                              "form": false,
+                              "xml": false
                             },
                             "required": [
                               "json"
@@ -397,10 +404,21 @@
                           {
                             "properties": {
                               "form": {},
-                              "json": false
+                              "json": false,
+                              "xml": false
                             },
                             "required": [
                               "form"
+                            ]
+                          },
+                          {
+                            "properties": {
+                              "xml": {},
+                              "json": false,
+                              "form": false
+                            },
+                            "required": [
+                              "xml"
                             ]
                           }
                         ]

@@ -159,9 +159,61 @@ A `POST` counts as a write even when it only reads, so it needs `allowWrite: tru
 **A JSON-RPC error often arrives with status 200.** Instant MCP then reports the call as a success;
 the error is only in the body the agent reads.
 
+## A service that takes XML
+
+Older services often take XML, many of them as SOAP. Write the body under `xml`, as the documentation
+of the service shows it: a key is an element and `"@name"` is an attribute. This calls a public
+calculator that needs no account. It has no `https` address, so do not send it anything private.
+
+```yaml
+version: 1
+
+api:
+  baseUrl: http://www.dneonline.com
+
+operations:
+  add:
+    description: Adds two whole numbers.
+    allowWrite: true
+    request:
+      method: POST
+      path: /calculator.asmx
+      headers:
+        SOAPAction: '"http://tempuri.org/Add"'
+      body:
+        contentType: text/xml; charset=utf-8
+        xml:
+          soap:Envelope:
+            "@xmlns:soap": http://schemas.xmlsoap.org/soap/envelope/
+            soap:Body:
+              Add:
+                "@xmlns": http://tempuri.org/
+                intA: "{a}"
+                intB: "{b}"
+      inputs:
+        a: { type: integer }
+        b: { type: integer }
+```
+
+`add` with `{ "body": { "a": 19, "b": 23 } }` gives:
+
+```text
+HTTP 200 OK
+Content-Type: text/xml; charset=utf-8
+
+<?xml version="1.0" encoding="utf-8"?><soap:Envelope xmlns:soap="http://schemas.xmlsoap.org/soap/envelope/" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xmlns:xsd="http://www.w3.org/2001/XMLSchema"><soap:Body><AddResponse xmlns="http://tempuri.org/"><AddResult>42</AddResult></AddResponse></soap:Body></soap:Envelope>
+```
+
+A value is always escaped, so `</intA>` in an argument is text and never ends an element. The answer
+is XML, returned as text; `response.xmlToJson` can
+[turn it into JSON](shape-a-response.md#an-answer-in-xml). Every rule is in
+[XML bodies](../configuration.md#xml-bodies).
+
 ## What it does not do
 
-- XML and multipart bodies. An XML answer can be [turned into JSON](shape-a-response.md#an-answer-in-xml).
+- Multipart bodies.
+- A list of records in XML, such as order lines with several fields each. A list of plain values
+  repeats an element.
 - An input inside a longer text, outside `path`.
 - `serve --manage` and `serve` from environment variables. Use `serve --config`.
 - `fetch` and `refresh`: there is no document to download. When the API changes, change the file.
@@ -171,6 +223,9 @@ the error is only in the body the agent reads.
 On 2026-12-28 the configuration above was served over stdio by a build of this repository after 0.14.1,
 and its three tools were called against httpbin.org. The output shown is from that run. A call of
 `findItem` with the id `../admin` was refused and nothing was sent.
+
+On the same day the XML configuration was served over stdio by a build made after 0.15.0, and `add`
+was called once against the calculator. The answer shown is from that run.
 
 ## Related
 

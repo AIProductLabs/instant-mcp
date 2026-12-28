@@ -12,6 +12,7 @@ import {
   type ToolArguments,
 } from "../../src/executor/index.js";
 import type { NormalizedOperation } from "../../src/openapi/index.js";
+import { readXml } from "../helpers/xml.js";
 import { check, hostileString, PROTO_KEYS, TIMEOUT_MS } from "./support.js";
 
 const BASE = "https://api.example.com/v1";
@@ -133,6 +134,76 @@ describe("a described call", () => {
             ["z", "1"],
           ]);
         }),
+      );
+    },
+    TIMEOUT_MS,
+  );
+
+  it(
+    "keeps the shape of an XML body",
+    async () => {
+      const op = operation({
+        method: "POST",
+        path: "/x",
+        body: {
+          xml: {
+            "p:root": {
+              "@xmlns:p": "urn:p",
+              "@id": "{id}",
+              fixed: "<{{a}}>",
+              a: "{a}",
+              b: { "@kind": "k", "#text": "{b}" },
+              end: "",
+            },
+          },
+        },
+        inputs: {
+          id: { schema: {}, optional: true },
+          a: { schema: {} },
+          b: { type: "string" },
+        },
+      });
+      const plain = (v: unknown) => v !== null && typeof v !== "object";
+      const carried = (v: unknown) =>
+        // eslint-disable-next-line no-control-regex
+        !/[\0-\x08\x0b\x0c\x0e-\x1f\ud800-\udfff\ufffe\uffff]/u.test(String(v));
+      await check(
+        fc.property(
+          fc.option(json, { nil: undefined }),
+          json,
+          hostileString,
+          (id, a, b) => {
+            const given = id !== undefined;
+            const request = build(op, { body: { a, b, ...(given && { id }) } });
+            const items = Array.isArray(a) ? (a as unknown[]) : [a];
+            const values = [...items, b, ...(given ? [id] : [])];
+            if (
+              items.length === 0 ||
+              !values.every((v) => plain(v) && carried(v))
+            ) {
+              expect(request).toBeUndefined();
+              return;
+            }
+            const leaf = (name: string, text: string, attributes = {}) => ({
+              name,
+              attributes,
+              children: text === "" ? [] : [text],
+            });
+            expect(readXml(decode(request?.body))).toEqual({
+              name: "p:root",
+              attributes: {
+                "xmlns:p": "urn:p",
+                ...(given && { id: String(id) }),
+              },
+              children: [
+                leaf("fixed", "<{a}>"),
+                ...items.map((item) => leaf("a", String(item))),
+                leaf("b", b, { kind: "k" }),
+                leaf("end", ""),
+              ],
+            });
+          },
+        ),
       );
     },
     TIMEOUT_MS,

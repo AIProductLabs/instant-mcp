@@ -102,10 +102,11 @@ store:
 | `operations.<id>.request.query.<id>` | no | `<id>` is here the parameter's name. The value is an input, as `"{name}"`, or fixed text. A number is written in quotes. Not the parameter `credentials.parameter` names. |
 | `operations.<id>.request.headers` | no | Map of headers sent with the call. A header here wins over the same one in `api.headers`. |
 | `operations.<id>.request.headers.<id>` | no | `<id>` is here the header's name. The value is an input, as `"{name}"`, or fixed text. The names and texts that `api.headers` refuses are refused. Not secret. |
-| `operations.<id>.request.body.json` | one of `json` and `form`, with `body` | A JSON body: any value, in which the text `"{name}"` is replaced by that input. Not with `GET` or `HEAD`. |
-| `operations.<id>.request.body.form` | one of `json` and `form`, with `body` | A form body: a map of at least one field. Not with `GET` or `HEAD`. |
+| `operations.<id>.request.body.json` | one of `json`, `form` and `xml`, with `body` | A JSON body: any value, in which the text `"{name}"` is replaced by that input. Not with `GET` or `HEAD`. |
+| `operations.<id>.request.body.form` | one of `json`, `form` and `xml`, with `body` | A form body: a map of at least one field. Not with `GET` or `HEAD`. |
 | `operations.<id>.request.body.form.<id>` | no | `<id>` is here the field's name. The value is an input, as `"{name}"`, fixed text, or a list of these, which repeats the field. |
-| `operations.<id>.request.body.contentType` | no | With `json`: `application/json` (the default) or an `application/...+json` type. With `form` only `application/x-www-form-urlencoded`. |
+| `operations.<id>.request.body.xml` | one of `json`, `form` and `xml`, with `body` | An XML body: a map with one key, the root element. See [XML bodies](#xml-bodies). Not with `GET` or `HEAD`. |
+| `operations.<id>.request.body.contentType` | no | With `json`: `application/json` (the default) or an `application/...+json` type. With `form` only `application/x-www-form-urlencoded`. With `xml`: `application/xml` (the default), `text/xml` or a type that ends in `+xml`. |
 | `operations.<id>.request.inputs` | when there is one | Map of everything the agent gives. Each input is used exactly once, in `path`, `query`, `headers` or `body`. |
 | `operations.<id>.request.inputs.<id>.type` | unless `schema` | `string`, `integer`, `number`, `boolean`, `array` or `object`. `<id>` is here the input's name: 1 to 64 characters of `A-Z a-z 0-9 _ - .`, not starting with `-` or `.`. |
 | `operations.<id>.request.inputs.<id>.description` | no | What the input is, for the agent. |
@@ -387,7 +388,7 @@ The agent gets two tools. `listInvoices` takes `customer` and `limit`; `addNote`
 
 - **An input is a whole value, in quotes: `"{name}"`.** The argument takes its place as a value, so it cannot change what is around it. `"Hello {name}"` is refused. Only `path` is a template: `/files/{name}.pdf` works, and an argument with `/`, `\` or `..` is refused, as for any operation. `"{{name}}"` is the text `{name}`.
 - **The quotes are needed.** Without them YAML reads `{name}` as a mapping. The error says so. For the same reason `{ "a": null }` alone, a mapping with one member that is null, cannot be written in a body.
-- **Fixed values** are sent as written. The agent does not see them and no argument changes them: an object given for a query parameter is refused when one of its keys is another parameter of the call. In `query`, `headers` and `form` they are text, so a number is written in quotes. **They are not secrets**: they are in the file and are not redacted. A secret goes in `credentials`.
+- **Fixed values** are sent as written. The agent does not see them and no argument changes them: an object given for a query parameter is refused when one of its keys is another parameter of the call. In `query`, `headers`, `form` and `xml` they are text, so a number is written in quotes. **They are not secrets**: they are in the file and are not redacted. A secret goes in `credentials`.
 - **What the agent sees.** For `path`, `query` and `headers`, the name the API uses; for a body, the input's name, inside `body`. A call whose body has no input has no `body` argument, and the body is still sent.
 - **An optional input left out** leaves out its query parameter, header or field, or its member or list entry in a JSON body. A header of the same name in `api.headers` is then sent.
 - **In a form**, an input is a plain value or a list of them, which repeats the field. An object, a null and an empty list are refused (`invalid-arguments`).
@@ -397,7 +398,34 @@ The agent gets two tools. `listInvoices` takes `customer` and `limit`; `addNote`
 - **`validate`** checks every call and contacts nothing. It warns about a call without a `description`, and about `response` paths, which it cannot check.
 - **Not with** `api.openapi`, `api.mcp` or `api.graphql`: then every entry needs a `request`. `api.source` and `api.maxDocumentBytes` are refused.
 - **An XML answer** is text, or JSON with [`response.xmlToJson`](#an-xml-answer-as-json).
-- **Not supported**: XML and multipart bodies, `serve --manage`, and `serve` from the environment (`env` refuses the file). `refresh` says that there is nothing to download.
+- **Not supported**: multipart bodies, `serve --manage`, and `serve` from the environment (`env` refuses the file). `refresh` says that there is nothing to download.
+
+#### XML bodies
+
+`body.xml` is a mapping with one key, the root element:
+
+```yaml
+body:
+  contentType: text/xml; charset=utf-8
+  xml:
+    soap:Envelope:
+      "@xmlns:soap": http://schemas.xmlsoap.org/soap/envelope/
+      soap:Body:
+        Add:
+          "@xmlns": http://tempuri.org/
+          intA: "{a}"
+          intB: "{b}"
+```
+
+- **A key is an element**, written in the order given. `"@name"` is an attribute, and `"#text"` is the text of an element that also has attributes. `"#text"` beside other elements is refused. `""` is an empty element.
+- **A list repeats the element**: `item: ["{first}", "{second}"]` is two `item` elements. An entry can be a mapping, with elements and attributes of its own. The root cannot be a list.
+- **An input is the text of an element or the value of an attribute**: a string, a number, or `true` or `false`. An input of type `array` repeats its element; that works for an element that is not the root and not itself in a list, and not for an attribute or `"#text"`. An object, a null and an empty list are refused, so a list of records cannot be sent.
+- **An optional input left out** leaves out its element or attribute. One in `"#text"` leaves out only the text.
+- **Names come only from the configuration**, never from an input. A name that is not valid XML stops startup. So does a prefix that no `"@xmlns:prefix"` declares, on the element or around it. A namespace is fixed text.
+- **Values are always escaped.** `&`, `<`, `>`, quotes, tabs and line breaks are written as references, so the service reads exactly the text that was given. A character XML 1.0 cannot carry, such as most control characters, is refused (`invalid-arguments`).
+- **Never written**: an XML declaration, a DTD, a comment, a processing instruction or CDATA.
+- **`contentType`** is sent as written and can have parameters. The body is always UTF-8, so another `charset` is refused. For a service that takes `text/xml`, write `text/xml; charset=utf-8`: some older ones read another character set without it.
+- **The answer** is returned as text, and `response.select` and `response.omit` do not apply to it, unless [`response.xmlToJson`](#an-xml-answer-as-json) turns it into JSON.
 
 ### Operations without an operationId
 
