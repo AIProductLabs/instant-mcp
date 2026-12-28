@@ -1,0 +1,189 @@
+// The multipart encoder: whatever an agent passes as a name, a content type
+// or content, the body has exactly the parts that were given, each with its
+// own headers, or the call is refused.
+import * as fc from "fast-check";
+import { describe, expect, it } from "vitest";
+import { ArgumentError } from "../../src/executor/index.js";
+import { encodeMultipart } from "../../src/executor/multipart.js";
+import type { FormField } from "../../src/openapi/index.js";
+import { readMultipart } from "../helpers/multipart.js";
+import { check, hostileString, RUNS, TIMEOUT_MS } from "./support.js";
+
+const BOUNDARY = "b".repeat(60);
+const OTHER = "c".repeat(60);
+const LIMIT = 100_000;
+
+const injection = fc
+  .array(
+    fc.constantFrom(
+      "\r\n",
+      "\n",
+      "\r",
+      '"',
+      "\\",
+      ";",
+      "--",
+      BOUNDARY,
+      ' filename="x"',
+      "Content-Type: text/html",
+      "Content-Disposition: form-data; name=",
+      "é",
+      "\u2028",
+      "\0",
+      "a",
+    ),
+    { maxLength: 6 },
+  )
+  .map((pieces) => pieces.join(""));
+const hostile = fc.oneof(hostileString, injection);
+const mostly = (good: fc.Arbitrary<string>) =>
+  fc.oneof({ weight: 4, arbitrary: good }, { weight: 1, arbitrary: hostile });
+const name = mostly(fc.stringMatching(/^[a-zé[\]%;=' ]{1,8}$/));
+const type = mostly(
+  fc.constantFrom("image/png", "text/plain; charset=utf-8", 'a/b;c="d, e"'),
+);
+
+interface Given {
+  readonly name: string;
+  readonly value: unknown;
+  readonly field: FormField;
+  readonly expected: {
+    name: string;
+    filename?: string;
+    contentType?: string;
+    data: Buffer;
+  };
+}
+
+const field = (named: string, part: FormField["part"]): FormField => ({
+  name: named,
+  style: "form",
+  explode: true,
+  ...(part !== undefined && { part }),
+});
+
+const upload = fc
+  .record({
+    name,
+    filename: name,
+    contentType: fc.option(type, { nil: undefined }),
+    content: fc.oneof(
+      hostile.map((s) => ({ encoding: "text", content: s, data: s })),
+      fc.uint8Array({ maxLength: 40 }).map((bytes) => ({
+        encoding: "base64",
+        content: Buffer.from(bytes).toString("base64"),
+        data: bytes,
+      })),
+    ),
+  })
+  .map(({ name: n, filename, contentType, content }): Given => ({
+    name: n,
+    field: field(n, { file: { contentTypes: [] } }),
+    value: {
+      filename,
+      content: content.content,
+      encoding: content.encoding,
+      ...(contentType !== undefined && { contentType }),
+    },
+    expected: {
+      name: n,
+      filename,
+      contentType: contentType ?? "application/octet-stream",
+      data: Buffer.from(content.data as string),
+    },
+  }));
+const plain = fc.tuple(name, hostile).map(([n, value]): Given => ({
+  name: n,
+  field: field(n, { text: {} }),
+  value,
+  expected: { name: n, data: Buffer.from(value) },
+}));
+/** A key an agent chooses becomes the name of a part. */
+const keyed = fc.tuple(name, hostile).map(([key, value]): Given => ({
+  name: "keyed",
+  field: field("keyed", undefined),
+  value: { [key]: value },
+  expected: { name: key, data: Buffer.from(value) },
+}));
+
+describe("encodeMultipart: properties", () => {
+  it(
+    "writes exactly the parts that were given",
+    async () => {
+      let encoded = 0;
+      await check(
+        fc.property(
+          fc.uniqueArray(fc.oneof(upload, plain, keyed), {
+            maxLength: 4,
+            selector: (given) => given.name,
+          }),
+          (given) => {
+            const body = Object.fromEntries(
+              given.map((g) => [g.name, g.value]),
+            );
+            const drawn = [BOUNDARY, OTHER];
+            let result;
+            try {
+              result = encodeMultipart(
+                body,
+                given.map((g) => g.field),
+                [],
+                LIMIT,
+                () => drawn.shift() ?? "d".repeat(60),
+              );
+            } catch (error) {
+              expect(error).toBeInstanceOf(ArgumentError);
+              return;
+            }
+            encoded++;
+            const { boundary, parts } = readMultipart(
+              result.contentType,
+              result.body,
+            );
+            const order = Object.keys(body);
+            expect(parts).toEqual(
+              [...given]
+                .sort((a, b) => order.indexOf(a.name) - order.indexOf(b.name))
+                .map((g) => g.expected),
+            );
+            expect(
+              Buffer.from(result.body).toString("latin1").split(boundary),
+            ).toHaveLength(parts.length + 2);
+          },
+        ),
+      );
+      // The generator must not make the property pass by never encoding.
+      expect(encoded).toBeGreaterThan(RUNS / 10);
+    },
+    TIMEOUT_MS,
+  );
+
+  it(
+    "never refuses well-formed content, and never exceeds the limit",
+    async () => {
+      const f = field("f", { file: { contentTypes: [] } });
+      await check(
+        fc.property(
+          fc.uint8Array({ maxLength: 300 }),
+          fc.integer({ min: 1, max: 600 }),
+          (bytes, limit) => {
+            const value = {
+              filename: "a",
+              content: Buffer.from(bytes).toString("base64"),
+              encoding: "base64",
+            };
+            const whole = encodeMultipart({ f: value }, [f], [], LIMIT);
+            expect(
+              readMultipart(whole.contentType, whole.body).parts[0]?.data,
+            ).toEqual(Buffer.from(bytes));
+            const limited = () => encodeMultipart({ f: value }, [f], [], limit);
+            if (whole.body.length > limit)
+              expect(limited).toThrow("http.maxUploadBytes");
+            else expect(limited().body).toHaveLength(whole.body.length);
+          },
+        ),
+      );
+    },
+    TIMEOUT_MS,
+  );
+});

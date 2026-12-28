@@ -158,7 +158,12 @@ export class ApiExecutor {
 
     let prepared;
     try {
-      prepared = buildRequest(this.options.baseUrl, operation, checked.args);
+      prepared = buildRequest(
+        this.options.baseUrl,
+        operation,
+        checked.args,
+        this.options.http,
+      );
     } catch (error) {
       if (error instanceof ArgumentError)
         return reject("invalid-arguments", error.message);

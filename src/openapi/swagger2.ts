@@ -9,6 +9,7 @@ import {
   FORM_MEDIA_TYPE,
   isJsonSuffixType,
   JSON_MEDIA_TYPE,
+  MULTIPART_MEDIA_TYPE,
 } from "./media-type.js";
 import { isObject, type Json, type JsonObject } from "./refs.js";
 import { quote } from "./sanitize.js";
@@ -182,9 +183,9 @@ function shownTypes(types: readonly string[]): string {
 
 /**
  * Turn the `in: body` and `in: formData` parameters of a 2.0 operation into
- * a request body: JSON, a `+json` type, or a URL-encoded form. A multipart
- * form, a file, and a body the operation consumes only as something else,
- * such as XML, are not converted.
+ * a request body: JSON, a `+json` type, a URL-encoded form, or a multipart
+ * form. A body the operation consumes only as something else, such as XML, is
+ * not converted.
  */
 export function convertBody(
   root: JsonObject,
@@ -236,7 +237,11 @@ export function convertBody(
   return { kind: "body", requestBody };
 }
 
-/** The `formData` parameters as a URL-encoded body with one property each. */
+/**
+ * The `formData` parameters as a form with one property each: multipart when
+ * there is a file and the operation accepts it, else URL-encoded when it
+ * accepts that.
+ */
 function convertForm(
   types: readonly string[],
   params: readonly JsonObject[],
@@ -250,22 +255,32 @@ function convertForm(
           ignored: `the optional body was ignored: it is ${what}`,
         };
   const files = params.filter((param) => param["type"] === "file");
-  if (files.length === params.length || files.some((f) => required.includes(f)))
+  // With no `consumes`, a form is sent as 2.0 tooling sends it: multipart
+  // with a file, URL-encoded without. When `consumes` names other types only,
+  // it is sent as neither.
+  const accepts = (pattern: RegExp) =>
+    types.length === 0 || types.some((type) => pattern.test(type));
+  const urlEncoded = accepts(FORM_MEDIA_TYPE);
+  const multipart =
+    accepts(MULTIPART_MEDIA_TYPE) && (files.length > 0 || !urlEncoded);
+  if (!multipart && !urlEncoded)
     return cannot(
-      "a file upload (formData parameter of type file), which is not supported",
+      `a form body sent as ${shownTypes(types)}; only application/x-www-form-urlencoded and multipart/form-data are supported`,
     );
-  // With no `consumes`, a form without a file is URL-encoded, as 2.0 tooling
-  // sends it. When `consumes` names other types only, it is not sent as one.
-  if (types.length > 0 && !types.some((type) => FORM_MEDIA_TYPE.test(type)))
+  const left = multipart ? [] : files;
+  if (
+    left.length > 0 &&
+    (left.length === params.length || left.some((f) => required.includes(f)))
+  )
     return cannot(
-      `a form body sent as ${shownTypes(types)}; only application/x-www-form-urlencoded is supported`,
+      "a file upload (formData parameter of type file), which needs multipart/form-data in consumes",
     );
 
   const properties: [string, Json][] = [];
   const encoding: [string, Json][] = [];
   for (const param of params) {
     const name = param["name"] as string;
-    if (files.includes(param)) {
+    if (left.includes(param)) {
       // Not a field that is sent, but its name stays reserved.
       encoding.push([name, {}]);
       continue;
@@ -275,7 +290,9 @@ function convertForm(
         kind: "invalid",
         message: `form field ${quote(name)} has no "type"`,
       };
-    const schema = inlineParameterSchema(param);
+    const schema: JsonObject = files.includes(param)
+      ? { type: "string", format: "binary" }
+      : inlineParameterSchema(param);
     if (param["description"] !== undefined)
       schema["description"] = param["description"];
     properties.push([name, schema]);
@@ -304,14 +321,16 @@ function convertForm(
     requestBody: {
       required: required.length > 0,
       content: {
-        "application/x-www-form-urlencoded": {
+        [multipart
+          ? "multipart/form-data"
+          : "application/x-www-form-urlencoded"]: {
           schema,
           encoding: Object.fromEntries(encoding),
         },
       },
     },
-    ...(files.length > 0 && {
-      ignored: `form field ${files.map((f) => quote(f["name"])).join(", ")} is an optional file upload, is not supported, and was left out`,
+    ...(left.length > 0 && {
+      ignored: `form field ${left.map((f) => quote(f["name"])).join(", ")} is an optional file upload, which needs multipart/form-data in consumes, and was left out`,
     }),
   };
 }

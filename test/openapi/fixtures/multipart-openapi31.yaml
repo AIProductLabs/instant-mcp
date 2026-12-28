@@ -1,0 +1,52 @@
+# File uploads in OpenAPI 3.1: an empty schema or `contentMediaType`.
+openapi: 3.1.0
+info: { title: Uploads, version: "1" }
+paths:
+  /documents:
+    post:
+      operationId: createDocument
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required: [file, title]
+              properties:
+                file: { description: The scan }
+                title: { type: string }
+                pages: { type: integer }
+                tags: { type: array, items: { type: string } }
+                extra: { type: array, items: {} }
+                meta:
+                  type: object
+                  properties: { by: { type: [string, "null"] } }
+                logo: { type: string, contentMediaType: image/png }
+                avatar:
+                  type: string
+                  contentMediaType: application/octet-stream
+                layout: { type: object, properties: { a: { type: integer } } }
+                grid:
+                  type: array
+                  items: { type: array, items: { type: string } }
+            encoding:
+              file: { style: form }
+              avatar: { contentType: "image/png, image/jpeg" }
+              layout: { contentType: application/xml }
+      responses: {}
+  /signed:
+    post:
+      operationId: createSigned
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required: [file]
+              properties:
+                file:
+                  type: string
+                  contentMediaType: image/png
+                  contentEncoding: base64
+      responses: {}

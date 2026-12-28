@@ -1,9 +1,18 @@
-// What of an `application/x-www-form-urlencoded` body can be sent. A form has
+// What of an `application/x-www-form-urlencoded` or `multipart/form-data` body
+// can be sent (part.ts reads a field of the latter). A form has
 // names and values and nothing else; how a list or an object becomes names
 // and values is what the description's `encoding` says. What it does not
 // define is not guessed: that field is left out, or the operation is skipped.
 // The input is untrusted and already inlined (see inlineSchema).
 
+import { isPartName } from "./media-type.js";
+import {
+  COMPOSITION,
+  PartReader,
+  partTypes,
+  type MultipartRules,
+  type Narrowed,
+} from "./part.js";
 import { isObject, UnsupportedConstructError, type Json } from "./refs.js";
 import { requestSchema } from "./request-schema.js";
 import { quote } from "./sanitize.js";
@@ -13,7 +22,6 @@ type Kind = "scalar" | "array" | "object";
 type SchemaObject = Readonly<Record<string, unknown>>;
 
 const SCALAR: ReadonlySet<Kind> = new Set<Kind>(["scalar"]);
-const COMPOSITION = ["allOf", "anyOf", "oneOf"] as const;
 
 /** How one field is written, and which kinds of value that is defined for. */
 type FieldEncoding =
@@ -22,6 +30,10 @@ type FieldEncoding =
       readonly style: FormField["style"];
       readonly explode: boolean;
       readonly allowed: ReadonlySet<Kind>;
+      /** For multipart: reads the field as parts. */
+      readonly part?: PartReader;
+      /** For multipart: `style` or `explode` is given, and applies. */
+      readonly styled?: boolean;
     }
   | { readonly ok: false; readonly reason: string };
 
@@ -87,10 +99,32 @@ function fieldEncoding(
   };
 }
 
-interface Narrowed {
-  readonly schema: JsonSchema;
-  /** An alternative other than null was removed. */
-  readonly lossy: boolean;
+/** The same for a field of a multipart body. */
+function multipartEncoding(
+  encoding: Json | undefined,
+  name: string,
+  rules: MultipartRules,
+): FieldEncoding {
+  if (!isPartName(name))
+    return {
+      ok: false,
+      reason: "its name has a character that a part's name cannot carry",
+    };
+  const raw =
+    isObject(encoding) && Object.hasOwn(encoding, name)
+      ? encoding[name]
+      : undefined;
+  const entry = isObject(raw) ? raw : {};
+  const read = partTypes(entry);
+  if ("reason" in read) return { ok: false, reason: read.reason };
+  const part = new PartReader(read.types, rules.untypedIsFile);
+  const styled =
+    rules.styles &&
+    (entry["style"] !== undefined || entry["explode"] !== undefined);
+  if (!styled)
+    return { ok: true, style: "form", explode: true, allowed: SCALAR, part };
+  const how = fieldEncoding(encoding, name);
+  return how.ok ? { ...how, part, styled } : how;
 }
 
 function asObject(schema: unknown): SchemaObject | undefined {
@@ -200,6 +234,19 @@ function narrow(
   return { schema: out, lossy };
 }
 
+/** What of a field's schema can be sent, given how the field is written. */
+function fieldSchema(
+  schema: JsonSchema,
+  how: FieldEncoding & { readonly ok: true },
+): Narrowed | undefined {
+  if (how.part === undefined) return narrow(schema, how.allowed);
+  if (how.styled !== true) return how.part.narrow(schema);
+  // A style says how a list or an object is written. Generators also give
+  // one to a file, which has no style and is still a file.
+  const file = how.part.narrow(schema);
+  return how.part.takesFiles ? file : narrow(schema, how.allowed);
+}
+
 /** A body schema and what `allOf` adds to it: all of it always applies. */
 function conjuncts(schema: JsonSchema): SchemaObject[] {
   if (typeof schema === "boolean") return [];
@@ -236,12 +283,18 @@ class FieldReader {
   blocked: string | undefined;
   private readonly encodings = new Map<string, FieldEncoding>();
 
-  constructor(private readonly encoding: Json | undefined) {}
+  constructor(
+    private readonly encoding: Json | undefined,
+    private readonly multipart: MultipartRules | undefined,
+  ) {}
 
   encodingOf(name: string): FieldEncoding {
     let found = this.encodings.get(name);
     if (found === undefined) {
-      found = fieldEncoding(this.encoding, name);
+      found =
+        this.multipart === undefined
+          ? fieldEncoding(this.encoding, name)
+          : multipartEncoding(this.encoding, name, this.multipart);
       this.encodings.set(name, found);
     }
     return found;
@@ -267,7 +320,7 @@ class FieldReader {
 
   private declaration(name: string, schema: JsonSchema): Narrowed | undefined {
     const how = this.encodingOf(name);
-    const part = how.ok ? narrow(schema, how.allowed) : undefined;
+    const part = how.ok ? fieldSchema(schema, how) : undefined;
     if (part === undefined && !this.reasons.has(name))
       this.reasons.set(
         name,
@@ -381,11 +434,13 @@ export interface FormBody {
  * The fields of a form body, and its schema without what cannot be written.
  * The schema accepts the declared fields only: an undeclared one has no
  * encoding. Throws {@link UnsupportedConstructError} when a required field
- * cannot be sent, or when the body declares no field that can be.
+ * cannot be sent, or when the body declares no field that can be. With
+ * `multipart` the body is `multipart/form-data`, and its fields can be files.
  */
 export function formBody(
   inlined: JsonSchema,
   encoding: Json | undefined,
+  multipart?: MultipartRules,
 ): FormBody {
   // A `readOnly` property is not required in a request.
   const source = requestSchema(inlined);
@@ -398,7 +453,7 @@ export function formBody(
       "the form body's schema does not describe an object",
     );
 
-  const reader = new FieldReader(encoding);
+  const reader = new FieldReader(encoding, multipart);
   const read = reader.read(source);
   if (read === undefined) {
     const name = reader.blocked;
@@ -418,7 +473,14 @@ export function formBody(
   for (const name of declared) {
     const how = reader.encodingOf(name);
     if (how.ok && reader.fields.has(name)) {
-      fields.push({ name, style: how.style, explode: how.explode });
+      const asPart =
+        how.part !== undefined && (how.styled !== true || how.part.takesFiles);
+      fields.push({
+        name,
+        style: how.style,
+        explode: how.explode,
+        ...(asPart && { part: how.part.part() }),
+      });
       if (reader.lossy.has(name) || reader.reasons.has(name))
         notes.push(
           `form field ${quote(name)} is offered without the kinds of value the description defines no encoding for`,

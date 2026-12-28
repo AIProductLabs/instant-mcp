@@ -1,0 +1,683 @@
+// File uploads, from the description to the bytes the API receives
+// (specs/268-file-uploads).
+import { fileURLToPath } from "node:url";
+import { describe, expect, it } from "vitest";
+import type { HttpSettings, RuntimeConfig } from "../src/config/index.js";
+import type { HttpClient, HttpRequest } from "../src/executor/index.js";
+import { encodeForm } from "../src/executor/form.js";
+import { encodeMultipart } from "../src/executor/multipart.js";
+import {
+  normalizeOpenApiDocument,
+  OpenApiFileSource,
+  type FormField,
+} from "../src/openapi/index.js";
+import type { Json } from "../src/openapi/refs.js";
+import { createRuntime } from "../src/runtime/index.js";
+import { httpSettings } from "./executor/helpers.js";
+import { readMultipart } from "./helpers/multipart.js";
+
+const MULTIPART = "multipart/form-data";
+const FORM = "application/x-www-form-urlencoded";
+const fixture = (name: string) =>
+  fileURLToPath(new URL(`./openapi/fixtures/${name}`, import.meta.url));
+
+async function setup(
+  file: string,
+  { allowWrite = true, http = {} as Partial<HttpSettings> } = {},
+) {
+  const requests: HttpRequest[] = [];
+  const httpClient: HttpClient = {
+    send(request) {
+      requests.push(request);
+      return Promise.resolve({
+        status: 200,
+        statusText: "OK",
+        headers: { "content-type": "application/json" },
+        body: new TextEncoder().encode("{}"),
+        truncated: false,
+      });
+    },
+  };
+  const config: RuntimeConfig = {
+    version: 1,
+    source: "/test/config.yaml",
+    api: { openapi: fixture(file), baseUrl: "https://api.example.com" },
+    operations: new Map([["createDocument", { allowWrite }]]),
+    http: httpSettings(http),
+    server: { transport: "stdio", host: "127.0.0.1", port: 3000 },
+  };
+  const runtime = await createRuntime({ config, httpClient });
+  const sent = () => {
+    const request = requests.at(-1);
+    if (request?.body === undefined) throw new Error("nothing was sent");
+    return readMultipart(request.headers["content-type"] ?? "", request.body)
+      .parts;
+  };
+  return { runtime, requests, sent };
+}
+
+const text = (filename: string, content = "x") => ({
+  filename,
+  content,
+  encoding: "text",
+});
+const PNG = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x00, 0xff]);
+const png = {
+  filename: "é 1.png",
+  content: PNG.toString("base64"),
+  encoding: "base64",
+};
+
+describe.each(["multipart-openapi30.yaml", "multipart-openapi31.yaml"])(
+  "file uploads: %s",
+  (file) => {
+    it("offers a file as a name and content, and names what cannot be sent", async () => {
+      const api = await new OpenApiFileSource(fixture(file)).load();
+      expect(api.operations.map((op) => op.operationId)).toEqual([
+        "createDocument",
+      ]);
+      const operation = api.operations[0];
+      expect(operation?.isWrite).toBe(true);
+      const body = operation?.requestBody;
+      expect(body?.contentType).toBe(MULTIPART);
+      const parts = Object.fromEntries(
+        (body?.form ?? []).map((field) => [field.name, field.part]),
+      );
+      expect(parts).toEqual({
+        file: { file: { contentTypes: [] } },
+        title: { text: {} },
+        pages: { text: {} },
+        tags: { text: {} },
+        extra: { file: { contentTypes: [] } },
+        meta: { json: { contentType: "application/json" } },
+        logo: { file: { contentTypes: ["image/png"] } },
+        avatar: { file: { contentTypes: ["image/png", "image/jpeg"] } },
+      });
+      expect(body?.omittedFormFields).toEqual(["layout", "grid"]);
+      expect(body?.schema).toMatchObject({
+        required: ["file", "title"],
+        additionalProperties: false,
+        properties: {
+          file: {
+            type: "object",
+            description: "The scan",
+            required: ["filename", "content", "encoding"],
+            additionalProperties: false,
+          },
+          avatar: {
+            required: ["filename", "content", "encoding", "contentType"],
+            properties: {
+              contentType: { enum: ["image/png", "image/jpeg"] },
+            },
+          },
+        },
+      });
+      const logo = (body?.schema as { properties: Record<string, object> })
+        .properties["logo"];
+      expect(JSON.stringify(logo)).not.toContain("contentType");
+      const messages = api.warnings.map((w) => `${w.code} ${w.message}`);
+      expect(messages).toHaveLength(3);
+      expect(messages[0]).toContain('optional form field "layout"');
+      expect(messages[1]).toContain('optional form field "grid"');
+      expect(messages[2]).toContain(
+        "unsupported-construct POST /signed skipped",
+      );
+    });
+
+    it("sends each field as a part of its own", async () => {
+      const { runtime, sent } = await setup(file);
+      const result = await runtime.callTool("createDocument", {
+        body: {
+          file: png,
+          title: 'a "quoted"\r\ntitle',
+          pages: 3,
+          tags: ["x", "y"],
+          extra: [
+            { ...text("a.csv", "a,b\n"), contentType: "text/csv" },
+            text("b"),
+          ],
+          meta: { by: null },
+          logo: png,
+          avatar: { ...png, contentType: "image/jpeg" },
+        },
+      });
+      expect(result.ok, result.body).toBe(true);
+      const field = (name: string, value: string, contentType?: string) => ({
+        name,
+        ...(contentType !== undefined && { contentType }),
+        data: Buffer.from(value),
+      });
+      const upload = (name: string, contentType: string) => ({
+        name,
+        filename: "é 1.png",
+        contentType,
+        data: PNG,
+      });
+      expect(sent()).toEqual([
+        upload("file", "application/octet-stream"),
+        field("title", 'a "quoted"\r\ntitle'),
+        field("pages", "3"),
+        field("tags", "x"),
+        field("tags", "y"),
+        { ...field("extra", "a,b\n", "text/csv"), filename: "a.csv" },
+        {
+          ...field("extra", "x", "application/octet-stream"),
+          filename: "b",
+        },
+        field("meta", '{"by":null}', "application/json"),
+        upload("logo", "image/png"),
+        upload("avatar", "image/jpeg"),
+      ]);
+    });
+
+    it.each<[string, Record<string, unknown>, string]>([
+      ["a path in place of a file", { file: "/etc/passwd" }, "/body/file"],
+      ["a file with only a path", { file: { path: "/etc/passwd" } }, "path"],
+      ["a directory in the name", { file: text("../a") }, "filename"],
+      ["a backslash in the name", { file: text("..\\a") }, "filename"],
+      ["a dot name", { file: text("..") }, "filename"],
+      ["a quote in the name", { file: text('a"; x="b') }, "filename"],
+      ["a line break in the name", { file: text("a\r\nX: 1") }, "filename"],
+      ["a long name", { file: text("é".repeat(128)) }, "filename"],
+      [
+        "a line break in the type",
+        { file: { ...text("a"), contentType: "text/plain\r\nX: 1" } },
+        "contentType",
+      ],
+      [
+        "a type range",
+        { file: { ...text("a"), contentType: "image/*" } },
+        "contentType",
+      ],
+      [
+        "a type with parts of its own",
+        { file: { ...text("a"), contentType: "multipart/mixed; boundary=a" } },
+        "contentType",
+      ],
+      [
+        "a type the API does not take",
+        { avatar: { ...png, contentType: "image/gif" } },
+        "/body/avatar/contentType",
+      ],
+      ["no type where there is a choice", { avatar: png }, "contentType"],
+      [
+        "content that is not base64",
+        { file: { ...png, content: "data:image/png;base64,AAAA" } },
+        "not valid base64",
+      ],
+      [
+        "base64 with a line break",
+        { file: { ...png, content: "AAAA\nAAAA" } },
+        "not valid base64",
+      ],
+      ["text that is not Unicode", { file: text("a", "\ud800") }, "Unicode"],
+      [
+        "an unknown encoding",
+        { file: { ...png, encoding: "hex" } },
+        "encoding",
+      ],
+      ["an empty list", { extra: [] }, "is empty"],
+      ["a null", { title: null }, "/body/title"],
+      ["a field that was left out", { layout: { a: 1 } }, "layout"],
+    ])("refuses %s before anything is sent", async (_name, more, message) => {
+      const { runtime, requests } = await setup(file);
+      const result = await runtime.callTool("createDocument", {
+        body: { file: png, title: "t", ...more },
+      });
+      expect(result).toMatchObject({
+        ok: false,
+        errorCode: "invalid-arguments",
+      });
+      expect(result.body).toContain(message);
+      expect(requests).toEqual([]);
+    });
+
+    it("is a write like any other: not a tool without allowWrite", async () => {
+      const names = await setup(file, { allowWrite: false }).then(
+        ({ runtime }) => runtime.tools.map((tool) => tool.name),
+        () => [],
+      );
+      expect(names).toEqual([]);
+    });
+  },
+);
+
+describe("file uploads: Swagger 2.0", () => {
+  it("reads type: file, and a form that is only multipart", async () => {
+    const file = "multipart-swagger2.yaml";
+    const api = await new OpenApiFileSource(fixture(file)).load();
+    expect(api.warnings).toEqual([]);
+    expect(
+      api.operations.map((op) => [
+        op.operationId,
+        op.requestBody?.contentType,
+        op.isWrite,
+      ]),
+    ).toEqual([
+      ["createDocument", MULTIPART, true],
+      ["createNote", MULTIPART, true],
+    ]);
+    const { runtime, sent } = await setup(file);
+    const result = await runtime.callTool("createDocument", {
+      body: { file: png, title: "t", codes: [1, 2], tags: ["a", "b"] },
+    });
+    expect(result.ok, result.body).toBe(true);
+    expect(sent().map((p) => [p.name, p.filename, p.data.length])).toEqual([
+      ["file", "é 1.png", 8],
+      ["title", undefined, 1],
+      ["codes", undefined, 3],
+      ["tags", undefined, 1],
+      ["tags", undefined, 1],
+    ]);
+  });
+});
+
+describe("file uploads: the size limit", () => {
+  const upload = (bytes: number, encoding: "text" | "base64") => ({
+    body: {
+      title: "t",
+      file: {
+        filename: "a",
+        encoding,
+        content:
+          encoding === "text"
+            ? "a".repeat(bytes)
+            : Buffer.alloc(bytes).toString("base64"),
+      },
+    },
+  });
+
+  it.each(["text", "base64"] as const)(
+    "counts the whole body, to the byte: %s",
+    async (encoding) => {
+      const file = "multipart-openapi30.yaml";
+      const free = await setup(file);
+      await free.runtime.callTool("createDocument", upload(500, encoding));
+      const size = free.requests[0]?.body?.byteLength ?? 0;
+      const exact = await setup(file, { http: { maxUploadBytes: size } });
+      const fits = await exact.runtime.callTool(
+        "createDocument",
+        upload(500, encoding),
+      );
+      expect(fits.ok, fits.body).toBe(true);
+      const over = await exact.runtime.callTool(
+        "createDocument",
+        upload(501, encoding),
+      );
+      expect(over).toMatchObject({ errorCode: "invalid-arguments" });
+      expect(over.body).toContain(
+        `the limit of ${size} bytes (http.maxUploadBytes)`,
+      );
+      expect(exact.requests).toHaveLength(1);
+    },
+  );
+
+  it("is 1 MiB when the configuration does not say", async () => {
+    const { runtime, requests } = await setup("multipart-openapi30.yaml");
+    const fits = await runtime.callTool(
+      "createDocument",
+      upload(1024 * 1024 - 1024, "base64"),
+    );
+    expect(fits.ok, fits.body).toBe(true);
+    for (const encoding of ["text", "base64"] as const) {
+      const over = await runtime.callTool(
+        "createDocument",
+        upload(1024 * 1024 + 1, encoding),
+      );
+      expect(over.body).toContain("1048576 bytes");
+    }
+    expect(requests).toHaveLength(1);
+  });
+
+  it("counts several files, and long text, together", async () => {
+    const { runtime, requests } = await setup("multipart-openapi30.yaml", {
+      http: { maxUploadBytes: 2000 },
+    });
+    const body = { file: text("a"), title: "t" };
+    for (const more of [
+      { extra: [text("a", "a".repeat(900)), text("b", "b".repeat(900))] },
+      { title: "t".repeat(2000) },
+      { tags: Array.from({ length: 50 }, () => "") },
+    ]) {
+      const result = await runtime.callTool("createDocument", {
+        body: { ...body, ...more },
+      });
+      expect(result.body).toContain("http.maxUploadBytes");
+    }
+    expect(requests).toEqual([]);
+  });
+});
+
+describe("file uploads: what the description says", () => {
+  const binary: Json = { type: "string", format: "binary" };
+  const load = (
+    content: Record<string, Json>,
+    version = "3.1.0",
+    required = true,
+  ) =>
+    normalizeOpenApiDocument({
+      openapi: version,
+      info: { title: "t", version: "1" },
+      paths: {
+        "/x": {
+          post: {
+            operationId: "x",
+            requestBody: { required, content },
+            responses: {},
+          },
+        },
+      },
+    });
+  const field = (schema: Json, encoding?: Json, version?: string) => {
+    const api = load(
+      {
+        [MULTIPART]: {
+          schema: {
+            type: "object",
+            properties: { f: schema, ok: { type: "string" } },
+          },
+          ...(encoding !== undefined && { encoding: { f: encoding } }),
+        },
+      },
+      version,
+    );
+    return {
+      field: api.operations[0]?.requestBody?.form?.find((f) => f.name === "f"),
+      warnings: api.warnings.map((w) => w.message),
+    };
+  };
+  const object: Json = { type: "object", properties: { a: binary } };
+  const part = (of: FormField["part"], more: Partial<FormField> = {}) => ({
+    name: "f",
+    style: "form",
+    explode: true,
+    ...more,
+    ...(of !== undefined && { part: of }),
+  });
+  const json = (contentType = "application/json") => ({
+    json: { contentType },
+  });
+  const files = (...contentTypes: string[]) => ({ file: { contentTypes } });
+
+  it.each<[string, Json, Json | undefined, object, number]>([
+    ["any value", true, undefined, part({ text: {} }), 0],
+    [
+      "text with a type",
+      { type: "string" },
+      { contentType: "text/csv; charset=utf-8" },
+      part({ text: { contentType: "text/csv; charset=utf-8" } }),
+      0,
+    ],
+    ["an untyped object", { properties: {} }, undefined, part(json()), 0],
+    ["an untyped list", { items: object }, undefined, part(json()), 0],
+    ["a list of anything", { type: "array" }, undefined, part({ text: {} }), 0],
+    [
+      "a tuple",
+      { type: "array", prefixItems: [{ type: "string" }, object] },
+      undefined,
+      part({ text: {}, ...json() }),
+      0,
+    ],
+    [
+      "a +json type",
+      object,
+      { contentType: "application/ld+json" },
+      part(json("application/ld+json")),
+      0,
+    ],
+    [
+      "one file or several",
+      { anyOf: [binary, { type: "array", items: binary }, { type: "null" }] },
+      undefined,
+      part(files()),
+      0,
+    ],
+    [
+      "a file or its URL",
+      { oneOf: [binary, { type: "string" }] },
+      undefined,
+      part({ text: {}, ...files() }),
+      0,
+    ],
+    [
+      "a file or an object: the first",
+      { oneOf: [binary, object] },
+      undefined,
+      part(files()),
+      1,
+    ],
+    [
+      "an object or a file: the first",
+      { oneOf: [object, binary] },
+      undefined,
+      part(json()),
+      1,
+    ],
+    [
+      "text or an object",
+      { type: ["string", "object"] },
+      { contentType: "application/json" },
+      part(json()),
+      1,
+    ],
+    [
+      "files of different types: the first",
+      {
+        oneOf: [
+          { type: "string", contentMediaType: "image/png" },
+          { type: "string", contentMediaType: "image/gif" },
+        ],
+      },
+      undefined,
+      part(files("image/png")),
+      1,
+    ],
+    [
+      "a file through allOf",
+      { allOf: [binary, { description: "d" }] },
+      undefined,
+      part(files()),
+      0,
+    ],
+    [
+      "a type range",
+      binary,
+      { contentType: "image/*" },
+      part(files("image/*")),
+      0,
+    ],
+    [
+      "JSON text",
+      { type: "string", contentMediaType: "application/json" },
+      undefined,
+      part({ text: {} }),
+      0,
+    ],
+    [
+      "an optional part header",
+      binary,
+      { headers: { "X-A": {} } },
+      part(files()),
+      0,
+    ],
+    [
+      "a style, for a list",
+      { type: "array", items: { type: "string" } },
+      { style: "form", explode: false },
+      part(undefined, { explode: false }),
+      0,
+    ],
+    [
+      "a style, for an object",
+      { type: "object", properties: { a: { type: "string" } } },
+      { style: "deepObject" },
+      part(undefined, { style: "deepObject" }),
+      0,
+    ],
+    ["a style, for a file", binary, { style: "form" }, part(files()), 0],
+  ])("takes %s", (_name, schema, encoding, expected, warnings) => {
+    const result = field(schema, encoding);
+    expect(result.field).toEqual(expected);
+    expect(result.warnings).toHaveLength(warnings);
+  });
+
+  it.each<[string, Json, Json | undefined]>([
+    ["nothing", false, undefined],
+    ["only null", { type: "null" }, undefined],
+    ["encoded text", { type: "string", contentEncoding: "base64" }, undefined],
+    ["a list of lists", { items: { type: "array" } }, undefined],
+    [
+      "a tuple with a list",
+      { type: "array", prefixItems: [{ type: "array" }] },
+      undefined,
+    ],
+    ["text as JSON", { type: "string" }, { contentType: "application/json" }],
+    ["anything as JSON", true, { contentType: "application/json" }],
+    [
+      "an untyped object as text",
+      { properties: {} },
+      { contentType: "text/a" },
+    ],
+    ["one bad part of allOf", { allOf: [binary, object] }, undefined],
+    ["no alternative", { anyOf: [{ type: "null" }] }, undefined],
+    ["a type that is not text", binary, { contentType: 5 }],
+    ["an empty type", binary, { contentType: "" }],
+    ["a type with a line break", binary, { contentType: "a/b\r\nX: 1" }],
+    ["a composite type", binary, { contentType: "message/*" }],
+    [
+      "a required part header",
+      binary,
+      { headers: { "X-A": { required: true } } },
+    ],
+    ["an unknown style", { type: "string" }, { style: "pipeDelimited" }],
+  ])("leaves out %s", (_name, schema, encoding) => {
+    const result = field(schema, encoding);
+    expect(result.field).toBeUndefined();
+    expect(result.warnings).toHaveLength(1);
+    expect(result.warnings[0]).toContain('"f"');
+  });
+
+  it("leaves out a field whose name a part cannot carry", () => {
+    const api = load({
+      [MULTIPART]: {
+        schema: {
+          type: "object",
+          properties: { 'a"b': { type: "string" }, ok: binary },
+        },
+      },
+    });
+    expect(api.operations[0]?.requestBody?.form?.map((f) => f.name)).toEqual([
+      "ok",
+    ]);
+    expect(api.warnings[0]?.message).toContain("part's name");
+  });
+
+  it("does not take an untyped field for a file in OpenAPI 3.0", () => {
+    expect(field({}, undefined, "3.0.3").field).toEqual(part({ text: {} }));
+  });
+
+  it.each<[string, Record<string, Json>, string | undefined]>([
+    [
+      "JSON before it",
+      { "application/json": {}, file: binary },
+      "application/json",
+    ],
+    ["a form before it, without a file", { file: { type: "string" } }, FORM],
+    ["it before a form, with a file", { file: binary }, MULTIPART],
+    ["a form, when it cannot be read", { file: false }, FORM],
+  ])("chooses %s", (_name, { file, ...more }, expected) => {
+    const media = (schema: Json): Json => ({
+      schema: { type: "object", properties: { f: schema } },
+    });
+    const api = load({
+      ...more,
+      [FORM]: media({ type: "string" }),
+      [MULTIPART]: media(file ?? {}),
+    });
+    expect(api.operations[0]?.requestBody?.contentType).toBe(expected);
+  });
+
+  it("uses a form when the multipart one is not an object", () => {
+    const api = load({
+      [FORM]: {
+        schema: { type: "object", properties: { f: { type: "string" } } },
+      },
+      [MULTIPART]: "x",
+    });
+    expect(api.operations[0]?.requestBody?.contentType).toBe(FORM);
+  });
+});
+
+// The input schema refuses most of these first; the encoder does not rely on it.
+describe("encodeMultipart", () => {
+  const field = (part: FormField["part"]): FormField => ({
+    name: "f",
+    style: "form",
+    explode: true,
+    ...(part !== undefined && { part }),
+  });
+  const encode = (f: FormField, value: unknown, boundary?: () => string) =>
+    encodeMultipart({ f: value }, [f], [], 10_000, boundary);
+  const file = field({ file: { contentTypes: [] } });
+
+  it.each<[string, FormField, unknown, string]>([
+    ["text for a file", file, "/etc/passwd", "must be a file"],
+    [
+      "text for an object",
+      field({ json: { contentType: "a/b" } }),
+      "x",
+      "must be an object",
+    ],
+    ["a list in a list", field({ text: {} }), [["x"]], "nested value"],
+    ["an object for text", field({ text: {} }), { a: 1 }, "nested value"],
+    ["half a file", file, { filename: "a" }, "must be a file"],
+    [
+      "a type outside the range",
+      field({ file: { contentTypes: ["image/*"] } }),
+      { ...png, contentType: "text/plain" },
+      "accepts: image/*",
+    ],
+    [
+      "a key that ends the name",
+      field(undefined),
+      { 'a"\r\nX: 1': "x" },
+      "form field name",
+    ],
+  ])("refuses %s", (_name, f, value, message) => {
+    expect(() => encode(f, value)).toThrow(message);
+  });
+
+  it("accepts a type in the range the description gives", () => {
+    const { contentType, body } = encode(
+      field({ file: { contentTypes: ["image/*"] } }),
+      { ...png, contentType: "image/webp" },
+    );
+    expect(readMultipart(contentType, body).parts[0]?.contentType).toBe(
+      "image/webp",
+    );
+  });
+
+  it("draws another boundary when the content has the first one", () => {
+    const taken = "b".repeat(60);
+    const boundaries = [taken, taken, "c".repeat(60)];
+    const { contentType, body } = encode(
+      file,
+      text("a", `x\r\n--${taken}--\r\n`),
+      () => boundaries.shift() ?? "",
+    );
+    const read = readMultipart(contentType, body);
+    expect(read.boundary).toBe("c".repeat(60));
+    expect(read.parts).toHaveLength(1);
+  });
+
+  it("does not use one boundary twice", () => {
+    const types = [1, 2, 3].map(() => encode(file, text("a")).contentType);
+    expect(new Set(types).size).toBe(3);
+  });
+
+  it("is not what a URL-encoded form can carry", () => {
+    expect(() => encodeForm({ f: text("a") }, [file])).toThrow(
+      "needs a multipart/form-data body",
+    );
+  });
+});
