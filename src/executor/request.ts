@@ -1,13 +1,19 @@
+import {
+  DEFAULT_MAX_UPLOAD_BYTES,
+  type HttpSettings,
+} from "../config/index.js";
 import type {
   HttpMethod,
   NormalizedOperation,
   NormalizedParameter,
+  NormalizedRequestBody,
 } from "../openapi/index.js";
 import { queryPairName, sameQueryName } from "../openapi/query-name.js";
 import { quote } from "../openapi/sanitize.js";
 import { ArgumentError } from "./argument-error.js";
 import type { ToolArguments } from "./arguments.js";
 import { encodeForm } from "./form.js";
+import { encodeMultipart } from "./multipart.js";
 import { emptyRecord, setOwn } from "./own.js";
 import { describedBody } from "./template.js";
 
@@ -226,6 +232,7 @@ export function buildRequest(
   baseUrl: string,
   operation: NormalizedOperation,
   args: ToolArguments,
+  limits: Pick<HttpSettings, "maxUploadBytes"> = {},
   credentialParameter?: string,
 ): PreparedRequest {
   const base = new URL(baseUrl);
@@ -322,17 +329,28 @@ export function buildRequest(
     }),
     ...(described === undefined &&
       operation.requestBody !== undefined &&
-      args.body !== undefined && {
-        body: new TextEncoder().encode(
-          operation.requestBody.form === undefined
-            ? JSON.stringify(args.body)
-            : encodeForm(
-                args.body,
-                operation.requestBody.form,
-                operation.requestBody.omittedFormFields,
-              ),
-        ),
-        contentType: operation.requestBody.contentType,
-      }),
+      args.body !== undefined &&
+      encodeBody(
+        operation.requestBody,
+        args.body,
+        limits.maxUploadBytes ?? DEFAULT_MAX_UPLOAD_BYTES,
+      )),
+  };
+}
+
+function encodeBody(
+  { form, omittedFormFields = [], contentType }: NormalizedRequestBody,
+  value: unknown,
+  maxUploadBytes: number,
+): { body: Uint8Array; contentType: string } {
+  if (form !== undefined && contentType === "multipart/form-data")
+    return encodeMultipart(value, form, omittedFormFields, maxUploadBytes);
+  return {
+    body: new TextEncoder().encode(
+      form === undefined
+        ? JSON.stringify(value)
+        : encodeForm(value, form, omittedFormFields),
+    ),
+    contentType,
   };
 }

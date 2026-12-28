@@ -167,6 +167,7 @@ export class ApiExecutor {
         this.options.baseUrl,
         operation,
         checked.args,
+        this.options.http,
         this.options.credentialParameter,
       );
     } catch (error) {

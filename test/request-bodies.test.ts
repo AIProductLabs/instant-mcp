@@ -699,7 +699,7 @@ describe("the choice of media type", () => {
     ],
     ["not a range", ["application/*+json"], undefined],
     ["not a line break", ["application/a+json;\r\nx-evil: 1"], undefined],
-    ["not multipart", ["multipart/form-data"], undefined],
+    ["then a multipart form", ["multipart/form-data"], "multipart/form-data"],
     [
       "not a line break before the parameters",
       ["application/vendor+json\r\n; charset=utf-8"],

@@ -46,6 +46,7 @@ export {
   type DescribedCall,
   type DescriptionFormat,
   type FormField,
+  type FormPart,
   type GraphqlInputSchema,
   type GraphqlOperation,
   type GraphqlOperationType,

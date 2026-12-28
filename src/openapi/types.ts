@@ -41,24 +41,47 @@ export interface NormalizedParameter {
   readonly schema: JsonSchema;
 }
 
+/**
+ * The kinds of value a field of a `multipart/form-data` body takes, and how
+ * each is written. A list is one part for each item.
+ */
+export interface FormPart {
+  /** Text, a number or a boolean. `contentType` is absent for plain text. */
+  readonly text?: { readonly contentType?: string };
+  /** An object, written as JSON. */
+  readonly json?: { readonly contentType: string };
+  /**
+   * A file: an object with `filename`, `content`, `encoding` (`text` or
+   * `base64`) and perhaps `contentType`. `contentTypes` are the media types
+   * and ranges the description allows: none means any, and one is always sent.
+   */
+  readonly file?: { readonly contentTypes: readonly string[] };
+}
+
 /** How one field of a form body is written (OpenAPI's Encoding Object). */
 export interface FormField {
   readonly name: string;
   readonly style: "form" | "deepObject";
   /** Always true for `deepObject`. */
   readonly explode: boolean;
+  /**
+   * For `multipart/form-data`, unless the description gives the field a
+   * style. When present, `style` and `explode` are not used.
+   */
+  readonly part?: FormPart;
 }
 
 export interface NormalizedRequestBody {
   readonly required: boolean;
   /**
    * The media type sent: `application/json`, an `application/...+json` type
-   * as the description names it, or `application/x-www-form-urlencoded`.
+   * as the description names it, `application/x-www-form-urlencoded`, or
+   * `multipart/form-data`, to which a request adds its boundary.
    */
   readonly contentType: string;
   /**
-   * The fields of an `application/x-www-form-urlencoded` body. Present for
-   * a form only; without it the body is sent as JSON.
+   * The fields of an `application/x-www-form-urlencoded` or
+   * `multipart/form-data` body. Without it the body is sent as JSON.
    */
   readonly form?: readonly FormField[];
   /**

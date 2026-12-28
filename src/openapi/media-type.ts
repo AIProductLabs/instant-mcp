@@ -14,3 +14,87 @@ const JSON_SUFFIX_TYPE =
 export function isJsonSuffixType(type: string): boolean {
   return type.length <= MAX_MEDIA_TYPE_LENGTH && JSON_SUFFIX_TYPE.test(type);
 }
+
+export const MULTIPART_MEDIA_TYPE = /^multipart\/form-data\s*(;.*)?$/i;
+
+// RFC 9110 "token" without "*", which only a range such as `image/*` has.
+const TOKEN = "[A-Za-z0-9!#$%&'+.^_`|~-]+";
+const PART_TYPE = new RegExp(
+  `^${TOKEN}/${TOKEN}(?: *; *${TOKEN}=(?:${TOKEN}|"[\\x20\\x21\\x23-\\x5b\\x5d-\\x7e]*"))*$`,
+);
+const TYPE_RANGE = new RegExp(`^(?:\\*|${TOKEN})/\\*$`);
+// The content of a part of these types is read as parts of its own.
+const COMPOSITE_TYPE = /^(?:multipart|message)\//i;
+
+/** True for a concrete media type that can be written as a part's `Content-Type`. */
+export function isPartType(type: string): boolean {
+  return (
+    type.length <= MAX_MEDIA_TYPE_LENGTH &&
+    PART_TYPE.test(type) &&
+    !COMPOSITE_TYPE.test(type)
+  );
+}
+
+/** True for a range of media types: `image/*` or `*\/*`. */
+export function isTypeRange(type: string): boolean {
+  return (
+    type.length <= MAX_MEDIA_TYPE_LENGTH &&
+    TYPE_RANGE.test(type) &&
+    !COMPOSITE_TYPE.test(type)
+  );
+}
+
+/**
+ * True unless the type names a charset other than UTF-8, the one that text is
+ * written in: a receiver would read other characters.
+ */
+export function isUtf8Type(type: string): boolean {
+  // A quoted value is matched whole, so that nothing in it is a parameter.
+  return [...type.matchAll(/;\s*([^=;"\s]+)\s*=\s*("[^"]*"|[^;"]*)/g)].every(
+    ([, name, value]) =>
+      name?.toLowerCase() !== "charset" ||
+      /^(?:utf-?8|"utf-?8")$/i.test((value ?? "").trim()),
+  );
+}
+
+/** The media types of a comma-separated list. A comma in quotes separates nothing. */
+export function splitTypes(list: string): string[] {
+  const types: string[] = [];
+  let start = 0;
+  let quoted = false;
+  for (let i = 0; i < list.length; i++) {
+    if (list[i] === '"') quoted = !quoted;
+    else if (list[i] === "," && !quoted) {
+      types.push(list.slice(start, i).trim());
+      start = i + 1;
+    }
+  }
+  types.push(list.slice(start).trim());
+  return types;
+}
+
+/** True for `application/json` and `application/...+json`. */
+export function isJsonType(type: string): boolean {
+  return JSON_MEDIA_TYPE.test(type) || isJsonSuffixType(type);
+}
+
+const essence = (type: string): string =>
+  (type.split(";")[0] ?? "").trim().toLowerCase();
+
+/** True when a concrete type is `allowed`, or in the range that it is. */
+export function typeMatches(type: string, allowed: string): boolean {
+  if (allowed === "*/*") return true;
+  const wanted = essence(allowed);
+  return wanted.endsWith("/*")
+    ? essence(type).startsWith(wanted.slice(0, -1))
+    : essence(type) === wanted;
+}
+
+/**
+ * True for text that can be written between the quotes of a
+ * `Content-Disposition` parameter as it is. Receivers read an escaped quote
+ * or a backslash in different ways, so neither is written.
+ */
+export function isPartName(text: string): boolean {
+  return text !== "" && !/["\\\p{Cc}\p{Cs}\u2028\u2029]/u.test(text);
+}

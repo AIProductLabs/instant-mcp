@@ -42,6 +42,7 @@
     "ExecutorErrorCode",
     "ExposedTool",
     "FormField",
+    "FormPart",
     "GraphqlApiSettings",
     "GraphqlInputSchema",
     "GraphqlOperation",

@@ -1,9 +1,22 @@
-// What of an `application/x-www-form-urlencoded` body can be sent. A form has
+// What of an `application/x-www-form-urlencoded` or `multipart/form-data` body
+// can be sent (part.ts reads a field of the latter). A form has
 // names and values and nothing else; how a list or an object becomes names
 // and values is what the description's `encoding` says. What it does not
 // define is not guessed: that field is left out, or the operation is skipped.
 // The input is untrusted and already inlined (see inlineSchema).
 
+import { isPartName } from "./media-type.js";
+import {
+  COMPOSITION,
+  conjuncts,
+  mergeDeclarations,
+  PartReader,
+  withoutFileRules,
+  partTypes,
+  type Kinds,
+  type MultipartRules,
+  type Narrowed,
+} from "./part.js";
 import { isObject, UnsupportedConstructError, type Json } from "./refs.js";
 import { requestSchema } from "./request-schema.js";
 import { quote } from "./sanitize.js";
@@ -13,7 +26,6 @@ type Kind = "scalar" | "array" | "object";
 type SchemaObject = Readonly<Record<string, unknown>>;
 
 const SCALAR: ReadonlySet<Kind> = new Set<Kind>(["scalar"]);
-const COMPOSITION = ["allOf", "anyOf", "oneOf"] as const;
 
 /** How one field is written, and which kinds of value that is defined for. */
 type FieldEncoding =
@@ -22,6 +34,10 @@ type FieldEncoding =
       readonly style: FormField["style"];
       readonly explode: boolean;
       readonly allowed: ReadonlySet<Kind>;
+      /** For multipart: reads the field as parts. */
+      readonly part?: PartReader;
+      /** For multipart: `style` or `explode` is given, and applies. */
+      readonly styled?: boolean;
     }
   | { readonly ok: false; readonly reason: string };
 
@@ -87,10 +103,32 @@ function fieldEncoding(
   };
 }
 
-interface Narrowed {
-  readonly schema: JsonSchema;
-  /** An alternative other than null was removed. */
-  readonly lossy: boolean;
+/** The same for a field of a multipart body. */
+function multipartEncoding(
+  encoding: Json | undefined,
+  name: string,
+  rules: MultipartRules,
+): FieldEncoding {
+  if (!isPartName(name))
+    return {
+      ok: false,
+      reason: "its name has a character that a part's name cannot carry",
+    };
+  const raw =
+    isObject(encoding) && Object.hasOwn(encoding, name)
+      ? encoding[name]
+      : undefined;
+  const entry = isObject(raw) ? raw : {};
+  const read = partTypes(entry, rules.resolve);
+  if ("reason" in read) return { ok: false, reason: read.reason };
+  const part = new PartReader(read.types, rules.untypedIsFile);
+  const styled =
+    rules.styles &&
+    (entry["style"] !== undefined || entry["explode"] !== undefined);
+  if (!styled)
+    return { ok: true, style: "form", explode: true, allowed: SCALAR, part };
+  const how = fieldEncoding(encoding, name);
+  return how.ok ? { ...how, part, styled } : how;
 }
 
 function asObject(schema: unknown): SchemaObject | undefined {
@@ -200,14 +238,17 @@ function narrow(
   return { schema: out, lossy };
 }
 
-/** A body schema and what `allOf` adds to it: all of it always applies. */
-function conjuncts(schema: JsonSchema): SchemaObject[] {
-  if (typeof schema === "boolean") return [];
-  const all = schema["allOf"];
-  return [
-    schema,
-    ...(Array.isArray(all) ? (all as JsonSchema[]).flatMap(conjuncts) : []),
-  ];
+/** What of a field's schema can be sent, given how the field is written. */
+function fieldSchema(
+  schema: JsonSchema,
+  how: FieldEncoding & { readonly ok: true },
+): Narrowed | undefined {
+  if (how.part === undefined) return narrow(schema, how.allowed);
+  if (how.styled !== true) return how.part.narrow(schema);
+  // A style says how a list or an object is written. Generators also give
+  // one to a file, which has no style and is still a file.
+  const file = how.part.narrow(schema);
+  return how.part.takesFiles ? file : narrow(schema, how.allowed);
 }
 
 function requiredNames(part: SchemaObject): string[] {
@@ -230,18 +271,30 @@ class FieldReader {
   readonly reasons = new Map<string, string>();
   /** Fields offered without some kinds of value. */
   readonly lossy = new Set<string>();
+  /** Fields with a rule that was removed around a file. */
+  readonly unchecked = new Set<string>();
   /** The fields that can be sent, found by the last pass. */
   fields = new Set<string>();
   /** The last required field that could not be sent. */
   blocked: string | undefined;
   private readonly encodings = new Map<string, FieldEncoding>();
+  /** Alternatives that require a field no alternative offers. */
+  private readonly dropped = new Set<JsonSchema>();
+  /** Each declaration of a field is read as if it were the only one. */
+  private alone = false;
 
-  constructor(private readonly encoding: Json | undefined) {}
+  constructor(
+    private readonly encoding: Json | undefined,
+    private readonly multipart: MultipartRules | undefined,
+  ) {}
 
   encodingOf(name: string): FieldEncoding {
     let found = this.encodings.get(name);
     if (found === undefined) {
-      found = fieldEncoding(this.encoding, name);
+      found =
+        this.multipart === undefined
+          ? fieldEncoding(this.encoding, name)
+          : multipartEncoding(this.encoding, name, this.multipart);
       this.encodings.set(name, found);
     }
     return found;
@@ -249,15 +302,35 @@ class FieldReader {
 
   /** The body schema with what can be sent, or undefined when nothing fits it. */
   read(source: JsonSchema): JsonSchema | undefined {
+    // First without regard to what a field takes elsewhere, so that an
+    // alternative that cannot be sent is gone before the others share their
+    // fields' kinds of value.
+    this.alone = true;
+    const schema = this.settle(source);
+    if (schema === undefined || this.multipart === undefined) return schema;
+    this.alone = false;
+    return this.settle(source);
+  }
+
+  /**
+   * Removing an alternative can remove the only declaration of a field that
+   * another one requires, so this repeats until the fields stay the same. An
+   * alternative removed for a missing field stays removed, so that it ends.
+   */
+  private settle(source: JsonSchema): JsonSchema | undefined {
     let known: ReadonlySet<string> | undefined;
-    // Removing an alternative can remove the only declaration of a field that
-    // another one requires, so this repeats until no field is lost.
     for (let pass = 0; pass < MAX_PASSES; pass++) {
       this.fields = new Set();
       this.lossy.clear();
+      this.unchecked.clear();
+      this.restoreParts(new Map());
       const schema = this.scope(source, known, new Set(), this.fields);
       if (schema === undefined) return undefined;
-      if (known?.size === this.fields.size) return schema;
+      if (
+        known?.size === this.fields.size &&
+        [...this.fields].every((name) => known?.has(name))
+      )
+        return schema;
       known = this.fields;
     }
     throw new UnsupportedConstructError(
@@ -265,9 +338,24 @@ class FieldReader {
     );
   }
 
+  private saveParts(): Map<string, Kinds> {
+    const saved = new Map<string, Kinds>();
+    for (const [name, how] of this.encodings)
+      if (how.ok && how.part !== undefined) saved.set(name, how.part.save());
+    return saved;
+  }
+
+  private restoreParts(saved: ReadonlyMap<string, Kinds>): void {
+    for (const [name, how] of this.encodings)
+      if (how.ok) how.part?.restore(saved.get(name));
+  }
+
   private declaration(name: string, schema: JsonSchema): Narrowed | undefined {
     const how = this.encodingOf(name);
-    const part = how.ok ? narrow(schema, how.allowed) : undefined;
+    if (this.alone && how.ok) how.part?.restore();
+    const before = how.ok ? how.part?.save() : undefined;
+    const part = how.ok ? fieldSchema(schema, how) : undefined;
+    if (part === undefined && how.ok) how.part?.restore(before);
     if (part === undefined && !this.reasons.has(name))
       this.reasons.set(
         name,
@@ -275,7 +363,8 @@ class FieldReader {
           ? how.reason
           : how.style === "deepObject"
             ? 'style "deepObject" is defined only for an object of plain values'
-            : "the description defines no encoding for its nested value",
+            : (how.part?.reason ??
+              "the description defines no encoding for its nested value"),
       );
     return part;
   }
@@ -283,9 +372,31 @@ class FieldReader {
   /**
    * One schema and what is composed into it. `known` are the fields of the
    * previous pass; `outer` those that cannot be sent where this applies.
-   * What it offers is added to `offered`, and nothing when it is removed.
+   * What it offers is added to `offered`. When it is removed, nothing of it
+   * stays: what its fields take must not decide what another one's may.
    */
   private scope(
+    schema: JsonSchema,
+    known: ReadonlySet<string> | undefined,
+    outer: ReadonlySet<string>,
+    offered: Set<string>,
+  ): JsonSchema | undefined {
+    if (this.dropped.has(schema)) return undefined;
+    const parts = this.saveParts();
+    const lossy = [...this.lossy];
+    const unchecked = [...this.unchecked];
+    const out = this.readScope(schema, known, outer, offered);
+    if (out === undefined) {
+      this.restoreParts(parts);
+      this.lossy.clear();
+      for (const name of lossy) this.lossy.add(name);
+      this.unchecked.clear();
+      for (const name of unchecked) this.unchecked.add(name);
+    }
+    return out;
+  }
+
+  private readScope(
     schema: JsonSchema,
     known: ReadonlySet<string> | undefined,
     outer: ReadonlySet<string>,
@@ -299,11 +410,15 @@ class FieldReader {
       for (const [name, value] of Object.entries(
         asObject(part["properties"]) ?? {},
       ))
-        if (this.declaration(name, value as JsonSchema) === undefined)
+        if (
+          !dead.has(name) &&
+          this.declaration(name, value as JsonSchema) === undefined
+        )
           dead.add(name);
     for (const name of parts.flatMap(requiredNames)) {
       if (dead.has(name) || known?.has(name) === false) {
         this.blocked = name;
+        if (!dead.has(name)) this.dropped.add(schema);
         return undefined;
       }
     }
@@ -334,6 +449,7 @@ class FieldReader {
             }
             found.add(name);
             if (part.lossy) this.lossy.add(name);
+            if (part.unchecked === true) this.unchecked.add(name);
             return [[name, part.schema]];
           },
         ),
@@ -381,14 +497,17 @@ export interface FormBody {
  * The fields of a form body, and its schema without what cannot be written.
  * The schema accepts the declared fields only: an undeclared one has no
  * encoding. Throws {@link UnsupportedConstructError} when a required field
- * cannot be sent, or when the body declares no field that can be.
+ * cannot be sent, or when the body declares no field that can be. With
+ * `multipart` the body is `multipart/form-data`, and its fields can be files.
  */
 export function formBody(
   inlined: JsonSchema,
   encoding: Json | undefined,
+  multipart?: MultipartRules,
 ): FormBody {
   // A `readOnly` property is not required in a request.
-  const source = requestSchema(inlined);
+  const request = requestSchema(inlined);
+  const source = multipart === undefined ? request : mergeDeclarations(request);
   const bodyType = asObject(source)?.["type"];
   if (
     typeof source === "boolean" ||
@@ -398,7 +517,7 @@ export function formBody(
       "the form body's schema does not describe an object",
     );
 
-  const reader = new FieldReader(encoding);
+  const reader = new FieldReader(encoding, multipart);
   const read = reader.read(source);
   if (read === undefined) {
     const name = reader.blocked;
@@ -418,7 +537,14 @@ export function formBody(
   for (const name of declared) {
     const how = reader.encodingOf(name);
     if (how.ok && reader.fields.has(name)) {
-      fields.push({ name, style: how.style, explode: how.explode });
+      const asPart =
+        how.part !== undefined && (how.styled !== true || how.part.takesFiles);
+      fields.push({
+        name,
+        style: how.style,
+        explode: how.explode,
+        ...(asPart && { part: how.part.part() }),
+      });
       if (reader.lossy.has(name) || reader.reasons.has(name))
         notes.push(
           `form field ${quote(name)} is offered without the kinds of value the description defines no encoding for`,
@@ -436,11 +562,26 @@ export function formBody(
       notes[0] ?? "the form body declares no fields",
     );
 
+  const rules = withoutFileRules(
+    read,
+    new Set(
+      fields.filter((f) => f.part?.file !== undefined).map((f) => f.name),
+    ),
+  );
+  for (const { name } of fields)
+    if (reader.unchecked.has(name) || rules.unchecked.has(name))
+      notes.push(
+        `form field ${quote(name)} takes a file, and what the description's conditions, patterns or fixed values say of it is not checked before the call`,
+      );
   const schema: Record<string, unknown> = {
-    ...(read as SchemaObject),
+    ...(rules.schema as SchemaObject),
     type: "object",
   };
-  if (COMPOSITION.some((key) => Object.hasOwn(schema, key))) {
+  if (
+    COMPOSITION.some((key) => Object.hasOwn(schema, key)) ||
+    // A name that a pattern matches is not an additional one either.
+    (multipart !== undefined && Object.hasOwn(schema, "patternProperties"))
+  ) {
     // `additionalProperties` does not see the properties of `allOf`: it
     // constrains their values, so it is kept, and so is every other keyword.
     // The names alone are limited to the fields.
