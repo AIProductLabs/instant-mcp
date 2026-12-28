@@ -152,7 +152,7 @@ GraphQL.
 | Simple types | String, boolean, or integer up to 32 bits. `long`, `integer` and `decimal` are strings of digits, so that no id or amount is rounded. |
 | Limits on a value | See [Limits on a value](#limits-on-a-value) |
 | `list` | An array |
-| `fixed` | Written by the writer, and not shown |
+| `fixed` | Written by the writer, and not shown, **only when there is nothing to decide**: the element or attribute is required, occurs once and is not inside a `choice`. Otherwise it is a field whose only allowed value is the fixed one, never `null`, so that the agent can choose the branch, send it or leave it out. |
 | `nillable` | `null` is accepted, and written as `xsi:nil="true"` with the required `fixed` attributes. **Not when the type has a required attribute that is not `fixed`**: `null` has no place for its value and the element would be invalid. Then only a full value is accepted, and `validate` says so. |
 | Recursion, and a type used twice | `$defs` with a local `$ref`, as for GraphQL |
 | `documentation` | The description, cleaned as other text from an upstream is |

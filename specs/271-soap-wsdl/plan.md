@@ -122,6 +122,8 @@ load. This writer walks the schema and the arguments together.
 - Body elements, asked and answered, that are a plain value, a `list`, nillable, empty and recursive.
 - Names: an attribute beside an element of that name, beside the text, and beside an element that has
   the name with `_attribute`; one local name from two namespaces, for elements, attributes and types.
+- `fixed` on a required element, an optional one, a repeated one, an optional attribute, and on both branches of a
+  required `choice`: each branch can be sent, and neither or both is refused.
 - An rpc/encoded service, a WSDL 2.0 file, a file without a `service`, and overloaded names.
 - Imports from another origin, from a private address, with a redirect, with a `DOCTYPE`, and over
   each limit.
