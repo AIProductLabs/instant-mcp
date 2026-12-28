@@ -1,0 +1,32 @@
+listInvoices:
+  description: Invoices of one customer, newest first.
+  request:
+    method: GET
+    path: /invoices
+    query:
+      customer: "{customer}"
+      limit: "{limit}"
+    inputs:
+      customer: { type: string }
+      limit: { type: integer, maximum: 100, optional: true }
+getInvoice:
+  description: One invoice by its number.
+  request:
+    method: GET
+    path: /invoices/{number}
+    inputs:
+      number: { type: string }
+addNote:
+  description: Adds a note to an invoice.
+  allowWrite: true
+  request:
+    method: POST
+    path: /invoices/{number}/notes
+    body:
+      json:
+        note: { text: "{text}", author: "{author}" }
+        source: agent
+    inputs:
+      number: { type: string }
+      text: { type: string }
+      author: { type: string, optional: true }
