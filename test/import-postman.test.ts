@@ -331,9 +331,30 @@ describe("hosts", () => {
     expect(one.leftOut).toEqual([
       { request: "B", reason: "it goes to another host, {{Auth}}" },
     ]);
-    const both = { hosts: ["api.example.com:8443", "{{auth}}"] };
+    const both = { hosts: ["api.example.com:8443", "{{Auth}}"] };
     expect(convert(two, both).operations).toBe(3);
     expect(() => convert(two, { hosts: ["x"] })).toThrow("no request goes to");
+  });
+});
+
+describe("host variables", () => {
+  const cased = [
+    request("Billing", "{{API}}/a"),
+    request("Catalog", "{{api}}/b"),
+    request("Prefix", "Eu.{{API}}/c"),
+    request("Same prefix", "eu.{{API}}/d"),
+  ];
+
+  it("are told apart by case, and host names are not", () => {
+    expect(() => convert(cased)).toThrow(
+      "3 hosts, and a document describes one API: {{API}} (1), {{api}} (1), Eu.{{API}} (2)",
+    );
+    const paths = (host: string) =>
+      convert(cased, { hosts: [host] }).loaded.map((op) => op.pathTemplate);
+    expect(paths("{{API}}")).toEqual(["/a"]);
+    expect(paths("{{api}}")).toEqual(["/b"]);
+    expect(paths("EU.{{API}}")).toEqual(["/c", "/d"]);
+    expect(() => paths("{{Api}}")).toThrow("no request goes to");
   });
 });
 
@@ -536,6 +557,19 @@ describe("secrets in prose", () => {
       post({ mode: "urlencoded", urlencoded: `password=${key}` }),
     ],
     ["a raw form", "h/a", post({ mode: "raw", raw: `{"token":"${key}"}` })],
+    [
+      "a structured query with an encoded name",
+      { host: "h", path: "a", query: [{ key: "api%5Fkey", value: key }] },
+      {},
+    ],
+    [
+      "form fields with an encoded name",
+      "h/a",
+      post({
+        mode: "urlencoded",
+        urlencoded: [{ key: "access%5Ftoken", value: key }],
+      }),
+    ],
     ["a saved body", "h/a", {}, { body: `{"access_token":"${key}"}` }],
     ["a saved form", "h/a", {}, { body: `access_token=${key}&b=1` }],
     ["a saved header", "h/a", {}, { header: [`Set-Cookie: s=${key}; Path=/`] }],
@@ -629,5 +663,77 @@ describe("encoded names", () => {
     expect(form([{ key: "a%5B", value: "x" }])).toMatchObject({
       properties: { "a%5B": { type: "string" } },
     });
+  });
+});
+
+describe("a custom Content-Type", () => {
+  const typed = (value: string, more: object = {}) =>
+    convert([
+      request("Kept", "h/kept"),
+      request("A", "h/a", {
+        ...body("{}", { header: [{ key: "Content-Type", value }] }),
+        ...more,
+      }),
+    ]);
+  const auth = {
+    type: "bearer",
+    bearer: [{ key: "token", value: "cobalt-forest-key" }],
+  };
+
+  it("is copied without its parameters", () => {
+    const { document, check, loaded } = typed(
+      "application/custom+json; token=cobalt-forest-key",
+    );
+    expect(JSON.stringify([document, check])).not.toContain("cobalt");
+    expect(loaded[0]?.requestBody?.contentType).toBe("application/custom+json");
+    expect(check[0]?.reason).toContain("parameters of its Content-Type");
+    expect(typed("application/a+json; charset=utf-8").check).toEqual([]);
+  });
+
+  it("leaves the request out when the type itself holds a credential", () => {
+    const { document, leftOut } = typed("application/cobalt-forest-key+json", {
+      auth,
+    });
+    expect(JSON.stringify([document, leftOut])).not.toContain("cobalt");
+    expect(leftOut[0]?.reason).toContain("Content-Type holds what may be");
+  });
+});
+
+describe("large collections", () => {
+  const range = (n: number) => Array.from({ length: n }, (_, i) => i);
+
+  // Each took time that grew with the square of the size: minutes here.
+  it("infers a list of objects that share no property", () => {
+    const raw = JSON.stringify(range(40_000).map((i) => ({ [`p${i}`]: i })));
+    const root = parseCollection(
+      JSON.stringify(collection([request("A", "h/a", body(raw))])),
+    );
+    const text = JSON.stringify(convertCollection(root).document);
+    expect(text.includes('"p39999":{"type":"number"}')).toBe(true);
+  });
+
+  it("numbers path variables whose names are written the same", () => {
+    const path = range(20_000).map((i) => `{{${"x".repeat(64)}-${i}}}`);
+    const root = parseCollection(
+      JSON.stringify(collection([request("A", { host: "h", path })])),
+    );
+    const [path0 = ""] = Object.keys(
+      convertCollection(root).document["paths"] as object,
+    );
+    expect(path0.endsWith(`/{${"x".repeat(64)}_20000}`)).toBe(true);
+  });
+
+  it("looks for many values that start alike", () => {
+    const variable = range(40_000).map((i) => ({
+      key: `v${i}`,
+      value: `https://h/${String(i).padStart(6, "0")}`,
+    }));
+    const description = "See https://h/x. ".repeat(20_000);
+    const root = parseCollection(
+      JSON.stringify(
+        collection([request("A", "h/a", { description })], { variable }),
+      ),
+    );
+    expect(convertCollection(root).operations).toBe(1);
   });
 });

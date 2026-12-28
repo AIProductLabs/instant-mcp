@@ -36,11 +36,14 @@ export interface ImportArgs {
 
 /** One line per different reason, with the requests it is about. */
 function grouped(entries: readonly LeftOut[]): string[] {
-  const requests = new Map<string, string[]>();
-  for (const { request, reason } of entries)
-    requests.set(reason, [...(requests.get(reason) ?? []), request]);
+  const requests = new Map<string, Set<string>>();
+  for (const { request, reason } of entries) {
+    const names = requests.get(reason);
+    if (names === undefined) requests.set(reason, new Set([request]));
+    else names.add(request);
+  }
   return [...requests].map(
-    ([reason, names]) => `  - ${[...new Set(names)].join(", ")}: ${reason}`,
+    ([reason, names]) => `  - ${[...names].join(", ")}: ${reason}`,
   );
 }
 

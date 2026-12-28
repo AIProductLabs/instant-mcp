@@ -169,8 +169,11 @@ interface Address {
 const objects = (value: Json | undefined): JsonObject[] =>
   Array.isArray(value) ? value.filter(isObject) : [];
 
-/** `{{baseUrl}}` is one variable however a host given by hand writes it. */
-const hostKey = (host: string): string => host.toLowerCase();
+/** A host name has no case. A variable's name does: `{{API}}` is not `{{api}}`. */
+const hostKey = (host: string): string =>
+  host.replace(/\{\{[^{}]*\}\}|[^{]+|\{/g, (part) =>
+    part.startsWith("{{") ? part : part.toLowerCase(),
+  );
 
 function readUrl(url: Json | undefined): Address | undefined {
   if (typeof url === "string") return { ...splitUrl(url), variables: [] };
@@ -265,6 +268,8 @@ class RequestConverter {
   ): { template: string; parameters: JsonObject[] } | string {
     const names = new Map<string, string>();
     const used = new Set<string>();
+    /** The number to try next for a name that is taken. */
+    const next = new Map<string, number>();
     /** `key` is what the collection calls it: the same key is one parameter. */
     const parameter = (key: string, wanted: string): string => {
       let name = names.get(key);
@@ -273,7 +278,10 @@ class RequestConverter {
           this.secrets.within(wanted) ? "value" : wanted,
         );
         name = base;
-        for (let n = 2; used.has(name); n++) name = `${base}_${n}`;
+        for (let n = next.get(base) ?? 2; used.has(name); n++) {
+          name = `${base}_${n}`;
+          next.set(base, n + 1);
+        }
         names.set(key, name);
         used.add(name);
       }
@@ -318,15 +326,17 @@ class RequestConverter {
       );
       if (literal === segment) previous = parameterName(segment);
     }
+    const described = new Map<string, Json | undefined>();
+    for (const variable of address.variables) {
+      const key = text(variable["key"] ?? variable["id"]);
+      if (!described.has(key)) described.set(key, variable["description"]);
+    }
     const parameters = [...names].map(([key, name]): JsonObject => {
       if (isCredentialName(name))
         this.look(
           `the path parameter ${name} looks like a credential: an agent would have to know it`,
         );
-      const described = address.variables.find(
-        (variable) => text(variable["key"] ?? variable["id"]) === key,
-      );
-      const description = this.description(described?.["description"]);
+      const description = this.description(described.get(key));
       return {
         name,
         in: "path",
@@ -435,8 +445,18 @@ class RequestConverter {
           this.look(`the body property ${name} looks like a credential`);
         return no;
       };
+      // Its parameters are values, which are not copied.
+      const [suffixed = "", ...rest] = isJsonSuffixType(contentType)
+        ? contentType.split(";")
+        : [];
+      if (this.secrets.within(suffixed))
+        return "its Content-Type holds what may be a secret";
+      if (rest.some((part) => !/^\s*(?:charset=.*)?$/i.test(part)))
+        this.look(
+          "the parameters of its Content-Type were not copied: add them if the API needs them",
+        );
       return media(
-        isJsonSuffixType(contentType) ? contentType : "application/json",
+        suffixed === "" ? "application/json" : suffixed.trim(),
         example === undefined ? {} : jsonSchema(example, refused),
       );
     }

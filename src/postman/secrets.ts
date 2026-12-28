@@ -69,10 +69,16 @@ const CREDENTIAL_NAMES: ReadonlySet<string> = new Set([
 const CREDENTIAL_ENDINGS =
   /(?:apikey|appkey|authkey|accesskey|accesskeyid|secretkey|privatekey|subscriptionkey|accesstoken|authtoken|apitoken|bearertoken|oauthtoken|privatetoken|refreshtoken|securitytoken|apisecret|appsecret|clientsecret)$/;
 
-/** True for a name such as `X-Api-Key` or `access_token`; not for `page_token`. */
+/**
+ * True for a name such as `X-Api-Key` or `access_token`; not for `page_token`.
+ * An encoded name counts as what it stands for, whoever asks: what is dropped
+ * as a credential is then always looked for as one.
+ */
 export function isCredentialName(name: string): boolean {
-  const plain = name.toLowerCase().replace(/[^a-z0-9]/g, "");
-  return CREDENTIAL_NAMES.has(plain) || CREDENTIAL_ENDINGS.test(plain);
+  return [name, decodedField(name)].some((written) => {
+    const plain = written.toLowerCase().replace(/[^a-z0-9]/g, "");
+    return CREDENTIAL_NAMES.has(plain) || CREDENTIAL_ENDINGS.test(plain);
+  });
 }
 
 /** Letters and digits mixed, 16 or more in a row: a key, a token or a random id. */
@@ -129,28 +135,32 @@ const MEDIA_TYPE_HEADER = /^(?:accept|content-type)$/i;
 
 /** Finds any of many values in a text, in one pass over the text. */
 class ValueSet {
-  /** By their first characters, so that few are compared at each position. */
-  private readonly byStart = new Map<string, Set<string>>();
+  /**
+   * By their first characters, then by length: the work at one position does
+   * not grow with the number of values, though many start with `http`.
+   */
+  private readonly byStart = new Map<string, Map<number, Set<string>>>();
 
   add(value: string): void {
     if (value.length < SHORTEST) return;
     const start = value.slice(0, SHORTEST);
-    const known = this.byStart.get(start);
-    if (known === undefined) this.byStart.set(start, new Set([value]));
+    let lengths = this.byStart.get(start);
+    if (lengths === undefined) this.byStart.set(start, (lengths = new Map()));
+    const known = lengths.get(value.length);
+    if (known === undefined) lengths.set(value.length, new Set([value]));
     else known.add(value);
   }
 
   /** The length of the longest value at this position, or 0. */
   private at(text: string, index: number): number {
     let longest = 0;
-    for (const value of this.byStart.get(text.slice(index, index + SHORTEST)) ??
-      [])
-      if (
-        value.length > longest &&
-        text.startsWith(value, index) &&
-        standsAlone(text, index, value)
-      )
-        longest = value.length;
+    const lengths = this.byStart.get(text.slice(index, index + SHORTEST));
+    for (const [length, values] of lengths ?? []) {
+      if (length <= longest || index + length > text.length) continue;
+      const found = text.slice(index, index + length);
+      if (values.has(found) && standsAlone(text, index, found))
+        longest = length;
+    }
     return longest;
   }
 
@@ -200,7 +210,8 @@ export class Secrets {
       if (pair !== undefined) this.addLogin(pair);
       // What follows the first pair of Set-Cookie describes the cookie.
       const list = /^set-cookie$/i.test(name) ? whole.split(";")[0] : whole;
-      parts.push(...attributes(list ?? "").flatMap(pieces));
+      for (const attribute of attributes(list ?? ""))
+        for (const piece of pieces(attribute)) parts.push(piece);
     }
     for (const part of parts)
       for (const piece of new Set([part, decoded(part), decodedField(part)])) {

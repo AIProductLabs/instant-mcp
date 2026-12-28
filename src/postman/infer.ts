@@ -1,7 +1,7 @@
 // Schemas guessed from example values. Only the type and the names are
 // taken: no value becomes an example, a default or an enum.
 
-import { isObject, type Json, type JsonObject } from "../openapi/refs.js";
+import type { Json, JsonObject } from "../openapi/refs.js";
 
 const MAX_SCHEMA_DEPTH = 32;
 
@@ -19,29 +19,58 @@ export function textSchema(value: Json | undefined): JsonObject {
   return { type: "string" };
 }
 
-/** One schema that accepts what both accept; `{}` when they differ in kind. */
-function merge(a: JsonObject, b: JsonObject): JsonObject {
-  const type = a["type"];
-  if (type === undefined || type !== b["type"]) return {};
+/** What the examples seen so far have in common. Filled in place. */
+interface Shape {
+  /** A JSON type; "any" once two examples differ, or one says nothing. */
+  type?: string;
+  readonly properties: Map<string, Shape>;
+  items?: Shape;
+}
+
+const newShape = (): Shape => ({ properties: new Map() });
+
+/** Adds one example, in time that depends on that example alone. */
+function addTo(
+  shape: Shape,
+  value: Json,
+  refused: (name: string) => boolean,
+  depth: number,
+): void {
+  if (shape.type === "any") return;
+  const type =
+    value === null || depth > MAX_SCHEMA_DEPTH
+      ? "any"
+      : Array.isArray(value)
+        ? "array"
+        : typeof value;
+  shape.type = shape.type === undefined || shape.type === type ? type : "any";
+  if (shape.type === "array") {
+    const items = (shape.items ??= newShape());
+    const list = value as readonly Json[];
+    if (list.length === 0) items.type = "any";
+    for (const item of list) addTo(items, item, refused, depth + 1);
+  } else if (shape.type === "object")
+    for (const [name, child] of Object.entries(value as JsonObject)) {
+      if (refused(name)) continue;
+      let property = shape.properties.get(name);
+      if (property === undefined)
+        shape.properties.set(name, (property = newShape()));
+      addTo(property, child, refused, depth + 1);
+    }
+}
+
+function schemaOf({ type, items, properties }: Shape): JsonObject {
+  if (type === undefined || type === "any") return {};
   if (type === "array")
-    return {
-      type,
-      items: merge(a["items"] as JsonObject, b["items"] as JsonObject),
-    };
-  if (type !== "object") return a;
-  const properties = new Map<string, Json>(
-    Object.entries(a["properties"] as JsonObject),
-  );
-  for (const [name, schema] of Object.entries(b["properties"] as JsonObject)) {
-    const known = properties.get(name);
-    properties.set(
-      name,
-      known === undefined
-        ? schema
-        : merge(known as JsonObject, schema as JsonObject),
-    );
-  }
-  return { type, properties: Object.fromEntries(properties) };
+    return { type, items: items === undefined ? {} : schemaOf(items) };
+  // A whole number in an example does not say that a fraction is refused.
+  if (type !== "object") return { type };
+  return {
+    type,
+    properties: Object.fromEntries(
+      [...properties].map(([name, shape]) => [name, schemaOf(shape)]),
+    ),
+  };
 }
 
 /**
@@ -51,30 +80,10 @@ function merge(a: JsonObject, b: JsonObject): JsonObject {
 export function jsonSchema(
   value: Json,
   refused: (name: string) => boolean,
-  depth = 0,
 ): JsonObject {
-  if (value === null || depth > MAX_SCHEMA_DEPTH) return {};
-  if (Array.isArray(value)) {
-    const items = value.map((item) => jsonSchema(item, refused, depth + 1));
-    return {
-      type: "array",
-      items: items.length > 0 ? items.reduce(merge) : {},
-    };
-  }
-  if (isObject(value))
-    return {
-      type: "object",
-      properties: Object.fromEntries(
-        Object.entries(value)
-          .filter(([name]) => !refused(name))
-          .map(([name, child]) => [
-            name,
-            jsonSchema(child, refused, depth + 1),
-          ]),
-      ),
-    };
-  // A whole number in an example does not say that a fraction is refused.
-  return { type: typeof value };
+  const shape = newShape();
+  addTo(shape, value, refused, 0);
+  return schemaOf(shape);
 }
 
 /**
