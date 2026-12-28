@@ -56,6 +56,7 @@ These follow `Invalid configuration in <file>:`, one per line, each starting wit
 | `api.headers["..."]: must not be a header managed by the HTTP client` | Instant MCP sets that header itself. Remove it. |
 | `api.headers["..."]: must be a string; ...`, `must be printable ASCII without line breaks, ...` | Write the value on one line, and a number in quotes: `X-Api-Version: "2"`. |
 | `http.maxCallsPerMinute: must be a number`, `must be an integer`, `must be greater than 0`, `must be at most 10000 calls` | Write a whole number from 1 to 10000, without quotes. For no limit, remove the field. |
+| `http.maxUploadBytes: must be a number`, `must be an integer`, `must be greater than 0`, `must be at most 104857600 bytes` | Write a whole number of bytes, without quotes: `1048576` is 1 MiB. |
 | `operations: no operations selected; list at least one operationId`            | List at least one operationId. In a file written by `init`, remove the `# ` in front of the operations you want: [Start from an API URL](start-from-an-api-url.md#when-the-api-has-many-operations).     |
 | `operations.<id>.allowWrite: must be true or false`        | Write `true` or `false`, without quotes.                                                                                                                                                                |
 | `operations.<id>.name: must be 1 to 128 letters (A-Z, a-z), digits, '_', '-' or '.'` | A tool name cannot have a space, a slash or any other character. See [Choosing a tool's name](../configuration.md#choosing-a-tools-name). |
@@ -335,6 +336,20 @@ Error (invalid-arguments): form field "codes" is sent as a comma-separated list,
 Error (invalid-arguments): form field "size" has a nested value the description defines no encoding for
 Error (invalid-arguments): form field "size" has the key "email", which would set another field
 ```
+
+For a [file](upload-a-file.md), the content must be in the call itself:
+
+```text
+Error (invalid-arguments): the upload is larger than the limit of 1048576 bytes (http.maxUploadBytes), files, fields and part headers together; nothing was sent
+Error (invalid-arguments): form field "file": content is not valid base64; use the standard alphabet with padding, without line breaks or a "data:" prefix
+Error (invalid-arguments): form field "file": filename must be a name of 1 to 255 bytes, without "/", "\", a quote, a line break or a control character
+Error (invalid-arguments): form field "photo": contentType must be one media type, such as image/png, that the API accepts: image/*
+Error (invalid-arguments): form field "file": text is sent as UTF-8, and the file's type is "text/csv; charset=iso-8859-1"; give the content as base64, in that charset
+Error (invalid-arguments): invalid arguments: /body/file must be object
+```
+
+For the first, send a smaller file or raise `http.maxUploadBytes`. The last means the agent gave a
+path or a URL in place of the file; a tool takes neither.
 
 ### An HTTP status that is not 2xx
 

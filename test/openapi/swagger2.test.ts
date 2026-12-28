@@ -201,19 +201,20 @@ describe("Swagger 2.0: the same operations as the OpenAPI 3 form", () => {
       "api_key",
       "petId",
     ]);
-    // `uploadFile` consumes multipart only; the operation loads without it.
-    expect(byId.get("uploadFile")?.requestBody).toBeUndefined();
+    expect(byId.get("uploadFile")?.requestBody).toMatchObject({
+      required: false,
+      contentType: "multipart/form-data",
+      form: [
+        { name: "additionalMetadata", part: { text: {} } },
+        { name: "file", part: { file: { contentTypes: [] } } },
+      ],
+    });
     expect(byId.get("updatePetWithForm")?.requestBody).toMatchObject({
       required: false,
       contentType: "application/x-www-form-urlencoded",
       form: [{ name: "name" }, { name: "status" }],
     });
-    expect(api.warnings.map((w) => [w.code, w.operation])).toEqual(
-      expect.arrayContaining([
-        ["ignored-request-body", "POST /pet/{petId}/uploadImage"],
-      ]),
-    );
-    expect(api.warnings).toHaveLength(1);
+    expect(api.warnings).toEqual([]);
   });
 });
 
@@ -434,10 +435,10 @@ describe("Swagger 2.0: request body", () => {
     });
   });
 
-  it("skips an operation that needs a file upload", () => {
+  it("skips a file upload the operation does not take as multipart", () => {
     const api = load(
       post([{ name: "file", in: "formData", type: "file", required: true }], {
-        consumes: ["multipart/form-data"],
+        consumes: ["application/x-www-form-urlencoded"],
       }),
     );
     expect(api.operations).toEqual([]);
@@ -448,10 +449,10 @@ describe("Swagger 2.0: request body", () => {
     expect(api.warnings[0]?.message).toContain("file upload");
   });
 
-  it("skips an operation that needs a multipart form body", () => {
+  it("skips an operation that needs a form of another type", () => {
     const api = load(
       post([{ name: "name", in: "formData", type: "string", required: true }], {
-        consumes: ["multipart/form-data"],
+        consumes: ["text/plain"],
       }),
     );
     expect(api.operations).toEqual([]);

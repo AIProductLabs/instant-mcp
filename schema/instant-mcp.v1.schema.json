@@ -633,6 +633,12 @@
           "exclusiveMinimum": 0,
           "maximum": 104857600
         },
+        "maxUploadBytes": {
+          "description": "Largest multipart/form-data body a tool sends, in bytes: files, fields and part headers together. A call above it is refused and nothing is sent. Default: 1048576 (1 MiB).",
+          "type": "integer",
+          "exclusiveMinimum": 0,
+          "maximum": 104857600
+        },
         "maxCallsPerMinute": {
           "description": "Most calls sent to the API, or to the MCP server of api.mcp, in any 60 seconds, for all callers of this process together. A call above the limit sends no request, and the agent is told in how many seconds it can try again. Default: no limit.",
           "type": "integer",

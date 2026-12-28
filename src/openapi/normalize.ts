@@ -11,12 +11,13 @@ import {
   type ResolveLimits,
   type SchemaBudget,
 } from "./refs.js";
-import { formBody, isEmptyForm } from "./form-body.js";
+import { formBody, isEmptyForm, type FormBody } from "./form-body.js";
 import { madeOperationId } from "./made-id.js";
 import {
   FORM_MEDIA_TYPE,
   isJsonSuffixType,
   JSON_MEDIA_TYPE,
+  MULTIPART_MEDIA_TYPE,
 } from "./media-type.js";
 import { documentedResponse } from "./response-schema.js";
 import { documentedSecurity } from "./security.js";
@@ -41,6 +42,7 @@ import {
   READ_METHODS,
   type ApiDescription,
   type HttpMethod,
+  type JsonSchema,
   type LoadWarning,
   type NormalizedOperation,
   type NormalizedParameter,
@@ -714,23 +716,36 @@ function parameterSerialization(
   return { style, explode: rawExplode ?? style === "form" };
 }
 
+const FORM = "application/x-www-form-urlencoded";
+const MULTIPART = "multipart/form-data";
+
+interface BodyType {
+  readonly key: string;
+  readonly contentType: string;
+}
+
 /**
- * The media type of a body that can be sent, in order of preference: JSON,
- * then the first `+json` type, then a form.
+ * The media types of a body that can be sent, in order of preference: JSON,
+ * then the first `+json` type, then a URL-encoded form, then a multipart one.
  */
-function bodyMediaType(
-  content: JsonObject,
-): { key: string; contentType: string } | undefined {
+function bodyMediaTypes(content: JsonObject): BodyType[] {
   const types = Object.keys(content);
-  const json = types.find((type) => JSON_MEDIA_TYPE.test(type));
-  if (json !== undefined) return { key: json, contentType: "application/json" };
   const suffixed = types.find(isJsonSuffixType);
-  if (suffixed !== undefined)
-    return { key: suffixed, contentType: suffixed.trim() };
-  const form = types.find((type) => FORM_MEDIA_TYPE.test(type));
-  return form === undefined
-    ? undefined
-    : { key: form, contentType: "application/x-www-form-urlencoded" };
+  return [
+    [types.find((type) => JSON_MEDIA_TYPE.test(type)), "application/json"],
+    [suffixed, suffixed?.trim()],
+    [types.find((type) => FORM_MEDIA_TYPE.test(type)), FORM],
+    [types.find((type) => MULTIPART_MEDIA_TYPE.test(type)), MULTIPART],
+  ].flatMap(([key, contentType]) =>
+    key === undefined || contentType === undefined
+      ? []
+      : [{ key, contentType }],
+  );
+}
+
+interface Media {
+  readonly schema: JsonSchema;
+  readonly encoding: Json | undefined;
 }
 
 function normalizeRequestBody(
@@ -753,51 +768,87 @@ function normalizeRequestBody(
       operation: ctx.label,
     });
   };
-  const type = bodyMediaType(body["content"]);
-  if (type === undefined) {
+  const content = body["content"];
+  const types = bodyMediaTypes(content);
+  const [first, second] = types;
+  if (first === undefined) {
     if (required) {
       throw new UnsupportedConstructError(
-        "required requestBody has no JSON or form (application/x-www-form-urlencoded) media type",
+        `required requestBody has no JSON or form (${FORM} or ${MULTIPART}) media type`,
       );
     }
     warn(
-      "optional requestBody has no JSON or form (application/x-www-form-urlencoded) media type and was ignored",
+      `optional requestBody has no JSON or form (${FORM} or ${MULTIPART}) media type and was ignored`,
     );
     return undefined;
   }
-  const media = derefObject(ctx.root, body["content"][type.key] as Json);
-  if (!isObject(media))
-    throw new OperationSkip(
-      "invalid-operation",
-      "requestBody media type must be an object",
-    );
-  // A JSON body with no schema accepts any JSON value.
-  const schema =
-    media["schema"] === undefined ? {} : inlineSchema(media["schema"], ctx);
   const description = sanitizeText(body["description"], MAX_DESCRIPTION_LENGTH);
-  const common = {
-    required,
-    contentType: type.contentType,
-    ...(description !== undefined && { description }),
+  const read = (type: BodyType) => {
+    const media = derefObject(ctx.root, content[type.key] as Json);
+    if (!isObject(media))
+      throw new OperationSkip(
+        "invalid-operation",
+        "requestBody media type must be an object",
+      );
+    // A JSON body with no schema accepts any JSON value.
+    const schema =
+      media["schema"] === undefined ? {} : inlineSchema(media["schema"], ctx);
+    return { schema, encoding: media["encoding"] };
   };
-  if (type.contentType !== "application/x-www-form-urlencoded")
-    return { ...common, schema };
+  const readForm = (type: BodyType, { schema, encoding }: Media) =>
+    type.contentType === MULTIPART
+      ? formBody(schema, encoding, {
+          // Swagger 2.0 has a `collectionFormat` here, written as a style.
+          styles: ctx.swagger2 || !ctx.openapi30,
+          untypedIsFile: !ctx.openapi30,
+          resolve: (value) => derefObject(ctx.root, value),
+        })
+      : formBody(schema, encoding);
+  const finish = (type: BodyType, form: FormBody): NormalizedRequestBody => {
+    form.notes.forEach(warn);
+    return {
+      required,
+      contentType: type.contentType,
+      ...(description !== undefined && { description }),
+      schema: form.schema,
+      form: form.fields,
+      ...(form.omitted.length > 0 && { omittedFormFields: form.omitted }),
+    };
+  };
 
+  // A URL-encoded form cannot carry a file, so a multipart form that takes
+  // one is used before it.
+  if (first.contentType === FORM && second !== undefined) {
+    try {
+      const form = readForm(second, read(second));
+      if (form.fields.some((field) => field.part?.file !== undefined))
+        return finish(second, form);
+    } catch (error) {
+      if (
+        !(error instanceof UnsupportedConstructError) &&
+        !(error instanceof OperationSkip)
+      )
+        throw error;
+    }
+  }
+
+  const media = read(first);
+  if (first.contentType !== FORM && first.contentType !== MULTIPART)
+    return {
+      required,
+      contentType: first.contentType,
+      ...(description !== undefined && { description }),
+      schema: media.schema,
+    };
   // Some descriptions give every operation a form without fields.
-  if (!required && isEmptyForm(schema)) return undefined;
-  let form;
+  if (!required && isEmptyForm(media.schema)) return undefined;
+  let form: FormBody;
   try {
-    form = formBody(schema, media["encoding"]);
+    form = readForm(first, media);
   } catch (error) {
     if (required || !(error instanceof UnsupportedConstructError)) throw error;
     warn(`the optional form body was ignored: ${error.message}`);
     return undefined;
   }
-  form.notes.forEach(warn);
-  return {
-    ...common,
-    schema: form.schema,
-    form: form.fields,
-    ...(form.omitted.length > 0 && { omittedFormFields: form.omitted }),
-  };
+  return finish(first, form);
 }

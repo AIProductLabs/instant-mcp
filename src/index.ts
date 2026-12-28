@@ -55,6 +55,7 @@ export type {
   ApiDescription,
   DescriptionFormat,
   FormField,
+  FormPart,
   GraphqlInputSchema,
   GraphqlOperation,
   GraphqlOperationType,

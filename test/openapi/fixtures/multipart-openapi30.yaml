@@ -1,0 +1,52 @@
+# File uploads in OpenAPI 3.0: `type: string, format: binary`.
+openapi: 3.0.3
+info: { title: Uploads, version: "1" }
+paths:
+  /documents:
+    post:
+      operationId: createDocument
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required: [file, title]
+              properties:
+                file: { type: string, format: binary, description: The scan }
+                title: { type: string }
+                pages: { type: integer }
+                tags: { type: array, items: { type: string } }
+                extra: { type: array, items: { type: string, format: binary } }
+                meta:
+                  type: object
+                  properties: { by: { type: string, nullable: true } }
+                logo: { type: string, format: binary }
+                avatar: { type: string, format: binary }
+                layout: { type: object, properties: { a: { type: integer } } }
+                grid:
+                  type: array
+                  items: { type: array, items: { type: string } }
+            encoding:
+              # Generators write a style for every field; 3.0 ignores it here.
+              file: { style: form }
+              logo: { contentType: image/png }
+              avatar: { contentType: "image/png, image/jpeg" }
+              layout: { contentType: application/xml }
+      responses: {}
+  /signed:
+    post:
+      operationId: createSigned
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required: [file]
+              properties: { file: { type: string, format: binary } }
+            encoding:
+              file:
+                headers:
+                  X-Signature: { required: true, schema: { type: string } }
+      responses: {}

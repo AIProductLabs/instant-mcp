@@ -211,6 +211,7 @@ describe("the schema and the loader agree", () => {
       http: {
         timeoutMs: 300000,
         maxResponseBytes: 1,
+        maxUploadBytes: 1,
         allowPrivateNetwork: true,
       },
     }),
@@ -414,6 +415,9 @@ describe("the schema and the loader agree", () => {
     "a timeout of zero": base({ http: { timeoutMs: 0 } }),
     "a timeout over the limit": base({ http: { timeoutMs: 300001 } }),
     "a fractional timeout": base({ http: { timeoutMs: 1.5 } }),
+    "maxUploadBytes over the limit": base({
+      http: { maxUploadBytes: 104857601 },
+    }),
     "maxResponseBytes over the limit": base({
       http: { maxResponseBytes: 104857601 },
     }),

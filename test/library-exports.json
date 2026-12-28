@@ -39,6 +39,7 @@
     "ExposedTool",
     "GraphqlApiSettings",
     "FormField",
+    "FormPart",
     "GraphqlInputSchema",
     "GraphqlOperation",
     "GraphqlOperationType",

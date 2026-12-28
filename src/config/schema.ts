@@ -24,6 +24,9 @@ export const DEFAULT_TIMEOUT_MS = 30_000;
 export const MAX_TIMEOUT_MS = 300_000;
 export const DEFAULT_MAX_RESPONSE_BYTES = 5 * 1024 * 1024;
 export const MAX_RESPONSE_BYTES_LIMIT = 100 * 1024 * 1024;
+/** `http.maxUploadBytes` when it is absent. A file passes through the agent's context. */
+export const DEFAULT_MAX_UPLOAD_BYTES = 1024 * 1024;
+export const MAX_UPLOAD_BYTES_LIMIT = 100 * 1024 * 1024;
 /** The highest `http.maxCallsPerMinute`. */
 const MAX_CALLS_PER_MINUTE_LIMIT = 10_000;
 
@@ -878,6 +881,11 @@ const http = z
       .default(DEFAULT_MAX_RESPONSE_BYTES)
       .describe(
         "Largest upstream response body returned to the agent, in bytes. A longer body is cut off.",
+      ),
+    maxUploadBytes: positiveInt(MAX_UPLOAD_BYTES_LIMIT, "bytes")
+      .optional()
+      .describe(
+        "Largest multipart/form-data body a tool sends, in bytes: files, fields and part headers together. A call above it is refused and nothing is sent. Default: 1048576 (1 MiB).",
       ),
     maxCallsPerMinute: positiveInt(MAX_CALLS_PER_MINUTE_LIMIT, "calls")
       .optional()
@@ -2372,6 +2380,8 @@ function places(
 export interface HttpSettings {
   readonly timeoutMs: number;
   readonly maxResponseBytes: number;
+  /** Largest multipart body sent. Absent: 1 MiB. */
+  readonly maxUploadBytes?: number | undefined;
   /** Most calls in any 60 seconds. Absent: no limit. */
   readonly maxCallsPerMinute?: number | undefined;
   readonly allowPrivateNetwork: boolean;
