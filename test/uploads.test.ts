@@ -854,7 +854,7 @@ describe("file uploads: what the description says", () => {
     ["then", { if: { required: ["f"] }, then: { properties: { f: str } } }],
     ["if", { if: { properties: { f: str } }, then: { required: ["g"] } }],
     ["not", { not: { properties: { f: { const: "" } }, required: ["f"] } }],
-    ["not in allOf", { not: { allOf: [{ properties: { f: {} } }] } }],
+    ["not in allOf", { not: { allOf: [{ properties: { f: str } }] } }],
     [
       "dependentSchemas",
       { dependentSchemas: { f: { properties: { f: binary } } } },
@@ -874,6 +874,137 @@ describe("file uploads: what the description says", () => {
       ]),
     ).toEqual([true, false]);
   });
+
+  const rules = (more: Record<string, Json>): Json => ({
+    type: "object",
+    properties: { f: binary, g: str, h: str },
+    ...more,
+  });
+  const f = text("a");
+  const special: Json = { properties: { f: { const: "special" } } };
+
+  it("keeps what patterns say of the other fields", () => {
+    const body = rules({
+      patternProperties: {
+        "^g$": { enum: ["safe"] },
+        "^[fh]": { maxLength: 1 },
+      },
+    });
+    expect(
+      accepts(body, [
+        { f, g: "safe", h: "x" },
+        { f, g: "invalid" },
+        { f, h: "xx" },
+        { f, g2: "x" },
+        { f, hh: "x" },
+      ]),
+    ).toEqual([true, false, false, false, false]);
+  });
+
+  it("keeps a pattern beside a field whose name has special characters", () => {
+    const body: Json = {
+      type: "object",
+      properties: { "f.[0]": binary, "fx[0]": str },
+      patternProperties: { "0": { const: "x" } },
+    };
+    expect(
+      accepts(body, [
+        { "f.[0]": f, "fx[0]": "x" },
+        { "f.[0]": f, "fx[0]": "y" },
+      ]),
+    ).toEqual([true, false]);
+  });
+
+  it("keeps additionalProperties for the other fields", () => {
+    const body: Json = {
+      allOf: [
+        { type: "object", properties: { f: binary, g: str } },
+        { additionalProperties: { const: "x" } },
+      ],
+    };
+    expect(
+      accepts(body, [
+        { f, g: "x" },
+        { f, g: "y" },
+      ]),
+    ).toEqual([true, false]);
+  });
+
+  it.each<[string, Json]>([
+    ["properties", special],
+    ["allOf", { allOf: [special] }],
+    ["anyOf", { anyOf: [special, { required: ["h"] }] }],
+    ["not", { not: { not: special } }],
+    ["patternProperties", { patternProperties: { "^f": { const: "" } } }],
+    ["additionalProperties", { additionalProperties: { const: "" } }],
+  ])(
+    "drops an if that depends on a file through %s, as a whole",
+    (_name, test) => {
+      const body = rules({
+        if: test,
+        then: { required: ["g"] },
+        else: { required: ["h"] },
+      });
+      expect(accepts(body, [{ f }, { f, g: "x" }, { f, h: "x" }])).toEqual([
+        true,
+        true,
+        true,
+      ]);
+    },
+  );
+
+  it("keeps the rest of a then that also describes a file", () => {
+    const body = rules({
+      if: { required: ["g"] },
+      then: { properties: { f: binary, h: { const: "x" } }, required: ["h"] },
+    });
+    expect(
+      accepts(body, [{ f }, { f, g: "x" }, { f, g: "x", h: "x" }]),
+    ).toEqual([true, false, true]);
+  });
+
+  it("does not make two alternatives hold where one did", () => {
+    const body = rules({
+      oneOf: [
+        { not: special },
+        { if: special, then: { required: ["g"] }, else: false },
+      ],
+    });
+    expect(accepts(body, [{ f }])).toEqual([true]);
+  });
+
+  it.each<[string, Json, boolean]>([
+    ["an if", rules({ if: special, then: { required: ["g"] } }), true],
+    ["a not", rules({ not: special }), true],
+    ["a pattern", rules({ patternProperties: { f: str } }), true],
+    [
+      "a not in the field",
+      rules({
+        properties: {
+          f: { type: "array", items: binary, not: { maxItems: 1 } },
+        },
+      }),
+      true,
+    ],
+    [
+      "an if on another field",
+      rules({ if: { required: ["f"] }, then: { required: ["g"] } }),
+      false,
+    ],
+    [
+      "a described field",
+      rules({ if: { properties: { f: { description: "d" } } }, then: true }),
+      false,
+    ],
+  ])(
+    "warns of %s that is not checked, when it is about a file",
+    (_name, body, warned) => {
+      const { warnings } = load({ [MULTIPART]: { schema: body } });
+      expect(warnings).toHaveLength(warned ? 1 : 0);
+      if (warned)
+        expect(warnings[0]?.message).toContain('"f" takes a file, and what');
+    },
+  );
 
   it("keeps the conditions that do not describe a file", () => {
     const body: Json = {

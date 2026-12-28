@@ -24,6 +24,8 @@ export interface Narrowed {
   readonly schema: JsonSchema;
   /** An alternative other than null was removed. */
   readonly lossy: boolean;
+  /** A condition around a file was removed. */
+  readonly unchecked?: boolean;
 }
 
 /** What differs between the versions of the specification for multipart. */
@@ -224,50 +226,130 @@ function mergeItems(schema: JsonSchema, untypedIsFile: boolean): JsonSchema {
 
 const CONDITIONS = ["not", "if", "then", "else"] as const;
 
-/** Whether a body schema or a condition in it describes one of the fields. */
-function describes(schema: unknown, fields: ReadonlySet<string>): boolean {
+/**
+ * The fields a condition may describe by the string they no longer are.
+ * Whether a pattern matches a name is not tried here: the description is
+ * untrusted, and a pattern can take forever. It counts as one that does.
+ */
+function described(schema: unknown, files: ReadonlySet<string>): string[] {
   if (Array.isArray(schema))
-    return schema.some((item) => describes(item, fields));
-  if (!isObject(schema)) return false;
-  return (
-    (isObject(schema["properties"]) &&
-      Object.keys(schema["properties"]).some((name) => fields.has(name))) ||
-    [...COMPOSITION, ...CONDITIONS].some((key) =>
-      describes(schema[key], fields),
-    ) ||
-    (isObject(schema["dependentSchemas"]) &&
-      describes(Object.values(schema["dependentSchemas"]), fields))
+    return schema.flatMap((item) => described(item, files));
+  if (!isObject(schema)) return [];
+  if (has(schema, ["patternProperties", "const", "enum"])) return [...files];
+  const own = isObject(schema["properties"]) ? schema["properties"] : {};
+  const rest = ["additionalProperties", "unevaluatedProperties"].some((key) =>
+    isObject(schema[key]),
   );
+  return [
+    ...[...files].filter((name) =>
+      Object.hasOwn(own, name) ? describesValue(own[name] as JsonSchema) : rest,
+    ),
+    ...[...COMPOSITION, ...CONDITIONS].flatMap((key) =>
+      described(schema[key], files),
+    ),
+    ...(isObject(schema["dependentSchemas"])
+      ? described(Object.values(schema["dependentSchemas"]), files)
+      : []),
+  ];
+}
+
+/** False for a schema that means the same for a string and for a file. */
+function describesValue(schema: JsonSchema): boolean {
+  return typeof schema !== "boolean" && !isBare(schema);
 }
 
 /**
  * The body schema without what it says of the fields that take files outside
- * of their own declarations. That describes a string, and would refuse the
- * object that a file is.
+ * of their own declarations, and the fields that this was said of. It
+ * describes a string, and would refuse the object that a file is.
+ *
+ * What is left accepts whatever the whole did. So a rule is only taken out
+ * where it is a requirement; a condition that depends on a file goes as a
+ * whole, since one with less in it would hold more often.
  */
-export function withoutFileConditions(
+export function withoutFileRules(
   schema: JsonSchema,
   files: ReadonlySet<string>,
-): JsonSchema {
+): { readonly schema: JsonSchema; readonly unchecked: ReadonlySet<string> } {
+  const unchecked = new Set<string>();
+  let losses = 0;
+  const lose = (names: Iterable<string>): boolean => {
+    const before = losses;
+    for (const name of names) {
+      unchecked.add(name);
+      losses++;
+    }
+    return losses > before;
+  };
+  const names = [...files]
+    .map((name) => name.replace(/[\\^$.*+?()[\]{}|/]/g, "\\$&"))
+    .join("|");
   const visit = (part: JsonSchema, condition: boolean): JsonSchema => {
     if (typeof part === "boolean") return part;
     const out: Record<string, unknown> = { ...part };
-    // The names are limited to the fields, which have schemas of their own.
-    delete out["patternProperties"];
-    for (const key of ["additionalProperties", "unevaluatedProperties"])
-      if (isObject(out[key])) Reflect.deleteProperty(out, key);
-    if (condition && isObject(part["properties"]))
-      out["properties"] = Object.fromEntries(
-        Object.entries(part["properties"]).filter(([name]) => !files.has(name)),
+    const own = isObject(part["properties"]) ? part["properties"] : {};
+    const patterns = isObject(part["patternProperties"]);
+    if (patterns) {
+      lose(files);
+      out["patternProperties"] = Object.fromEntries(
+        Object.entries(part["patternProperties"] as SchemaObject).map(
+          ([pattern, value]) => [
+            `^(?!(?:${names})$)(?=[\\s\\S]*?(?:${pattern}))`,
+            value,
+          ],
+        ),
       );
-    for (const key of COMPOSITION)
-      if (Array.isArray(part[key]))
-        out[key] = (part[key] as JsonSchema[]).map((item) =>
-          visit(item, condition),
-        );
-    if (describes(part["not"], files)) delete out["not"];
-    for (const key of ["if", "then", "else"])
-      if (isObject(part[key])) out[key] = visit(part[key] as JsonSchema, true);
+    }
+    // A name in `properties` is not one of the others.
+    const exempt = ["additionalProperties", "unevaluatedProperties"].some(
+      (key) => isObject(part[key]) || (patterns && part[key] === false),
+    )
+      ? [...files].filter((name) => !Object.hasOwn(own, name))
+      : [];
+    lose(exempt);
+    const replaced = condition
+      ? [...files].filter(
+          (name) =>
+            Object.hasOwn(own, name) && describesValue(own[name] as JsonSchema),
+        )
+      : [];
+    lose(replaced);
+    if (exempt.length + replaced.length > 0)
+      out["properties"] = {
+        ...own,
+        ...Object.fromEntries(
+          [...exempt, ...replaced].map((name) => [name, true]),
+        ),
+      };
+
+    const start = losses;
+    const allOf = Array.isArray(part["allOf"])
+      ? (part["allOf"] as JsonSchema[]).map((item) => visit(item, condition))
+      : [];
+    for (const key of ALTERNATIVES) {
+      const list = part[key];
+      if (!Array.isArray(list)) continue;
+      if (condition) {
+        if (lose(described(list, files))) Reflect.deleteProperty(out, key);
+        continue;
+      }
+      const before = losses;
+      const read = (list as JsonSchema[]).map((item) => visit(item, false));
+      if (key === "oneOf" && losses > before) {
+        // With less in them, more than one of them can hold.
+        delete out["oneOf"];
+        allOf.push({ anyOf: read });
+      } else out[key] = read;
+    }
+    if (allOf.length > 0) out["allOf"] = allOf;
+    if (lose(described(part["not"], files))) delete out["not"];
+    if (lose(described(part["if"], files)))
+      for (const key of ["if", "then", "else"])
+        Reflect.deleteProperty(out, key);
+    else
+      for (const key of ["then", "else"])
+        if (isObject(part[key]))
+          out[key] = visit(part[key] as JsonSchema, true);
     if (isObject(part["dependentSchemas"]))
       out["dependentSchemas"] = Object.fromEntries(
         Object.entries(part["dependentSchemas"]).map(([name, item]) => [
@@ -275,9 +357,14 @@ export function withoutFileConditions(
           visit(item as JsonSchema, true),
         ]),
       );
+    // What was taken out may have been what evaluated another field.
+    if (losses > start) delete out["unevaluatedProperties"];
     return out;
   };
-  return files.size === 0 ? schema : visit(schema, false);
+  return {
+    schema: files.size === 0 ? schema : visit(schema, false),
+    unchecked,
+  };
 }
 
 /**
@@ -415,6 +502,7 @@ const NONE: Kinds = { text: false, fileTypes: [] };
 export class PartReader {
   private kinds = NONE;
   private lossy = false;
+  private unchecked = false;
   /** How many schemas were read as files. */
   private files = 0;
   /** A `contentMediaType` that cannot be sent. */
@@ -446,11 +534,12 @@ export class PartReader {
    */
   narrow(schema: JsonSchema): Narrowed | undefined {
     this.lossy = false;
+    this.unchecked = false;
     const out = this.visit(schema, false, false);
     if (out === undefined) return undefined;
     // A schema that does not say what its values are is kept, for text.
     if (this.kinds === NONE && !this.takeText()) return undefined;
-    return { schema: out, lossy: this.lossy };
+    return { schema: out, lossy: this.lossy, unchecked: this.unchecked };
   }
 
   part(): FormPart {
@@ -622,8 +711,10 @@ export class PartReader {
       out[key] = kept;
     }
     // Around a file these describe the string that it no longer is.
-    if (this.files > files)
+    if (this.files > files && has(out, CONDITIONS)) {
+      this.unchecked = true;
       for (const key of CONDITIONS) Reflect.deleteProperty(out, key);
+    }
     return out;
   }
 

@@ -1,6 +1,7 @@
 // The multipart encoder: whatever an agent passes as a name, a content type
 // or content, the body has exactly the parts that were given, each with its
 // own headers, or the call is refused.
+import { Ajv2020 } from "ajv/dist/2020.js";
 import * as fc from "fast-check";
 import { describe, expect, it } from "vitest";
 import { ArgumentError, ArgumentValidator } from "../../src/executor/index.js";
@@ -280,6 +281,153 @@ describe("file fields: properties", () => {
             ).toMatchObject({ ok: true });
           },
         ),
+      );
+    },
+    TIMEOUT_MS,
+  );
+});
+
+/** Rules of a body for the names given, in conditions, patterns and the rest. */
+const rulesOf = (names: readonly string[]): fc.Arbitrary<Json> =>
+  fc.letrec<{ rule: Json; simple: Json }>((tie) => {
+    const value = fc.constantFrom<Json>(
+      { const: "a" },
+      { enum: ["b"] },
+      { type: "string" },
+      {},
+      false,
+    );
+    const name = fc.constantFrom(...names);
+    const required = name.map((n): Json => ({ required: [n] }));
+    const rule = tie("rule") as fc.Arbitrary<Json>;
+    return {
+      simple: fc.oneof(
+        required,
+        fc.dictionary(name, value, { minKeys: 1 }).map((properties): Json => ({
+          properties,
+        })),
+        fc.tuple(name, value).map(([n, v]): Json => ({
+          patternProperties: { [`^${n}`]: v },
+        })),
+        ...(names.length > 1
+          ? [
+              value.map((v): Json => ({ additionalProperties: v })),
+              value.map((v): Json => ({ unevaluatedProperties: v })),
+            ]
+          : []),
+      ),
+      rule: fc.oneof(
+        { maxDepth: 3, withCrossShrink: true },
+        tie("simple"),
+        rule.map((not): Json => ({ not })),
+        fc.tuple(rule, rule, rule).map(([a, b, c]): Json => ({
+          if: a,
+          then: b,
+          else: c,
+        })),
+        fc
+          .tuple(fc.constantFrom("allOf", "anyOf", "oneOf"), rule, rule)
+          .map(([key, a, b]): Json => ({ [key]: [a, b] })),
+        fc.tuple(name, rule).map(([n, r]): Json => ({
+          dependentSchemas: { [n]: r },
+        })),
+      ),
+    };
+  }).rule;
+
+/** A rule where the body has no declaration in it, only conditions. */
+const bodyRule = (names: readonly string[]): fc.Arbitrary<Json> => {
+  const rule = rulesOf(names);
+  const one = fc.oneof(
+    rule.map((not): Json => ({ not })),
+    fc.tuple(rule, rule, rule).map(([a, b, c]): Json => ({
+      if: a,
+      then: b,
+      else: c,
+    })),
+    fc.constantFrom(...names).map((n): Json => ({
+      patternProperties: { [`^${n}`]: { const: "a" } },
+    })),
+    rule.map((r): Json => ({ dependentSchemas: { g: r } })),
+  );
+  return fc.oneof(
+    one,
+    fc
+      .tuple(fc.constantFrom("allOf", "anyOf", "oneOf"), one, one)
+      .map(([key, a, b]): Json => ({ [key]: [a, b] })),
+  );
+};
+
+describe("rules of a body with a file: properties", () => {
+  const answers = (rule: Json) => {
+    const schema: Json = {
+      ...(rule as Record<string, Json>),
+      type: "object",
+      properties: {
+        f: { type: "string", format: "binary" },
+        g: { type: "string" },
+        h: { type: "string" },
+      },
+    };
+    const operation = normalizeOpenApiDocument({
+      openapi: "3.1.0",
+      info: { title: "t", version: "1" },
+      paths: {
+        "/x": {
+          post: {
+            operationId: "x",
+            requestBody: { content: { "multipart/form-data": { schema } } },
+            responses: {},
+          },
+        },
+      },
+    }).operations[0];
+    if (operation === undefined) throw new Error("not loaded");
+    const original = new Ajv2020({
+      strict: false,
+      validateFormats: false,
+    }).compile(schema);
+    const validator = new ArgumentValidator();
+    const options = [undefined, "a", "b"];
+    return options.flatMap((f) =>
+      options.flatMap((g) =>
+        options.map((h) => {
+          const rest = { ...(g && { g }), ...(h && { h }) };
+          const file = { filename: "a", content: f, encoding: "text" };
+          const body = { ...(f && { f: file }), ...rest };
+          return {
+            described: original({ ...(f && { f }), ...rest }),
+            offered: validator.check(operation, { body }).ok,
+          };
+        }),
+      ),
+    );
+  };
+
+  it(
+    "whatever the description accepts is accepted",
+    async () => {
+      await check(
+        fc.property(bodyRule(["f", "g", "h"]), (rule) => {
+          for (const { described, offered } of answers(rule))
+            if (described) expect(offered).toBe(true);
+        }),
+      );
+    },
+    TIMEOUT_MS,
+  );
+
+  it(
+    "a rule for other fields stays as it is",
+    async () => {
+      await check(
+        fc.property(bodyRule(["g"]), (rule) => {
+          for (const { described, offered } of answers(rule))
+            // A condition with a pattern in it may be about the file.
+            if (!JSON.stringify(rule).includes("patternProperties"))
+              expect(offered).toBe(described);
+            else if (described) expect(offered).toBe(true);
+        }),
       );
     },
     TIMEOUT_MS,

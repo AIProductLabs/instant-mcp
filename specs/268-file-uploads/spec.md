@@ -72,8 +72,9 @@ input schema.
 - **Text is UTF-8.** A `charset` other than that is not converted: a text or JSON field is left out,
   and a file must be given as base64.
 - **`allOf` is read as a whole**: when any part of it says a string is a file, the field is one, and
-  what the others say of the string is dropped. So are conditions (`not`, `if`) around a file, in its
-  field or in the body. `contains` in a list of files is read as a file, and in a tuple with files
+  what the others say of the string is dropped. So are conditions around a file in its
+  field, and in the body what a condition or a pattern says of a file. An `if` that depends on a file
+  is dropped with its `then` and `else`. Each is a warning, and other fields keep their rules. `contains` in a list of files is read as a file, and in a tuple with files
   the field is left out.
 - **A part header the description requires** is not supported, and the field is left out.
 

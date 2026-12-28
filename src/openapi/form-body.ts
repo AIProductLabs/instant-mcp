@@ -11,7 +11,7 @@ import {
   conjuncts,
   mergeDeclarations,
   PartReader,
-  withoutFileConditions,
+  withoutFileRules,
   partTypes,
   type Kinds,
   type MultipartRules,
@@ -271,6 +271,8 @@ class FieldReader {
   readonly reasons = new Map<string, string>();
   /** Fields offered without some kinds of value. */
   readonly lossy = new Set<string>();
+  /** Fields with a condition that was removed around a file. */
+  readonly unchecked = new Set<string>();
   /** The fields that can be sent, found by the last pass. */
   fields = new Set<string>();
   /** The last required field that could not be sent. */
@@ -320,6 +322,7 @@ class FieldReader {
     for (let pass = 0; pass < MAX_PASSES; pass++) {
       this.fields = new Set();
       this.lossy.clear();
+      this.unchecked.clear();
       this.restoreParts(new Map());
       const schema = this.scope(source, known, new Set(), this.fields);
       if (schema === undefined) return undefined;
@@ -381,11 +384,14 @@ class FieldReader {
     if (this.dropped.has(schema)) return undefined;
     const parts = this.saveParts();
     const lossy = [...this.lossy];
+    const unchecked = [...this.unchecked];
     const out = this.readScope(schema, known, outer, offered);
     if (out === undefined) {
       this.restoreParts(parts);
       this.lossy.clear();
       for (const name of lossy) this.lossy.add(name);
+      this.unchecked.clear();
+      for (const name of unchecked) this.unchecked.add(name);
     }
     return out;
   }
@@ -443,6 +449,7 @@ class FieldReader {
             }
             found.add(name);
             if (part.lossy) this.lossy.add(name);
+            if (part.unchecked === true) this.unchecked.add(name);
             return [[name, part.schema]];
           },
         ),
@@ -555,16 +562,26 @@ export function formBody(
       notes[0] ?? "the form body declares no fields",
     );
 
+  const rules = withoutFileRules(
+    read,
+    new Set(
+      fields.filter((f) => f.part?.file !== undefined).map((f) => f.name),
+    ),
+  );
+  for (const { name } of fields)
+    if (reader.unchecked.has(name) || rules.unchecked.has(name))
+      notes.push(
+        `form field ${quote(name)} takes a file, and what the description's conditions or patterns say of it is not checked before the call`,
+      );
   const schema: Record<string, unknown> = {
-    ...(withoutFileConditions(
-      read,
-      new Set(
-        fields.filter((f) => f.part?.file !== undefined).map((f) => f.name),
-      ),
-    ) as SchemaObject),
+    ...(rules.schema as SchemaObject),
     type: "object",
   };
-  if (COMPOSITION.some((key) => Object.hasOwn(schema, key))) {
+  if (
+    COMPOSITION.some((key) => Object.hasOwn(schema, key)) ||
+    // A name that a pattern matches is not an additional one either.
+    (multipart !== undefined && Object.hasOwn(schema, "patternProperties"))
+  ) {
     // `additionalProperties` does not see the properties of `allOf`: it
     // constrains their values, so it is kept, and so is every other keyword.
     // The names alone are limited to the fields.
