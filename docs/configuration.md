@@ -214,9 +214,34 @@ The rules in the table are published as a JSON Schema,
 ### How the allowlist becomes tools
 
 - Each allowlisted operationId must exist in the OpenAPI document. An operationId that is missing (or that was skipped while loading the document) stops startup with an error that names it.
-- An allowlisted operation becomes one MCP tool named after its operationId. Allowlist entries use the operationId exactly as the document writes it. The tool name is the operationId with every character outside `A-Z a-z 0-9 _ - .` replaced by `_`, cut to 128 characters: `repos/list-for-org` becomes the tool `repos_list-for-org`. If two allowlisted operationIds give the same tool name, startup fails with an error naming both; allowlist only one of them, or [give one another name](#choosing-a-tools-name). Its arguments are the operation's path, query, and header parameters, plus `body` for a JSON request body. When two parameters in different locations share a name, both are renamed `<in>.<name>` (for example `path.id` and `query.id`). There is never an argument for the upstream URL or host.
+- An allowlisted operation becomes one MCP tool named after its operationId. Allowlist entries use the operationId exactly as the document writes it. The tool name is the operationId with every character outside `A-Z a-z 0-9 _ - .` replaced by `_`, cut to 128 characters: `repos/list-for-org` becomes the tool `repos_list-for-org`. If two allowlisted operationIds give the same tool name, startup fails with an error naming both; allowlist only one of them, or [give one another name](#choosing-a-tools-name). Its arguments are the operation's path, query, and header parameters, plus `body` for a [request body](#request-bodies). When two parameters in different locations share a name, both are renamed `<in>.<name>` (for example `path.id` and `query.id`). There is never an argument for the upstream URL or host.
 - Write operations (any method other than GET, HEAD, or OPTIONS) are left out unless their entry sets `allowWrite: true`. The same check runs again on every call, so a write cannot be invoked by naming it directly.
 - Tool annotations such as `readOnlyHint` and `destructiveHint` come from the HTTP method. They are hints for clients and do not grant or deny anything.
+
+### Request bodies
+
+A body is sent in one of three forms. When the description offers several, the first in this order is used:
+
+| Media type | Sent as |
+| --- | --- |
+| `application/json` | JSON. |
+| `application/...+json` (`application/merge-patch+json`, `application/vnd.api+json`) | JSON, with the media type the description names. |
+| `application/x-www-form-urlencoded` | A form: the body's properties are its fields. |
+
+How a list or an object becomes form fields is what the description's `encoding` says:
+
+| Value | `encoding` | Sent (before percent-encoding) |
+| --- | --- | --- |
+| A list | none, or `style: form` | `ids=1&ids=2` |
+| A list | `explode: false` | `ids=1,2` |
+| An object | `style: form` | `w=3&h=4` |
+| An object | `style: form`, `explode: false` | `size=w,3,h,4` |
+| An object | `style: deepObject` | `size[w]=3&size[h]=4` |
+
+- **What cannot be sent is not guessed.** These have no defined form: an object without a `style` or `explode`; a list or an object inside a list or an object; `deepObject` for a list, for a plain value, or with `explode: false`; any other style; an `encoding` with only a `contentType` other than `text/plain`. An optional field is left out of the tool, with a warning that names it (`ignored-request-body`); an operation that requires one is skipped (`unsupported-construct`). Where a field takes several kinds of value, the ones that can be written stay. Where a body has alternatives (`anyOf`, `oneOf`), one that requires such a field is removed and the others stay.
+- **Only the fields the description declares are sent**, also when its schema allows others.
+- **Some values are refused in a call** (`invalid-arguments`, nothing is sent), because the API would read something else: null, an empty list, an empty object, a comma inside a comma-separated value, and an object key that is empty, contains `[` or `]`, or is the name of another field, also one that was left out.
+- **Not supported**: multipart forms, file uploads, XML and other types. An optional body is left out and an operation that requires one is skipped, each with a warning.
 
 ### Operations without an operationId
 
@@ -446,7 +471,8 @@ mutation CreateIssue($input: IssueCreateInput!) {
 | Path, query and header parameters (`type`, `format`, `items`, `enum`, ...) | The same parameter with those keywords as its schema. |
 | `collectionFormat: csv` (the default) | Values joined with commas. |
 | `collectionFormat: multi` (query only) | The name repeated once per value. |
-| An `in: body` parameter | The JSON request body, with its `schema`. With no `consumes`, the body is JSON. |
+| An `in: body` parameter | The JSON request body, with its `schema`, sent as `application/json` or the `+json` type in `consumes`. With no `consumes`, the body is JSON. |
+| `in: formData` parameters | A [form body](#request-bodies) with one field each, when `consumes` has `application/x-www-form-urlencoded` or is absent. `collectionFormat` `csv` joins values with commas and `multi` repeats the name. |
 | `definitions` and `#/definitions/...` references | Schemas, inlined as for OpenAPI 3. |
 | `securityDefinitions` (`apiKey`, `basic`, `oauth2`) | What `init` and `serve --api` read to propose a credential. `flow: application` is the client credentials flow. |
 | `produces` | Not used: the runtime sets `Accept` itself, as for OpenAPI 3. |
@@ -454,8 +480,9 @@ mutation CreateIssue($input: IssueCreateInput!) {
 What cannot be sent is not guessed. Each case is reported by `validate` as a warning:
 
 - **`collectionFormat` `ssv`, `tsv` or `pipes`**: an optional parameter is left out of the tool; an operation that requires it is skipped (`unsupported-parameter-style`).
-- **Form bodies and file uploads (`in: formData`)**: optional form fields are left out (`ignored-request-body`); an operation with a required one is skipped (`unsupported-construct`).
-- **XML and other non-JSON bodies** (`consumes` without `application/json`): an optional body is left out; an operation that requires it is skipped.
+- **A form field with one of those formats, or a list of lists**: left out when it is optional (`ignored-request-body`); an operation that requires it is skipped (`unsupported-construct`).
+- **File uploads (`type: file`) and multipart forms** (`consumes` with `multipart/form-data` and not `application/x-www-form-urlencoded`): an optional file or form is left out; an operation that requires one is skipped.
+- **XML and other non-JSON bodies** (an `in: body` parameter, and `consumes` without a JSON type): an optional body is left out; an operation that requires it is skipped.
 - **Operations without an `operationId`**, which many Swagger 2.0 documents have, get [an id made from the method and path](#operations-without-an-operationid), as for OpenAPI 3.
 
 ## Google Discovery documents
@@ -527,7 +554,7 @@ So to see `weather` in a client's list, name the entry: `instant-mcp install <cl
 
 ## How upstream requests are made
 
-- Every request goes to `api.baseUrl` plus the operation's path template. Tool arguments fill in path, query, and header parameters and the JSON body; they cannot change the scheme, host, port, or base path. Path values containing `/`, `\`, or `..` are rejected, also when percent-encoded (`%2f`, `%5c`, `%2e%2e`, `%252f`).
+- Every request goes to `api.baseUrl` plus the operation's path template. Tool arguments fill in path, query, and header parameters and the body; they cannot change the scheme, host, port, or base path. Path values containing `/`, `\`, or `..` are rejected, also when percent-encoded (`%2f`, `%5c`, `%2e%2e`, `%252f`).
 - `http.timeoutMs` covers the whole exchange, including reading the body. A body longer than `http.maxResponseBytes` is cut off and the tool result says so.
 - Before connecting, the runtime resolves the host name and refuses private, loopback, link-local, cloud-metadata, and other reserved addresses unless `http.allowPrivateNetwork` is `true`. This is checked for every connection, including after a redirect.
 - Redirects are followed (at most 5) only when they stay on the same origin and under the base path. Any other redirect is refused.
