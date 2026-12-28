@@ -4,6 +4,11 @@
 // holds as a value is collected first and looked for there.
 
 import { isObject, type Json, type JsonObject } from "../openapi/refs.js";
+import {
+  sanitizeLine,
+  sanitizeText,
+  withoutHiddenChars,
+} from "../openapi/sanitize.js";
 import { parseExample } from "./infer.js";
 import {
   decoded,
@@ -14,6 +19,7 @@ import {
   splitPairs,
   splitUrl,
 } from "./text.js";
+import { ValueSet } from "./value-set.js";
 
 export const REMOVED = "[removed]";
 const VARIABLE = /\{\{[^{}]*\}\}/g;
@@ -93,6 +99,10 @@ const SCHEME =
 /** Values of a credential's name that hold none. */
 const NO_VALUE = /^(?:true|false|null|none|undefined)$/i;
 
+/** A value as a name or a summary shows it: no hidden character, single spaces. */
+const shown = (value: string): string =>
+  withoutHiddenChars(value).replace(/\s+/g, " ").trim();
+
 /** Every piece of a value that could be quoted elsewhere on its own. */
 function pieces(value: string): string[] {
   const whole = value.replace(VARIABLE, " ").trim();
@@ -113,83 +123,14 @@ function basicPair(value: string): string | undefined {
 const attributes = (value: string): string[] =>
   [...value.matchAll(/=\s*"?([^",;\s]+)/g)].map((match) => match[1] ?? "");
 
-const SHORTEST = 4;
-/** A value this long is found inside a longer word too. */
-const LONG = 12;
-const WORD = /[A-Za-z0-9]/;
-
-/** True when a short value stands alone: `rex` is not in `trex`. */
-function standsAlone(text: string, index: number, value: string): boolean {
-  const end = index + value.length;
-  return (
-    value.length >= LONG ||
-    !(
-      (WORD.test(value[0] ?? "") && WORD.test(text[index - 1] ?? "")) ||
-      (WORD.test(value.at(-1) ?? "") && WORD.test(text[end] ?? ""))
-    )
-  );
-}
-
 /** Headers whose value is a media type. */
 const MEDIA_TYPE_HEADER = /^(?:accept|content-type)$/i;
 
-/** Finds any of many values in a text, in one pass over the text. */
-class ValueSet {
-  /**
-   * By their first characters, then by length: the work at one position does
-   * not grow with the number of values, though many start with `http`.
-   */
-  private readonly byStart = new Map<string, Map<number, Set<string>>>();
-
-  add(value: string): void {
-    if (value.length < SHORTEST) return;
-    const start = value.slice(0, SHORTEST);
-    let lengths = this.byStart.get(start);
-    if (lengths === undefined) this.byStart.set(start, (lengths = new Map()));
-    const known = lengths.get(value.length);
-    if (known === undefined) lengths.set(value.length, new Set([value]));
-    else known.add(value);
-  }
-
-  /** The length of the longest value at this position, or 0. */
-  private at(text: string, index: number): number {
-    let longest = 0;
-    const lengths = this.byStart.get(text.slice(index, index + SHORTEST));
-    for (const [length, values] of lengths ?? []) {
-      if (length <= longest || index + length > text.length) continue;
-      const found = text.slice(index, index + length);
-      if (values.has(found) && standsAlone(text, index, found))
-        longest = length;
-    }
-    return longest;
-  }
-
-  within(text: string): boolean {
-    for (let i = 0; i < text.length; i++) if (this.at(text, i) > 0) return true;
-    return false;
-  }
-
-  remove(text: string): string {
-    let out = "";
-    let from = 0;
-    for (let i = 0; i < text.length;) {
-      const length = this.at(text, i);
-      if (length === 0) i++;
-      else {
-        out += text.slice(from, i) + REMOVED;
-        i += length;
-        from = i;
-      }
-    }
-    return out + text.slice(from);
-  }
-}
-
 export class Secrets {
   /** Looked for in prose, where removing a harmless word costs little. */
-  private readonly inText = new ValueSet();
+  private readonly inText = new ValueSet(REMOVED);
   /** Looked for in names and paths too, where a removal changes the request. */
-  private readonly inNames = new ValueSet();
+  private readonly inNames = new ValueSet(REMOVED);
 
   constructor(collection: Json) {
     this.collect(collection);
@@ -204,7 +145,7 @@ export class Secrets {
     const whole = String(value);
     if (whole.includes("://")) this.addUrl(whole);
     const secret = credential || isCredentialName(name);
-    const parts = pieces(whole);
+    const parts = [...new Set([whole, shown(whole)])].flatMap(pieces);
     if (secret) {
       const pair = basicPair(whole);
       if (pair !== undefined) this.addLogin(pair);
@@ -214,7 +155,12 @@ export class Secrets {
         for (const piece of pieces(attribute)) parts.push(piece);
     }
     for (const part of parts)
-      for (const piece of new Set([part, decoded(part), decodedField(part)])) {
+      for (const piece of new Set(
+        [part, decoded(part), decodedField(part)].flatMap((written) => [
+          written,
+          shown(written),
+        ]),
+      )) {
         const random = /[0-9]/.test(piece) && /[A-Za-z]/.test(piece);
         const spaced = /\s/.test(piece);
         if (secret || (piece.length >= 8 && !spaced)) this.inText.add(piece);
@@ -225,8 +171,10 @@ export class Secrets {
 
   /** A short username is a word such as `admin`, which a path may have. */
   private addUsername(name: string): void {
-    this.inText.add(name);
-    if (name.length >= 8) this.inNames.add(name);
+    for (const written of new Set([name, shown(name)])) {
+      this.inText.add(written);
+      if (written.length >= 8) this.inNames.add(written);
+    }
   }
 
   private addLogin(pair: string): void {
@@ -346,26 +294,62 @@ export class Secrets {
     }
   }
 
-  /** Prose without the values the collection holds, and without random runs. */
-  clean(text: string): string {
-    return this.inText
+  /** Without the values the collection holds, and without random runs. */
+  private readonly clean = (text: string): string =>
+    this.inText
       .remove(text)
       .replace(UUID, REMOVED)
       .replace(RANDOM_RUN, REMOVED);
+
+  /**
+   * Text as it is written down. Taking out a hidden character can put a secret
+   * together, so what is searched last is what remains without them. No text
+   * is given out in another way.
+   */
+  private static written(
+    value: string,
+    max: number,
+    clean: (text: string) => string,
+    sanitize: typeof sanitizeText,
+  ): string | undefined {
+    const plain = sanitize(clean(value), Infinity);
+    return plain === undefined ? undefined : sanitize(clean(plain), max);
   }
 
-  /** A host without what may be a secret. A word of prose is not one there. */
-  cleanHost(host: string): string {
-    return this.inNames.remove(host).replace(RANDOM_RUN, REMOVED);
+  /** Prose of several lines. */
+  prose(value: string, max: number): string | undefined {
+    return Secrets.written(value, max, this.clean, sanitizeText);
+  }
+
+  /** Prose on one line. */
+  line(value: string, max: number): string | undefined {
+    return Secrets.written(value, max, this.clean, sanitizeLine);
+  }
+
+  /** A host. What is only a word of prose is no secret there. */
+  host(value: string, max: number): string | undefined {
+    const clean = (text: string) =>
+      this.inNames.remove(text).replace(RANDOM_RUN, REMOVED);
+    return Secrets.written(value, max, clean, sanitizeLine);
+  }
+
+  /**
+   * True when a name made from clean words holds a value all the same. Such a
+   * name may be long and have a digit, which does not make it random.
+   */
+  joins(name: string): boolean {
+    return this.inNames.within(name);
   }
 
   /** True when a name or a path segment holds a value that may be a secret. */
   within(name: string): boolean {
-    return [name, decoded(name)].some(
-      (written) =>
-        written.search(RANDOM_RUN) !== -1 ||
-        written.search(UUID) !== -1 ||
-        this.inNames.within(written),
-    );
+    return [name, decoded(name)]
+      .flatMap((written) => [written, withoutHiddenChars(written)])
+      .some(
+        (written) =>
+          written.search(RANDOM_RUN) !== -1 ||
+          written.search(UUID) !== -1 ||
+          this.inNames.within(written),
+      );
   }
 }

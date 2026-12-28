@@ -61,6 +61,8 @@ Open `openapi.yaml` and correct what was guessed. Each guess is marked `x-inferr
 
 - **Types.** `limit=10` became `number`. A field whose example was empty accepts anything.
 - **What is required.** Add `required: true` to a parameter, or a `required` list to a body.
+- **Path parameters.** Requests that call the same path `/pets/:petId` and `/pets/:id` get one name.
+  The command lists each one it renamed.
 - **Operation ids.** They come from the requests' names. Change them now: a configuration names them.
 - **Text.** Names and descriptions are shown to the agent. Values saved in the collection are removed
   from them, as `[removed]`, but a secret written only in a description may be left.

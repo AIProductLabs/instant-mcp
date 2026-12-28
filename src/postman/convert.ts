@@ -12,8 +12,6 @@ import {
   hasUnsafeNameChars,
   MAX_DESCRIPTION_LENGTH,
   MAX_SUMMARY_LENGTH,
-  sanitizeLine,
-  sanitizeText,
 } from "../openapi/sanitize.js";
 import {
   DEFAULT_MAX_OPERATIONS,
@@ -243,14 +241,14 @@ class RequestConverter {
 
   private line(value: Json | undefined, max: number): string | undefined {
     return typeof value === "string"
-      ? sanitizeLine(this.secrets.clean(value), max)
+      ? this.secrets.line(value, max)
       : undefined;
   }
 
   description(value: Json | undefined): string | undefined {
     const content = isObject(value) ? value["content"] : value;
     return typeof content === "string"
-      ? sanitizeText(this.secrets.clean(content), MAX_DESCRIPTION_LENGTH)
+      ? this.secrets.prose(content, MAX_DESCRIPTION_LENGTH)
       : undefined;
   }
 
@@ -275,7 +273,11 @@ class RequestConverter {
       let name = names.get(key);
       if (name === undefined) {
         const base = parameterName(
-          this.secrets.within(wanted) ? "value" : wanted,
+          // Leaving characters out can put a secret together too.
+          this.secrets.within(wanted) ||
+            this.secrets.within(parameterName(wanted))
+            ? "value"
+            : wanted,
         );
         name = base;
         for (let n = next.get(base) ?? 2; used.has(name); n++) {
@@ -560,6 +562,79 @@ function idFromName(name: string | undefined): string | undefined {
   return /^[a-z]/.test(id) && id.length <= MAX_ID_LENGTH ? id : undefined;
 }
 
+const VARIABLE = /\{([^{}]*)\}/g;
+/** Two templates that differ in the names of their variables are one path. */
+const shapeOf = (template: string): string => template.replace(VARIABLE, "{}");
+const variablesOf = (template: string): string[] =>
+  [...template.matchAll(VARIABLE)].map((match) => match[1] ?? "");
+
+interface Placed {
+  readonly template: string;
+  readonly operation: JsonObject;
+}
+
+/**
+ * Gives the requests to one path one template, as OpenAPI requires: `/a/{id}`
+ * and `/a/{key}` cannot both be in a document. The names are those of the
+ * first request that has a different one in each place.
+ */
+function sharePaths<T extends Placed>(
+  operations: readonly T[],
+): (T & { readonly note?: string })[] {
+  const templates = new Map<string, Set<string>>();
+  for (const { template } of operations) {
+    const shape = shapeOf(template);
+    const known = templates.get(shape);
+    if (known === undefined) templates.set(shape, new Set([template]));
+    else known.add(template);
+  }
+  const shared = new Map<string, string>();
+  for (const [shape, known] of templates) {
+    const [first = ""] = known;
+    // When none has, two that repeat a name in different places are left:
+    // each place then gets a name of its own.
+    const distinct = [...known].find((template) => {
+      const names = variablesOf(template);
+      return new Set(names).size === names.length;
+    });
+    let place = 0;
+    shared.set(
+      shape,
+      known.size === 1
+        ? first
+        : (distinct ?? shape.replace(/\{\}/g, () => `{value_${++place}}`)),
+    );
+  }
+  return operations.map((entry) => {
+    const { template, operation } = entry;
+    const common = shared.get(shapeOf(template)) ?? template;
+    if (common === template) return entry;
+    const own = variablesOf(template);
+    const parameters = operation["parameters"] as JsonObject[];
+    const inPath = new Map(
+      parameters
+        .filter((it) => it["in"] === "path")
+        .map((it) => [it["name"], it]),
+    );
+    const names = variablesOf(common);
+    const changes = names.flatMap((name, i) =>
+      name === own[i] ? [] : [`${own[i]} is ${name}`],
+    );
+    return {
+      ...entry,
+      template: common,
+      operation: {
+        ...operation,
+        parameters: [
+          ...names.map((name, i) => ({ ...inPath.get(own[i] ?? ""), name })),
+          ...parameters.filter((it) => it["in"] !== "path"),
+        ],
+      },
+      note: `its path parameters have the names another request to the same path gives them: ${changes.join(", ")}`,
+    };
+  });
+}
+
 /**
  * Converts a collection. With `hosts`, only the requests to those hosts are
  * taken. Without, all must go to one: a document describes one API, and a
@@ -573,11 +648,9 @@ export function convertCollection(
   const tally: Tally = { scripts: 0, authBlocks: 0 };
   const found = requests(root, tally);
   const label = (value: string): string =>
-    sanitizeLine(secrets.clean(value), 120) ?? "(no name)";
+    secrets.line(value, 120) ?? "(no name)";
   const hostLabel = (host: string): string =>
-    host === ""
-      ? "(no host)"
-      : (sanitizeLine(secrets.cleanHost(host), 120) ?? "(no host)");
+    host === "" ? "(no host)" : (secrets.host(host, 120) ?? "(no host)");
 
   const addressed = found.map((entry) => ({
     ...entry,
@@ -618,6 +691,7 @@ export function convertCollection(
     method: HttpMethod;
     template: string;
     operation: JsonObject;
+    request: string;
     id: string | undefined;
   }[] = [];
   for (const entry of addressed) {
@@ -646,8 +720,7 @@ export function convertCollection(
       skip(result);
       continue;
     }
-    // Two templates that differ in the names of their variables are one path.
-    const same = `${method} ${result.template.replace(/\{[^{}]*\}/g, "{}")}`;
+    const same = `${method} ${shapeOf(result.template)}`;
     const first = taken.get(same);
     if (first !== undefined) {
       skip(`it has the method and path of "${first}", which was imported`);
@@ -657,11 +730,14 @@ export function convertCollection(
     dropped.push(...converter.dropped);
     check.push(...converter.check);
     hosts.add(hostLabel(address.host));
+    const id = idFromName(result.operation["summary"] as string | undefined);
     operations.push({
       method: method as HttpMethod,
       template: result.template,
       operation: result.operation,
-      id: idFromName(result.operation["summary"] as string | undefined),
+      request,
+      // `hun'ter` is the id `hunter`.
+      id: id !== undefined && secrets.joins(id) ? undefined : id,
     });
   }
   if (operations.length === 0)
@@ -681,7 +757,10 @@ export function convertCollection(
   for (const { id } of operations)
     if (id !== undefined) uses.set(id, (uses.get(id) ?? 0) + 1);
   const paths = new Map<string, Record<string, Json>>();
-  for (const { method, template, operation, id } of operations) {
+  for (const renamed of sharePaths(operations)) {
+    const { method, template, operation, id } = renamed;
+    if (renamed.note !== undefined)
+      check.push({ request: renamed.request, reason: renamed.note });
     const item = paths.get(template) ?? {};
     paths.set(template, item);
     item[method.toLowerCase()] = {

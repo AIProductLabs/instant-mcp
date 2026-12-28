@@ -42,7 +42,8 @@ Earlier work: [209-more-sources](../209-more-sources/spec.md) ("The other source
 - **FR-002**: A script MUST NOT be run or copied. An `auth` block MUST NOT be copied.
 - **FR-003**: No value of a variable, parameter, header, body or saved response may become a
   default, an example, an enum or part of a message.
-- **FR-004**: A value the collection holds MUST be removed from names and descriptions that quote it.
+- **FR-004**: A value the collection holds MUST be removed from names and descriptions that quote it,
+  also when it shows only once hidden characters are taken out.
 - **FR-005**: A header or query parameter that carries a credential MUST NOT become a parameter.
 - **FR-006**: `{{variable}}` and `:variable` in a path become path parameters. A host MUST NOT become
   a parameter or a `servers` entry: the operator states the base URL.
@@ -59,6 +60,8 @@ Earlier work: [209-more-sources](../209-more-sources/spec.md) ("The other source
   on the order of the file.
 - **The first request for a method and path is taken**, the others are listed as left out. Merging
   examples would describe a request nobody wrote.
+- **Requests to one path share its variables' names**, as OpenAPI requires: `/pets/:petId` and
+  `/pets/:id` are both `/pets/{petId}`, from the first request, and the summary says so.
 - **A number in a query, header or form is `number`**, never `integer`, and one with leading zeros
   is text. A number in a path is text: it is most often an id.
 - **A path segment that looks like a value becomes a parameter**: a long run of mixed letters and

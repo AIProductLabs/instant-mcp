@@ -402,6 +402,71 @@ describe("paths", () => {
   });
 });
 
+describe("requests to one path", () => {
+  const both = (first: string, second: string) => {
+    const { document, loaded } = convert([
+      request("One", `h${first}`),
+      request("Two", `h${second}`, { method: "PATCH" }),
+      request("Three", `h${second}`, { method: "DELETE" }),
+    ]);
+    return { paths: Object.keys(document["paths"] as object), loaded };
+  };
+
+  it("have one template, whatever each calls its variables", () => {
+    const { document, check, loaded } = convert([
+      request("One", "h/pets/:petId"),
+      request(
+        "Two",
+        {
+          host: "h",
+          path: "/pets/:id",
+          query: [{ key: "q" }],
+          variable: [{ key: "id", description: "The pet" }],
+        },
+        { method: "PATCH" },
+      ),
+      request("Other", "h/pets/:id/toys"),
+    ]);
+    expect(document["paths"]).toMatchObject({
+      "/pets/{petId}": {
+        get: { operationId: "one", parameters: [{ name: "petId" }] },
+        patch: {
+          operationId: "two",
+          parameters: [
+            {
+              name: "petId",
+              in: "path",
+              required: true,
+              description: "The pet",
+            },
+            { name: "q", in: "query" },
+          ],
+        },
+      },
+      "/pets/{id}/toys": {},
+    });
+    expect(loaded).toHaveLength(3);
+    expect(check).toEqual([
+      {
+        request: "Two",
+        reason:
+          "its path parameters have the names another request to the same path gives them: id is petId",
+      },
+    ]);
+  });
+
+  it.each([
+    // A name in two places says that they are equal; the other request does not.
+    ["/a/:x/:x", "/a/:x/:y", "/a/{x}/{y}"],
+    ["/a/:x/:x/:y", "/a/:x/:y/:y", "/a/{value_1}/{value_2}/{value_3}"],
+    ["/a/:x/:x", "/a/:x/:x", "/a/{x}/{x}"],
+  ])("%s and %s are %s", (first, second, template) => {
+    const { paths, loaded } = both(first, second);
+    expect(paths).toEqual([template]);
+    expect(loaded).toHaveLength(3);
+  });
+});
+
 describe("operation ids", () => {
   it("come from the name, or from method and path when it is shared", () => {
     const { loaded } = convert([
@@ -636,6 +701,83 @@ describe("secrets in prose", () => {
   });
 });
 
+describe("a secret that only shows once the text is tidied", () => {
+  const token = (value: string) => ({
+    auth: { type: "bearer", bearer: [{ key: "token", value }] },
+  });
+  const written = (item: unknown[], more: object) =>
+    JSON.stringify(
+      convertCollection(
+        parseCollection(JSON.stringify(collection(item, more))),
+      ),
+    );
+
+  it.each([
+    ["a zero-width space", "hun\u200bter"],
+    ["a tag character", "hun\u{e0041}ter"],
+    ["a control character", "hun\u0007ter"],
+    ["a byte order mark", "hun\ufeffter"],
+  ])("is removed when the text has %s in it", (_, hidden) => {
+    const text = written(
+      [
+        {
+          name: `Folder ${hidden}`,
+          item: [
+            request(`Call ${hidden}`, {
+              host: `${hidden}.example`,
+              path: ["a", hidden, ":id"],
+              query: [{ key: "q", description: hidden }],
+              variable: [{ key: "id", description: hidden }],
+            }),
+          ],
+        },
+      ],
+      {
+        ...token("hunter"),
+        info: {
+          name: hidden,
+          description: hidden,
+          version: hidden,
+          schema: SCHEMA,
+        },
+      },
+    );
+    expect(text).toContain("[removed]");
+    expect(text.toLowerCase()).not.toContain("hunter");
+    expect(decodeURIComponent(text)).not.toContain(hidden);
+  });
+
+  it("is removed when the saved value has the character", () => {
+    for (const value of ["hun\u200bter", "Bearer hun\ufeffter"]) {
+      const item = [
+        request("Call hunter", "h/a", { description: "hun\u200bter" }),
+      ];
+      expect(written(item, token(value))).not.toContain("hunter");
+    }
+    const login = "https://hidden\u200buser:pw12@h/a";
+    expect(
+      written([request("A", login, { description: "hiddenuser" })], {}),
+    ).not.toContain("hiddenuser");
+  });
+
+  it("is removed when single spaces, a name or an id put it together", () => {
+    expect(
+      written([request("Say ab  cd", "h/a")], token("ab cd")),
+    ).not.toContain("ab cd");
+    expect(
+      written([request("A", "h/a/{{hun ter}}")], token("hun_ter")),
+    ).not.toContain("hun_ter");
+    expect(written([request("hun'ter", "h/a")], token("hunter"))).toContain(
+      '"operationId":"get_a"',
+    );
+  });
+
+  it("does not take a long id with a digit for a random one", () => {
+    const { loaded } = convert([request("Get UTF8 Encoded Response", "h/a")]);
+    expect(loaded[0]?.operationId).toBe("getUtf8EncodedResponse");
+  });
+});
+
 describe("encoded names", () => {
   const names = (url: unknown, more: object = {}) => {
     const [op] = convert([request("A", url, more)]).loaded;
@@ -732,6 +874,33 @@ describe("large collections", () => {
     const root = parseCollection(
       JSON.stringify(
         collection([request("A", "h/a", { description })], { variable }),
+      ),
+    );
+    expect(convertCollection(root).operations).toBe(1);
+  });
+
+  it("looks for values of many lengths that start alike", () => {
+    const variable = range(3000).map((i) => ({
+      key: `v${i}`,
+      value: `https://h/${"a".repeat(i + 1)}`,
+    }));
+    const description = "https://h/z ".repeat(40_000);
+    const root = parseCollection(
+      JSON.stringify(
+        collection([request("A", "h/a", { description })], { variable }),
+      ),
+    );
+    expect(convertCollection(root).operations).toBe(1);
+  });
+
+  it("looks for a long value in a text that almost holds it everywhere", () => {
+    const value = `${"a".repeat(500_000)}b`;
+    const root = parseCollection(
+      JSON.stringify(
+        collection(
+          [request("A", "h/a", { description: "a".repeat(1_000_000) })],
+          { variable: [{ key: "v", value }] },
+        ),
       ),
     );
     expect(convertCollection(root).operations).toBe(1);

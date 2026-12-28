@@ -19,6 +19,8 @@ No deviations.
 
 - `src/postman/secrets.ts` collects every value first, then removes them from prose and tests names
   and path segments for them.
+- `src/postman/value-set.ts` finds the values in a text, in time that does not grow with how many
+  there are.
 - `src/postman/infer.ts` guesses a schema from an example and keeps no value.
 - `src/postman/convert.ts` builds the document and the lists for the summary.
 - `src/cli/import.ts` reads, converts, loads the result with the loader of `validate`, and writes.

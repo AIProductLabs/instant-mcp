@@ -8,6 +8,7 @@ import {
   parseCollection,
   PostmanImportError,
 } from "../../src/postman/index.js";
+import { ValueSet } from "../../src/postman/value-set.js";
 import { check, HOSTILE_STRINGS, TIMEOUT_MS } from "./support.js";
 
 const schema =
@@ -17,7 +18,58 @@ const secret = fc
   .map((text) => `Zq7${text}`);
 const word = fc.constantFrom(...HOSTILE_STRINGS, "a", "token", "{{v}}", ":id");
 
+/** What `ValueSet.remove` does, by trying every value at every place. */
+function removeSlowly(values: readonly string[], text: string): string {
+  const letter = (char: string | undefined) => /^[A-Za-z0-9]$/.test(char ?? "");
+  let out = "";
+  for (let i = 0; i < text.length;) {
+    const lengths = values
+      .filter(
+        (value) =>
+          value.length >= 4 &&
+          text.startsWith(value, i) &&
+          (value.length >= 12 ||
+            !(
+              (letter(value[0]) && letter(text[i - 1])) ||
+              (letter(value.at(-1)) && letter(text[i + value.length]))
+            )),
+      )
+      .map((value) => value.length);
+    out += lengths.length > 0 ? "#" : (text[i] ?? "");
+    i += Math.max(1, ...lengths);
+  }
+  return out;
+}
+
 describe("import postman", () => {
+  it(
+    "finds the longest value at every place",
+    () => {
+      const few = (maxLength: number) =>
+        fc
+          .array(fc.constantFrom("a", "a", "a", "b", "-"), { maxLength })
+          .map((chars) => chars.join(""));
+      return check(
+        fc.property(
+          fc.array(few(40), { maxLength: 30 }),
+          few(300),
+          fc.array(fc.nat({ max: 29 }), { maxLength: 6 }),
+          (values, noise, quoted) => {
+            const text = [noise, ...quoted.map((i) => values[i] ?? "")].join(
+              "-",
+            );
+            const set = new ValueSet("#");
+            for (const value of values) set.add(value);
+            const expected = removeSlowly(values, text);
+            expect(set.remove(text)).toBe(expected);
+            expect(set.within(text)).toBe(expected !== text);
+          },
+        ),
+      );
+    },
+    TIMEOUT_MS,
+  );
+
   it(
     "lets no saved value out, wherever it is and wherever it is quoted",
     () =>
