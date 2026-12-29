@@ -377,8 +377,9 @@ function credentialPlan(
   const { together } = choice;
   // Only init writes a file that a person completes. What is started with
   // arguments or variables has one place for a secret: it sends the one it
-  // is given, as before, and says what else is needed.
-  const forPerson = defaultToken === undefined;
+  // is given, as before, and says what else is needed. So does init when a
+  // username is named: that asks for HTTP Basic, whatever is declared.
+  const forPerson = defaultToken === undefined && usernameEnv === undefined;
   if (forPerson && together !== undefined)
     return {
       state: "together",
@@ -387,12 +388,18 @@ function credentialPlan(
     };
   if (forPerson && choice.unmet !== undefined && !choice.required)
     return { state: "incomplete", unmet: choice.unmet };
+  const several = choice.unmet ?? together;
   const unmet =
-    choice.unmet ??
-    (together === undefined
+    several === undefined
       ? undefined
-      : { ...together, missing: together.schemes });
-  // Naming a username asks for HTTP Basic, whatever else is declared.
+      : usernameEnv !== undefined
+        ? {
+            ...several,
+            missing: several.schemes.filter(
+              (s) => s.proposal?.type !== "basic",
+            ),
+          }
+        : { missing: several.schemes, ...several };
   const basic = choice.schemes.find((s) => s.proposal?.type === "basic");
   const plan =
     usernameEnv === undefined
@@ -749,7 +756,9 @@ export function buildConfiguration(
   // A file that a person completes can have a list where no one credential
   // serves every operation.
   const together =
-    choice.ok || target.defaultToken !== undefined
+    choice.ok ||
+    target.defaultToken !== undefined ||
+    args.usernameEnv !== undefined
       ? undefined
       : choice.together;
   if (!choice.ok && together === undefined)

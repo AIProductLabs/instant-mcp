@@ -605,6 +605,72 @@ it("gives up on a description made to have too many combinations", () => {
   expect(choice).toMatchObject({ ok: true, unmet: { operation: "op0" } });
 });
 
+describe("init with --username-env", () => {
+  const BASIC_FLAGS = ["--username-env", "WHO", "--token-env", "PASS"];
+
+  it.each([
+    ["a pair a list can send", ["id", "key"], ["id", "key"]],
+    [
+      "a pair with one that cannot be sent",
+      ["key", "cookie"],
+      ["key", "cookie"],
+    ],
+    ["HTTP Basic beside a header", ["basic", "key"], ["key"]],
+  ])(
+    "sends HTTP Basic for %s, and says what is missing",
+    async (_name, names, missing) => {
+      const { code, out, text, credential } = await init(
+        [[all(...names)]],
+        ...BASIC_FLAGS,
+      );
+      expect(code).toBe(0);
+      expect(sectionOf(text)).toEqual({
+        type: "basic",
+        usernameEnv: "WHO",
+        env: "PASS",
+      });
+      expect(text).toContain("# Not complete: op0 needs");
+      expect(out).toContain("Not complete: op0 needs");
+      expect(credential).toMatchObject({
+        state: "written",
+        type: "basic",
+        unmet: { missing: missing.map((name) => ({ name })) },
+      });
+    },
+  );
+
+  it("sends HTTP Basic with the password in the keychain", async () => {
+    const { text } = await init(
+      [[all("id", "key")]],
+      "--username-env",
+      "WHO",
+      "--keychain",
+      "a/b",
+    );
+    expect(sectionOf(text)).toEqual({
+      type: "basic",
+      usernameEnv: "WHO",
+      keychain: "a/b",
+    });
+  });
+
+  it("does not get a list where the operations share no credential", async () => {
+    const path = join(tempDir(), "api.json");
+    writeFileSync(
+      path,
+      JSON.stringify(api([all("id", "key")], [all("id")], [all("key")])),
+    );
+    const { code, err } = await cli([
+      "init",
+      path,
+      "--dry-run",
+      ...BASIC_FLAGS,
+    ]);
+    expect(code).toBe(1);
+    expect(err).toContain("need different credentials");
+  });
+});
+
 describe("operations that share no one credential", () => {
   const PAIR_AND_EACH = [[all("id", "key")], [all("id")], [all("key")]];
 

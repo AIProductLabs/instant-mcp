@@ -124,7 +124,7 @@ export function describeUnmet(unmet: UnmetNeed): string {
   return (
     `${unmet.operation} needs ${schemeList(unmet.schemes)} together, and ` +
     (all
-      ? "Instant MCP cannot send them beside the credential of the other operations"
+      ? "Instant MCP does not send them beside the credential it is set up with"
       : `Instant MCP cannot send ${schemeList(unmet.missing)} beside the other`) +
     ", so the API may refuse its calls"
   );
