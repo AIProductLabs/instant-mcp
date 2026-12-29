@@ -72,6 +72,9 @@ says what this step decides where the design was open, and what it leaves to the
   not fit in 256 KiB make the operation unusable.
 - **Bounds on the model**: 10,000 parts in one type and 64 types or groups made from one another. Groups that
   double at each step are refused at once.
+- **Nothing is written out before its size is known.** A small file can use one long value, pattern or group
+  many times. Making an input schema stops at 256 KiB, and what `refresh` compares is kept as a hash. An
+  operation whose request or answer is still too large to compare is not usable, and the reason says so.
 
 ### What `refresh` compares
 

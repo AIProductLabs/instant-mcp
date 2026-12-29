@@ -6,7 +6,7 @@ import type { SoapInputSchema, SoapVersion } from "../openapi/types.js";
 import { WSDL_NS } from "./files.js";
 import {
   inputSchemaOf,
-  shapeOf,
+  Shapes,
   Usability,
   type InputNotes,
 } from "./input-schema.js";
@@ -44,7 +44,7 @@ export interface UsableSoapOperation {
   readonly notes: InputNotes;
   /** Headers the binding asks for, by name. None is sent. */
   readonly headers: readonly string[];
-  /** What the request and the answer are, for `refresh`. */
+  /** What the request and the answer are, for `refresh`: a hash of each. */
   readonly inputShape: string;
   readonly answerShape: string;
 }
@@ -440,11 +440,22 @@ function readOperations(
 
   const usability = new Usability();
   usability.add(read.map(({ body }) => body.type()));
+  const shapes = new Shapes();
   const operations: UsableSoapOperation[] = [];
   for (const { name, doc, action, body, answer, headers } of read) {
     const input = inputSchemaOf(body, usability);
     if ("rule" in input) {
       unusable.push({ name, rule: input.rule });
+      continue;
+    }
+    const inputShape = shapes.of(body);
+    const answerShape = answer === undefined ? "" : shapes.of(answer);
+    if (inputShape === undefined || answerShape === undefined) {
+      const what = inputShape === undefined ? "input" : "answer";
+      unusable.push({
+        name,
+        rule: `its ${what} has too many parts, counting those that types share each time`,
+      });
       continue;
     }
     operations.push({
@@ -455,8 +466,8 @@ function readOperations(
       inputSchema: input.schema,
       notes: input.notes,
       headers,
-      inputShape: shapeOf(body),
-      answerShape: answer === undefined ? "" : shapeOf(answer),
+      inputShape,
+      answerShape,
     });
   }
   return { operations, unusable };

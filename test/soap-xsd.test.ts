@@ -827,6 +827,73 @@ describe("sizes that would take too long", () => {
   });
 });
 
+describe("a small file that would be written out many times", () => {
+  const LONG = "v".repeat(155_000);
+  const named = (facet: string) =>
+    `<xs:simpleType name="Long"><xs:restriction base="xs:string"><xs:${facet} value="${LONG}"/></xs:restriction></xs:simpleType>`;
+  const times = (count: number, make: (n: number) => string) =>
+    Array.from({ length: count }, (_, n) => make(n)).join("");
+  const inline = `<xs:simpleType><xs:restriction base="t:Long"><xs:maxLength value="200000"/></xs:restriction></xs:simpleType>`;
+  /** Each is a few hundred KB, and over 500 MB with every use written out. */
+  const parts: Record<string, readonly [content: string, beside: string]> = {
+    "one type for many attributes": [
+      times(3500, (n) => `<xs:attribute name="a${n}" type="t:Long"/>`),
+      named("enumeration"),
+    ],
+    "types made from one with a long value": [
+      times(3500, (n) => `<xs:attribute name="a${n}">${inline}</xs:attribute>`),
+      named("enumeration"),
+    ],
+    "types made from one with a long pattern": [
+      times(3500, (n) => `<xs:attribute name="a${n}">${inline}</xs:attribute>`),
+      named("pattern"),
+    ],
+    "one default in many types": [
+      `<xs:sequence>${times(3500, (n) => `<xs:element name="e${n}"><xs:complexType><xs:attributeGroup ref="t:G"/></xs:complexType></xs:element>`)}</xs:sequence>`,
+      `<xs:attributeGroup name="G"><xs:attribute name="a" type="xs:string" default="${LONG}"/></xs:attributeGroup>`,
+    ],
+    "one fixed value in many types": [
+      `<xs:sequence>${times(3500, (n) => `<xs:element name="e${n}"><xs:complexType><xs:attributeGroup ref="t:G"/></xs:complexType></xs:element>`)}</xs:sequence>`,
+      `<xs:attributeGroup name="G"><xs:attribute name="a" type="xs:string" use="required"/><xs:attribute name="b" type="xs:string" fixed="${LONG}"/></xs:attributeGroup>`,
+    ],
+    "one element with a long rule in many types": [
+      `<xs:sequence>${times(3500, (n) => `<xs:element name="e${n}"><xs:complexType><xs:sequence><xs:element ref="t:Ruled"/></xs:sequence></xs:complexType></xs:element>`)}</xs:sequence>`,
+      `<xs:element name="Ruled" type="xs:string"><xs:unique name="u"><xs:selector xpath="${LONG}"/><xs:field xpath="@a"/></xs:unique></xs:element>`,
+    ],
+  };
+  const answering = (content: string, beside: string) =>
+    readWsdl(
+      filesOf(
+        wsdl({
+          schemas: schema(
+            `<xs:element name="Op" type="xs:string"/><xs:element name="OpResponse"><xs:complexType>${content}</xs:complexType></xs:element>${beside}`,
+          ),
+          portType:
+            '<wsdl:operation name="Op"><wsdl:input message="t:In"/><wsdl:output message="t:Out"/></wsdl:operation>',
+          messages:
+            '<wsdl:message name="Out"><wsdl:part name="p" element="t:OpResponse"/></wsdl:message>',
+        }),
+      ),
+    );
+
+  it.each(Object.entries(parts))("%s, in the answer", (_, part) => {
+    expect(usable(answering(...part)).answerShape.length).toBeLessThan(100);
+  });
+
+  it.each(Object.entries(parts))("%s, in the request", (_, part) => {
+    expect(rule(op(...part))).toContain("more than 262144");
+  });
+
+  it("says so when an element is too large to compare", () => {
+    // Each type has all the parts of one group, which is a few MB in all.
+    const group = `<xs:group name="G"><xs:sequence>${times(5000, (n) => el(`p${n}`))}</xs:sequence></xs:group>`;
+    const content = `<xs:sequence>${times(600, (n) => `<xs:element name="e${n}"><xs:complexType><xs:group ref="t:G"/></xs:complexType></xs:element>`)}</xs:sequence>`;
+    expect(rule(answering(content, group))).toContain(
+      "its answer has too many parts",
+    );
+  });
+});
+
 describe("less common forms", () => {
   it("an attribute by reference, xml:lang, and one with a default", () => {
     const { properties } = input(
