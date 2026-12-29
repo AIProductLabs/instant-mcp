@@ -573,334 +573,504 @@
     },
     "credentials": {
       "title": "credentials",
-      "description": "The credential sent to the upstream API: references to environment variables or to an entry in the operating system's keychain, never the secret itself.",
-      "oneOf": [
+      "description": "The credential sent to the upstream API, or a list of credentials that are all sent: references to environment variables or to an entry in the operating system's keychain, never the secret itself.",
+      "anyOf": [
         {
-          "type": "object",
-          "properties": {
-            "type": {
-              "type": "string",
-              "const": "bearer",
-              "description": "Sends the secret as \"Authorization: Bearer <value>\"."
-            },
-            "env": {
-              "description": "Name of the environment variable that holds the secret. The secret itself never goes in this file. Give env or keychain, not both.",
-              "type": "string",
-              "pattern": "^[A-Za-z_][A-Za-z0-9_]*$"
-            },
-            "keychain": {
-              "description": "Name of an entry in the operating system's keychain, as <service>/<account>, stored with 'instant-mcp secret set'. For a server on a desktop; where there is no keychain (a container, a host), use env. Give env or keychain, not both.",
-              "type": "string",
-              "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,63}\\/[A-Za-z0-9][A-Za-z0-9._-]{0,63}$"
-            }
-          },
-          "required": [
-            "type"
-          ],
-          "additionalProperties": false,
-          "allOf": [
+          "oneOf": [
             {
-              "oneOf": [
-                {
-                  "type": "object",
-                  "properties": {
-                    "env": {}
-                  },
-                  "required": [
-                    "env"
-                  ]
+              "type": "object",
+              "properties": {
+                "type": {
+                  "type": "string",
+                  "const": "bearer",
+                  "description": "Sends the secret as \"Authorization: Bearer <value>\"."
                 },
-                {
-                  "type": "object",
-                  "properties": {
-                    "keychain": {}
-                  },
-                  "required": [
-                    "keychain"
-                  ]
+                "env": {
+                  "description": "Name of the environment variable that holds the secret. The secret itself never goes in this file. Give env or keychain, not both.",
+                  "type": "string",
+                  "pattern": "^[A-Za-z_][A-Za-z0-9_]*$"
+                },
+                "keychain": {
+                  "description": "Name of an entry in the operating system's keychain, as <service>/<account>, stored with 'instant-mcp secret set'. For a server on a desktop; where there is no keychain (a container, a host), use env. Give env or keychain, not both.",
+                  "type": "string",
+                  "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,63}\\/[A-Za-z0-9][A-Za-z0-9._-]{0,63}$"
                 }
-              ]
-            }
-          ]
-        },
-        {
-          "type": "object",
-          "properties": {
-            "type": {
-              "type": "string",
-              "const": "header",
-              "description": "Sends the secret in the header named by credentials.header."
-            },
-            "env": {
-              "description": "Name of the environment variable that holds the secret. The secret itself never goes in this file. Give env or keychain, not both.",
-              "type": "string",
-              "pattern": "^[A-Za-z_][A-Za-z0-9_]*$"
-            },
-            "keychain": {
-              "description": "Name of an entry in the operating system's keychain, as <service>/<account>, stored with 'instant-mcp secret set'. For a server on a desktop; where there is no keychain (a container, a host), use env. Give env or keychain, not both.",
-              "type": "string",
-              "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,63}\\/[A-Za-z0-9][A-Za-z0-9._-]{0,63}$"
-            },
-            "header": {
-              "type": "string",
-              "pattern": "^[!#$%&'*+.^_`|~0-9A-Za-z-]+$",
-              "description": "Header name, for example X-API-Key. Headers the HTTP client manages (Host, Content-Length, Connection, Cookie, and similar) are rejected."
-            }
-          },
-          "required": [
-            "type",
-            "header"
-          ],
-          "additionalProperties": false,
-          "allOf": [
-            {
-              "oneOf": [
-                {
-                  "type": "object",
-                  "properties": {
-                    "env": {}
-                  },
-                  "required": [
-                    "env"
-                  ]
-                },
-                {
-                  "type": "object",
-                  "properties": {
-                    "keychain": {}
-                  },
-                  "required": [
-                    "keychain"
-                  ]
-                }
-              ]
-            }
-          ]
-        },
-        {
-          "type": "object",
-          "properties": {
-            "type": {
-              "type": "string",
-              "const": "query",
-              "description": "Sends the secret in the URL, as the query parameter named by credentials.parameter. Only for an API that takes its key in no other way: the API and any proxy in between may write it to their logs. Prefer 'header' or 'bearer' when the API accepts one."
-            },
-            "env": {
-              "description": "Name of the environment variable that holds the secret. The secret itself never goes in this file. Give env or keychain, not both.",
-              "type": "string",
-              "pattern": "^[A-Za-z_][A-Za-z0-9_]*$"
-            },
-            "keychain": {
-              "description": "Name of an entry in the operating system's keychain, as <service>/<account>, stored with 'instant-mcp secret set'. For a server on a desktop; where there is no keychain (a container, a host), use env. Give env or keychain, not both.",
-              "type": "string",
-              "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,63}\\/[A-Za-z0-9][A-Za-z0-9._-]{0,63}$"
-            },
-            "parameter": {
-              "type": "string",
-              "pattern": "^[A-Za-z0-9_.~$:@[\\]-]{1,128}$",
-              "description": "Query parameter name, for example api_key. A parameter of this name in the API description is not offered to the agent."
-            }
-          },
-          "required": [
-            "type",
-            "parameter"
-          ],
-          "additionalProperties": false,
-          "allOf": [
-            {
-              "oneOf": [
-                {
-                  "type": "object",
-                  "properties": {
-                    "env": {}
-                  },
-                  "required": [
-                    "env"
-                  ]
-                },
-                {
-                  "type": "object",
-                  "properties": {
-                    "keychain": {}
-                  },
-                  "required": [
-                    "keychain"
-                  ]
-                }
-              ]
-            }
-          ]
-        },
-        {
-          "type": "object",
-          "properties": {
-            "type": {
-              "type": "string",
-              "const": "basic",
-              "description": "Sends a username and a password as \"Authorization: Basic <base64 of username:password>\", encoded as UTF-8."
-            },
-            "username": {
-              "description": "The username as it is, when it is not a secret, such as an account id. It may be empty and must not contain ':'. Give username, usernameEnv or usernameKeychain, one of them.",
-              "type": "string",
-              "maxLength": 2048
-            },
-            "usernameEnv": {
-              "description": "Name of the environment variable that holds the username, for an API that takes its key there. The value is treated as a secret.",
-              "type": "string",
-              "pattern": "^[A-Za-z_][A-Za-z0-9_]*$"
-            },
-            "usernameKeychain": {
-              "description": "Name of an entry in the operating system's keychain that holds the username, as <service>/<account>. The value is treated as a secret.",
-              "type": "string",
-              "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,63}\\/[A-Za-z0-9][A-Za-z0-9._-]{0,63}$"
-            },
-            "env": {
-              "description": "Name of the environment variable that holds the password. The password itself never goes in this file. Give env, keychain or emptyPassword, one of them.",
-              "type": "string",
-              "pattern": "^[A-Za-z_][A-Za-z0-9_]*$"
-            },
-            "keychain": {
-              "description": "Name of an entry in the operating system's keychain that holds the password, as <service>/<account>, stored with 'instant-mcp secret set'.",
-              "type": "string",
-              "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,63}\\/[A-Za-z0-9][A-Za-z0-9._-]{0,63}$"
-            },
-            "emptyPassword": {
-              "description": "Set true for an API that takes its key as the username and no password. The username is then the secret, so it comes from usernameEnv or usernameKeychain.",
-              "type": "boolean",
-              "const": true
-            }
-          },
-          "required": [
-            "type"
-          ],
-          "additionalProperties": false,
-          "allOf": [
-            {
-              "oneOf": [
-                {
-                  "type": "object",
-                  "properties": {
-                    "username": {}
-                  },
-                  "required": [
-                    "username"
-                  ]
-                },
-                {
-                  "type": "object",
-                  "properties": {
-                    "usernameEnv": {}
-                  },
-                  "required": [
-                    "usernameEnv"
-                  ]
-                },
-                {
-                  "type": "object",
-                  "properties": {
-                    "usernameKeychain": {}
-                  },
-                  "required": [
-                    "usernameKeychain"
-                  ]
-                }
-              ]
-            },
-            {
-              "oneOf": [
-                {
-                  "type": "object",
-                  "properties": {
-                    "env": {}
-                  },
-                  "required": [
-                    "env"
-                  ]
-                },
-                {
-                  "type": "object",
-                  "properties": {
-                    "keychain": {}
-                  },
-                  "required": [
-                    "keychain"
-                  ]
-                },
-                {
-                  "type": "object",
-                  "properties": {
-                    "emptyPassword": {}
-                  },
-                  "required": [
-                    "emptyPassword"
-                  ]
-                }
-              ]
-            }
-          ]
-        },
-        {
-          "type": "object",
-          "properties": {
-            "type": {
-              "type": "string",
-              "const": "oauth2-client-credentials",
-              "description": "Obtains a short-lived access token from tokenUrl with the OAuth 2.0 client credentials grant, and sends it as \"Authorization: Bearer <token>\". The token is kept in memory and replaced shortly before it expires."
-            },
-            "tokenUrl": {
-              "type": "string",
-              "maxLength": 2048,
-              "description": "The authorization server's token endpoint, an https URL. The client secret is sent there, and nowhere else. Plain http is accepted only with http.allowPrivateNetwork: true, and a private, loopback or link-local address is refused without it."
-            },
-            "clientIdEnv": {
-              "type": "string",
-              "pattern": "^[A-Za-z_][A-Za-z0-9_]*$",
-              "description": "Name of the environment variable that holds the client id."
-            },
-            "clientSecretEnv": {
-              "type": "string",
-              "pattern": "^[A-Za-z_][A-Za-z0-9_]*$",
-              "description": "Name of the environment variable that holds the client secret. The secret itself never goes in this file."
-            },
-            "scopes": {
-              "default": [],
-              "description": "Scopes to ask for. Default: none, and the authorization server decides.",
-              "maxItems": 64,
-              "type": "array",
-              "items": {
-                "type": "string",
-                "pattern": "^[\\x21\\x23-\\x5b\\x5d-\\x7e]+$"
               },
-              "uniqueItems": true
+              "required": [
+                "type"
+              ],
+              "additionalProperties": false,
+              "allOf": [
+                {
+                  "oneOf": [
+                    {
+                      "type": "object",
+                      "properties": {
+                        "env": {}
+                      },
+                      "required": [
+                        "env"
+                      ]
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "keychain": {}
+                      },
+                      "required": [
+                        "keychain"
+                      ]
+                    }
+                  ]
+                }
+              ]
             },
-            "audience": {
-              "description": "Sent as the audience parameter of the token request, for an authorization server that needs one (Auth0, for example).",
-              "type": "string",
-              "minLength": 1,
-              "maxLength": 2048
+            {
+              "type": "object",
+              "properties": {
+                "type": {
+                  "type": "string",
+                  "const": "header",
+                  "description": "Sends the secret in the header named by credentials.header."
+                },
+                "env": {
+                  "description": "Name of the environment variable that holds the secret. The secret itself never goes in this file. Give env or keychain, not both.",
+                  "type": "string",
+                  "pattern": "^[A-Za-z_][A-Za-z0-9_]*$"
+                },
+                "keychain": {
+                  "description": "Name of an entry in the operating system's keychain, as <service>/<account>, stored with 'instant-mcp secret set'. For a server on a desktop; where there is no keychain (a container, a host), use env. Give env or keychain, not both.",
+                  "type": "string",
+                  "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,63}\\/[A-Za-z0-9][A-Za-z0-9._-]{0,63}$"
+                },
+                "header": {
+                  "type": "string",
+                  "pattern": "^[!#$%&'*+.^_`|~0-9A-Za-z-]+$",
+                  "description": "Header name, for example X-API-Key. Headers the HTTP client manages (Host, Content-Length, Connection, Cookie, and similar) are rejected."
+                }
+              },
+              "required": [
+                "type",
+                "header"
+              ],
+              "additionalProperties": false,
+              "allOf": [
+                {
+                  "oneOf": [
+                    {
+                      "type": "object",
+                      "properties": {
+                        "env": {}
+                      },
+                      "required": [
+                        "env"
+                      ]
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "keychain": {}
+                      },
+                      "required": [
+                        "keychain"
+                      ]
+                    }
+                  ]
+                }
+              ]
+            },
+            {
+              "type": "object",
+              "properties": {
+                "type": {
+                  "type": "string",
+                  "const": "query",
+                  "description": "Sends the secret in the URL, as the query parameter named by credentials.parameter. Only for an API that takes its key in no other way: the API and any proxy in between may write it to their logs. Prefer 'header' or 'bearer' when the API accepts one."
+                },
+                "env": {
+                  "description": "Name of the environment variable that holds the secret. The secret itself never goes in this file. Give env or keychain, not both.",
+                  "type": "string",
+                  "pattern": "^[A-Za-z_][A-Za-z0-9_]*$"
+                },
+                "keychain": {
+                  "description": "Name of an entry in the operating system's keychain, as <service>/<account>, stored with 'instant-mcp secret set'. For a server on a desktop; where there is no keychain (a container, a host), use env. Give env or keychain, not both.",
+                  "type": "string",
+                  "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,63}\\/[A-Za-z0-9][A-Za-z0-9._-]{0,63}$"
+                },
+                "parameter": {
+                  "type": "string",
+                  "pattern": "^[A-Za-z0-9_.~$:@[\\]-]{1,128}$",
+                  "description": "Query parameter name, for example api_key. A parameter of this name in the API description is not offered to the agent."
+                }
+              },
+              "required": [
+                "type",
+                "parameter"
+              ],
+              "additionalProperties": false,
+              "allOf": [
+                {
+                  "oneOf": [
+                    {
+                      "type": "object",
+                      "properties": {
+                        "env": {}
+                      },
+                      "required": [
+                        "env"
+                      ]
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "keychain": {}
+                      },
+                      "required": [
+                        "keychain"
+                      ]
+                    }
+                  ]
+                }
+              ]
+            },
+            {
+              "type": "object",
+              "properties": {
+                "type": {
+                  "type": "string",
+                  "const": "basic",
+                  "description": "Sends a username and a password as \"Authorization: Basic <base64 of username:password>\", encoded as UTF-8."
+                },
+                "username": {
+                  "description": "The username as it is, when it is not a secret, such as an account id. It may be empty and must not contain ':'. Give username, usernameEnv or usernameKeychain, one of them.",
+                  "type": "string",
+                  "maxLength": 2048
+                },
+                "usernameEnv": {
+                  "description": "Name of the environment variable that holds the username, for an API that takes its key there. The value is treated as a secret.",
+                  "type": "string",
+                  "pattern": "^[A-Za-z_][A-Za-z0-9_]*$"
+                },
+                "usernameKeychain": {
+                  "description": "Name of an entry in the operating system's keychain that holds the username, as <service>/<account>. The value is treated as a secret.",
+                  "type": "string",
+                  "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,63}\\/[A-Za-z0-9][A-Za-z0-9._-]{0,63}$"
+                },
+                "env": {
+                  "description": "Name of the environment variable that holds the password. The password itself never goes in this file. Give env, keychain or emptyPassword, one of them.",
+                  "type": "string",
+                  "pattern": "^[A-Za-z_][A-Za-z0-9_]*$"
+                },
+                "keychain": {
+                  "description": "Name of an entry in the operating system's keychain that holds the password, as <service>/<account>, stored with 'instant-mcp secret set'.",
+                  "type": "string",
+                  "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,63}\\/[A-Za-z0-9][A-Za-z0-9._-]{0,63}$"
+                },
+                "emptyPassword": {
+                  "description": "Set true for an API that takes its key as the username and no password. The username is then the secret, so it comes from usernameEnv or usernameKeychain.",
+                  "type": "boolean",
+                  "const": true
+                }
+              },
+              "required": [
+                "type"
+              ],
+              "additionalProperties": false,
+              "allOf": [
+                {
+                  "oneOf": [
+                    {
+                      "type": "object",
+                      "properties": {
+                        "username": {}
+                      },
+                      "required": [
+                        "username"
+                      ]
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "usernameEnv": {}
+                      },
+                      "required": [
+                        "usernameEnv"
+                      ]
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "usernameKeychain": {}
+                      },
+                      "required": [
+                        "usernameKeychain"
+                      ]
+                    }
+                  ]
+                },
+                {
+                  "oneOf": [
+                    {
+                      "type": "object",
+                      "properties": {
+                        "env": {}
+                      },
+                      "required": [
+                        "env"
+                      ]
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "keychain": {}
+                      },
+                      "required": [
+                        "keychain"
+                      ]
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "emptyPassword": {}
+                      },
+                      "required": [
+                        "emptyPassword"
+                      ]
+                    }
+                  ]
+                }
+              ]
+            },
+            {
+              "type": "object",
+              "properties": {
+                "type": {
+                  "type": "string",
+                  "const": "oauth2-client-credentials",
+                  "description": "Obtains a short-lived access token from tokenUrl with the OAuth 2.0 client credentials grant, and sends it as \"Authorization: Bearer <token>\". The token is kept in memory and replaced shortly before it expires."
+                },
+                "tokenUrl": {
+                  "type": "string",
+                  "maxLength": 2048,
+                  "description": "The authorization server's token endpoint, an https URL. The client secret is sent there, and nowhere else. Plain http is accepted only with http.allowPrivateNetwork: true, and a private, loopback or link-local address is refused without it."
+                },
+                "clientIdEnv": {
+                  "type": "string",
+                  "pattern": "^[A-Za-z_][A-Za-z0-9_]*$",
+                  "description": "Name of the environment variable that holds the client id."
+                },
+                "clientSecretEnv": {
+                  "type": "string",
+                  "pattern": "^[A-Za-z_][A-Za-z0-9_]*$",
+                  "description": "Name of the environment variable that holds the client secret. The secret itself never goes in this file."
+                },
+                "scopes": {
+                  "default": [],
+                  "description": "Scopes to ask for. Default: none, and the authorization server decides.",
+                  "maxItems": 64,
+                  "type": "array",
+                  "items": {
+                    "type": "string",
+                    "pattern": "^[\\x21\\x23-\\x5b\\x5d-\\x7e]+$"
+                  },
+                  "uniqueItems": true
+                },
+                "audience": {
+                  "description": "Sent as the audience parameter of the token request, for an authorization server that needs one (Auth0, for example).",
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 2048
+                }
+              },
+              "required": [
+                "type",
+                "tokenUrl",
+                "clientIdEnv",
+                "clientSecretEnv"
+              ],
+              "additionalProperties": false
+            },
+            {
+              "type": "object",
+              "properties": {
+                "type": {
+                  "type": "string",
+                  "const": "person",
+                  "description": "Sends the upstream token of the person who signed in, as \"Authorization: Bearer <token>\". Only with server.auth.type: upstream, which obtains that token and keeps it in the store. It names no variable: there is no shared secret."
+                }
+              },
+              "required": [
+                "type"
+              ],
+              "additionalProperties": false
             }
-          },
-          "required": [
-            "type",
-            "tokenUrl",
-            "clientIdEnv",
-            "clientSecretEnv"
-          ],
-          "additionalProperties": false
+          ]
         },
         {
-          "type": "object",
-          "properties": {
-            "type": {
-              "type": "string",
-              "const": "person",
-              "description": "Sends the upstream token of the person who signed in, as \"Authorization: Bearer <token>\". Only with server.auth.type: upstream, which obtains that token and keeps it in the store. It names no variable: there is no shared secret."
-            }
-          },
-          "required": [
-            "type"
-          ],
-          "additionalProperties": false
+          "description": "Several credentials that are all sent with every request, for an API that asks for two together. Each is 'bearer', 'header' or 'query', with its own env or keychain, and no two go in the same header or query parameter.",
+          "minItems": 2,
+          "maxItems": 8,
+          "type": "array",
+          "items": {
+            "oneOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "type": {
+                    "type": "string",
+                    "const": "bearer",
+                    "description": "Sends the secret as \"Authorization: Bearer <value>\"."
+                  },
+                  "env": {
+                    "description": "Name of the environment variable that holds the secret. The secret itself never goes in this file. Give env or keychain, not both.",
+                    "type": "string",
+                    "pattern": "^[A-Za-z_][A-Za-z0-9_]*$"
+                  },
+                  "keychain": {
+                    "description": "Name of an entry in the operating system's keychain, as <service>/<account>, stored with 'instant-mcp secret set'. For a server on a desktop; where there is no keychain (a container, a host), use env. Give env or keychain, not both.",
+                    "type": "string",
+                    "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,63}\\/[A-Za-z0-9][A-Za-z0-9._-]{0,63}$"
+                  }
+                },
+                "required": [
+                  "type"
+                ],
+                "additionalProperties": false,
+                "allOf": [
+                  {
+                    "oneOf": [
+                      {
+                        "type": "object",
+                        "properties": {
+                          "env": {}
+                        },
+                        "required": [
+                          "env"
+                        ]
+                      },
+                      {
+                        "type": "object",
+                        "properties": {
+                          "keychain": {}
+                        },
+                        "required": [
+                          "keychain"
+                        ]
+                      }
+                    ]
+                  }
+                ]
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "type": {
+                    "type": "string",
+                    "const": "header",
+                    "description": "Sends the secret in the header named by credentials.header."
+                  },
+                  "env": {
+                    "description": "Name of the environment variable that holds the secret. The secret itself never goes in this file. Give env or keychain, not both.",
+                    "type": "string",
+                    "pattern": "^[A-Za-z_][A-Za-z0-9_]*$"
+                  },
+                  "keychain": {
+                    "description": "Name of an entry in the operating system's keychain, as <service>/<account>, stored with 'instant-mcp secret set'. For a server on a desktop; where there is no keychain (a container, a host), use env. Give env or keychain, not both.",
+                    "type": "string",
+                    "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,63}\\/[A-Za-z0-9][A-Za-z0-9._-]{0,63}$"
+                  },
+                  "header": {
+                    "type": "string",
+                    "pattern": "^[!#$%&'*+.^_`|~0-9A-Za-z-]+$",
+                    "description": "Header name, for example X-API-Key. Headers the HTTP client manages (Host, Content-Length, Connection, Cookie, and similar) are rejected."
+                  }
+                },
+                "required": [
+                  "type",
+                  "header"
+                ],
+                "additionalProperties": false,
+                "allOf": [
+                  {
+                    "oneOf": [
+                      {
+                        "type": "object",
+                        "properties": {
+                          "env": {}
+                        },
+                        "required": [
+                          "env"
+                        ]
+                      },
+                      {
+                        "type": "object",
+                        "properties": {
+                          "keychain": {}
+                        },
+                        "required": [
+                          "keychain"
+                        ]
+                      }
+                    ]
+                  }
+                ]
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "type": {
+                    "type": "string",
+                    "const": "query",
+                    "description": "Sends the secret in the URL, as the query parameter named by credentials.parameter. Only for an API that takes its key in no other way: the API and any proxy in between may write it to their logs. Prefer 'header' or 'bearer' when the API accepts one."
+                  },
+                  "env": {
+                    "description": "Name of the environment variable that holds the secret. The secret itself never goes in this file. Give env or keychain, not both.",
+                    "type": "string",
+                    "pattern": "^[A-Za-z_][A-Za-z0-9_]*$"
+                  },
+                  "keychain": {
+                    "description": "Name of an entry in the operating system's keychain, as <service>/<account>, stored with 'instant-mcp secret set'. For a server on a desktop; where there is no keychain (a container, a host), use env. Give env or keychain, not both.",
+                    "type": "string",
+                    "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,63}\\/[A-Za-z0-9][A-Za-z0-9._-]{0,63}$"
+                  },
+                  "parameter": {
+                    "type": "string",
+                    "pattern": "^[A-Za-z0-9_.~$:@[\\]-]{1,128}$",
+                    "description": "Query parameter name, for example api_key. A parameter of this name in the API description is not offered to the agent."
+                  }
+                },
+                "required": [
+                  "type",
+                  "parameter"
+                ],
+                "additionalProperties": false,
+                "allOf": [
+                  {
+                    "oneOf": [
+                      {
+                        "type": "object",
+                        "properties": {
+                          "env": {}
+                        },
+                        "required": [
+                          "env"
+                        ]
+                      },
+                      {
+                        "type": "object",
+                        "properties": {
+                          "keychain": {}
+                        },
+                        "required": [
+                          "keychain"
+                        ]
+                      }
+                    ]
+                  }
+                ]
+              }
+            ]
+          }
         }
       ]
     },

@@ -8,7 +8,9 @@ import { sanitizeLine } from "../openapi/sanitize.js";
 import type {
   ClientCredentialsProposal,
   CredentialProposal,
+  NeededTogether,
   SecurityScheme,
+  UnmetNeed,
 } from "./document.js";
 
 export interface RenderInput {
@@ -43,6 +45,8 @@ export type CredentialPlan =
       readonly usernameEnv?: string;
       /** The query scheme that was passed over for this one. */
       readonly insteadOfQuery?: SecurityScheme;
+      /** An operation this credential alone does not meet. */
+      readonly unmet?: UnmetNeed;
     } & (
       | { readonly env: string; readonly keychain?: undefined }
       | { readonly keychain: string; readonly env?: undefined }
@@ -60,7 +64,21 @@ export type CredentialPlan =
       readonly clientCredentials?: ClientCredentialsProposal;
       /** The query scheme that was passed over for this one. */
       readonly insteadOfQuery?: SecurityScheme;
+      /** An operation this credential alone does not meet. */
+      readonly unmet?: UnmetNeed;
     }
+  /**
+   * A commented-out list: operations ask for several schemes in one request.
+   * It is a comment also when a variable was named, because one name does
+   * not say which of them it is for.
+   */
+  | {
+      readonly state: "together";
+      readonly needed: NeededTogether;
+      readonly unmet?: UnmetNeed;
+    }
+  /** A note only: the operations need several schemes, and one cannot be sent. */
+  | { readonly state: "incomplete"; readonly unmet: UnmetNeed }
   /** A note only: the document's schemes are ones instant-mcp cannot send. */
   | {
       readonly state: "unsupported";
@@ -93,6 +111,23 @@ export function describeProposal(proposal: CredentialProposal): string {
     case "query":
       return `${proposal.parameter} query parameter`;
   }
+}
+
+/** Schemes by name and kind, for messages: `a (HTTP bearer token) and b (...)`. */
+export function schemeList(schemes: readonly SecurityScheme[]): string {
+  return schemes.map((s) => `${s.name} (${s.kind})`).join(" and ");
+}
+
+/** What an operation needs that is not sent, and which scheme is missing. */
+export function describeUnmet(unmet: UnmetNeed): string {
+  const all = unmet.missing.length === unmet.schemes.length;
+  return (
+    `${unmet.operation} needs ${schemeList(unmet.schemes)} together, and ` +
+    (all
+      ? "Instant MCP does not send them beside the credential it is set up with"
+      : `Instant MCP cannot send ${schemeList(unmet.missing)} beside the other`) +
+    ", so the API may refuse its calls"
+  );
 }
 
 /** Why a header was chosen over the query parameter a document also offers. */
@@ -130,8 +165,24 @@ function operationLine(op: NormalizedOperation, selected: boolean): string {
   return `  ${selected ? "" : "# "}${yamlScalar(op.operationId)}: # ${what.join(": ")}`;
 }
 
+/** A comment of any length, at the width of the file's other comments. */
+function wrapped(text: string): string[] {
+  const lines = ["#"];
+  for (const word of comment(text, 2000).split(" ")) {
+    const last = lines[lines.length - 1] ?? "#";
+    if (last !== "#" && last.length + 1 + word.length > 78)
+      lines.push(`# ${word}`);
+    else lines[lines.length - 1] = `${last} ${word}`;
+  }
+  return lines;
+}
+
 function credentialLines(plan: CredentialPlan): string[] {
-  const lines = credentialSection(plan);
+  const own = credentialSection(plan);
+  const lines =
+    plan.state !== "incomplete" && "unmet" in plan && plan.unmet !== undefined
+      ? [...wrapped(`Not complete: ${describeUnmet(plan.unmet)}.`), ...own]
+      : own;
   if (!("insteadOfQuery" in plan) || plan.insteadOfQuery === undefined)
     return lines;
   const { name, kind } = plan.insteadOfQuery;
@@ -156,11 +207,40 @@ function credentialSection(plan: CredentialPlan): string[] {
       .join(", ");
     return [
       `# No credentials section: the document asks for ${kinds},`,
-      "# which init cannot set up. instant-mcp sends a bearer token, one header, a",
+      "# which init cannot set up. instant-mcp sends a bearer token, a header, a",
       "# username and password, a key in the query, or a token it gets with OAuth",
       "# client credentials; see docs/how-to/add-credentials.md.",
     ];
   }
+  if (plan.state === "incomplete")
+    return wrapped(
+      `No credentials section: ${describeUnmet(plan.unmet)}. See docs/how-to/add-credentials.md.`,
+    );
+  if (plan.state === "together")
+    return [
+      ...wrapped(
+        `The document asks for several credentials in one request: ${schemeList(plan.needed.schemes)}.`,
+      ),
+      '# If your calls need them, remove the first "# " from the lines below and name',
+      "# the environment variable that holds each. If one of them is not a secret,",
+      "# such as the name of a client, put it under api.headers instead.",
+      "# credentials:",
+      ...plan.needed.schemes.flatMap(({ proposal }, index) => {
+        if (proposal === undefined) return [];
+        return [
+          ...(proposal.type === "query"
+            ? [`#   # Sent in the URL: ${QUERY_CREDENTIAL_RISK}.`]
+            : []),
+          `#   - type: ${proposal.type}`,
+          ...(proposal.type === "header"
+            ? [`#     header: ${yamlString(proposal.header)}`]
+            : proposal.type === "query"
+              ? [`#     parameter: ${yamlString(proposal.parameter)}`]
+              : []),
+          `#     env: YOUR_VARIABLE_${index + 1}`,
+        ];
+      }),
+    ];
   const { proposal } = plan;
   const how = (name: string, usernameEnv: string): string[] => {
     switch (proposal.type) {

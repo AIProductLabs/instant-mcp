@@ -6,7 +6,7 @@ import {
   type ToolCatalog,
 } from "../catalog/index.js";
 import {
-  credentialParameter,
+  credentialParameters,
   type GraphqlUpstreamSettings,
   type McpUpstreamSettings,
   type ResponseOptions,
@@ -485,7 +485,7 @@ export async function createRuntime(options: RuntimeOptions): Promise<Runtime> {
     description,
     operations: config.operations,
     policy,
-    credentialParameter: credentialParameter(config.credentials),
+    credentialParameters: credentialParameters(config.credentials),
     ...(config.api.headers !== undefined && {
       fixedHeaders: config.api.headers,
     }),
@@ -506,7 +506,6 @@ export async function createRuntime(options: RuntimeOptions): Promise<Runtime> {
             httpClient: options.httpClient,
           }),
         }));
-  const parameter = credentialParameter(config.credentials);
   // One for the runtime, and so for every caller of the process.
   const callLimiter =
     config.http.maxCallsPerMinute === undefined
@@ -539,9 +538,7 @@ export async function createRuntime(options: RuntimeOptions): Promise<Runtime> {
                 ...(config.api.headers !== undefined && {
                   headers: config.api.headers,
                 }),
-                ...(parameter !== undefined && {
-                  credentialParameter: parameter,
-                }),
+                credentialParameters: credentialParameters(config.credentials),
                 ...(responses.size > 0 && { responses }),
                 ...(callLimiter !== undefined && { callLimiter }),
                 ...(options.httpClient !== undefined && {

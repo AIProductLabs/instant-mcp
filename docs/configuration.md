@@ -120,6 +120,7 @@ store:
 | `operations.<id>.request.inputs.<id>.maximum` | no | With `type: integer` or `number`: the largest value. |
 | `operations.<id>.request.inputs.<id>.items` | no | With `type: array`: the JSON Schema of each entry. |
 | `operations.<id>.request.inputs.<id>.schema` | in place of `type` | A whole JSON Schema, in place of `type` and the limits above. `$ref` is refused. |
+| `credentials` | no | One credential, with the fields below, or a list of 2 to 8 that are all sent with every request. In a list each has `type: bearer`, `header` or `query` and its own `env` or `keychain`. See [Several credentials together](#several-credentials-together). |
 | `credentials.type`         | no       | `bearer` (sends `Authorization: Bearer <value>`), `header` (sends the value in `credentials.header`), `query` (sends the value in the URL, as the query parameter `credentials.parameter`, where it can end up in logs; see [A key in the query](#a-key-in-the-query)), `basic` (sends a username and a password as `Authorization: Basic`; see [Username and password](#username-and-password)), `oauth2-client-credentials` (obtains a short-lived access token from `credentials.tokenUrl` and sends it as a bearer token; see [OAuth client credentials](#oauth-client-credentials)), or `person` (the token of the person who signed in, with `server.auth.type: upstream` only, and with no other field; see [Per-person sign-in](#per-person-sign-in)). |
 | `credentials.env`          | with `type: bearer`, `header`, `query` or `basic`, unless `keychain` (or, for `basic`, `emptyPassword`) is given | Name of the environment variable holding the secret; for `basic`, the password. The variable must be set and non-empty when the configuration loads. Its value is read again when a request is made and never stored in the loaded configuration. |
 | `credentials.keychain`     | in place of `env` | Name of an entry in the operating system's keychain, as `<service>/<account>`, for example `instant-mcp/github`. `instant-mcp secret set` stores it. For a server on your own machine; see [The operating system's keychain](#the-operating-systems-keychain). Exactly one of `env` and `keychain` is given. Not with `type: oauth2-client-credentials`. |
@@ -199,7 +200,7 @@ api:
     X-Client-Name: my-agent
 ```
 
-- **The values are not secret.** They are in the file as they are, and they are not redacted from a tool result. Put a secret in `credentials`. One configuration sends one secret; an API that needs two in one request is not supported.
+- **The values are not secret.** They are in the file as they are, and they are not redacted from a tool result. Put a secret in `credentials`. An API that needs two secrets in one request takes [a list](#several-credentials-together).
 - **Where they go.** With every request to `api.baseUrl`, for reads and writes, and to no other address: a redirect that leaves `api.baseUrl` is refused, and `credentials.tokenUrl` does not get them.
 - **They replace a parameter.** When an operation has a header parameter with the same name (in any case), the fixed value is sent and the tool does not offer the parameter.
 - **`validate` says when one is missing.** It warns (`header-not-configured` with `--json`) when an exposed operation needs several headers together and the configuration does not send all of them.
@@ -248,6 +249,31 @@ credentials:
 - **What is refused at startup.** A value with a line break or other control character. The error names the variable or keychain entry, never the value.
 - **From a description.** `init` and `serve --api` propose this type only when the operations offer no bearer token, OAuth, API key in a header, or HTTP Basic. When they do, that is proposed, and the output says why it is better. If only some operations take nothing but the query parameter, the others decide, and the API refuses the calls of those.
 - **Not with** `api.mcp` or `api.graphql`.
+
+### Several credentials together
+
+For an API that asks for two secrets in one request, such as an application id and a key, `credentials` is a list:
+
+```yaml
+credentials:
+  - type: header
+    header: X-App-Id
+    env: EXAMPLE_APP_ID
+  - type: header
+    header: X-App-Key
+    env: EXAMPLE_APP_KEY
+```
+
+- **What can be in it.** 2 to 8 entries of type `bearer`, `header` or `query`, in any combination, also two query parameters. Each has the fields and the rules it has alone, and its own `env` or `keychain`. `basic`, `oauth2-client-credentials` and `person` are used alone.
+- **What is sent.** All of them, with every request to `api.baseUrl`. When one has no value, nothing is sent and the error names it.
+- **What is refused at startup.** Two in the same place: the same header in any case, `bearer` beside a header named `Authorization`, or query parameters a server could read as the same name. Also a variable that is not set or a keychain entry that does not exist, named by its place in the list (`credentials[1].env`).
+- **What is never shown.** Each secret is redacted from results, errors and the log, and none goes to another origin after a redirect. [A key in the query](#a-key-in-the-query) can still end up in the logs of the API, and `validate` warns of each.
+- **After a `401` from the API.** Every entry kept in the keychain is read again. If one changed, a read is sent once more.
+- **From a description.** When an operation's `security` names schemes that apply together, `init` writes the list as a comment, with a variable name to fill in for each; `--token-env` or `--keychain` names one secret and does not say which it is, so it is not used. `--username-env` still asks for HTTP Basic: that section is written, with a comment that names what else the operation needs. When one of the schemes cannot be sent beside the others, `init` names it and writes no section. When only some operations need several and they cannot all be sent, the credential of the others is written, with a comment that says what is missing.
+- **Not from arguments or variables.** `serve --api`, `serve` from the environment and `serve --manage` send one credential, and say when an operation needs more. `env` refuses a file that has a list.
+- **With `api.mcp` and `api.graphql`** a list can have `bearer` and `header`, not `query`.
+
+A value that is not a secret, such as the name of the client, goes under [`api.headers`](#fixed-headers) instead.
 
 ### OAuth client credentials
 

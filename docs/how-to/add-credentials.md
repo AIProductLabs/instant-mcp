@@ -72,8 +72,24 @@ For an API that gives you a client id and secret and issues short-lived tokens, 
 [Call an API that issues short-lived tokens](use-oauth-client-credentials.md).
 
 `env` is the variable's name; choose any name. The value is sent as it is, so store only the token
-or key, without a `Bearer` or `Basic` prefix. One configuration has one credential, and it is sent with every
-operation.
+or key, without a `Bearer` or `Basic` prefix. It is sent with every operation.
+
+For an API that asks for two secrets in one request, such as an application id and a key, write a
+list. Every entry is sent, and each names its own variable:
+
+```yaml
+credentials:
+  - type: header
+    header: X-App-Id
+    env: MY_APP_ID
+  - type: header
+    header: X-App-Key
+    env: MY_APP_KEY
+```
+
+An entry is `bearer`, `header` or `query`, in any combination. Pass every variable in the next step;
+`validate` names the one that is missing, as `credentials[1].env` for the second. See
+[Several credentials together](../configuration.md#several-credentials-together).
 
 Do not put the secret itself in the file. A field such as `token` or `value` is rejected as an
 unknown field.

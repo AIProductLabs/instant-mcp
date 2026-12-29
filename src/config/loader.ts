@@ -6,11 +6,13 @@ import { ConfigError, type ConfigIssue } from "./errors.js";
 import { describeOperation } from "../described/describe.js";
 import {
   configDocumentSchema,
+  credentialEntries,
   credentialEnvPlaces,
   OAUTH_CLIENT_CREDENTIALS,
   PERSON_CREDENTIALS,
   QUERY_CREDENTIALS,
   UPSTREAM_AUTH,
+  type CredentialsRef,
   type RuntimeConfig,
 } from "./schema.js";
 
@@ -159,7 +161,7 @@ export function parseConfig(
   // inputs are never copied into ConfigIssue.
   const result = configDocumentSchema.safeParse(doc, { reportInput: true });
   if (!result.success) {
-    issues.push(...result.error.issues.map(toIssue));
+    issues.push(...result.error.issues.flatMap(credentialIssues).map(toIssue));
   }
   if (issues.length > 0 || !result.success) {
     throw new ConfigError(source, issues);
@@ -180,8 +182,9 @@ export function parseConfig(
       },
     ]);
   }
-  if (credentials?.type === "header") {
-    const used = credentials.header.toLowerCase();
+  for (const { path, ref } of credentialEntries(credentials)) {
+    if (ref.type !== "header") continue;
+    const used = ref.header.toLowerCase();
     const same = Object.keys(parsed.api.headers ?? {}).filter(
       (name) => name.toLowerCase() === used,
     );
@@ -190,8 +193,7 @@ export function parseConfig(
         source,
         same.map((name) => ({
           path: formatPath(["api", "headers", name]),
-          message:
-            "must not be the header named by credentials.header, which carries the credential",
+          message: `must not be the header named by ${path}.header, which carries the credential`,
         })),
       );
   }
@@ -218,14 +220,14 @@ export function parseConfig(
   // loader reads no keychain.
   if (credentials !== undefined && requireCredentialEnv) {
     const wrong = credentialEnvPlaces(credentials).flatMap((place) => {
-      const { field, name, problem } = place;
+      const { path, name, problem } = place;
       const value = readEnv(env, name);
       const why = value === undefined ? "is not set" : problem?.(value);
       return why === undefined
         ? []
         : [
             {
-              path: `credentials.${field}`,
+              path,
               message: `environment variable ${name} ${why}`,
             },
           ];
@@ -451,11 +453,20 @@ function apiShapeIssues(doc: unknown): ConfigIssue[] {
     }));
 }
 
-function noQueryCredential(upstream: string): ConfigIssue {
-  return {
-    path: "credentials.type",
-    message: `${QUERY_CREDENTIALS} is not supported with ${upstream}: send the credential in a header, with bearer, header or basic`,
-  };
+function noQueryCredential(
+  credentials: CredentialsRef | undefined,
+  upstream: string,
+): ConfigIssue[] {
+  return credentialEntries(credentials).flatMap(({ path, ref }) =>
+    ref.type === QUERY_CREDENTIALS
+      ? [
+          {
+            path: `${path}.type`,
+            message: `${QUERY_CREDENTIALS} is not supported with ${upstream}: send the credential in a header, with bearer, header or basic`,
+          },
+        ]
+      : [],
+  );
 }
 
 /**
@@ -492,8 +503,7 @@ function mcpUpstreamIssues(
         path: "credentials.type",
         message: `${PERSON_CREDENTIALS} is not supported with api.graphql yet: a GraphQL endpoint is called with one credential for the deployment`,
       });
-    if (parsed.credentials?.type === QUERY_CREDENTIALS)
-      issues.push(noQueryCredential("api.graphql"));
+    issues.push(...noQueryCredential(parsed.credentials, "api.graphql"));
     if (parsed.server.auth?.type === UPSTREAM_AUTH)
       issues.push({
         path: "server.auth.type",
@@ -530,8 +540,7 @@ function mcpUpstreamIssues(
       path: "credentials.type",
       message: `${PERSON_CREDENTIALS} is not supported with api.mcp: an MCP server is called with one credential for the deployment`,
     });
-  if (parsed.credentials?.type === QUERY_CREDENTIALS)
-    issues.push(noQueryCredential("api.mcp"));
+  issues.push(...noQueryCredential(parsed.credentials, "api.mcp"));
   if (parsed.server.auth?.type === UPSTREAM_AUTH)
     issues.push({
       path: "server.auth.type",
@@ -667,6 +676,25 @@ function getIn(value: unknown, path: readonly string[]): unknown {
 
 function isPlainObject(v: unknown): v is Record<string, unknown> {
   return typeof v === "object" && v !== null && !Array.isArray(v);
+}
+
+/**
+ * `credentials` is one section or a list. Zod reports what is wrong with a
+ * union as what is wrong with each form; only the form that was written is of
+ * interest.
+ */
+function credentialIssues(issue: z.core.$ZodIssue): z.core.$ZodIssue[] {
+  if (
+    issue.code !== "invalid_union" ||
+    issue.path.length !== 1 ||
+    issue.path[0] !== "credentials"
+  )
+    return [issue];
+  const written = issue.errors[Array.isArray(issue.input) ? 1 : 0] ?? [];
+  return written.map((one) => ({
+    ...one,
+    path: [...issue.path, ...one.path],
+  }));
 }
 
 function toIssue(issue: z.core.$ZodIssue): ConfigIssue {

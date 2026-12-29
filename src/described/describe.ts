@@ -13,8 +13,9 @@ import type {
   RequestSettings,
 } from "../config/schema.js";
 import {
-  credentialParameter,
+  credentialEntries,
   isUnquotedReference,
+  QUERY_CREDENTIALS,
   UNQUOTED_REFERENCE,
 } from "../config/schema.js";
 import {
@@ -108,15 +109,27 @@ export function describeOperation(
     use(name, { place: "path", name, path: ["path"] });
 
   const query: { name: string; value?: string }[] = [];
-  const parameter = credentialParameter(credentials);
+  // Where the credentials go, each with the field that says so.
+  const secretParameters: { name: string; field: string }[] = [];
+  const secretHeaders = new Map<string, string>();
+  for (const { path, ref } of credentialEntries(credentials)) {
+    if (ref.type === QUERY_CREDENTIALS)
+      secretParameters.push({
+        name: ref.parameter,
+        field: `${path}.parameter`,
+      });
+    if (ref.type === "header")
+      secretHeaders.set(ref.header.toLowerCase(), `${path}.header`);
+  }
   for (const [name, value] of Object.entries(request.query ?? {})) {
     const path = ["query", name];
     if (hasUnsafeNameChars(name) || isBroken(name))
       problem(path, "is not a valid parameter name");
-    if (parameter !== undefined && sameQueryName(name, parameter))
+    const secret = secretParameters.find((p) => sameQueryName(name, p.name));
+    if (secret !== undefined)
       problem(
         path,
-        "must not be the query parameter named by credentials.parameter, which carries the credential",
+        `must not be the query parameter named by ${secret.field}, which carries the credential`,
       );
     const text = readText(value);
     if (text.kind === "refused") problem(path, text.problem);
@@ -130,16 +143,13 @@ export function describeOperation(
   }
 
   const headers: [string, string][] = [];
-  const credentialHeader =
-    credentials?.type === "header"
-      ? credentials.header.toLowerCase()
-      : undefined;
   for (const [name, value] of Object.entries(request.headers ?? {})) {
     const path = ["headers", name];
-    if (name.toLowerCase() === credentialHeader)
+    const secret = secretHeaders.get(name.toLowerCase());
+    if (secret !== undefined)
       problem(
         path,
-        "must not be the header named by credentials.header, which carries the credential",
+        `must not be the header named by ${secret}, which carries the credential`,
       );
     const text = readText(value);
     if (text.kind === "refused") problem(path, text.problem);

@@ -27,7 +27,7 @@ import {
 import {
   ConfigError,
   configSchemaUrl,
-  credentialParameter,
+  credentialParameters,
   DEFAULT_MAX_DOCUMENT_BYTES,
   DEFAULT_TIMEOUT_MS,
   parseConfig,
@@ -42,13 +42,17 @@ import {
   normalizeBaseUrl,
   chooseCredentialScheme,
   describeProposal,
+  describeUnmet,
   headerPreferred,
   renderConfig,
   selectOperations,
   tagCounts,
   type CredentialPlan,
   type CredentialProposal,
+  schemeList,
   type SchemeChoice,
+  type SecurityScheme,
+  type UnmetNeed,
   type Selection,
   type SelectionNames,
 } from "../init/index.js";
@@ -370,7 +374,32 @@ function credentialPlan(
   defaultToken: BuildTarget["defaultToken"],
 ): CredentialPlan {
   const { usernameEnv } = args;
-  // Naming a username asks for HTTP Basic, whatever else is declared.
+  const { together } = choice;
+  // Only init writes a file that a person completes. What is started with
+  // arguments or variables has one place for a secret: it sends the one it
+  // is given, as before, and says what else is needed. So does init when a
+  // username is named: that asks for HTTP Basic, whatever is declared.
+  const forPerson = defaultToken === undefined && usernameEnv === undefined;
+  if (forPerson && together !== undefined)
+    return {
+      state: "together",
+      needed: together,
+      ...(choice.unmet !== undefined && { unmet: choice.unmet }),
+    };
+  if (forPerson && choice.unmet !== undefined && !choice.required)
+    return { state: "incomplete", unmet: choice.unmet };
+  const several = choice.unmet ?? together;
+  const unmet =
+    several === undefined
+      ? undefined
+      : usernameEnv !== undefined
+        ? {
+            ...several,
+            missing: several.schemes.filter(
+              (s) => s.proposal?.type !== "basic",
+            ),
+          }
+        : { missing: several.schemes, ...several };
   const basic = choice.schemes.find((s) => s.proposal?.type === "basic");
   const plan =
     usernameEnv === undefined
@@ -392,6 +421,7 @@ function credentialPlan(
         usernameEnv: usernameEnv ?? DEFAULT_USERNAME_ENV,
       }),
     ...(insteadOfQuery !== undefined && { insteadOfQuery }),
+    ...(unmet !== undefined && { unmet }),
   };
 }
 
@@ -469,7 +499,11 @@ export function planEnvNames(plan: CredentialPlan): readonly string[] {
 
 function describeCredentials(plan: CredentialPlan): string[] {
   const lines = credentialSummary(plan);
+  if (plan.state === "together" && plan.unmet !== undefined)
+    lines.push(`  Not complete: ${describeUnmet(plan.unmet)}`);
   if (plan.state !== "written" && plan.state !== "commented") return lines;
+  if (plan.unmet !== undefined)
+    lines.push(`  Not complete: ${describeUnmet(plan.unmet)}`);
   if (plan.proposal.type === "query")
     lines.push(
       `  The key is sent in the URL, because these operations offer no other way: ${QUERY_CREDENTIAL_RISK}.`,
@@ -489,6 +523,13 @@ function credentialSummary(plan: CredentialPlan): string[] {
         `Credentials: none written. The document asks for ${plan.schemes
           .map((s) => `${s.name} (${s.kind})`)
           .join(", ")}, which init cannot set up`,
+      ];
+    case "incomplete":
+      return [`Credentials: none written. ${describeUnmet(plan.unmet)}`];
+    case "together":
+      return [
+        `Credentials: written as a comment. ${plan.needed.operation} needs ${schemeList(plan.needed.schemes)} together;`,
+        "  edit the file to name the variable or the keychain entry that holds each",
       ];
     case "commented":
       if (plan.clientCredentials !== undefined)
@@ -712,8 +753,21 @@ export function buildConfiguration(
   const selected = new Set(selection.selected.map((op) => op.operationId));
 
   const choice = chooseCredentialScheme(document, selection.selected);
-  if (!choice.ok) return fail("credential-conflict", choice.message);
-  const credentials = credentialPlan(choice, args, target.defaultToken);
+  // A file that a person completes can have a list where no one credential
+  // serves every operation.
+  const together =
+    choice.ok ||
+    target.defaultToken !== undefined ||
+    args.usernameEnv !== undefined
+      ? undefined
+      : choice.together;
+  if (!choice.ok && together === undefined)
+    return fail("credential-conflict", choice.message);
+  const credentials: CredentialPlan = choice.ok
+    ? credentialPlan(choice, args, target.defaultToken)
+    : together !== undefined
+      ? { state: "together", needed: together }
+      : { state: "none" };
 
   const text = renderConfig({
     description,
@@ -771,7 +825,7 @@ export function buildConfiguration(
       const catalog = buildToolCatalog({
         description,
         operations: config.operations,
-        credentialParameter: credentialParameter(config.credentials),
+        credentialParameters: credentialParameters(config.credentials),
       });
       const size = toolListSize(catalog.tools);
       sizeWarning = toolListWarning(size, DEFAULT_MAX_TOOL_TOKENS);
@@ -1042,13 +1096,35 @@ function credentialFields(plan: CredentialPlan): Record<string, unknown> {
       : p.type === "query"
         ? { type: p.type, parameter: p.parameter }
         : { type: p.type };
+  const named = (schemes: readonly SecurityScheme[]) =>
+    schemes.map((s) => ({ name: s.name, kind: s.kind }));
+  const unmet = (need: UnmetNeed | undefined) =>
+    need !== undefined && {
+      unmet: {
+        operation: need.operation,
+        schemes: named(need.schemes),
+        missing: named(need.missing),
+      },
+    };
   switch (plan.state) {
     case "none":
       return { state: plan.state };
     case "unsupported":
       return {
         state: plan.state,
-        schemes: plan.schemes.map((s) => ({ name: s.name, kind: s.kind })),
+        schemes: named(plan.schemes),
+      };
+    case "incomplete":
+      return { state: plan.state, ...unmet(plan.unmet) };
+    case "together":
+      return {
+        state: plan.state,
+        schemes: plan.needed.schemes.map((s) => ({
+          name: s.name,
+          kind: s.kind,
+          ...(s.proposal !== undefined && proposal(s.proposal)),
+        })),
+        ...unmet(plan.unmet),
       };
     case "commented":
       return {
@@ -1058,6 +1134,7 @@ function credentialFields(plan: CredentialPlan): Record<string, unknown> {
         ...(plan.clientCredentials !== undefined && {
           clientCredentials: plan.clientCredentials,
         }),
+        ...unmet(plan.unmet),
       };
     case "written":
       return {
@@ -1070,6 +1147,7 @@ function credentialFields(plan: CredentialPlan): Record<string, unknown> {
         }),
         ...proposal(plan.proposal),
         ...(plan.scheme !== undefined && { scheme: plan.scheme.name }),
+        ...unmet(plan.unmet),
       };
   }
 }

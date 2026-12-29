@@ -26,7 +26,7 @@ import {
   readBoundedBytes,
   sha256Hex,
 } from "../openapi/index.js";
-import { headerPreferred } from "../init/index.js";
+import { headerPreferred, schemeList } from "../init/index.js";
 import { CACHED_DOCUMENT_NAME, META_FILE_NAME } from "./description-cache.js";
 import { defaultFileName, pinUrl, replaceFile } from "./fetch.js";
 import {
@@ -673,6 +673,14 @@ export async function prepareApi(
             : `Pass --token-env ${DEFAULT_TOKEN_ENV} to send it as a bearer token`),
       );
   }
+
+  if (
+    (credentials.state === "written" || credentials.state === "commented") &&
+    credentials.unmet !== undefined
+  )
+    notes.push(
+      `${credentials.unmet.operation} needs ${schemeList(credentials.unmet.schemes)} together, and ${mode} sends one credential, so the API may refuse its calls. A configuration file can send several: instant-mcp init ${args.source}`,
+    );
 
   if (exportPath !== undefined) {
     const saved = await exportDescription(exportPath, located.bytes);

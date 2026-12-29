@@ -9,7 +9,7 @@ import {
   type ToolInputSchema,
 } from "../catalog/index.js";
 import {
-  credentialParameter,
+  credentialParameters,
   type RuntimeConfig,
   type ToolMode,
 } from "../config/index.js";
@@ -130,7 +130,7 @@ export function buildCatalog(
   const catalog = buildToolCatalog({
     description,
     operations: config.operations,
-    credentialParameter: credentialParameter(config.credentials),
+    credentialParameters: credentialParameters(config.credentials),
     ...(config.api.headers !== undefined && {
       fixedHeaders: config.api.headers,
     }),

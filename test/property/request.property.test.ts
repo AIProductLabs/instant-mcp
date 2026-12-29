@@ -711,7 +711,7 @@ describe("a credential in the query (specs/266-query-credentials)", () => {
             const executor = new ApiExecutor({
               baseUrl: "https://api.example.com/v1",
               http: httpSettings(),
-              credentialParameter: parameter,
+              credentialParameters: [parameter],
               credentialProvider: new EnvCredentialProvider(
                 { type: "query", parameter, env: "K" },
                 { K: KEY },

@@ -48,7 +48,7 @@ function setup(origin: string, more: Partial<ApiExecutorOptions> = {}) {
   const executor = new ApiExecutor({
     baseUrl: origin,
     http: httpSettings(),
-    credentialParameter: "api_key",
+    credentialParameters: ["api_key"],
     credentialProvider: credentialProviderFor(REF, { K: KEY }),
     logger: { log: (entry) => void log.push(entry) },
     ...more,

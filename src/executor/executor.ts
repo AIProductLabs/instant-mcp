@@ -45,10 +45,10 @@ export interface ApiExecutorOptions {
    */
   readonly headers?: Readonly<Record<string, string>>;
   /**
-   * The query parameter the credential is sent in, if it is sent in one. A
-   * call whose arguments would set it is refused.
+   * The query parameters credentials are sent in. A call whose arguments
+   * would set one is refused.
    */
-  readonly credentialParameter?: string;
+  readonly credentialParameters?: readonly string[];
   /**
    * The `response` section of each operation that has one, by operationId.
    * It shapes that operation's successful JSON results, and its XML ones
@@ -170,7 +170,7 @@ export class ApiExecutor {
         operation,
         checked.args,
         this.options.http,
-        this.options.credentialParameter,
+        this.options.credentialParameters,
       );
     } catch (error) {
       if (error instanceof ArgumentError)

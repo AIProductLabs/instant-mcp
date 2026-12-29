@@ -25,6 +25,7 @@ import {
   OAUTH_CLIENT_CREDENTIALS,
   PERSON_CREDENTIALS,
   QUERY_CREDENTIALS,
+  TOGETHER_CREDENTIALS,
   UPSTREAM_AUTH,
 } from "../config/index.js";
 import {
@@ -426,6 +427,10 @@ export async function envCommand(
     problems.push(
       "credentials: no variable states a token endpoint; from the environment the credential is a value that is sent as it is",
     );
+  } else if (fileCredentials?.type === TOGETHER_CREDENTIALS) {
+    problems.push(
+      `credentials: the file sends ${fileCredentials.all.length} credentials together; from the environment one is read, from ${DEFAULT_TOKEN_ENV}`,
+    );
   } else if (fileCredentials?.type === PERSON_CREDENTIALS) {
     // It exists only with server.auth.type: upstream, which is refused above.
     problems.push(
@@ -539,6 +544,7 @@ export async function envCommand(
   if (
     fileCredentials !== undefined &&
     fileCredentials.type !== OAUTH_CLIENT_CREDENTIALS &&
+    fileCredentials.type !== TOGETHER_CREDENTIALS &&
     fileCredentials.type !== PERSON_CREDENTIALS
   )
     notes.push(

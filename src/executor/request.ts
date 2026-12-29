@@ -225,15 +225,15 @@ export function isWithinBase(url: URL, base: URL): boolean {
  * values, and the body; the result is checked to still be on the
  * configured origin and base path.
  *
- * `credentialParameter` is the query parameter that carries the credential.
- * No argument may set it, also not through the keys of an object parameter.
+ * `credentialParameters` are the query parameters that carry credentials.
+ * No argument may set one, also not through the keys of an object parameter.
  */
 export function buildRequest(
   baseUrl: string,
   operation: NormalizedOperation,
   args: ToolArguments,
   limits: Pick<HttpSettings, "maxUploadBytes"> = {},
-  credentialParameter?: string,
+  credentialParameters: readonly string[] = [],
 ): PreparedRequest {
   const base = new URL(baseUrl);
   const byLocation = (loc: NormalizedParameter["in"]) =>
@@ -266,12 +266,12 @@ export function buildRequest(
     const value = valueOf(p);
     if (value === undefined || value === null) return;
     const added = serializeQuery(p, value);
-    if (
-      credentialParameter !== undefined &&
-      added.some(([k]) => sameQueryName(queryPairName(k), credentialParameter))
-    )
+    const secret = credentialParameters.find((name) =>
+      added.some(([k]) => sameQueryName(queryPairName(k), name)),
+    );
+    if (secret !== undefined)
       throw new ArgumentError(
-        `${label(p)} must not set ${quote(credentialParameter)}, which carries the credential`,
+        `${label(p)} must not set ${quote(secret)}, which carries the credential`,
       );
     // The keys of an object are sent as names of their own. In a call
     // described by hand one of them must not set what the operator wrote.
