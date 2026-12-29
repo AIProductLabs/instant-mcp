@@ -5,7 +5,7 @@ an entry in a JSON file.
 
 This repository is a Claude Code plugin marketplace with one plugin, `instant-mcp`. The plugin
 registers one MCP server: it starts the published package with `npx` and gives it what you enter
-as the plugin's options, so it exposes read operations only (GET, HEAD, OPTIONS). It is
+as the plugin's options, so it exposes read operations only (GET, HEAD, OPTIONS, QUERY). It is
 [`serve` configured from the environment](configure-from-environment.md) over stdio.
 
 **Setup:** Claude Code, and Node.js 22.12 or later for `npx`. The example is the public US

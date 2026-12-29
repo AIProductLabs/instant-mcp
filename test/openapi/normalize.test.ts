@@ -48,8 +48,8 @@ describe("normalizeOpenApiDocument: document validation", () => {
       "unsupported-version",
     ],
     [
-      "openapi 3.2",
-      { openapi: "3.2.0", info: { title: "t", version: "1" } },
+      "openapi 3.3",
+      { openapi: "3.3.0", info: { title: "t", version: "1" } },
       "unsupported-version",
     ],
     [
@@ -86,7 +86,7 @@ describe("normalizeOpenApiDocument: document validation", () => {
 });
 
 describe("normalizeOpenApiDocument: operations", () => {
-  it("flags only GET, HEAD, and OPTIONS as reads", () => {
+  it("flags only GET, HEAD, and OPTIONS as reads before 3.2", () => {
     const methods = [
       "get",
       "put",

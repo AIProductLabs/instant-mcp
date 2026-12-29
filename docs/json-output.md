@@ -112,7 +112,7 @@ npx instant-mcp operations https://api.weather.gov --json
 | `operations[].toolName` | The MCP tool name the operation gets: the operationId with every character outside `A-Z a-z 0-9 _ - .` replaced by `_`. |
 | `operations[].madeId` | `true` when the description gives the operation no operationId and this one was [made from its method and path](configuration.md#operations-without-an-operationid). Absent otherwise. |
 | `operations[].summary` | One line, or `null`. |
-| `operations[].access` | `read` (GET, HEAD, OPTIONS) or `write` (everything else). `init --operations` and `--tag` select reads only; a write is added to a configuration by hand, with `allowWrite: true`. |
+| `operations[].access` | `read` (GET, HEAD, OPTIONS, QUERY) or `write` (everything else). `init --operations` and `--tag` select reads only; a write is added to a configuration by hand, with `allowWrite: true`. |
 | `operations[].exposable`, `reason` | `false` when no tool can be made from the operation, with the reason. Such an operation cannot be allowlisted. |
 | `operations[].toolNameSharedWith` | Present when other operationIds get the same tool name: only one of them can be allowlisted. |
 | `operations[].bytes`, `approxTokens` | The size of the tool's entry in the tool list an MCP client receives, and the estimate of the tokens it takes in an agent's context (bytes divided by 4, rounded up): the figures `validate` prints. `null` when `exposable` is `false`. |
@@ -247,7 +247,7 @@ The same commands, for a GraphQL endpoint ([configuration](configuration.md#a-gr
 | `description-not-found` | `init`, `operations` | No OpenAPI or Swagger 2.0 document was found at the URL or at the common paths under it. The message lists each path tried and why it failed, which covers a host that cannot be reached. |
 | `too-large` | all | The document is larger than `--max-document-bytes`. |
 | `file-not-found`, `not-a-file` | `init`, `operations`, `validate` | The local document is not there, or is not a file. |
-| `parse-error`, `invalid-document`, `unsupported-version`, `limit-exceeded` | all | The document is not JSON or YAML; is not a valid description; is not OpenAPI 3.0, 3.1, Swagger 2.0 or a Google Discovery document with `protocol: rest`; or is beyond a limit of the loader. |
+| `parse-error`, `invalid-document`, `unsupported-version`, `limit-exceeded` | all | The document is not JSON or YAML; is not a valid description; is not OpenAPI 3.0, 3.1, 3.2, Swagger 2.0 or a Google Discovery document with `protocol: rest`; or is beyond a limit of the loader. |
 | `hash-mismatch` | `validate` | The local document is not the one `api.source.sha256` pins. |
 | `invalid-config` | `validate`, `refresh` | A problem in the configuration file. One error per problem, with `path`, the field. |
 | `credential-unavailable` | `validate --check-credentials` | The token endpoint gave no token. The message has its status code, or says that it could not be reached. |

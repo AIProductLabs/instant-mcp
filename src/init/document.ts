@@ -18,7 +18,9 @@ import {
   UnsupportedConstructError,
   type Json,
 } from "../openapi/refs.js";
+import { operationAt } from "../openapi/normalize.js";
 import { sanitizeLine } from "../openapi/sanitize.js";
+import { requirementEntries } from "../openapi/security.js";
 
 /**
  * A base URL as `api.baseUrl` accepts it (http or https, no credentials,
@@ -103,7 +105,10 @@ function schemeEntries(document: Json): SchemeEntry[] {
   const security = document["security"];
   if (Array.isArray(security)) {
     for (const requirement of security) {
-      if (isObject(requirement)) order.push(...Object.keys(requirement));
+      if (isObject(requirement))
+        order.push(
+          ...requirementEntries(document, requirement).map(([key]) => key),
+        );
     }
   }
   order.push(...Object.keys(declared));
@@ -183,9 +188,7 @@ function effectiveSecurity(
       if (!(error instanceof UnsupportedConstructError)) throw error;
     }
   }
-  const method = op.method.toLowerCase();
-  const operation =
-    isObject(item) && Object.hasOwn(item, method) ? item[method] : undefined;
+  const operation = isObject(item) ? operationAt(item, op.method) : undefined;
   const own = isObject(operation) ? operation["security"] : undefined;
   return own !== undefined ? own : document["security"];
 }
@@ -206,7 +209,10 @@ function credentialAlternatives(
   for (const alternative of security) {
     // Not a requirement object: it cannot be met, so it frees nothing.
     if (!isObject(alternative)) continue;
-    const needed = Object.keys(alternative).filter(
+    const names = requirementEntries(document, alternative).map(
+      ([name]) => name,
+    );
+    const needed = names.filter(
       (name) =>
         !(
           isObject(declared) &&
@@ -749,8 +755,10 @@ function requestedScopes(
     const security = effectiveSecurity(document, op);
     if (!Array.isArray(security)) continue;
     for (const alternative of security) {
-      if (!isObject(alternative) || !Object.hasOwn(alternative, key)) continue;
-      const named = alternative[key];
+      if (!isObject(alternative)) continue;
+      const named = requirementEntries(document, alternative).find(
+        ([name]) => name === key,
+      )?.[1];
       if (!Array.isArray(named)) continue;
       for (const scope of named) {
         if (

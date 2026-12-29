@@ -30,7 +30,7 @@ import {
 } from "./media-type.js";
 import { rawBody } from "./raw-body.js";
 import { documentedResponse } from "./response-schema.js";
-import { documentedSecurity } from "./security.js";
+import { documentedSecurity, securityWarnings } from "./security.js";
 import {
   hasUnsafeNameChars,
   MAX_DESCRIPTION_LENGTH,
@@ -59,9 +59,10 @@ import {
   type NormalizedRequestBody,
   type ParameterLocation,
   type ParameterStyle,
+  type StandardMethod,
 } from "./types.js";
 
-const METHODS: readonly HttpMethod[] = [
+const METHODS: readonly StandardMethod[] = [
   "GET",
   "PUT",
   "POST",
@@ -70,6 +71,7 @@ const METHODS: readonly HttpMethod[] = [
   "HEAD",
   "PATCH",
   "TRACE",
+  "QUERY",
 ];
 
 /**
@@ -141,7 +143,7 @@ function requireObject(value: Json | undefined, where: string): JsonObject {
 }
 
 /**
- * Validate an already-parsed OpenAPI 3.0/3.1 or Swagger 2.0 document and normalize every
+ * Validate an already-parsed OpenAPI 3.0, 3.1 or 3.2 or Swagger 2.0 document and normalize every
  * operation. Document-level problems throw {@link OpenApiLoadError};
  * operation-level problems skip that operation and add a warning.
  */
@@ -163,7 +165,7 @@ export function normalizeOpenApiDocument(
     if (typeof version === "string") {
       throw new OpenApiLoadError(
         "unsupported-version",
-        `OpenAPI version ${quote(version)} is not supported; use 3.0.x or 3.1.x, or Swagger 2.0`,
+        `OpenAPI version ${quote(version)} is not supported; use 3.0.x, 3.1.x or 3.2.x, or Swagger 2.0`,
       );
     }
     const swagger = root["swagger"];
@@ -171,13 +173,14 @@ export function normalizeOpenApiDocument(
       "unsupported-version",
       swagger === undefined
         ? 'missing "openapi" version field (or "swagger" for a Swagger 2.0 document)'
-        : `Swagger version ${quote(swagger)} is not supported; use Swagger 2.0, or OpenAPI 3.0.x or 3.1.x`,
+        : `Swagger version ${quote(swagger)} is not supported; use Swagger 2.0, or OpenAPI 3.0.x, 3.1.x or 3.2.x`,
     );
   }
   const swagger2 = isSwagger2(root);
   // Swagger 2.0 schemas follow the same rules as OpenAPI 3.0 ones: boolean
   // exclusive bounds, siblings of "$ref" ignored, no boolean schemas.
-  const openapi30 = format !== "OpenAPI 3.1";
+  const openapi32 = format === "OpenAPI 3.2";
+  const openapi30 = format !== "OpenAPI 3.1" && !openapi32;
 
   const info = requireObject(root["info"], '"info"');
   const title = sanitizeLine(info["title"], MAX_SUMMARY_LENGTH);
@@ -197,7 +200,7 @@ export function normalizeOpenApiDocument(
   const paths =
     root["paths"] === undefined ? {} : requireObject(root["paths"], '"paths"');
 
-  const warnings: LoadWarning[] = [];
+  const warnings: LoadWarning[] = securityWarnings(root);
   const operations: NormalizedOperation[] = [];
   // Every operationId written in the document, including operations that are
   // later skipped, so duplicate handling does not depend on other problems.
@@ -233,9 +236,14 @@ export function normalizeOpenApiDocument(
       continue;
     }
 
-    for (const method of METHODS) {
-      const rawOperation = pathItem[method.toLowerCase()];
-      if (rawOperation === undefined) continue;
+    const found = pathOperations(pathItem, openapi32);
+    for (const problem of found.problems) {
+      warnings.push({
+        code: "invalid-operation",
+        message: `path ${quote(pathTemplate)}: ${problem}`,
+      });
+    }
+    for (const { method, rawOperation, additional } of found.operations) {
       if (++seen > maxOperations) {
         throw new OpenApiLoadError(
           "limit-exceeded",
@@ -255,11 +263,13 @@ export function normalizeOpenApiDocument(
           normalizeOperation({
             root,
             openapi30,
+            openapi32,
             swagger2,
             limits,
             budget,
             names: new DefinitionNames(),
             method,
+            additional,
             pathTemplate,
             pathItem,
             rawOperation,
@@ -318,15 +328,85 @@ export function normalizeOpenApiDocument(
     return false;
   });
 
+  // The methods of `additionalOperations` come last, by name.
+  const rank = ({ method }: NormalizedOperation) => {
+    const at = (METHODS as readonly string[]).indexOf(method);
+    return at < 0 ? METHODS.length : at;
+  };
   unique.sort((a, b) =>
     a.pathTemplate === b.pathTemplate
-      ? METHODS.indexOf(a.method) - METHODS.indexOf(b.method)
+      ? rank(a) - rank(b) || (a.method < b.method ? -1 : 1)
       : a.pathTemplate < b.pathTemplate
         ? -1
         : 1,
   );
 
   return { format, title, version: apiVersion, operations: unique, warnings };
+}
+
+interface PathOperation {
+  readonly method: HttpMethod;
+  readonly rawOperation: Json;
+  /** From `additionalOperations`. */
+  readonly additional: boolean;
+}
+
+/**
+ * A method of `additionalOperations` that can be sent. The HTTP client writes
+ * every method in upper case, so one with a lower-case letter would be sent as
+ * another method.
+ */
+const ADDITIONAL_METHOD = /^[!#$%&'*+.^_`|~0-9A-Z-]{1,32}$/;
+
+/**
+ * The operations of a resolved Path Item. `query` and `additionalOperations`
+ * are fields of OpenAPI 3.2; before it they say nothing.
+ */
+function pathOperations(
+  pathItem: JsonObject,
+  openapi32: boolean,
+): { operations: PathOperation[]; problems: string[] } {
+  const operations: PathOperation[] = [];
+  const problems: string[] = [];
+  for (const method of METHODS) {
+    if (method === "QUERY" && !openapi32) continue;
+    const rawOperation = pathItem[method.toLowerCase()];
+    if (rawOperation !== undefined)
+      operations.push({ method, rawOperation, additional: false });
+  }
+  const more = openapi32 ? pathItem["additionalOperations"] : undefined;
+  if (more === undefined) return { operations, problems };
+  if (!isObject(more)) {
+    problems.push('"additionalOperations" skipped: it must be an object');
+    return { operations, problems };
+  }
+  for (const [method, rawOperation] of Object.entries(more)) {
+    const upper = method.toUpperCase();
+    const problem = (METHODS as readonly string[]).includes(upper)
+      ? `it has a field of its own, ${quote(upper.toLowerCase())}`
+      : upper === "CONNECT"
+        ? "it opens a tunnel and is not a call"
+        : !ADDITIONAL_METHOD.test(method)
+          ? "only a method in upper case, of at most 32 characters, can be sent"
+          : undefined;
+    if (problem === undefined)
+      operations.push({ method, rawOperation, additional: true });
+    else
+      problems.push(
+        `method ${quote(method)} of "additionalOperations" skipped: ${problem}`,
+      );
+  }
+  return { operations, problems };
+}
+
+/** The operation of a resolved Path Item with this method, as it is written. */
+export function operationAt(
+  pathItem: JsonObject,
+  method: string,
+): Json | undefined {
+  return pathOperations(pathItem, true).operations.find(
+    (operation) => operation.method === method,
+  )?.rawOperation;
 }
 
 /**
@@ -368,12 +448,15 @@ function normalizeDiscovery(
 interface OperationContext {
   readonly root: JsonObject;
   readonly openapi30: boolean;
+  readonly openapi32: boolean;
   /** The document is Swagger 2.0: parameters and the body are converted first. */
   readonly swagger2: boolean;
   readonly limits: ResolveLimits;
   readonly budget: SchemaBudget;
   readonly names: DefinitionNames;
   readonly method: HttpMethod;
+  /** From `additionalOperations`. */
+  readonly additional: boolean;
   readonly pathTemplate: string;
   readonly pathItem: JsonObject;
   readonly rawOperation: Json;
@@ -437,6 +520,20 @@ function normalizeOperation(ctx: OperationContext): NormalizedOperation {
       merged.set(key, param);
     }
   }
+
+  // The whole query is one value, so nothing else can be in it.
+  const inQuery = [...merged.values()].filter(
+    (param) => param["in"] === "query" || param["in"] === "querystring",
+  );
+  if (
+    ctx.openapi32 &&
+    inQuery.length > 1 &&
+    inQuery.some((param) => param["in"] === "querystring")
+  )
+    throw new OperationSkip(
+      "invalid-operation",
+      'a parameter in "querystring" is the whole query, so there must be no other one in "querystring" or "query"',
+    );
 
   // Swagger 2.0 carries the body as parameters; they become the request body.
   const bodyParams: JsonObject[] = [];
@@ -520,12 +617,14 @@ function normalizeOperation(ctx: OperationContext): NormalizedOperation {
 
   const tags = normalizeTags(operation["tags"]);
   const response = documentedResponse(root, operation, ctx.swagger2);
+  if (ctx.openapi32) warnOfSequences(ctx, operation["responses"]);
   const security = documentedSecurity(root, operation, ctx.swagger2);
 
   return {
     operationId,
     ...(madeId && { madeId }),
     method,
+    ...(ctx.additional && { additionalMethod: true as const }),
     pathTemplate,
     ...(tags.length > 0 && { tags }),
     ...(summary !== undefined && { summary }),
@@ -533,10 +632,46 @@ function normalizeOperation(ctx: OperationContext): NormalizedOperation {
     ...(operation["deprecated"] === true && { deprecated: true }),
     parameters,
     ...(requestBody !== undefined && { requestBody }),
-    isWrite: !READ_METHODS.has(method),
+    isWrite: ctx.additional || !READ_METHODS.has(method),
     ...(response !== undefined && { documentedResponse: response }),
     ...(security !== undefined && { documentedSecurity: security }),
   };
+}
+
+/** The fields of a media type that describe a sequence of items (OpenAPI 3.2). */
+const SEQUENCE_FIELDS = ["itemSchema", "prefixEncoding", "itemEncoding"];
+
+const sequenceFields = (media: JsonObject): string =>
+  SEQUENCE_FIELDS.filter((field) => media[field] !== undefined)
+    .map((field) => quote(field))
+    .join(", ");
+
+/** Names the successful answers that are described as a sequence of items. */
+function warnOfSequences(ctx: OperationContext, responses: Json | undefined) {
+  if (!isObject(responses)) return;
+  const types = new Map<string, string>();
+  for (const [status, raw] of Object.entries(responses)) {
+    if (!/^2(\d\d|XX)$/i.test(status)) continue;
+    try {
+      const response = derefObject(ctx.root, raw);
+      const content = isObject(response) ? response["content"] : undefined;
+      if (!isObject(content)) continue;
+      for (const [type, value] of Object.entries(content)) {
+        const media = derefObject(ctx.root, value);
+        const fields = isObject(media) ? sequenceFields(media) : "";
+        if (fields !== "") types.set(type, fields);
+      }
+    } catch (error) {
+      // A response that cannot be read says nothing.
+      if (!(error instanceof UnsupportedConstructError)) throw error;
+    }
+  }
+  for (const [type, fields] of types)
+    ctx.warnings.push({
+      code: "unsupported-construct",
+      message: `${ctx.label}: ${fields} of the answer ${quote(type)} is not read: the items are not given one by one, and the call ends when the whole answer has arrived`,
+      operation: ctx.label,
+    });
 }
 
 /** The OpenAPI 3.0 Request Body Object for a Swagger 2.0 operation, if it has a body that can be sent. */
@@ -602,7 +737,8 @@ function normalizeParameter(
     location !== "query" &&
     location !== "header" &&
     // Swagger 2.0 has no cookie parameters.
-    (location !== "cookie" || ctx.swagger2)
+    (location !== "cookie" || ctx.swagger2) &&
+    (location !== "querystring" || !ctx.openapi32)
   ) {
     throw new OperationSkip(
       "invalid-operation",
@@ -675,11 +811,20 @@ function normalizeParameter(
     );
   }
 
+  if (location === "querystring" && param["content"] === undefined) {
+    throw new OperationSkip(
+      "invalid-operation",
+      `querystring parameter ${quote(name)} needs "content"`,
+    );
+  }
+
   const required = param["required"] === true;
   const how =
-    param["content"] === undefined
-      ? styledParameter(ctx, param, location)
-      : contentParameter(ctx, param, location);
+    location === "querystring"
+      ? querystringParameter(ctx, param)
+      : param["content"] === undefined
+        ? styledParameter(ctx, param, location)
+        : contentParameter(ctx, param, location);
   // What has no defined form is not guessed: an optional parameter is left
   // out, and an operation that requires one is skipped.
   if ("problem" in how) {
@@ -706,7 +851,10 @@ function normalizeParameter(
   );
   return {
     name,
-    in: location satisfies ParameterLocation,
+    in: (location === "querystring"
+      ? "query"
+      : location) satisfies ParameterLocation,
+    ...(location === "querystring" && { wholeQuery: true as const }),
     required,
     ...(description !== undefined && { description }),
     ...(param["deprecated"] === true && { deprecated: true }),
@@ -824,12 +972,15 @@ function styledParameter(
   return { style, explode, schema: kept.schema, lossy: kept.lossy };
 }
 
-/** A parameter described with `content`: JSON text, whatever the location. */
-function contentParameter(
+/** The one media type of a parameter's `content`, or why it cannot be sent. */
+function parameterMedia(
   ctx: OperationContext,
   param: JsonObject,
-  location: ParameterLocation,
-): Written {
+  isSupported: (type: string) => boolean,
+  supported: string,
+):
+  | { readonly type: string; readonly media: JsonObject }
+  | { readonly problem: string } {
   const name = param["name"] as string;
   const { content } = param;
   if (!isObject(content))
@@ -841,9 +992,9 @@ function contentParameter(
   const [type] = types;
   if (type === undefined || types.length > 1)
     return { problem: 'has a "content" without exactly one media type' };
-  if (!isJsonType(type))
+  if (!isSupported(type))
     return {
-      problem: `is sent as ${quote(type)}; only JSON is supported in "content"`,
+      problem: `is sent as ${quote(type)}; only ${supported} is supported in "content"`,
     };
   const media = derefObject(ctx.root, content[type] as Json);
   if (!isObject(media))
@@ -851,6 +1002,57 @@ function contentParameter(
       "invalid-operation",
       `parameter ${quote(name)} has a media type that is not an object`,
     );
+  return { type, media };
+}
+
+/**
+ * The whole query (`in: querystring`): a form of plain values, which is what
+ * an exploded object of the `form` style is. The keys are then checked like
+ * those of any other object: none may be the credential's.
+ */
+function querystringParameter(
+  ctx: OperationContext,
+  param: JsonObject,
+): Written {
+  const read = parameterMedia(
+    ctx,
+    param,
+    (type) => FORM_MEDIA_TYPE.test(type),
+    FORM,
+  );
+  if ("problem" in read) return read;
+  const { schema, encoding } = read.media;
+  if (
+    encoding !== undefined &&
+    !(isObject(encoding) && Object.keys(encoding).length === 0)
+  )
+    return { problem: 'has an "encoding", which is not supported in a query' };
+  const kept = narrow(
+    schema === undefined ? {} : inlineSchema(schema, ctx, 1),
+    new Set<Kind>(["object"]),
+  );
+  if (kept === undefined)
+    return {
+      problem:
+        "is not an object of plain values, the only form of a whole query that is supported",
+    };
+  return {
+    style: "form",
+    explode: true,
+    schema: { ...(kept.schema as object), type: "object" },
+    lossy: kept.lossy,
+  };
+}
+
+/** A parameter described with `content`: JSON text, whatever the location. */
+function contentParameter(
+  ctx: OperationContext,
+  param: JsonObject,
+  location: ParameterLocation,
+): Written {
+  const read = parameterMedia(ctx, param, isJsonType, "JSON");
+  if ("problem" in read) return read;
+  const { type, media } = read;
   const style = STYLES[location][0];
   return {
     style,
@@ -924,6 +1126,11 @@ function normalizeRequestBody(
       throw new OperationSkip(
         "invalid-operation",
         "requestBody media type must be an object",
+      );
+    const unread = ctx.openapi32 ? sequenceFields(media) : "";
+    if (unread !== "")
+      warn(
+        `${unread} of the requestBody ${quote(type.key)} is not read, so the agent is not told what an item is, and the items are not checked before the call`,
       );
     const isForm = type.contentType === FORM || type.contentType === MULTIPART;
     // A JSON body with no schema accepts any JSON value. Of a form, the types

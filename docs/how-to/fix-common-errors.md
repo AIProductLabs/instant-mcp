@@ -267,7 +267,7 @@ These follow `cannot load the OpenAPI document:`.
 | `OpenAPI document is N bytes; the limit is N`       | The description is larger than the limit (5 MiB by default). Raise `api.maxDocumentBytes`, or pass `--max-document-bytes`.                       |
 | `invalid JSON: ...`, `invalid YAML: ...`            | The description does not parse. A `.json` file is read as JSON and anything else as YAML. Download it again; a saved error page is a common cause. |
 | `invalid YAML: the document nests deeper than 256 levels` | A YAML description may nest 256 levels at most. No real description comes close; the file is damaged or was written to exhaust the parser. |
-| `missing "openapi" version field ...`               | The file is not an OpenAPI 3.0 or 3.1 or a Swagger 2.0 description: it has neither an `openapi` nor a `swagger` field.                           |
+| `missing "openapi" version field ...`               | The file is not an OpenAPI 3.0, 3.1 or 3.2 or a Swagger 2.0 description: it has neither an `openapi` nor a `swagger` field.                           |
 | `Swagger version "..." is not supported`            | Only Swagger 2.0 is read. Convert an older description (1.x) to OpenAPI 3 first.                                                                 |
 
 ### The allowlist
@@ -279,6 +279,7 @@ These follow `Cannot build the tool catalog:`.
 | `allowlisted operationId "..." is not in the API description (or was skipped while loading it)` | The name under `operations` matches no operation. Check spelling and case against the description: [list the operationIds](choose-operations.md#1-list-the-operationids-in-the-description). If a `warning:` line above names the operation, the description itself has a problem there. |
 | `allowlisted operationIds "...", "..." all map to tool name "..."; allowlist only one of them, or give one another name with operations.<id>.name` | Two operationIds differ only in characters that tool names cannot contain, or a `name` is one another operation already has. With `(tools.names: strict, compared without case)` in the message, they may also differ only in a dot or after the 64th character, or, where it says `have tool names that differ only in case`, in case. Keep one, or [give one another name](choose-operations.md#4-give-a-tool-a-better-name).                                                                                                                                     |
 | `operationId "..." appears more than once in the API description`                           | The description is invalid for that operation. Fix the description, or leave the operation out.                                                                                                                             |
+| `operations.<id>.access is not used for POST: ...` | `access: read` is on an operation whose method OpenAPI has a field for. Remove it, and set `allowWrite: true` to expose a write. Only a method from [`additionalOperations`](../configuration.md#openapi-32-descriptions) can be marked as a read. |
 
 ### Not errors
 

@@ -1,5 +1,5 @@
 // Library entry: API descriptions (see docs/library.md). One function reads
-// an OpenAPI 3.0/3.1 or Swagger 2.0 document from a file, a URL or a string,
+// an OpenAPI 3.0, 3.1 or 3.2 or Swagger 2.0 document from a file, a URL or a string,
 // under the limits and network rules the CLI applies.
 import { resolve } from "node:path";
 import {
@@ -198,7 +198,7 @@ function sniff(bytes: Uint8Array): DocumentFormat {
 }
 
 /**
- * Load an OpenAPI 3.0/3.1 or Swagger 2.0 document and return its operations
+ * Load an OpenAPI 3.0, 3.1 or 3.2 or Swagger 2.0 document and return its operations
  * and the warnings about what was left out. The document is untrusted: it is
  * read up to a size limit, parsed under the loader's limits, and every text
  * taken from it is cleaned. A URL is downloaded without credentials, and a

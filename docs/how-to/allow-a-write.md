@@ -3,7 +3,7 @@
 **Goal:** let the agent call one operation that changes something, and try it first where it can do
 no harm.
 
-A write is any operation whose method is not GET, HEAD, or OPTIONS. Listing a write in the
+A write is any operation whose method is not GET, HEAD, OPTIONS, or QUERY. Listing a write in the
 allowlist is not enough: it stays hidden until its entry also sets `allowWrite: true`. The opt-in
 is per operation, so allowing one write allows no other.
 

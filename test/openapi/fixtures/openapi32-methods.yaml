@@ -1,0 +1,33 @@
+openapi: 3.2.0
+info: { title: Methods, version: "1" }
+paths:
+  /files/{id}:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string } }
+    get: { operationId: getFile }
+    query:
+      operationId: searchFile
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties: { text: { type: string } }
+              required: [text]
+    additionalOperations:
+      COPY:
+        operationId: copyFile
+        parameters:
+          - {
+              name: Destination,
+              in: header,
+              required: true,
+              schema: { type: string },
+            }
+      PROPFIND: {}
+      copy: { operationId: lowerCase }
+      POST: { operationId: hasItsOwnField }
+      Query: { operationId: hasItsOwnFieldToo }
+      CONNECT: { operationId: tunnel }
+      "BAD METHOD": { operationId: notAToken }

@@ -12,6 +12,8 @@ const HASH_SEPARATOR = "___";
 
 /** `/pets`, `/pets/{id}`, `/a-b`: what the plain form can write without loss. */
 const PLAIN_PATH = /^(?:\/(?:[a-z0-9-]+|\{[a-z0-9-]+\}))+$/;
+/** Every method OpenAPI names. One with a `_` could be read as a path. */
+const PLAIN_METHOD = /^[a-z0-9-]+$/;
 
 /**
  * The id of an operation whose description gives no `operationId`, from its
@@ -31,7 +33,7 @@ export function madeOperationId(
   pathTemplate: string,
 ): string {
   const verb = method.toLowerCase();
-  if (PLAIN_PATH.test(pathTemplate)) {
+  if (PLAIN_METHOD.test(verb) && PLAIN_PATH.test(pathTemplate)) {
     const plain =
       verb +
       pathTemplate
