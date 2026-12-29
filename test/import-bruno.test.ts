@@ -370,6 +370,14 @@ describe("the folder", () => {
     }
   });
 
+  it("has a value in quotes removed, in a file with a mistake", async () => {
+    bru({
+      "a.bru": `${get("h/a")}docs {\n  Use huntersecret here.\n}\n`,
+      "b.bru": 'headers {\n  a: "huntersecret"; more\n',
+    });
+    expect((await convert("in")).file).toContain("Use [removed] here.");
+  });
+
   it("has one size limit for all its files", async () => {
     const files = Object.fromEntries(
       Array.from({ length: 9 }, (_, i) => [
