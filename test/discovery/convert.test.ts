@@ -95,6 +95,7 @@ describe("mapping", () => {
     expect(description.operations.map((o) => o.operationId).sort()).toEqual([
       "small.ping",
       "small.projects.objects.get",
+      "small.projects.objects.graft",
       "small.projects.topics.create",
       "small.projects.topics.delete",
       "small.projects.topics.get",
@@ -431,9 +432,6 @@ describe("paths", () => {
     );
     // The normalizer's own warnings get the method id in front.
     expect(messages).toContain(
-      'small.projects.objects.graft: POST /v1/objects:graft skipped: recursive schema at "#/components/schemas/Node" is not supported',
-    );
-    expect(messages).toContain(
       'small.projects.objects.lookup: POST /v1/objects:lookup skipped: "$ref" "#/components/schemas/NotDefined" does not resolve',
     );
   });
@@ -520,7 +518,7 @@ describe("reads and writes", () => {
       buildToolCatalog({
         description,
         operations: new Map<string, OperationPolicy>([
-          ["small.projects.objects.graft", { allowWrite: true }],
+          ["small.projects.objects.lookup", { allowWrite: true }],
         ]),
       }),
     ).toThrow(CatalogError);

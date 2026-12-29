@@ -117,28 +117,38 @@ function countData(value: unknown, where: string): number {
  * Check an emitted schema and return its size: subschemas plus copied data,
  * which is what the loader's limits count.
  */
-function checkSchema(schema: unknown, where: string): number {
+function checkSchema(
+  schema: unknown,
+  where: string,
+  definitions = (schema as { $defs?: object } | null)?.$defs ?? {},
+): number {
   if (typeof schema === "boolean") return 1;
   expect(typeof schema === "object" && schema !== null, where).toBe(true);
   expect(Array.isArray(schema), where).toBe(false);
   expectOrdinary(schema as object, where);
   let nodes = 1;
   for (const [key, value] of Object.entries(schema as object)) {
-    expect(key, where).not.toBe("$ref");
+    // The only references are to the schema's own definitions.
+    if (key === "$ref") {
+      expect(value, where).toMatch(/^#\/\$defs\/[A-Za-z0-9_-]+$/);
+      const name = (value as string).slice("#/$defs/".length);
+      expect(Object.hasOwn(definitions, name), where).toBe(true);
+      continue;
+    }
     if (key === "additionalProperties" && typeof value === "boolean") continue;
     if (SUBSCHEMA.has(key)) {
-      nodes += checkSchema(value, `${where}.${key}`);
+      nodes += checkSchema(value, `${where}.${key}`, definitions);
     } else if (SUBSCHEMA_LIST.has(key)) {
       expect(Array.isArray(value), where).toBe(true);
       for (const item of value as unknown[])
-        nodes += checkSchema(item, `${where}.${key}[]`);
+        nodes += checkSchema(item, `${where}.${key}[]`, definitions);
     } else if (SUBSCHEMA_MAP.has(key)) {
       expectOrdinary(value as object, where);
       for (const [name, item] of Object.entries(value as object)) {
         // Any JSON object key is a property name, the empty one included.
         if (key === "properties" && name !== "")
           expectName(name, Infinity, `${where}.properties name`);
-        nodes += checkSchema(item, `${where}.${key}.*`);
+        nodes += checkSchema(item, `${where}.${key}.*`, definitions);
       }
     } else if (key === "title") {
       expectLine(value, 256, `${where}.title`);
@@ -1442,8 +1452,13 @@ describe("the OpenAPI loader: properties", () => {
             expect(outcome.ok).toBe(true);
             if (!outcome.ok) return;
             const { operations, warnings } = outcome.description;
-            // A ring is never followed to an operation.
-            if (last === "ring" || last === "self" || last === "dangling") {
+            // A list of itself is a schema like any other.
+            if (where === "items" && (last === "ring" || last === "self")) {
+              // The first links are inlined, and a long way to the ring is
+              // nested past the depth limit.
+              if (n <= 16) expect(operations).toHaveLength(1);
+            } else if (last !== "end") {
+              // Any other ring is never followed to an operation.
               expect(operations).toEqual([]);
               // Three path items that only refer in a circle, and the one under test.
               expect(warnings.length).toBeGreaterThanOrEqual(4);

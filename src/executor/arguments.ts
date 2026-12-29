@@ -8,6 +8,7 @@ import type {
   NormalizedOperation,
   ParameterLocation,
 } from "../openapi/index.js";
+import { hoistDefinitions } from "../openapi/definitions.js";
 import { requestSchema } from "../openapi/request-schema.js";
 import { sanitizeLine } from "../openapi/sanitize.js";
 import { emptyRecord, setOwn } from "./own.js";
@@ -43,20 +44,32 @@ export function buildInputSchema(
 ): Record<string, unknown> & { type: "object" } {
   const properties: Record<string, JsonSchema> = {};
   const required: string[] = [];
+  // References in an argument's schema start at the root of this one.
+  const body = operation.requestBody;
+  const { entries, $defs } = hoistDefinitions([
+    ...operation.parameters.map((p) => [p.name, p.schema] as const),
+    ...(body === undefined
+      ? []
+      : [["body", requestSchema(body.schema)] as const]),
+  ]);
+  const schemas = new Map<unknown, JsonSchema>(
+    operation.parameters.map((p, i) => [p, entries[i]?.[1] ?? p.schema]),
+  );
   for (const group of GROUPS) {
     const params = operation.parameters.filter((p) => p.in === group);
     if (params.length === 0) continue;
     const groupProps = emptyRecord<JsonSchema>();
     const groupRequired: string[] = [];
     for (const p of params) {
+      const schema = schemas.get(p) ?? p.schema;
       setOwn(
         groupProps,
         p.name,
         p.description !== undefined &&
-          typeof p.schema === "object" &&
-          p.schema["description"] === undefined
-          ? { ...p.schema, description: p.description }
-          : p.schema,
+          typeof schema === "object" &&
+          schema["description"] === undefined
+          ? { ...schema, description: p.description }
+          : schema,
       );
       if (p.required) groupRequired.push(p.name);
     }
@@ -68,9 +81,8 @@ export function buildInputSchema(
     };
     if (groupRequired.length > 0) required.push(group);
   }
-  const body = operation.requestBody;
   if (body !== undefined) {
-    const schema = requestSchema(body.schema);
+    const schema = entries.at(-1)?.[1] ?? {};
     properties["body"] =
       body.description !== undefined &&
       typeof schema === "object" &&
@@ -84,6 +96,7 @@ export function buildInputSchema(
     properties,
     ...(required.length > 0 && { required }),
     additionalProperties: false,
+    ...($defs !== undefined && { $defs }),
   };
 }
 
@@ -92,6 +105,49 @@ export type ArgumentCheck =
   | { readonly ok: false; readonly message: string };
 
 const MAX_REPORTED_ERRORS = 5;
+
+/** How deep the arguments of a tool whose schema contains itself may nest. */
+export const MAX_RECURSIVE_ARGUMENT_DEPTH = 64;
+/**
+ * How often one check may apply a schema that contains itself. One that does
+ * so in two alternatives doubles the work at every level, so the depth alone
+ * does not bound it.
+ */
+export const MAX_RECURSIVE_CHECKS = 100_000;
+
+const COUNT_KEYWORD = "x-instant-mcp-count";
+
+class TooManyChecksError extends Error {}
+
+/** The same schema, whose definitions count how often they are applied. */
+function withCounters(
+  schema: ReturnType<typeof buildInputSchema>,
+): ReturnType<typeof buildInputSchema> {
+  const definitions = schema["$defs"];
+  if (!isRecord(definitions)) return schema;
+  return {
+    ...schema,
+    $defs: Object.fromEntries(
+      Object.entries(definitions).map(([name, definition]) => [
+        name,
+        isRecord(definition)
+          ? { ...definition, [COUNT_KEYWORD]: true }
+          : definition,
+      ]),
+    ),
+  };
+}
+
+function nestsDeeperThan(value: unknown, max: number): boolean {
+  const pending = [{ value, depth: 0 }];
+  for (let at = pending.pop(); at !== undefined; at = pending.pop()) {
+    if (typeof at.value !== "object" || at.value === null) continue;
+    if (at.depth >= max) return true;
+    for (const inner of Object.values(at.value) as unknown[])
+      pending.push({ value: inner, depth: at.depth + 1 });
+  }
+  return false;
+}
 
 /**
  * Validates tool arguments against {@link buildInputSchema}. Compiled
@@ -112,6 +168,19 @@ export class ArgumentValidator {
     NormalizedOperation,
     ValidateFunction | Error
   >();
+  private checks = 0;
+
+  constructor() {
+    this.ajv.addKeyword({
+      keyword: COUNT_KEYWORD,
+      schema: false,
+      validate: () => {
+        if (++this.checks > MAX_RECURSIVE_CHECKS)
+          throw new TooManyChecksError();
+        return true;
+      },
+    });
+  }
 
   check(operation: NormalizedOperation, args: unknown): ArgumentCheck {
     const validate = this.validatorFor(operation);
@@ -123,8 +192,28 @@ export class ArgumentValidator {
     }
     // An omitted arguments object means "no arguments".
     const value = args ?? {};
-    if (validate(escapeProtoArgs(value)))
-      return { ok: true, args: value as ToolArguments };
+    // Only a schema that contains itself follows the arguments to any depth.
+    if (
+      isRecord(validate.schema) &&
+      isRecord(validate.schema["$defs"]) &&
+      nestsDeeperThan(value, MAX_RECURSIVE_ARGUMENT_DEPTH)
+    )
+      return {
+        ok: false,
+        message: `invalid arguments: they nest deeper than ${MAX_RECURSIVE_ARGUMENT_DEPTH} levels`,
+      };
+    this.checks = 0;
+    try {
+      if (validate(escapeProtoArgs(value)))
+        return { ok: true, args: value as ToolArguments };
+    } catch (error) {
+      if (!(error instanceof TooManyChecksError)) throw error;
+      return {
+        ok: false,
+        message:
+          "invalid arguments: they take too many steps to check; send fewer or less deeply nested values",
+      };
+    }
     return { ok: false, message: describeErrors(validate.errors ?? []) };
   }
 
@@ -135,7 +224,7 @@ export class ArgumentValidator {
     if (entry === undefined) {
       try {
         entry = this.ajv.compile(
-          escapeProtoSchema(buildInputSchema(operation)),
+          withCounters(escapeProtoSchema(buildInputSchema(operation))),
         );
       } catch (error) {
         entry = error instanceof Error ? error : new Error(String(error));

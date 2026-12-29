@@ -106,7 +106,7 @@ describe("fetch", () => {
     expect(readFileSync(saved, "utf8")).toBe(CANONICAL);
     expect(io.out).toContain(`SHA-256: ${sha256(CANONICAL)}`);
     expect(io.out).toContain("API: Small API v1");
-    expect(io.out).toContain("Operations: 7");
+    expect(io.out).toContain("Operations: 8");
 
     // The same content in another order saves the same bytes.
     state.body = SHUFFLED;
@@ -310,6 +310,6 @@ describe("loadApiDescription", () => {
       sha256: sha256(CANONICAL),
     });
     expect(description.format).toBe("Google Discovery");
-    expect(description.operations).toHaveLength(7);
+    expect(description.operations).toHaveLength(8);
   });
 });
