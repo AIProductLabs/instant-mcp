@@ -496,9 +496,11 @@
                 "none",
                 "written",
                 "commented",
+                "together",
+                "incomplete",
                 "unsupported"
               ],
-              "description": "written: the configuration names the variable in env, or the keychain entry in keychain. commented: the section is a comment. unsupported: the description asks for schemes instant-mcp cannot send."
+              "description": "written: the configuration names the variable in env, or the keychain entry in keychain. commented: the section is a comment. unsupported: the description asks for schemes instant-mcp cannot send. together: a list for the credentials in schemes, which go in one request, is a comment. incomplete: an operation needs several and one of them cannot be sent, so there is no section; see unmet."
             },
             "env": {
               "type": "string",
@@ -540,11 +542,108 @@
                   },
                   "kind": {
                     "type": "string"
+                  },
+                  "type": {
+                    "enum": [
+                      "bearer",
+                      "header",
+                      "basic",
+                      "query"
+                    ]
+                  },
+                  "header": {
+                    "type": "string"
+                  },
+                  "parameter": {
+                    "type": "string"
                   }
                 },
                 "required": [
                   "name",
                   "kind"
+                ]
+              },
+              "description": "With state unsupported or together."
+            },
+            "unmet": {
+              "type": "object",
+              "description": "An operation that needs several credentials in one request, of which missing are not sent.",
+              "properties": {
+                "operation": {
+                  "type": "string"
+                },
+                "schemes": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "name": {
+                        "type": "string"
+                      },
+                      "kind": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "name",
+                      "kind"
+                    ]
+                  }
+                },
+                "missing": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "name": {
+                        "type": "string"
+                      },
+                      "kind": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "name",
+                      "kind"
+                    ]
+                  }
+                }
+              },
+              "required": [
+                "operation",
+                "schemes",
+                "missing"
+              ]
+            },
+            "together": {
+              "type": "array",
+              "description": "Of a preset that sends several: each credential's type, its header or parameter, and its env or keychain.",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "type": {
+                    "enum": [
+                      "bearer",
+                      "header",
+                      "basic",
+                      "query"
+                    ]
+                  },
+                  "header": {
+                    "type": "string"
+                  },
+                  "parameter": {
+                    "type": "string"
+                  },
+                  "env": {
+                    "type": "string"
+                  },
+                  "keychain": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "type"
                 ]
               }
             }
@@ -752,6 +851,25 @@
                     "boolean",
                     "null"
                   ]
+                },
+                "together": {
+                  "type": "array",
+                  "description": "The schemes some read operation needs in one request, when a list of credentials can send them.",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "scheme": {
+                        "type": "string"
+                      },
+                      "kind": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "scheme",
+                      "kind"
+                    ]
+                  }
                 }
               },
               "required": [

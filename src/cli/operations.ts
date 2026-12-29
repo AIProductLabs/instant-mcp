@@ -152,6 +152,14 @@ function credentialFields(located: Located): Record<string, unknown> | null {
       }),
     // Known only when one scheme serves every read operation.
     required: choice.ok ? choice.required : null,
+    // A read operation asks for several in one request.
+    ...(choice.ok &&
+      choice.together !== undefined && {
+        together: choice.together.schemes.map((s) => ({
+          scheme: s.name,
+          kind: s.kind,
+        })),
+      }),
   };
 }
 
@@ -240,6 +248,11 @@ export async function operationsCommand(
                 ? `${String(credential["parameter"])} query parameter (in the URL, which can end up in logs)`
                 : `${String(credential["header"])} header`
         } (scheme ${String(credential["scheme"])})`,
+    ...(Array.isArray(credential?.["together"])
+      ? [
+          `  Some operations need several in one request: ${(credential["together"] as { scheme: string; kind: string }[]).map((s) => `${s.scheme} (${s.kind})`).join(" and ")}`,
+        ]
+      : []),
     "",
     `Operations (${operations.length}: ${reads} read, ${operations.length - reads} write):`,
   ];

@@ -351,7 +351,7 @@ describe("validate and env", () => {
     const { code, err } = await cli(["validate"], doc({}));
     expect(code).toBe(0);
     expect(err).toBe(
-      'instant-mcp validate: warning: operations "createItem", "listItems" need the headers Authorization and X-Client-Name together, as the OpenAPI document describes them, and the configuration does not send X-Client-Name: add X-Client-Name under api.headers if the value is not a secret (a secret goes in credentials, which sends one)\n',
+      'instant-mcp validate: warning: operations "createItem", "listItems" need the headers Authorization and X-Client-Name together, as the OpenAPI document describes them, and the configuration does not send X-Client-Name: add X-Client-Name under api.headers if the value is not a secret (a secret goes in credentials, which can be a list)\n',
     );
     expect(await warnings(doc({}))).toHaveLength(1);
   });

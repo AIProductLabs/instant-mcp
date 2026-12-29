@@ -7,6 +7,7 @@ import {
   DEFAULT_MAX_DOCUMENT_BYTES,
   MAX_DOCUMENT_BYTES_LIMIT,
 } from "../openapi/parse.js";
+import { sameQueryName } from "../openapi/query-name.js";
 import { MAX_DESCRIPTION_LENGTH, sanitizeText } from "../openapi/sanitize.js";
 import { SECRET_NAME_PATTERN } from "../keychain/types.js";
 import {
@@ -1083,50 +1084,82 @@ function basicSourceIssues(
   return issues;
 }
 
-const credentials = z
+// The three types whose secret is one value, sent as it is: alone, or
+// several together in a list.
+const valueSections = [
+  z
+    .strictObject({
+      type: z
+        .literal("bearer")
+        .describe('Sends the secret as "Authorization: Bearer <value>".'),
+      ...credentialSource,
+    })
+    .meta(ONE_SOURCE),
+  z
+    .strictObject({
+      type: z
+        .literal("header")
+        .describe(
+          "Sends the secret in the header named by credentials.header.",
+        ),
+      ...credentialSource,
+      header: headerName.describe(
+        "Header name, for example X-API-Key. Headers the HTTP client manages (Host, Content-Length, Connection, Cookie, and similar) are rejected.",
+      ),
+    })
+    .meta(ONE_SOURCE),
+  z
+    .strictObject({
+      type: z
+        .literal(QUERY_CREDENTIALS)
+        .describe(
+          `Sends the secret in the URL, as the query parameter named by credentials.parameter. Only for an API that takes its key in no other way: ${QUERY_CREDENTIAL_RISK}. Prefer 'header' or 'bearer' when the API accepts one.`,
+        ),
+      ...credentialSource,
+      parameter: z
+        .string({ error: "must be a query parameter name" })
+        .regex(QUERY_PARAMETER_NAME, {
+          error:
+            "must be the name of a query parameter alone, without '?', '=' or a value",
+        })
+        .describe(
+          "Query parameter name, for example api_key. A parameter of this name in the API description is not offered to the agent.",
+        ),
+    })
+    .meta(ONE_SOURCE),
+] as const;
+
+/** What is wrong with where a single value comes from, if anything. */
+function valueSourceIssue(value: {
+  readonly env?: string | undefined;
+  readonly keychain?: string | undefined;
+}): { path?: string[]; message: string } | undefined {
+  if (value.env !== undefined && value.keychain !== undefined)
+    return { message: "must have env or keychain, not both" };
+  if (value.env === undefined && value.keychain === undefined)
+    return { path: ["env"], message: "is required, unless keychain is given" };
+  return undefined;
+}
+
+function valueRef(
+  value: z.output<(typeof valueSections)[number]>,
+): ValueCredentialsRef {
+  const how =
+    value.type === "bearer"
+      ? { type: value.type }
+      : value.type === "header"
+        ? { type: value.type, header: value.header }
+        : { type: value.type, parameter: value.parameter };
+  return value.keychain !== undefined
+    ? { ...how, keychain: value.keychain }
+    : { ...how, env: value.env ?? "" };
+}
+
+const oneCredential = z
   .discriminatedUnion(
     "type",
     [
-      z
-        .strictObject({
-          type: z
-            .literal("bearer")
-            .describe('Sends the secret as "Authorization: Bearer <value>".'),
-          ...credentialSource,
-        })
-        .meta(ONE_SOURCE),
-      z
-        .strictObject({
-          type: z
-            .literal("header")
-            .describe(
-              "Sends the secret in the header named by credentials.header.",
-            ),
-          ...credentialSource,
-          header: headerName.describe(
-            "Header name, for example X-API-Key. Headers the HTTP client manages (Host, Content-Length, Connection, Cookie, and similar) are rejected.",
-          ),
-        })
-        .meta(ONE_SOURCE),
-      z
-        .strictObject({
-          type: z
-            .literal(QUERY_CREDENTIALS)
-            .describe(
-              `Sends the secret in the URL, as the query parameter named by credentials.parameter. Only for an API that takes its key in no other way: ${QUERY_CREDENTIAL_RISK}. Prefer 'header' or 'bearer' when the API accepts one.`,
-            ),
-          ...credentialSource,
-          parameter: z
-            .string({ error: "must be a query parameter name" })
-            .regex(QUERY_PARAMETER_NAME, {
-              error:
-                "must be the name of a query parameter alone, without '?', '=' or a value",
-            })
-            .describe(
-              "Query parameter name, for example api_key. A parameter of this name in the API description is not offered to the agent.",
-            ),
-        })
-        .meta(ONE_SOURCE),
+      ...valueSections,
       basicCredentials,
       z.strictObject({
         type: z
@@ -1191,17 +1224,8 @@ const credentials = z
         ctx.addIssue({ code: "custom", ...issue });
       return;
     }
-    if (value.env !== undefined && value.keychain !== undefined)
-      ctx.addIssue({
-        code: "custom",
-        message: "must have env or keychain, not both",
-      });
-    else if (value.env === undefined && value.keychain === undefined)
-      ctx.addIssue({
-        code: "custom",
-        path: ["env"],
-        message: "is required, unless keychain is given",
-      });
+    const issue = valueSourceIssue(value);
+    if (issue !== undefined) ctx.addIssue({ code: "custom", ...issue });
   })
   .transform((value): CredentialsRef => {
     if (value.type === PERSON_CREDENTIALS) return { type: value.type };
@@ -1224,16 +1248,77 @@ const credentials = z
           ? { type, ...user, keychain: value.keychain }
           : { type, ...user, env: value.env ?? "" };
     }
-    const how =
-      value.type === "bearer"
-        ? { type: value.type }
-        : value.type === "header"
-          ? { type: value.type, header: value.header }
-          : { type: value.type, parameter: value.parameter };
-    return value.keychain !== undefined
-      ? { ...how, keychain: value.keychain }
-      : { ...how, env: value.env ?? "" };
+    return valueRef(value);
   });
+
+/** The most credentials one request carries. */
+export const MAX_CREDENTIALS = 8;
+
+/** The type of a list of credentials that are all sent. Not written in a file. */
+export const TOGETHER_CREDENTIALS = "together";
+
+/** Where on a request a credential goes, for an error message. */
+function placeOf(ref: ValueCredentialsRef): string {
+  return ref.type === QUERY_CREDENTIALS
+    ? `the query parameter ${ref.parameter}`
+    : `the ${ref.type === "bearer" ? "Authorization" : ref.header} header`;
+}
+
+/** Whether two credentials would be sent in the same place of a request. */
+export function samePlace(
+  a: CredentialDestination,
+  b: CredentialDestination,
+): boolean {
+  if (a.type === QUERY_CREDENTIALS || b.type === QUERY_CREDENTIALS)
+    return (
+      a.type === QUERY_CREDENTIALS &&
+      b.type === QUERY_CREDENTIALS &&
+      sameQueryName(a.parameter, b.parameter)
+    );
+  const header = (ref: typeof a | typeof b) =>
+    ref.type === "bearer" ? "authorization" : ref.header.toLowerCase();
+  return header(a) === header(b);
+}
+
+const credentialList = z
+  .array(
+    z
+      .discriminatedUnion("type", valueSections, {
+        error: `type must be 'bearer', 'header' or '${QUERY_CREDENTIALS}' in a list of credentials`,
+      })
+      .superRefine((value, ctx) => {
+        const issue = valueSourceIssue(value);
+        if (issue !== undefined) ctx.addIssue({ code: "custom", ...issue });
+      })
+      .transform(valueRef),
+  )
+  .min(2, {
+    error:
+      "must list two credentials or more; write a single one without the list",
+  })
+  .max(MAX_CREDENTIALS, {
+    error: `must not list more than ${MAX_CREDENTIALS} credentials`,
+  })
+  .superRefine((list, ctx) => {
+    for (const [index, ref] of list.entries()) {
+      const first = list.findIndex((other) => samePlace(other, ref));
+      if (first < index)
+        ctx.addIssue({
+          code: "custom",
+          path: [index],
+          message: `is sent in ${placeOf(ref)}, as credentials[${first}] is: a request carries one of them`,
+        });
+    }
+  })
+  .transform((all): TogetherCredentialsRef => ({
+    type: TOGETHER_CREDENTIALS,
+    all,
+  }))
+  .describe(
+    "Several credentials that are all sent with every request, for an API that asks for two together. Each is 'bearer', 'header' or 'query', with its own env or keychain, and no two go in the same header or query parameter.",
+  );
+
+const credentials = z.union([oneCredential, credentialList]);
 
 const http = z
   .strictObject({
@@ -2521,7 +2606,7 @@ export const configDocumentSchema = z.strictObject({
   credentials: credentials.optional().meta({
     title: "credentials",
     description:
-      "The credential sent to the upstream API: references to environment variables or to an entry in the operating system's keychain, never the secret itself.",
+      "The credential sent to the upstream API, or a list of credentials that are all sent: references to environment variables or to an entry in the operating system's keychain, never the secret itself.",
   }),
   http: http.meta({
     title: "http",
@@ -2595,13 +2680,27 @@ export type CredentialSource =
   | { readonly env: string; readonly keychain?: undefined }
   | { readonly keychain: string; readonly env?: undefined };
 
-/** A credential that is one value, sent as it is. */
-export type ValueCredentialsRef = (
+/** Where on a request a single value is sent. */
+export type CredentialDestination =
   | { readonly type: "bearer" }
   | { readonly type: "header"; readonly header: string }
-  | { readonly type: typeof QUERY_CREDENTIALS; readonly parameter: string }
-) &
-  CredentialSource;
+  | { readonly type: typeof QUERY_CREDENTIALS; readonly parameter: string };
+
+/** A credential that is one value, sent as it is. */
+export type ValueCredentialsRef = CredentialDestination & CredentialSource;
+
+/**
+ * Several credentials, all sent with every request: a `credentials` section
+ * that is a list. No two go in the same header or query parameter.
+ */
+export interface TogetherCredentialsRef {
+  readonly type: typeof TOGETHER_CREDENTIALS;
+  /** Two or more, in the order of the file. */
+  readonly all: readonly ValueCredentialsRef[];
+  /** Never set: each credential names its own. */
+  readonly env?: undefined;
+  readonly keychain?: undefined;
+}
 
 /** Where the username of a `basic` credential comes from. Exactly one is set. */
 export type BasicUsername =
@@ -2669,19 +2768,39 @@ export type CredentialsRef =
   | ValueCredentialsRef
   | BasicCredentialsRef
   | OAuthClientCredentialsRef
-  | PersonCredentialsRef;
+  | PersonCredentialsRef
+  | TogetherCredentialsRef;
 
-/** The query parameter a credential is sent in, when it is sent in one. */
-export function credentialParameter(
+/** One credential of a `credentials` section, and where the file has it. */
+export interface CredentialEntry {
+  /** `credentials`, or `credentials[1]` in a list. */
+  readonly path: string;
+  readonly ref: Exclude<CredentialsRef, TogetherCredentialsRef>;
+}
+
+/** The credentials of a section: none, one, or every one of a list. */
+export function credentialEntries(
   ref: CredentialsRef | undefined,
-): string | undefined {
-  return ref?.type === QUERY_CREDENTIALS ? ref.parameter : undefined;
+): readonly CredentialEntry[] {
+  if (ref === undefined) return [];
+  return ref.type === TOGETHER_CREDENTIALS
+    ? ref.all.map((one, index) => ({ path: `credentials[${index}]`, ref: one }))
+    : [{ path: "credentials", ref }];
+}
+
+/** The query parameters credentials are sent in. Usually none. */
+export function credentialParameters(
+  ref: CredentialsRef | undefined,
+): readonly string[] {
+  return credentialEntries(ref).flatMap((entry) =>
+    entry.ref.type === QUERY_CREDENTIALS ? [entry.ref.parameter] : [],
+  );
 }
 
 /** One place a `credentials` section reads a value from. */
 export interface CredentialPlace {
-  /** The field of the section that names it. */
-  readonly field: string;
+  /** The field that names it, such as `credentials.env` or `credentials[1].env`. */
+  readonly path: string;
   /** The variable's or the keychain entry's name. */
   readonly name: string;
   /** Why a value found there cannot be sent, never quoting it. */
@@ -2704,21 +2823,21 @@ export function credentialEnvPlaces(
 ): readonly CredentialPlace[] {
   if (ref.type === OAUTH_CLIENT_CREDENTIALS)
     return [
-      { field: "clientIdEnv", name: ref.clientIdEnv },
-      { field: "clientSecretEnv", name: ref.clientSecretEnv },
+      { path: "credentials.clientIdEnv", name: ref.clientIdEnv },
+      { path: "credentials.clientSecretEnv", name: ref.clientSecretEnv },
     ];
-  return places(ref, "env");
+  return credentialEntries(ref).flatMap((entry) => places(entry, "env"));
 }
 
 /** The keychain entries a `credentials` section reads. Usually none or one. */
 export function credentialKeychainPlaces(
   ref: CredentialsRef | undefined,
 ): readonly CredentialPlace[] {
-  return ref === undefined ? [] : places(ref, "keychain");
+  return credentialEntries(ref).flatMap((entry) => places(entry, "keychain"));
 }
 
 function places(
-  ref: CredentialsRef,
+  { path, ref }: CredentialEntry,
   source: "env" | "keychain",
 ): CredentialPlace[] {
   const name = ref[source];
@@ -2727,7 +2846,7 @@ function places(
       ? []
       : [
           {
-            field: source,
+            path: `${path}.${source}`,
             name,
             ...(ref.type === QUERY_CREDENTIALS && {
               problem: queryValueProblem,
@@ -2741,7 +2860,7 @@ function places(
       ? []
       : [
           {
-            field,
+            path: `${path}.${field}`,
             name: username,
             problem: (value: string) => basicValueProblem("username", value),
           },
@@ -2750,7 +2869,7 @@ function places(
       ? []
       : [
           {
-            field: source,
+            path: `${path}.${source}`,
             name,
             problem: (value: string) => basicValueProblem("password", value),
           },

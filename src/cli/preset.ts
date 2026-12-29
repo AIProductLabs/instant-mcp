@@ -15,15 +15,17 @@ import {
   BASIC_CREDENTIALS,
   ConfigError,
   credentialEnvNames,
-  credentialParameter,
+  credentialParameters,
   DEFAULT_MAX_DOCUMENT_BYTES,
   DEFAULT_TIMEOUT_MS,
   OAUTH_CLIENT_CREDENTIALS,
   PERSON_CREDENTIALS,
   QUERY_CREDENTIALS,
+  TOGETHER_CREDENTIALS,
   parseConfig,
   setSourceSha256,
   type CredentialsRef,
+  type ValueCredentialsRef,
   type RuntimeConfig,
 } from "../config/index.js";
 import { DescriptionFetchError, downloadDescription } from "../fetch/index.js";
@@ -130,14 +132,19 @@ function credentialFields(
   ref: CredentialsRef | undefined,
 ): Record<string, unknown> {
   if (ref === undefined) return { state: "none" };
+  if (ref.type === TOGETHER_CREDENTIALS)
+    return { state: "written", together: ref.all.map(valueFields) };
   if (
     ref.type === OAUTH_CLIENT_CREDENTIALS ||
     ref.type === PERSON_CREDENTIALS ||
     ref.type === BASIC_CREDENTIALS
   )
     return { state: "written" };
+  return { state: "written", ...valueFields(ref) };
+}
+
+function valueFields(ref: ValueCredentialsRef): Record<string, unknown> {
   return {
-    state: "written",
     ...(ref.keychain !== undefined
       ? { keychain: ref.keychain }
       : { env: ref.env }),
@@ -145,6 +152,14 @@ function credentialFields(
     ...(ref.type === "header" && { header: ref.header }),
     ...(ref.type === QUERY_CREDENTIALS && { parameter: ref.parameter }),
   };
+}
+
+function describeValue(ref: ValueCredentialsRef): string {
+  return `${describeProposal(ref)} from ${
+    ref.keychain !== undefined
+      ? `the keychain entry ${ref.keychain}`
+      : `the environment variable ${ref.env}`
+  }`;
 }
 
 function describeCredentials(ref: CredentialsRef | undefined): string {
@@ -159,11 +174,9 @@ function describeCredentials(ref: CredentialsRef | undefined): string {
         ? ""
         : ` from the environment: ${credentialEnvNames(ref).join(" and ")}`
     }`;
-  return `Credentials: ${describeProposal(ref)} from ${
-    ref.keychain !== undefined
-      ? `the keychain entry ${ref.keychain}`
-      : `the environment variable ${ref.env}`
-  }`;
+  if (ref.type === TOGETHER_CREDENTIALS)
+    return `Credentials: ${ref.all.map(describeValue).join(", and ")}`;
+  return `Credentials: ${describeValue(ref)}`;
 }
 
 /**
@@ -354,7 +367,7 @@ export async function initPresetCommand(
     catalog = buildToolCatalog({
       description,
       operations: config.operations,
-      credentialParameter: credentialParameter(config.credentials),
+      credentialParameters: credentialParameters(config.credentials),
       ...(config.api.headers !== undefined && {
         fixedHeaders: config.api.headers,
       }),

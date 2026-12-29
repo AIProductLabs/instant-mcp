@@ -81,6 +81,9 @@ These follow `Invalid configuration in <file>:`, one per line, each starting wit
 | `credentials.env: environment variable NAME must not contain a line break or other control character` | With `credentials.type: basic` or `query`: the value was often copied or read from a file with its last line break. Set it again without one. |
 | `credentials.parameter: must be the name of a query parameter alone, without '?', '=' or a value` | With `credentials.type: query`: write the name, such as `api_key`, and put the key in the variable `credentials.env` names. |
 | `credentials.type: query is not supported with api.mcp: ...` (also `api.graphql`) | A key in the query is for an API called through its operations. Use `bearer`, `header` or `basic`. |
+| `credentials[1]: is sent in the X-Key header, as credentials[0] is: a request carries one of them` | Two entries of the list go in the same header or query parameter. Remove one, or correct its `header` or `parameter`. `bearer` is sent in `Authorization`. |
+| `credentials[1].type: type must be 'bearer', 'header' or 'query' in a list of credentials` | The other types are used alone: write that one without the list. |
+| `credentials: must list two credentials or more; ...` | Write a single credential as `credentials:` with its fields, without the `-`. |
 | `credentials.type: person needs server.auth.type: upstream, ...` | `credentials.type: person` sends the token of the person who signed in, and only `server.auth.type: upstream` signs people in. Add that section, or use another credential type. See [Per-person sign-in](../configuration.md#per-person-sign-in). |
 | `credentials: must be person with server.auth.type: upstream: ...` (also `credentials.type`) | With `server.auth.type: upstream` each person calls the API with their own token. Write `credentials:` with `type: person` and nothing else. |
 | `server.transport: must be http with server.auth.type: upstream: over stdio nobody signs in` | Add `transport: http` under `server`. |
@@ -196,6 +199,8 @@ These come from `instant-mcp serve --api`. See [Run from an API URL](run-from-an
 | `the API description declares <scheme> (...), and the environment variable <NAME> is not set` | The operations need a credential. Set the variable in the client entry's `env`, or name another with `--token-env`. |
 | `the description from <origin> says the API is served at <url>, a different origin, and the credential in <NAME> would be sent there` | The description names a server on another host. If that is the API, pass `--base-url <url>`. |
 | `no OpenAPI description found from <url>. Tried: ...`      | Nothing at the common paths is an OpenAPI 3 or Swagger 2.0 document. Pass the document's URL, or a local file with `--base-url`.                                      |
+| `<operation> needs <schemes> together, and Instant MCP cannot send <scheme> beside the other, ...` | From `init`. The description asks for several credentials in one request, and one is of a kind that is not sent, or not in a list (HTTP Basic, a cookie). Leave the operation out, or ask the API for another way to sign in. |
+| `<operation> needs <schemes> together, and serve --api sends one credential, ...` | Not an error: the server started. Use a configuration file, where `credentials` can be [a list](../configuration.md#several-credentials-together). |
 | `the selected operations need different credentials, and one configuration sends one: ...` | The operations take different credentials (a bearer token for one, an API-key header for another). Select operations that share one with `--operations` or `--tag`. `init` reports the same. |
 | `<file> already exists and is not this description, so it was not replaced` | `--print-config` saves a copy of the description in the current directory. Run it in another directory, or remove the file. |
 | `api.openapi is a description in the 'serve --api' cache (...), which refresh does not rewrite` | From `refresh --write`. Cached descriptions are shared and pinned. Run `serve --api <url> --refresh` to update the cache, or `serve --api <url> --print-config` for a configuration with its own copy. |
@@ -284,7 +289,8 @@ These follow `Cannot build the tool catalog:`.
 - `warning: operation "..." needs the headers ... together, ..., and the configuration does not send
   ...` comes from `validate`. The description asks for more than one header in a request. Add the
   one that is missing under [`api.headers`](../configuration.md#fixed-headers) if its value is not
-  a secret. Until then the API will probably refuse the call.
+  a secret, or make `credentials` [a list](../configuration.md#several-credentials-together) if it
+  is. Until then the API will probably refuse the call.
 - `warning: the tool "..." changed at the MCP server since it was pinned (description)` comes
   from `serve` with [`api.mcp`](../configuration.md#an-mcp-server-as-the-upstream). The MCP
   server now defines the tool otherwise than you approved it, and calls to it are answered with

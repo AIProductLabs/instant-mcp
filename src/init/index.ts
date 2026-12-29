@@ -8,6 +8,7 @@ export {
   readSecuritySchemes,
   requiresCredential,
   type SchemeChoice,
+  type UnmetNeed,
   type CredentialProposal,
   type SecurityScheme,
 } from "./document.js";
@@ -27,6 +28,8 @@ export {
   renderConfig,
   yamlString,
   type CredentialPlan,
+  describeUnmet,
+  schemeList,
   type RenderInput,
 } from "./render.js";
 export {

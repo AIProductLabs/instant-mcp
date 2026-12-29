@@ -6,6 +6,8 @@ import {
   isCredentialParameterName,
   isScopeName,
   MAX_CREDENTIAL_SCOPES,
+  MAX_CREDENTIALS,
+  samePlace,
   tokenUrlProblem,
 } from "../config/index.js";
 import {
@@ -248,6 +250,19 @@ function proposalKey(proposal: CredentialProposal): string {
 const QUERY_KEY = "query:";
 const isQueryKey = (key: string) => key.startsWith(QUERY_KEY);
 
+/** An operation that asks for several schemes in one request. */
+export interface NeededTogether {
+  /** The first such operation, for messages. */
+  readonly operation: string;
+  readonly schemes: readonly SecurityScheme[];
+}
+
+/** One whose schemes cannot all be sent. */
+export interface UnmetNeed extends NeededTogether {
+  /** Those of `schemes` that cannot be sent, or not beside the others. */
+  readonly missing: readonly SecurityScheme[];
+}
+
 export type SchemeChoice =
   | {
       readonly ok: true;
@@ -262,7 +277,15 @@ export type SchemeChoice =
        * one and the chosen scheme sends the credential in a header instead.
        */
       readonly insteadOfQuery?: SecurityScheme;
-      /** True when one of the operations cannot be called without it. */
+      /**
+       * Present when an operation is met only by several schemes in one
+       * request, and a list of credentials can send them: two or more, which
+       * also meet the operations that need one.
+       */
+      readonly together?: NeededTogether;
+      /** An operation no list of credentials can meet, when there is one. */
+      readonly unmet?: UnmetNeed;
+      /** True when one of the operations cannot be called without `scheme`. */
       readonly required: boolean;
     }
   | { readonly ok: false; readonly message: string };
@@ -300,6 +323,7 @@ export function chooseCredentialScheme(
     keys: Set<string>;
     names: Set<string>;
   }[] = [];
+  const several: { op: SecuredOperation; alternatives: string[][] }[] = [];
   for (const op of operations) {
     const alternatives = credentialAlternatives(
       document,
@@ -326,6 +350,7 @@ export function chooseCredentialScheme(
     // An operation no credential instant-mcp sends can satisfy does not
     // decide the choice; its calls are refused upstream.
     if (keys.size > 0) needs.push({ op, keys, names });
+    else several.push({ op, alternatives });
   }
 
   // An operation that takes its key only in the query does not put the
@@ -367,7 +392,7 @@ export function chooseCredentialScheme(
       .slice(0, 4)
       .map(
         ({ op, keys }) =>
-          `${sanitizeLine(op.operationId ?? `${op.method} ${op.pathTemplate}`, 80) ?? "(unnamed)"} needs ${[...keys].map(describe).join(" or ")}`,
+          `${operationName(op)} needs ${[...keys].map(describe).join(" or ")}`,
       );
     return {
       ok: false,
@@ -424,7 +449,148 @@ export function chooseCredentialScheme(
           scopes: requestedScopes(document, operations, chosen.key),
         },
       }),
+    ...neededTogether(
+      several,
+      new Map(entries.map(({ key, scheme }) => [key, scheme])),
+      needs.map((need) => need.keys),
+      chosen?.scheme,
+    ),
     required: needs.length > 0,
+  };
+}
+
+function operationName(op: SecuredOperation): string {
+  return (
+    sanitizeLine(op.operationId ?? `${op.method} ${op.pathTemplate}`, 80) ??
+    "(unnamed)"
+  );
+}
+
+/**
+ * The schemes of one alternative, each thing on the wire once, and those
+ * that a list of credentials cannot send: a kind instant-mcp does not send,
+ * HTTP Basic, which is not sent beside another credential, and one that goes
+ * where another already does.
+ */
+function splitAlternative(
+  names: readonly string[],
+  declared: ReadonlyMap<string, SecurityScheme>,
+): { schemes: SecurityScheme[]; missing: SecurityScheme[] } {
+  const schemes: SecurityScheme[] = [];
+  const missing: SecurityScheme[] = [];
+  const sent: CredentialProposal[] = [];
+  for (const name of names) {
+    const scheme = declared.get(name) ?? {
+      name: sanitizeLine(name, 80) ?? "(unnamed)",
+      kind: "not declared",
+    };
+    const { proposal } = scheme;
+    if (
+      proposal !== undefined &&
+      sent.some((other) => proposalKey(other) === proposalKey(proposal))
+    )
+      continue;
+    schemes.push(scheme);
+    if (proposal === undefined || !fits(proposal, sent)) missing.push(scheme);
+    else sent.push(proposal);
+  }
+  // Basic can be sent when nothing else of the alternative can.
+  const basic = missing.find((s) => s.proposal?.type === "basic");
+  return {
+    schemes,
+    missing:
+      sent.length === 0 && basic !== undefined
+        ? missing.filter((s) => s !== basic)
+        : missing,
+  };
+}
+
+/** Whether a list that has `sent` can also have `proposal`. */
+function fits(
+  proposal: CredentialProposal,
+  sent: readonly CredentialProposal[],
+): boolean {
+  return (
+    proposal.type !== "basic" &&
+    sent.every((other) => other.type !== "basic" && !samePlace(other, proposal))
+  );
+}
+
+/**
+ * What the operations need that no single scheme meets. `several` are the
+ * operations that one scheme does not meet, `single` the credentials that
+ * meet each of the others, and `chosen` the scheme they share. A list sends
+ * all it has with every request, so the operations need not agree: it has
+ * what each of them asks for, once.
+ */
+function neededTogether(
+  several: readonly {
+    readonly op: SecuredOperation;
+    readonly alternatives: readonly (readonly string[])[];
+  }[],
+  declared: ReadonlyMap<string, SecurityScheme>,
+  single: readonly ReadonlySet<string>[],
+  chosen: SecurityScheme | undefined,
+): { together?: NeededTogether; unmet?: UnmetNeed } {
+  const list = new Map<string, SecurityScheme>();
+  /** Adds the schemes the list does not have; false when one does not fit. */
+  const add = (schemes: readonly SecurityScheme[]): boolean => {
+    const added = new Map(list);
+    for (const scheme of schemes) {
+      const { proposal } = scheme;
+      if (proposal === undefined) return false;
+      const key = proposalKey(proposal);
+      if (added.has(key)) continue;
+      const sent = [...added.values()].flatMap((s) => s.proposal ?? []);
+      if (!fits(proposal, sent) || added.size >= MAX_CREDENTIALS) return false;
+      added.set(key, scheme);
+    }
+    for (const [key, scheme] of added) list.set(key, scheme);
+    return true;
+  };
+
+  let operation: string | undefined;
+  let unmet: UnmetNeed | undefined;
+  for (const { op, alternatives } of several) {
+    // One scheme that cannot be sent is not this function's concern, nor are
+    // several of which none can.
+    const found = alternatives
+      .map((names) => splitAlternative(names, declared))
+      .filter(
+        (a) => a.schemes.length > 1 && a.missing.length < a.schemes.length,
+      );
+    const inQuery = (a: { schemes: readonly SecurityScheme[] }) =>
+      a.schemes.filter((s) => s.proposal?.type === "query").length;
+    const unlisted = (a: { schemes: readonly SecurityScheme[] }) =>
+      a.schemes.filter(
+        (s) => s.proposal === undefined || !list.has(proposalKey(s.proposal)),
+      ).length;
+    // The one that can be sent, then without a key in the URL, then with
+    // the fewest secrets to ask for.
+    found.sort(
+      (a, b) =>
+        a.missing.length - b.missing.length ||
+        inQuery(a) - inQuery(b) ||
+        unlisted(a) - unlisted(b),
+    );
+    const [best] = found;
+    if (best === undefined) continue;
+    const name = operationName(op);
+    if (best.missing.length > 0) unmet ??= { operation: name, ...best };
+    else if (add(best.schemes)) operation ??= name;
+    else unmet ??= { operation: name, ...best, missing: best.schemes };
+  }
+  if (operation === undefined) return unmet === undefined ? {} : { unmet };
+  const schemes = [...list.values()];
+  if (
+    !single.every((keys) => [...keys].some((key) => list.has(key))) &&
+    (chosen === undefined || !add([chosen]))
+  )
+    // The others need a credential that is not sent beside another one.
+    return { unmet: unmet ?? { operation, schemes, missing: schemes } };
+  return {
+    together: { operation, schemes: [...list.values()] },
+    ...(unmet !== undefined && { unmet }),
   };
 }
 

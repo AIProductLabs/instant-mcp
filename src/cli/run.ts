@@ -11,6 +11,7 @@ import {
   MAX_PORT,
   OAUTH_CLIENT_CREDENTIALS,
   PERSON_CREDENTIALS,
+  TOGETHER_CREDENTIALS,
   UPSTREAM_AUTH,
   SERVER_TRANSPORTS,
   isEnvVarName,
@@ -2356,10 +2357,9 @@ async function load(
       entries.length === 0 ? undefined : (deps.keychain ?? systemKeychain());
     if (keychain !== undefined) {
       const issues: ConfigIssue[] = [];
-      for (const { field, name, problem } of entries) {
+      for (const { path, name, problem } of entries) {
         const message = await keychainProblem(name, keychain, problem);
-        if (message !== undefined)
-          issues.push({ path: `credentials.${field}`, message });
+        if (message !== undefined) issues.push({ path, message });
       }
       if (issues.length > 0) throw new ConfigError(config.source, issues);
     }
@@ -2436,6 +2436,11 @@ async function checkCredentials(
   if (ref.type === BASIC_CREDENTIALS)
     return {
       line: "Credentials: the username and the password are there. They are sent as they are, so there is nothing more to check without calling the API",
+      fields: { type: ref.type, checked: false },
+    };
+  if (ref.type === TOGETHER_CREDENTIALS)
+    return {
+      line: `Credentials: all ${ref.all.length} are there. Their values are sent as they are, so there is nothing more to check without calling the API`,
       fields: { type: ref.type, checked: false },
     };
   if (ref.type !== OAUTH_CLIENT_CREDENTIALS)

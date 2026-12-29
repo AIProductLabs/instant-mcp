@@ -1,6 +1,7 @@
 import type { ToolCatalog } from "../catalog/index.js";
 import {
-  credentialParameter,
+  credentialEntries,
+  credentialParameters,
   QUERY_CREDENTIAL_RISK,
   QUERY_CREDENTIALS,
   type RuntimeConfig,
@@ -18,10 +19,10 @@ const MAX_NAMED_OPERATIONS = 5;
 export function credentialInUrlWarning(
   config: RuntimeConfig,
 ): string | undefined {
-  const parameter = credentialParameter(config.credentials);
-  return parameter === undefined
-    ? undefined
-    : `the key is in the URL of every request, as the query parameter ${parameter}: ${QUERY_CREDENTIAL_RISK}. If the API accepts it in a header, use credentials.type: header or bearer`;
+  const names = credentialParameters(config.credentials);
+  if (names.length === 0) return undefined;
+  const one = names.length === 1;
+  return `the key${one ? " is" : "s are"} in the URL of every request, as the query parameter${one ? "" : "s"} ${names.join(" and ")}: ${QUERY_CREDENTIAL_RISK}. If the API accepts ${one ? "it" : "them"} in a header, use credentials.type: header or bearer`;
 }
 
 /**
@@ -36,17 +37,15 @@ export function missingHeaderWarnings(
 ): string[] {
   if (config.api.mcp !== undefined || config.api.graphql !== undefined)
     return [];
-  const { credentials } = config;
   const sent = new Set(
     Object.keys(config.api.headers ?? {}).map((name) => name.toLowerCase()),
   );
   // A key in the query is in no header.
-  if (credentials !== undefined && credentials.type !== QUERY_CREDENTIALS)
-    sent.add(
-      credentials.type === "header"
-        ? credentials.header.toLowerCase()
-        : "authorization",
-    );
+  for (const { ref } of credentialEntries(config.credentials))
+    if (ref.type !== QUERY_CREDENTIALS)
+      sent.add(
+        ref.type === "header" ? ref.header.toLowerCase() : "authorization",
+      );
 
   const groups = new Map<
     string,
@@ -71,7 +70,7 @@ export function missingHeaderWarnings(
     const advice = [
       ...(plain.length > 0
         ? [
-            `add ${plain.join(", ")} under api.headers if the value is not a secret (a secret goes in credentials, which sends one)`,
+            `add ${plain.join(", ")} under api.headers if the value is not a secret (a secret goes in credentials, which can be a list)`,
           ]
         : []),
       ...(plain.length < missing.length

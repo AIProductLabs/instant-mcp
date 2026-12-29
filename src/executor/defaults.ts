@@ -4,6 +4,7 @@ import {
   OAUTH_CLIENT_CREDENTIALS,
   PERSON_CREDENTIALS,
   QUERY_CREDENTIALS,
+  TOGETHER_CREDENTIALS,
   type CredentialsRef,
   type HttpSettings,
   type ValueCredentialsRef,
@@ -16,6 +17,7 @@ import {
 import { BASIC_PART, BasicCredentialProvider } from "./basic-credentials.js";
 import { OAuthClientCredentialsProvider } from "./client-credentials.js";
 import { sameCredential } from "./credential.js";
+import { TogetherCredentialProvider } from "./together-credentials.js";
 import type {
   AppliedCredential,
   CachedResult,
@@ -245,6 +247,8 @@ export function credentialProviderFor(
     return new BasicCredentialProvider(ref, (source) =>
       valueProviderFor({ type: "header", header: BASIC_PART, ...source }),
     );
+  if (ref.type === TOGETHER_CREDENTIALS)
+    return new TogetherCredentialProvider(ref.all.map(valueProviderFor));
   return valueProviderFor(ref);
 
   function valueProviderFor(value: ValueCredentialsRef): CredentialProvider {

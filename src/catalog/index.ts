@@ -196,10 +196,10 @@ export interface BuildToolCatalogOptions<
    */
   readonly fixedHeaders?: Readonly<Record<string, string>>;
   /**
-   * The query parameter that carries the credential, if one does. A query
-   * parameter of the same name is not an argument of any tool.
+   * The query parameters that carry credentials. A query parameter of the
+   * same name is not an argument of any tool.
    */
-  readonly credentialParameter?: string | undefined;
+  readonly credentialParameters?: readonly string[];
   /**
    * `tools.names`: how a name is derived from an operationId. With `strict`,
    * names are also compared without case.
@@ -285,7 +285,11 @@ export function buildToolCatalog<O extends Operation = NormalizedOperation>(
     }
     // A tool is of the kind of its operation, which `O` names.
     const tool = buildTool(
-      withoutOwnParameters(operation, fixed, options.credentialParameter),
+      withoutOwnParameters(
+        operation,
+        fixed,
+        options.credentialParameters ?? [],
+      ),
       nameOf(id),
       issues,
     ) as CatalogTool<O> | undefined;
@@ -322,14 +326,14 @@ export function buildToolCatalog<O extends Operation = NormalizedOperation>(
 
 /**
  * The operation without the header parameters whose value is fixed and the
- * query parameter that carries the credential. The tool keeps this operation,
+ * query parameters that carry credentials. The tool keeps this operation,
  * so neither its schema nor the check of its arguments knows them, also when
  * the description says they are required.
  */
 function withoutOwnParameters(
   operation: Operation,
   fixed: ReadonlySet<string>,
-  credentialParameter: string | undefined,
+  credentialParameters: readonly string[],
 ): Operation {
   if (!isHttpOperation(operation)) return operation;
   const parameters = operation.parameters.filter((p) => {
@@ -341,8 +345,7 @@ function withoutOwnParameters(
       );
     return (
       p.in !== "query" ||
-      credentialParameter === undefined ||
-      !sameQueryName(p.name, credentialParameter)
+      !credentialParameters.some((name) => sameQueryName(p.name, name))
     );
   });
   return parameters.length === operation.parameters.length
