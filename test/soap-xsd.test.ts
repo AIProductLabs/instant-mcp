@@ -480,7 +480,7 @@ describe("what has no safe form", () => {
       /not a number/,
     ],
     [
-      "a value its type does not have",
+      "a value that cannot be given",
       '<xs:sequence><xs:element name="a"><xs:simpleType><xs:restriction base="xs:int"><xs:enumeration value="x"/></xs:restriction></xs:simpleType></xs:element></xs:sequence>',
       "",
       /xs:enumeration/,
@@ -819,6 +819,71 @@ describe("names", () => {
 
   it("a name with a hidden character is refused", () => {
     expect(rule(seq(el("a\u200db")))).toContain("name is not one");
+  });
+});
+
+describe("a number JSON does not have", () => {
+  const HUGE = `1${"0".repeat(400)}`;
+  const limited = (base: string, facets: string) =>
+    seq(
+      `<xs:element name="x" minOccurs="0"><xs:simpleType><xs:restriction base="xs:${base}">${facets}</xs:restriction></xs:simpleType></xs:element>${el("a")}`,
+    );
+  const facet = (name: string, value: string) =>
+    `<xs:${name} value="${value}"/>`;
+
+  it.each([
+    ["double", facet("enumeration", "1e400")],
+    ["float", facet("enumeration", "1.5") + facet("enumeration", "-1e400")],
+    ["double", facet("enumeration", "INF")],
+    ["int", facet("enumeration", HUGE)],
+    ["double", facet("minInclusive", "1e400")],
+    ["double", facet("minExclusive", "INF")],
+    ["double", facet("maxInclusive", "-1e400")],
+    ["double", facet("maxExclusive", "-INF")],
+    ["int", facet("minInclusive", HUGE)],
+    ["int", facet("maxInclusive", HUGE)],
+  ])("is no value and no limit of xs:%s: %s", (base, facets) => {
+    const made = usable(limited(base, facets));
+    expect(Object.keys(made.inputSchema.properties)).toEqual(["a"]);
+    expect(made.notes.leftOut.join()).toMatch(/^x: .*xs:(enum|min|max)/);
+  });
+
+  it("keeps the values and limits that JSON has", () => {
+    const x = (facets: string) =>
+      input(limited("double", facets)).properties["x"];
+    expect(x(facet("enumeration", "1e300"))).toMatchObject({ enum: [1e300] });
+    // Limits that leave out no number.
+    for (const facets of [
+      facet("minInclusive", "-1e400") + facet("maxInclusive", "1e400"),
+      facet("minExclusive", "-INF") + facet("maxExclusive", "INF"),
+    ]) {
+      const made = x(facets);
+      expect(made).toMatchObject({ type: "number" });
+      expect(JSON.stringify(made)).not.toMatch(/imum|null/i);
+    }
+  });
+
+  it("is no default, and leaves out what it is fixed to", () => {
+    const made = usable(
+      op(
+        `<xs:sequence>${el("v", "xs:double", 'fixed="1e400" minOccurs="0"')}${el("a")}</xs:sequence>` +
+          '<xs:attribute name="s" type="xs:double" fixed="INF"/>' +
+          '<xs:attribute name="d" type="xs:double" default="1e400"/>',
+      ),
+    );
+    const { properties } = made.inputSchema;
+    expect(Object.keys(properties)).toEqual(["a", "d"]);
+    expect(properties["d"]).not.toHaveProperty("default");
+    expect(made.notes.leftOut).toEqual([
+      "v: its fixed value cannot be given",
+      "s: its fixed value cannot be given",
+    ]);
+    // Where the message must have it, it is written as the schema has it.
+    expect(
+      Object.keys(
+        input(seq(el("v", "xs:double", 'fixed="1e400"') + el("a"))).properties,
+      ),
+    ).toEqual(["a"]);
   });
 });
 

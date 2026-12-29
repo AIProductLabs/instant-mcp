@@ -188,6 +188,28 @@ export function listOf(item: SimpleType, order: number): SimpleType {
 const NUMBER = /^[+-]?(?:\d+(?:\.\d*)?|\.\d+)$/;
 const FLOAT = /^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?$/;
 
+/** A JSON number, or undefined for one too large to be any: `1e400`. */
+function finite(written: string): number | undefined {
+  const number = Number(written);
+  return Number.isFinite(number) ? number : undefined;
+}
+
+/**
+ * Whether a limit is beyond every JSON number, on the side that leaves none.
+ * On the other side it limits nothing, which is right for a `double`; an
+ * `int` has no such limit.
+ */
+function excludesAll(
+  name: string,
+  bound: string,
+  family: "integer" | "float",
+): boolean {
+  if (!bound.endsWith("INF") && finite(bound) !== undefined) return false;
+  return (
+    family === "integer" || name.startsWith("min") !== bound.startsWith("-")
+  );
+}
+
 /** A type with the limits a restriction states, or why it is refused. */
 export function restrict(
   base: SimpleType,
@@ -217,6 +239,13 @@ export function restrict(
           : family === "float" && !FLOAT.test(bound) && !/^-?INF$/.test(bound)
       )
         return { refused: `an xs:${name} that is not a number` };
+      if (
+        (family === "integer" || family === "float") &&
+        excludesAll(name, bound, family)
+      )
+        return {
+          refused: `an xs:${name} beyond every number that can be given`,
+        };
       next[name] = bound;
     } else return { refused: `xs:${name}, which is not supported` };
   }
@@ -239,7 +268,7 @@ export function restrict(
       : base.values !== undefined && { values: base.values }),
   };
   if (values.some((value) => jsonValue(type, value) === undefined))
-    return { refused: "an xs:enumeration with a value its type does not have" };
+    return { refused: "an xs:enumeration with a value that cannot be given" };
   return type;
 }
 
@@ -263,9 +292,9 @@ export function jsonValue(type: SimpleType, written: string): unknown {
           ? false
           : undefined;
     case "integer":
-      return /^[+-]?\d+$/.test(value) ? Number(value) : undefined;
+      return /^[+-]?\d+$/.test(value) ? finite(value) : undefined;
     case "float":
-      return FLOAT.test(value) ? Number(value) : undefined;
+      return FLOAT.test(value) ? finite(value) : undefined;
     case "digits":
       return NUMBER.test(value) ? value : undefined;
     default:

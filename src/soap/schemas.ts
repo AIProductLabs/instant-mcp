@@ -12,7 +12,13 @@ import {
   WSDL_NS,
   XSD_NS,
 } from "./files.js";
-import { builtinType, listOf, restrict, type SimpleType } from "./simple.js";
+import {
+  builtinType,
+  jsonValue,
+  listOf,
+  restrict,
+  type SimpleType,
+} from "./simple.js";
 import { WsdlError, type WsdlFiles } from "./snapshot.js";
 import {
   childOf,
@@ -1064,6 +1070,13 @@ function isSettled(part: ElementPart): boolean {
   );
 }
 
+/** Whether a fixed value is one the agent cannot give: `INF`, or not of its type. */
+const cannotGive = (type: TypeModel | undefined, fixed: string | undefined) =>
+  type?.kind === "simple" &&
+  fixed !== undefined &&
+  jsonValue(type, fixed) === undefined;
+const NOT_GIVEN = "its fixed value cannot be given";
+
 /**
  * Give every element and attribute its field ("Names"): elements by their
  * local name, the text as `value`, then attributes, with `_attribute` when
@@ -1092,13 +1105,15 @@ function withFields(raw: Content, hasText: boolean): Content {
   const name = (part: Particle): Particle => {
     if (part.kind === "group") return { ...part, items: part.items.map(name) };
     if (part.kind === "refused" || hidden.has(part)) return part;
-    return (counts.get(part.name) ?? 0) > 1
-      ? {
-          ...refused(part.name, "the type has two elements of this name"),
-          min: part.min,
-          max: part.max,
-        }
-      : { ...part, field: part.name };
+    const why =
+      (counts.get(part.name) ?? 0) > 1
+        ? "the type has two elements of this name"
+        : part.fixed !== undefined && cannotGive(part.type(), part.fixed)
+          ? NOT_GIVEN
+          : undefined;
+    return why === undefined
+      ? { ...part, field: part.name }
+      : { ...refused(part.name, why), min: part.min, max: part.max };
   };
   const taken = new Set(counts.keys());
   if (hasText) taken.add("value");
@@ -1113,6 +1128,7 @@ function withFields(raw: Content, hasText: boolean): Content {
     ...(raw.content !== undefined && { content: name(raw.content) }),
     attributes: raw.attributes.map((a) => {
       if (a.refused !== undefined || isHidden(a)) return a;
+      if (cannotGive(a.type, a.fixed)) return { ...a, refused: NOT_GIVEN };
       const field = fieldOf(a);
       return taken.has(field) || (fields.get(field) ?? 0) > 1
         ? { ...a, refused: "another field of the type has its name" }
