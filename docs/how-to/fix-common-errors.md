@@ -72,6 +72,9 @@ These follow `Invalid configuration in <file>:`, one per line, each starting wit
 | `tools.direct[N]: must be an operationId listed under operations` | The entry at that position (counted from 0) names an operation the allowlist does not select. `tools.direct` chooses how an allowlisted operation is presented; add the operation under `operations`, or remove it from the list. |
 | `operations.<id>.response.select[N]: is not a valid path: ... at character N` (also `.omit[N]`) | The path at that position in the list (counted from 0) is not written as the [path syntax](../configuration.md#response-shaping) requires: keys joined by `.`, with `[]` after a key for an array. The message gives the rule and the character; it does not repeat the path. |
 | `operations.<id>.response.xmlToJson: is not used with api.mcp: only an HTTP API answers in XML` (also `api.graphql`, `api.soap`) | Remove `xmlToJson`. The other `response` settings work there. |
+| `operations.<id>.response.files: is not used with api.mcp: ...` (also `api.graphql`, `api.soap`) | Remove `files`. Only an HTTP API's files are returned. |
+| `operations.<id>.response.files[0]: is a type of text, ...`, `must not be */*: ...`, `must be one media type without parameters, ...` | Text needs no entry. List types such as `application/pdf`, or a range such as `image/*`. |
+| `operations.<id>.response.maxFileBytes: is used only with files` | Add `files`, or remove `maxFileBytes`. |
 | `the SOAP operation "NAME" cannot be used: ...` | The configuration lists an operation of a WSDL that has no safe form, such as one that is rpc/encoded or needs an abstract type. The message names the part. Remove the entry. When it says that a file was not read, allow the file's origin with `init --wsdl <url> --import-origin <origin>`. |
 | `cannot load the snapshot of the WSDL: ... does not match api.soap.sha256: ...` | The snapshot changed since it was pinned. Restore it, or see what the service's WSDL is now with `instant-mcp refresh`, and pin it with `--write`. |
 | `it has several SOAP ports; name one with api.soap.port (--soap-port): ...` | Write one of the names in the message as `api.soap.port`, or give it to `init --wsdl` as `--soap-port`. |
@@ -451,6 +454,20 @@ A result ending in `[XML answer not converted to JSON: ...]` is not an error eit
 [`response.xmlToJson`](../configuration.md#an-xml-answer-as-json) is on, and the answer could not be
 converted, so it is the API's text. The line says why. For an answer that was cut, raise
 `http.maxResponseBytes`; the other reasons are in what the API sends.
+
+### A file that is not returned
+
+`(binary body of N bytes omitted)` means that the API answered with a file and the operation has no
+`response.files`: see [Return an image or a file](return-a-file.md). With `files`, the line says why a
+file is left out:
+
+| `(file of N bytes not returned: ...)` | What to do |
+| --- | --- |
+| `its type is not one that the operation's response.files allows` | The `Content-Type` line above it has the type. Add it, if the agent may have it. |
+| `it is N bytes as base64, and the operation's response.maxFileBytes is M` | Raise `response.maxFileBytes`, or ask the API for a smaller file. |
+| `it is larger than http.maxResponseBytes (N bytes)` | Raise `http.maxResponseBytes`, and `response.maxFileBytes` with it. |
+| `it is not the image/png that its Content-Type says` | The API sent something else under that name. |
+| `it contains a credential` | The file holds the API's credential or the client's token. It is never returned. |
 
 ## Check it worked
 

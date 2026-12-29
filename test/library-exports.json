@@ -85,6 +85,7 @@
     "RequestInput",
     "RequestSettings",
     "ResponseOptions",
+    "ResultFile",
     "Runtime",
     "RuntimeConfig",
     "SecretName",

@@ -102,6 +102,8 @@ store:
 | `operations.<id>.response.omit` | no  | List of paths to leave out of a successful JSON result. With `select` as well, `select` applies first. |
 | `operations.<id>.response.maxBytes` | no | Cut the operation's successful JSON result to its first `maxBytes` bytes, after `select` and `omit`. Integer from 1 to 104857600. |
 | `operations.<id>.response.xmlToJson` | no | `true` turns a successful XML answer into JSON, before `select`, `omit` and `maxBytes`. Default `false`: XML is returned as text. Not with `api.mcp`, `api.graphql` or `api.soap`. See [An XML answer as JSON](#an-xml-answer-as-json). |
+| `operations.<id>.response.files` | no | List of media types (`application/pdf`) and ranges (`image/*`) that are returned to the agent as a file. Default: none, and a file is replaced with a line that gives its size. At most 50. Not with `api.mcp`, `api.graphql` or `api.soap`. See [A file as the answer](#a-file-as-the-answer). |
+| `operations.<id>.response.maxFileBytes` | no | The largest file that `files` returns, counted as base64. Integer from 1 to 104857600. Default 1048576 (1 MiB). Only with `files`. |
 | `operations.<id>.request.method` | with `request` | `GET`, `HEAD`, `POST`, `PUT`, `PATCH` or `DELETE`. Every method except `GET` and `HEAD` is a write and needs `allowWrite: true`. See [A call described by hand](#a-call-described-by-hand), also for the rows below. |
 | `operations.<id>.request.path` | with `request` | The path under `api.baseUrl`, starting with one `/`. `{name}` is an input. No host, query, fragment, or `.` or `..` segment. |
 | `operations.<id>.request.query` | no | Map of query parameters sent with the call. |
@@ -613,7 +615,7 @@ operations:
 **What is shaped.** Only a response with a 2xx status, a `Content-Type` of `application/json` or one ending in `+json`, and a body. It is shaped after `http.maxResponseBytes` and after the credential is redacted, and the result is redacted again.
 
 - An error response (any other status) is returned as the API sent it.
-- A response that is not JSON passes through unchanged, except an XML one with [`xmlToJson`](#an-xml-answer-as-json).
+- A response that is not JSON passes through unchanged, except an XML one with [`xmlToJson`](#an-xml-answer-as-json). One that is not text is left out, unless [`files`](#a-file-as-the-answer) lists its type.
 - A body that does not parse as JSON, which includes one cut off by `http.maxResponseBytes`, keeps all its fields; `maxBytes` still applies, and the result says the body was not shaped.
 - Numbers are written back as the API wrote them, so a 64-bit id or `1.10` is not rounded. Other values are written without the API's whitespace.
 - An operation without a `response` section behaves exactly as it did before.
@@ -657,6 +659,35 @@ operations:
 - **The credential is redacted** before the conversion and again after it.
 - **`validate` does not check the paths**, since no description says what the converted answer looks like.
 - An error response and a JSON answer are handled as without the option.
+
+### A file as the answer
+
+An answer that is not text, such as an image or a PDF, is replaced with `(binary body of 8090 bytes omitted)`. With `response.files` a successful answer of a listed type is given to the agent. [Return an image or a file](how-to/return-a-file.md) is the guide.
+
+```yaml
+operations:
+  getInvoicePdf:
+    response:
+      files:
+        - application/pdf
+        - image/*
+      maxFileBytes: 4000000
+```
+
+| Type of the answer | What the agent is given |
+| --- | --- |
+| `image/png`, `image/jpeg`, `image/gif`, `image/webp` | An image |
+| `audio/...` | Audio |
+| Any other, `image/svg+xml` and `image/tiff` too | An embedded resource. Its address, `instant-mcp://file/...`, is only a label: nothing can be read there. |
+
+- **The type is the one in the answer's `Content-Type`.** An answer of a type that is not listed is not returned. `*/*` is refused. For PNG, JPEG, GIF and WebP the first bytes are checked too, and something else under that label is not returned.
+- **Text is not a file.** `text/...`, JSON, XML, JavaScript, YAML and an answer without a `Content-Type` are returned as text, as before, and those types are refused in `files`. SVG is a file, unless [`xmlToJson`](#an-xml-answer-as-json) is on.
+- **A file is returned whole or not at all.** `maxFileBytes` counts the base64 text the agent is sent, which is a third larger than the file. A file over `http.maxResponseBytes` is not returned either. `response.maxBytes` does not apply to files.
+- **A file that contains the credential is not returned**, nor one that contains the token the client sent. They are looked for in the bytes as they are, in UTF-8 and UTF-16. **Inside compressed content, such as a ZIP or Office file and most of a PDF, they are not found.** Do not list such types for an API that writes your credential into its files.
+- **The request's `Accept`** names the listed types first, then JSON, so an API that offers both answers with the file.
+- **The log** has the size of the file as `responseBytes` and its size as base64 as `returnedBytes`.
+- An error response is handled as without the option.
+- **With a [Google Discovery document](#google-discovery-documents)**, a method that can download has an argument `alt` when `files` is set: `media` answers with the content of the file. A text file is then returned as text.
 
 Values are never transformed, renamed, or summarized, and results of several calls are never joined. `serve --api`, `serve` from the environment, and `env --config` have no way to state a `response` section; it needs a configuration file.
 
@@ -780,7 +811,7 @@ credentials:
 - **Descriptions** come from the WSDL's documentation, cleaned. Those of fields are cut at 300 characters, and left out, with a warning, when they would take an input schema over 256 KiB.
 - **What `validate` warns of**, besides the parts left out: a SOAP header the service asks for, which will not be sent; and a policy that asks for signing, encryption or WS-Addressing, which are not supported.
 - **Seeing what changed.** `instant-mcp refresh --config <file>` downloads the files again and prints, for each listed operation, whether it can still be used, which fields are now required, and whether its input, its answer or its SOAP action changed. Changes to words alone are not reported as changes of an operation. `--write` saves the new snapshot and sets `api.soap.sha256`; `operations` is never changed.
-- **Not available with `api.soap`.** Calls; and `serve --api`, `serve --manage`, a configuration from environment variables alone, `api.headers`, a `request`, `response.xmlToJson` (the answer will always be JSON), `credentials.type: person` or `query`, and `server.auth.type: upstream`.
+- **Not available with `api.soap`.** Calls; and `serve --api`, `serve --manage`, a configuration from environment variables alone, `api.headers`, a `request`, `response.xmlToJson` (the answer will always be JSON), `response.files`, `credentials.type: person` or `query`, and `server.auth.type: upstream`.
 
 ## Swagger 2.0 descriptions
 
@@ -837,7 +868,7 @@ What cannot be sent is not guessed. Each method below is skipped with a warning 
 - **A recursive request schema**, such as Gmail's `MessagePart` in `messages.send`, or one over the schema size limit, such as Sheets' `spreadsheets.batchUpdate`.
 - **A reference to a schema the document does not define**, a path variable with no parameter, a parameter outside the path and the query, or two methods with the same method and path.
 
-Not supported: media upload (a method that supports it is called with its JSON metadata only), media download (`alt=media`), batch requests and push subscriptions.
+Not supported: media upload (a method that supports it is called with its JSON metadata only), batch requests and push subscriptions. Media download (`alt=media`) is offered where [`response.files`](#a-file-as-the-answer) is set.
 
 ## Environment-variable overrides
 

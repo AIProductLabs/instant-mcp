@@ -31,6 +31,7 @@ import type {
   HttpClient,
 } from "./types.js";
 import { emptyRecord, setOwn } from "./own.js";
+import { acceptFiles, fileRule, type FileRule } from "./file.js";
 import { DEFAULT_MAX_REDIRECTS, exchange } from "./exchange.js";
 
 export { DEFAULT_MAX_REDIRECTS, unavailableMessage } from "./exchange.js";
@@ -52,7 +53,7 @@ export interface ApiExecutorOptions {
   /**
    * The `response` section of each operation that has one, by operationId.
    * It shapes that operation's successful JSON results, and its XML ones
-   * with `xmlToJson`.
+   * with `xmlToJson`, and says which files are returned.
    */
   readonly responses?: ReadonlyMap<string, ResponseOptions>;
   /**
@@ -88,6 +89,7 @@ export class ApiExecutor {
   private readonly maxRedirects: number;
   private readonly userAgent = `instant-mcp/${readVersion()}`;
   private readonly shapers = new Map<string, ResponseShaper>();
+  private readonly files = new Map<string, FileRule>();
 
   constructor(private readonly options: ApiExecutorOptions) {
     this.base = new URL(options.baseUrl);
@@ -102,6 +104,8 @@ export class ApiExecutor {
     for (const [operationId, response] of options.responses ?? []) {
       const shaper = new ResponseShaper(response);
       if (shaper.active) this.shapers.set(operationId, shaper);
+      const files = fileRule(response);
+      if (files !== undefined) this.files.set(operationId, files);
     }
   }
 
@@ -180,10 +184,14 @@ export class ApiExecutor {
       throw error;
     }
 
+    const files = this.files.get(operation.operationId);
     // No prototype, so no header name can shadow an Object.prototype member.
     const headers = Object.assign(emptyRecord<string>(), prepared.headers, {
       "user-agent": this.userAgent,
-      accept: "application/json, */*;q=0.5",
+      accept:
+        files === undefined
+          ? "application/json, */*;q=0.5"
+          : acceptFiles(files),
     });
     if (prepared.contentType !== undefined)
       headers["content-type"] = prepared.contentType;
@@ -254,6 +262,7 @@ export class ApiExecutor {
       encodedForms(secrets),
       shaper,
       readXml,
+      files,
     );
     log({
       method,

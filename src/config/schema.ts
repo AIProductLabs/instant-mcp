@@ -7,6 +7,11 @@ import {
   DEFAULT_MAX_DOCUMENT_BYTES,
   MAX_DOCUMENT_BYTES_LIMIT,
 } from "../openapi/parse.js";
+import {
+  isPartType,
+  isTextAnswerType,
+  isTypeRange,
+} from "../openapi/media-type.js";
 import { sameQueryName } from "../openapi/query-name.js";
 import { MAX_DESCRIPTION_LENGTH, sanitizeText } from "../openapi/sanitize.js";
 import { SECRET_NAME_PATTERN } from "../keychain/types.js";
@@ -389,7 +394,33 @@ const responsePaths = z
     error: `must list at most ${MAX_RESPONSE_PATHS} paths`,
   });
 
-/** How one operation's successful JSON results are cut down. */
+/** Most entries in `response.files`. */
+export const MAX_FILE_TYPES = 50;
+
+/** One media type without parameters, or `type/*`; never everything. */
+const fileType = z
+  .string({ error: "must be a media type" })
+  .superRefine((value, ctx) => {
+    if (value.includes(";") || !(isPartType(value) || isTypeRange(value)))
+      ctx.addIssue({
+        code: "custom",
+        message:
+          "must be one media type without parameters, such as application/pdf, or a range, such as image/*",
+      });
+    else if (value === "*/*")
+      ctx.addIssue({
+        code: "custom",
+        message: "must not be */*: name the types that may be returned",
+      });
+    else if (isTextAnswerType(value))
+      ctx.addIssue({
+        code: "custom",
+        message: "is a type of text, which is always returned as text",
+      });
+  })
+  .meta({ minLength: 3, maxLength: 256 });
+
+/** What is returned of one operation's successful results. */
 const operationResponse = z
   .strictObject(
     {
@@ -414,9 +445,35 @@ const operationResponse = z
         .describe(
           "true turns a successful XML response into JSON, before select, omit and maxBytes. '[]' after an element's name in select or omit makes it an array also when there is one. An XML response that cannot be converted is returned as text with a note. Not with api.mcp or api.graphql. Default: false.",
         ),
+      files: z
+        .array(fileType, { error: "must be a list of media types" })
+        .min(1, { error: "must list at least one media type" })
+        .max(MAX_FILE_TYPES, {
+          error: `must list at most ${MAX_FILE_TYPES} media types`,
+        })
+        .optional()
+        .describe(
+          "Return a successful response of one of these media types to the agent as a file: an image, audio or an embedded resource. A type such as application/pdf, or a range such as image/*. Without it, a file is replaced with a line that gives its size. A file stays in the agent's context. Not with api.mcp or api.graphql.",
+        ),
+      maxFileBytes: positiveInt(MAX_RESPONSE_BYTES_LIMIT, "bytes")
+        .optional()
+        .describe(
+          "The largest file that files returns, counted as base64, which is a third larger than the file. A larger one is not returned, and never cut. http.maxResponseBytes applies as well. Default: 1048576 (1 MiB).",
+        ),
     },
-    { error: "must be a mapping with select, omit, maxBytes, or xmlToJson" },
+    {
+      error:
+        "must be a mapping with select, omit, maxBytes, xmlToJson, files, or maxFileBytes",
+    },
   )
+  .superRefine((value, ctx) => {
+    if (value.maxFileBytes !== undefined && value.files === undefined)
+      ctx.addIssue({
+        code: "custom",
+        path: ["maxFileBytes"],
+        message: "is used only with files",
+      });
+  })
   .optional();
 
 const envVarName = z
@@ -839,7 +896,7 @@ const operationPolicy = z
     response: operationResponse.meta({
       title: "operations.<id>.response",
       description:
-        "Return only part of this operation's successful JSON responses. Error responses and responses that are not JSON are returned as they are; xmlToJson turns an XML response into JSON first.",
+        "What is returned of this operation's successful responses: part of a JSON one, an XML one as JSON (xmlToJson), a file (files). Error responses and other text are returned as they are.",
     }),
     access: z
       .enum(OPERATION_ACCESS, { error: "must be read or write" })
@@ -884,7 +941,8 @@ const operationPolicy = z
       (response.select !== undefined ||
         response.omit !== undefined ||
         response.maxBytes !== undefined ||
-        response.xmlToJson === true);
+        response.xmlToJson === true ||
+        response.files !== undefined);
     return {
       allowWrite: v?.allowWrite ?? false,
       ...(v?.access !== undefined && { access: v.access }),
@@ -899,6 +957,10 @@ const operationPolicy = z
             maxBytes: response.maxBytes,
           }),
           ...(response.xmlToJson === true && { xmlToJson: true }),
+          ...(response.files !== undefined && { files: response.files }),
+          ...(response.maxFileBytes !== undefined && {
+            maxFileBytes: response.maxFileBytes,
+          }),
         },
       }),
     };

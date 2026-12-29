@@ -508,14 +508,21 @@ function mcpUpstreamIssues(
   const issues: ConfigIssue[] = [];
   const { graphql, soap } = parsed.api;
   if (soap !== undefined) return soapIssues(parsed, soap);
-  // Neither answers in XML, so the key would say what never happens.
+  // Neither answers in XML or with a file of its own, so the keys would say
+  // what never happens.
   if (graphql !== undefined || parsed.api.mcp !== undefined)
-    for (const [id, policy] of parsed.operations)
+    for (const [id, policy] of parsed.operations) {
       if (policy.response?.xmlToJson === true)
         issues.push({
           path: `${formatPath(["operations", id])}.response.xmlToJson`,
           message: `is not used with ${graphql !== undefined ? "api.graphql" : "api.mcp"}: only an HTTP API answers in XML`,
         });
+      if (policy.response?.files !== undefined)
+        issues.push({
+          path: `${formatPath(["operations", id])}.response.files`,
+          message: `is not used with ${graphql !== undefined ? "api.graphql" : "api.mcp"}: only the files of an HTTP API are returned`,
+        });
+    }
   if (graphql !== undefined) {
     // Whether `access: read` names a mutation is known once the document is
     // read; the source refuses it then.
@@ -585,13 +592,20 @@ function soapIssues(
   soap: NonNullable<z.output<typeof configDocumentSchema>["api"]["soap"]>,
 ): ConfigIssue[] {
   const issues: ConfigIssue[] = [];
-  for (const [id, policy] of parsed.operations)
+  for (const [id, policy] of parsed.operations) {
     if (policy.response?.xmlToJson !== undefined)
       issues.push({
         path: `${formatPath(["operations", id])}.response.xmlToJson`,
         message:
           "is not used with api.soap: the answer of a SOAP service is always given as JSON",
       });
+    if (policy.response?.files !== undefined)
+      issues.push({
+        path: `${formatPath(["operations", id])}.response.files`,
+        message:
+          "is not used with api.soap: only the files of an HTTP API are returned",
+      });
+  }
   if (
     new URL(soap.url).protocol !== "https:" &&
     !parsed.http.allowPrivateNetwork

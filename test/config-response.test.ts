@@ -97,7 +97,9 @@ describe("operations.<id>.response", () => {
                   }),
             },
           },
-          operations: { a: { response: { xmlToJson: true } } },
+          operations: {
+            a: { response: { xmlToJson: true, files: ["image/png"] } },
+          },
         },
         { source: SOURCE, env: {} },
       );
@@ -109,12 +111,24 @@ describe("operations.<id>.response", () => {
         path: "operations.a.response.xmlToJson",
         message: `is not used with ${name}: only an HTTP API answers in XML`,
       },
+      {
+        path: "operations.a.response.files",
+        message: `is not used with ${name}: only the files of an HTTP API are returned`,
+      },
     ]);
   });
 
   it("treats an empty section as no section", () => {
     expect(load({ a: { response: {} } }).operations.get("a")).toEqual({
       allowWrite: false,
+    });
+  });
+
+  it("reads files and maxFileBytes", () => {
+    const response = { files: ["image/*", "application/pdf"], maxFileBytes: 9 };
+    expect(load({ a: { response } }).operations.get("a")).toEqual({
+      allowWrite: false,
+      response,
     });
   });
 
@@ -165,6 +179,24 @@ describe("operations.<id>.response", () => {
     [{ maxBytes: 1.5 }, "response.maxBytes", "must be an integer"],
     [{ maxBytes: "4000" }, "response.maxBytes", "must be a number"],
     [{ transform: "x" }, "response", "unknown field 'transform'"],
+    [{ files: [] }, "response.files", "must list at least one media type"],
+    [{ files: "image/png" }, "response.files", "must be a list of media types"],
+    [
+      { files: ["image/*", "*/*"] },
+      "response.files[1]",
+      "must not be */*: name the types that may be returned",
+    ],
+    [
+      { files: ["text/csv"] },
+      "response.files[0]",
+      "is a type of text, which is always returned as text",
+    ],
+    [
+      { files: ["application/pdf; x=1"] },
+      "response.files[0]",
+      "must be one media type without parameters, such as application/pdf, or a range, such as image/*",
+    ],
+    [{ maxFileBytes: 10 }, "response.maxFileBytes", "is used only with files"],
   ])("rejects %j", (response, path, message) => {
     expect(issues({ a: { response } })).toEqual([
       { path: `operations.a.${path}`, message },
@@ -175,7 +207,8 @@ describe("operations.<id>.response", () => {
     expect(issues({ a: { response: ["a"] } })).toEqual([
       {
         path: "operations.a.response",
-        message: "must be a mapping with select, omit, maxBytes, or xmlToJson",
+        message:
+          "must be a mapping with select, omit, maxBytes, xmlToJson, files, or maxFileBytes",
       },
     ]);
   });

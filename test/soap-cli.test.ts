@@ -656,6 +656,11 @@ describe("the configuration", () => {
       "always given as JSON",
     ],
     [
+      { operations: { Op: { response: { files: ["image/*"] } } } },
+      {},
+      "only the files of an HTTP API",
+    ],
+    [
       { operations: { Op: { request: { method: "GET", path: "/a" } } } },
       {},
       "request",

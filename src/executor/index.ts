@@ -17,6 +17,12 @@ export {
   type ToolArguments,
 } from "./arguments.js";
 export { CallLimiter, type CallSlot } from "./call-limit.js";
+export {
+  fileHoldsSecret,
+  fileWithSecret,
+  isShownImage,
+  type ResultFile,
+} from "./file.js";
 export { isBlockedAddress } from "./address.js";
 export {
   echoedForms,
