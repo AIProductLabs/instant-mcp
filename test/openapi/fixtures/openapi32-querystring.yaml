@@ -1,0 +1,76 @@
+openapi: 3.2.0
+info: { title: Whole query, version: "1" }
+paths:
+  /form:
+    get:
+      operationId: form
+      parameters:
+        - name: filter
+          in: querystring
+          required: true
+          content:
+            application/x-www-form-urlencoded:
+              schema:
+                type: object
+                properties:
+                  text: { type: string }
+                  limit: { type: integer }
+                required: [text]
+  /json-optional:
+    get:
+      operationId: jsonOptional
+      parameters:
+        - name: filter
+          in: querystring
+          content: { application/json: { schema: { type: object } } }
+  /json-required:
+    get:
+      operationId: jsonRequired
+      parameters:
+        - name: filter
+          in: querystring
+          required: true
+          content: { application/json: { schema: { type: object } } }
+  /nested:
+    get:
+      operationId: nested
+      parameters:
+        - name: filter
+          in: querystring
+          content:
+            application/x-www-form-urlencoded:
+              schema:
+                type: object
+                properties: { tags: { type: array, items: { type: string } } }
+  /encoding:
+    get:
+      operationId: encoding
+      parameters:
+        - name: filter
+          in: querystring
+          content:
+            application/x-www-form-urlencoded:
+              schema: { type: object }
+              encoding: { a: { contentType: application/json } }
+  /untyped:
+    get:
+      operationId: untyped
+      parameters:
+        - name: filter
+          in: querystring
+          content: { application/x-www-form-urlencoded: {} }
+  /with-schema:
+    get:
+      operationId: withSchema
+      parameters:
+        - { name: filter, in: querystring, schema: { type: object } }
+  /beside-query:
+    parameters:
+      - { name: page, in: query, schema: { type: integer } }
+    get:
+      operationId: besideQuery
+      parameters:
+        - name: filter
+          in: querystring
+          content:
+            { application/x-www-form-urlencoded: { schema: { type: object } } }

@@ -834,7 +834,7 @@ const operationPolicy = z
       .optional()
       .default(false)
       .describe(
-        "true lets the operation use methods other than GET, HEAD, and OPTIONS. Without it, a write operation is not exposed.",
+        "true lets the operation use methods other than GET, HEAD, OPTIONS, and QUERY. Without it, a write operation is not exposed.",
       ),
     response: operationResponse.meta({
       title: "operations.<id>.response",
@@ -845,7 +845,7 @@ const operationPolicy = z
       .enum(OPERATION_ACCESS, { error: "must be read or write" })
       .optional()
       .describe(
-        "With api.mcp: whether the tool of the MCP server is a read or a write. Without it the tool is a write, whatever the server says of it, and needs allowWrite: true. With api.graphql: write makes a query a write; a mutation is always one, and read is refused for it. With request: write makes a GET or HEAD a write, for an API where one changes something. With api.openapi the HTTP method decides, and access is refused.",
+        "With api.mcp: whether the tool of the MCP server is a read or a write. Without it the tool is a write, whatever the server says of it, and needs allowWrite: true. With api.graphql: write makes a query a write; a mutation is always one, and read is refused for it. With request: write makes a GET or HEAD a write, for an API where one changes something. With api.openapi the HTTP method decides, and access is refused, except that read makes an operation from additionalOperations (OpenAPI 3.2) a read.",
       ),
     name: z
       .string({ error: "must be a string" })

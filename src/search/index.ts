@@ -209,7 +209,7 @@ function searchTools(count: number): ListedTool[] {
         required: ["operation"],
         additionalProperties: false,
       },
-      // Only read operations (GET, HEAD, OPTIONS) are reached through it.
+      // Only read operations (GET, HEAD, OPTIONS, QUERY) are reached through it.
       annotations: {
         title: "Call an operation",
         ...readOnly,

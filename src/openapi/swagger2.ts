@@ -40,9 +40,9 @@ export function detectFormat(document: Json): DescriptionFormat | undefined {
   if (isDiscovery(document)) return "Google Discovery";
   const version = document["openapi"];
   if (typeof version === "string") {
-    const match = /^3\.([01])\.\d+$/.exec(version);
+    const match = /^3\.([012])\.\d+$/.exec(version);
     if (!match) return undefined;
-    return match[1] === "0" ? "OpenAPI 3.0" : "OpenAPI 3.1";
+    return `OpenAPI 3.${match[1] as "0" | "1" | "2"}`;
   }
   return isSwagger2(document) ? "Swagger 2.0" : undefined;
 }

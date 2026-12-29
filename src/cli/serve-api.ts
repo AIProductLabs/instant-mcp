@@ -541,7 +541,7 @@ export async function prepareApi(
     const reads = description.operations.filter((op) => !op.isWrite).length;
     if (selection.how !== "over-limit")
       return fail(
-        `the API description has no read operations (GET, HEAD, OPTIONS), and ${mode} never exposes a write. ` +
+        `the API description has no read operations (GET, HEAD, OPTIONS, QUERY), and ${mode} never exposes a write. ` +
           `To expose a write, create a configuration file: instant-mcp init ${args.source}`,
       );
     return fail(

@@ -8,14 +8,30 @@ import type { SecurityAlternative } from "./security.js";
 /** A JSON Schema value as it will appear in generated tool metadata. */
 export type JsonSchema = boolean | { readonly [keyword: string]: unknown };
 
-export type HttpMethod =
-  "GET" | "PUT" | "POST" | "DELETE" | "OPTIONS" | "HEAD" | "PATCH" | "TRACE";
+export type StandardMethod =
+  | "GET"
+  | "PUT"
+  | "POST"
+  | "DELETE"
+  | "OPTIONS"
+  | "HEAD"
+  | "PATCH"
+  | "TRACE"
+  /** OpenAPI 3.2: a read that has a body. */
+  | "QUERY";
+
+/**
+ * A method OpenAPI has a field for, or any other one in upper case, from
+ * `additionalOperations` of OpenAPI 3.2.
+ */
+export type HttpMethod = StandardMethod | (string & Record<never, never>);
 
 /** Methods that do not change upstream state. Everything else is a write. */
 export const READ_METHODS: ReadonlySet<HttpMethod> = new Set<HttpMethod>([
   "GET",
   "HEAD",
   "OPTIONS",
+  "QUERY",
 ]);
 
 export type ParameterLocation = "path" | "query" | "header" | "cookie";
@@ -52,6 +68,11 @@ export interface NormalizedParameter {
    * sent as JSON text. When present, `style` and `explode` are not used.
    */
   readonly content?: string;
+  /**
+   * True for `in: querystring` of OpenAPI 3.2: an object whose keys are the
+   * whole query. The name is only that of the argument; it is never sent.
+   */
+  readonly wholeQuery?: true;
   /** Self-contained JSON Schema: every local `$ref` is inlined. */
   readonly schema: JsonSchema;
 }
@@ -228,6 +249,12 @@ export interface NormalizedOperation {
    */
   readonly madeId?: true;
   readonly method: HttpMethod;
+  /**
+   * True for an operation of `additionalOperations` (OpenAPI 3.2). Nothing
+   * says what its method does, so it is a write unless the operator's entry
+   * has `access: read`. Absent otherwise.
+   */
+  readonly additionalMethod?: true;
   /** Path template exactly as written in the description, e.g. `/pets/{petId}`. */
   readonly pathTemplate: string;
   /** OpenAPI tags, as single-line text. Only `init` reads them, to select by tag. */
@@ -243,7 +270,7 @@ export interface NormalizedOperation {
    * where the configuration returns files.
    */
   readonly mediaDownload?: true;
-  /** True for any method other than GET, HEAD, and OPTIONS. */
+  /** True for any method other than GET, HEAD, OPTIONS, and QUERY. */
   readonly isWrite: boolean;
   /**
    * The schemas the description gives for a successful JSON response, when
@@ -442,6 +469,7 @@ export const DEFAULT_MAX_OPERATIONS = 5_000;
 export type DescriptionFormat =
   | "OpenAPI 3.0"
   | "OpenAPI 3.1"
+  | "OpenAPI 3.2"
   | "Swagger 2.0"
   /** A Google Discovery document, converted to OpenAPI 3.1 in memory. */
   | "Google Discovery"
