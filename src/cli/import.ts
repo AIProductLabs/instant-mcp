@@ -8,6 +8,11 @@ import { stringify } from "yaml";
 import { DEFAULT_MAX_DOCUMENT_BYTES } from "../config/index.js";
 import { CurlImportError, parseCurl } from "../curl/index.js";
 import {
+  InsomniaImportError,
+  parseInsomnia,
+  plainTemplate,
+} from "../insomnia/index.js";
+import {
   formatForPath,
   loadOpenApiBytes,
   OpenApiLoadError,
@@ -25,7 +30,7 @@ import { alreadyExists, exists, replaceFile } from "./fetch.js";
 import { apiFields, CommandOutput } from "./output.js";
 import type { CliDeps, CliIo } from "./run.js";
 
-export const IMPORT_FORMATS = ["postman", "curl"] as const;
+export const IMPORT_FORMATS = ["postman", "curl", "insomnia"] as const;
 export type ImportFormat = (typeof IMPORT_FORMATS)[number];
 export const isImportFormat = (name: unknown): name is ImportFormat =>
   (IMPORT_FORMATS as readonly unknown[]).includes(name);
@@ -68,6 +73,18 @@ const FORMATS: Readonly<
     auth: "sign-in option(s) (--user, --oauth2-bearer)",
     values: "the values in the command",
     goTo: "The request goes to",
+  },
+  insomnia: {
+    input: "the export",
+    convert: (text, hosts) =>
+      convertCollection(parseInsomnia(text), {
+        source: "an Insomnia export",
+        // `{{ _.base_url }}` as Insomnia writes it is `{{base_url}}` here.
+        ...(hosts !== undefined && { hosts: hosts.map(plainTemplate) }),
+      }),
+    auth: "authentication block(s)",
+    values: "environments, cookies, example values and saved examples",
+    goTo: "The requests go to",
   },
 };
 
@@ -174,7 +191,10 @@ export async function importCommand(
       : await readBoundedBytes(source, maxBytes);
     converted = format.convert(new TextDecoder().decode(bytes), args.hosts);
   } catch (error) {
-    if (error instanceof CurlImportError)
+    if (
+      error instanceof CurlImportError ||
+      error instanceof InsomniaImportError
+    )
       return fail(error.code, error.message);
     if (error instanceof PostmanImportError) {
       const { hosts, leftOut } = error.detail;

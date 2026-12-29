@@ -1541,7 +1541,7 @@
         "authBlocks": {
           "type": "integer",
           "minimum": 0,
-          "description": "auth blocks in the collection, or options of the curl command that sign in. None was copied."
+          "description": "auth blocks in the collection (authentication in an Insomnia export), or options of the curl command that sign in. None was copied."
         }
       }
     }

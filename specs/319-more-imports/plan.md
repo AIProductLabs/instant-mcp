@@ -20,6 +20,9 @@ No deviations.
 - `src/curl/words.ts` splits the command into words as bash does, and refuses what needs a shell.
 - `src/curl/options.ts` lists the options of curl and which take a value or a credential.
 - `src/curl/parse.ts` turns the options into a collection with one request, for `convertCollection`.
+- `src/insomnia/parse.ts` turns an export of either version into such a collection.
+- `src/insomnia/values.ts` lists every value of the export for the search for secrets.
+- `src/insomnia/template.ts` writes Insomnia's templates as Postman's `{{name}}`.
 - `src/cli/import.ts` has a table of formats: how one is read, and its words in the summary.
 
 ## Order
