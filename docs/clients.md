@@ -271,6 +271,25 @@ mode dearer.
 
 To correct a row, open an issue with the client's version and where its documentation says so.
 
+## Clients and files
+
+With [`response.files`](how-to/return-a-file.md) a result can hold an image, audio or an embedded
+resource. Whether the model sees it is up to the client.
+
+| Client                            | Image                   | Audio      | Embedded resource (a PDF) |
+| --------------------------------- | ----------------------- | ---------- | ------------------------- |
+| Claude Code (`claude-code`)       | Verified 2026-12-28 [9] | Unverified | Unverified                |
+| Claude Desktop (`claude-desktop`) | Unverified              | Unverified | Unverified                |
+| Claude on the web (`claude-web`)  | Unverified              | Unverified | Unverified                |
+| ChatGPT (`chatgpt`)               | Unverified              | Unverified | Unverified                |
+| Cursor (`cursor`)                 | Unverified              | Unverified | Unverified                |
+| VS Code (`vscode`)                | Unverified              | Unverified | Unverified                |
+
+9. Claude Code 2.1.358 on Linux, in print mode (`claude -p`), with instant-mcp built from the branch
+   that added files, over stdio. The tool answered with a PNG of nine squares in random colours, and
+   the model named all nine in order. Whether a session draws the picture on the screen was not
+   looked at.
+
 ## Clients and manager mode
 
 [`serve --manage`](how-to/add-an-api-from-chat.md) uses two parts of the protocol that not every
