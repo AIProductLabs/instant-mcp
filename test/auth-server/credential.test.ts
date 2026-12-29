@@ -1030,6 +1030,78 @@ describe("a renewal that was on its way while the store changed", () => {
     expect(tokenOf(await resolve())).toBe(sent);
   });
 
+  it("starts no renewal once it is stopping, and waits for the one that runs", async () => {
+    const f = await fixture();
+    await f.signIn(ALICE);
+    const bob = await f.signIn(BOB);
+    f.now = START + HOUR - 30_000;
+    let release = () => {};
+    const released = new Promise<void>((resolve) => (release = resolve));
+    const store = failing(f.people, () => false);
+    const credentials = new PersonCredentialProvider({
+      store: {
+        ...store,
+        grant: async (subject) => {
+          const grant = await store.grant(subject);
+          if (subject === "1024025") await released;
+          return grant;
+        },
+      },
+      upstream: f.client,
+      now: () => f.now,
+    });
+    const answer = f.provider.hold();
+    const hers = credentials.resolve({ subject: "583231", signal });
+    const his = credentials.resolve({ subject: "1024025", signal });
+    await until(() => f.renewals() === 1);
+    let closed = false;
+    const closing = credentials.close().then(() => (closed = true));
+    // His call goes on only now, and his token is due too.
+    release();
+    expect(tokenOf(await his)).toBe(bob.accessToken);
+    expect(closed).toBe(false);
+    answer();
+    await closing;
+    expect(f.renewals()).toBe(1);
+    expect((await f.people.grant("583231"))?.accessToken).toBe(
+      tokenOf(await hers),
+    );
+    expect(await f.people.grant("1024025")).toEqual(bob);
+  });
+
+  it("waits for a revocation that is on its way when it stops", async () => {
+    const f = await fixture();
+    await f.signIn(ALICE);
+    f.now = START + HOUR;
+    let broken = true;
+    let asked = false;
+    let revoked = () => {};
+    const credentials = new PersonCredentialProvider({
+      store: failing(f.people, () => broken),
+      upstream: {
+        canRevoke: true,
+        secrets: () => [],
+        refresh: (token) => f.client.refresh(token),
+        revoke: () => {
+          asked = true;
+          return new Promise((resolve) => (revoked = () => resolve(true)));
+        },
+      },
+      now: () => f.now,
+      retryMs: 10,
+    });
+    await credentials.resolve({ subject: "583231", signal });
+    await f.people.removePerson("583231");
+    broken = false;
+    await until(() => asked);
+    let closed = false;
+    const closing = credentials.close().then(() => (closed = true));
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(closed).toBe(false);
+    revoked();
+    await closing;
+  });
+
   it("starts no renewal while an answer waits to be stored, and tries once more when it stops", async () => {
     const f = await fixture();
     await f.signIn(ALICE);

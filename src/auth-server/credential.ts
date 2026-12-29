@@ -28,7 +28,7 @@ import type {
   CredentialUnavailable,
   RefusedCredentialRequest,
 } from "../executor/types.js";
-import { LEASE_MS, sameTokens, type RenewalStart } from "./lease.js";
+import { LEASE_MS, sameStored, type RenewalStart } from "./lease.js";
 import type { EndOutcome, RenewOutcome, UpstreamGrant } from "./store.js";
 import type {
   UpstreamClient,
@@ -263,13 +263,16 @@ export class PersonCredentialProvider implements CredentialProvider {
 
   /**
    * Waits for the renewals that run, and tries once more to store what
-   * could not be stored. Before the store is closed.
+   * could not be stored. No renewal starts once this was called: its answer
+   * could arrive after the store was closed. Before the store is closed.
    */
   async close(): Promise<void> {
     this.#closing.abort();
     clearTimeout(this.#retry);
     await Promise.all(this.#renewing.values());
     clearTimeout(this.#retry);
+    // Also an attempt that has stored its answer and still revokes.
+    await Promise.all(this.#storing.values());
     await Promise.all([...this.#held.keys()].map((s) => this.#storeHeld(s)));
     if (this.#held.size > 0)
       this.#notify(
@@ -384,7 +387,7 @@ export class PersonCredentialProvider implements CredentialProvider {
       // be what that answer replaces.
       if (this.#held.get(subject) !== held) continue;
       if (held === undefined) return stored;
-      if (stored !== undefined && sameTokens(stored, held.previous))
+      if (stored !== undefined && sameStored(stored, held.previous))
         return held.next;
       // Something else is stored, or nothing, and the answer still cannot be.
       if (held === tried) return stored;
@@ -428,6 +431,9 @@ export class PersonCredentialProvider implements CredentialProvider {
     const { subject } = grant;
     const running = this.#renewing.get(subject);
     if (running !== undefined) return running;
+    // `close` waits for the renewals it finds, and this would not be one.
+    if (this.#closing.signal.aborted)
+      return Promise.resolve({ failed: NOT_OBTAINED, ended: false });
     const failed = this.#failed.get(subject);
     if (
       failed !== undefined &&

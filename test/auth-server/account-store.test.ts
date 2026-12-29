@@ -478,7 +478,10 @@ describe("the renewal of #184, for one account", () => {
           broken()
             ? Promise.reject(new StoreError("io", "no"))
             : store.renewGrant(p as AccountGrant, n, lease),
-        endGrant: (p, lease) => store.endGrant(p as AccountGrant, lease),
+        endGrant: (p, lease) =>
+          broken()
+            ? Promise.reject(new StoreError("io", "no"))
+            : store.endGrant(p as AccountGrant, lease),
       };
       const credentials = new PersonCredentialProvider({
         store: kept,
@@ -630,6 +633,29 @@ describe("the renewal of #184, for one account", () => {
     broken = false;
     expect(await first.call()).toBe(token);
     expect(await second.call()).toBe(token);
+  });
+
+  it("uses a new sign-in at once, though tokens of the given token wait to be stored", async () => {
+    for (const refused of [false, true]) {
+      const l = await live();
+      const { refreshToken } = await l.obtain();
+      let broken = true;
+      const server = await l.server(
+        refused ? "not-a-token" : refreshToken,
+        () => broken,
+      );
+      expect(typeof (await server.call())).toBe(refused ? "object" : "string");
+      const command = await l.server();
+      const fresh = await l.obtain();
+      await command.store.putSignIn(fresh);
+      // While this server still cannot store: not the old account's token.
+      expect(await server.call()).toEqual(NOT_OBTAINED);
+      broken = false;
+      expect(await server.call()).toBe(fresh.accessToken);
+      expect(await command.call()).toBe(fresh.accessToken);
+      expect(l.provider.revoked).toHaveLength(0);
+      expect(l.renewals()).toBe(1);
+    }
   });
 
   it("drops waiting tokens at a logout and revokes them, and only drops them after a new sign-in", async () => {

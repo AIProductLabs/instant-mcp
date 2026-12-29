@@ -84,10 +84,26 @@ export function endLease(
   if (value !== undefined && parse(value)?.id === own) tx.delete(key);
 }
 
+type Tokens = Pick<UpstreamGrant, "accessToken" | "refreshToken">;
+
 /** Whether two grants hold the same tokens. */
-export function sameTokens(
-  a: Pick<UpstreamGrant, "accessToken" | "refreshToken">,
-  b: Pick<UpstreamGrant, "accessToken" | "refreshToken">,
-): boolean {
+export function sameTokens(a: Tokens, b: Tokens): boolean {
   return a.accessToken === b.accessToken && a.refreshToken === b.refreshToken;
+}
+
+/**
+ * Whether nothing changed in the store between two grants read from it: the
+ * same tokens, and, for one account, the same sign-in beside a given token.
+ * That token is the operator's and stays the same when a person signs in.
+ */
+export function sameStored(
+  a: Tokens & { readonly base?: Tokens },
+  b: Tokens & { readonly base?: Tokens },
+): boolean {
+  return (
+    sameTokens(a, b) &&
+    (a.base === undefined || b.base === undefined
+      ? a.base === b.base
+      : sameTokens(a.base, b.base))
+  );
 }
