@@ -400,7 +400,8 @@ function withoutOwnParameters(
   credentialCookies: readonly string[],
 ): Operation {
   if (!isHttpOperation(operation)) return operation;
-  const parameters = operation.parameters.filter((p) => {
+  let changed = false;
+  const kept = operation.parameters.filter((p) => {
     // An input of a call described by hand is the operator's own, and wins
     // over the same header in `api.headers`.
     if (p.in === "header")
@@ -411,14 +412,89 @@ function withoutOwnParameters(
       return !credentialCookies.some((name) => sameCookieName(p.name, name));
     return (
       p.in !== "query" ||
-      // Its name is not sent; its keys are checked in every call.
+      // Its name is not sent, and its keys are left out below.
       p.wholeQuery === true ||
       !credentialParameters.some((name) => sameQueryName(p.name, name))
     );
   });
-  return parameters.length === operation.parameters.length
+  const parameters = kept.map((p) => {
+    if (p.wholeQuery !== true) return p;
+    const schema = withoutKeys(p.schema, credentialParameters);
+    if (schema === p.schema) return p;
+    changed = true;
+    return { ...p, schema };
+  });
+  return !changed && kept.length === operation.parameters.length
     ? operation
     : { ...operation, parameters };
+}
+
+/** The keywords whose schemas apply to the same object. Not `not`. */
+const SAME_OBJECT_LISTS = ["allOf", "anyOf", "oneOf"];
+const SAME_OBJECT_SCHEMAS = ["if", "then", "else"];
+
+/**
+ * The schema of a whole query without the keys that carry the credential. The
+ * server sends those itself, so a rule that asks for one is met: it is taken
+ * out, wherever it applies to the query. A call that sets one is still
+ * refused. Returned as it is when it names none.
+ */
+function withoutKeys(schema: JsonSchema, names: readonly string[]): JsonSchema {
+  if (typeof schema === "boolean" || names.length === 0) return schema;
+  const isOwn = (key: unknown) =>
+    typeof key === "string" && names.some((name) => sameQueryName(key, name));
+  const out: Record<string, unknown> = { ...schema };
+  const left = new Set<unknown>();
+  let changed = false;
+  const drop = (list: readonly unknown[]) =>
+    list.filter((key) => {
+      if (!isOwn(key)) return true;
+      left.add(key);
+      changed = true;
+      return false;
+    });
+  const isMap = (value: unknown): value is Record<string, unknown> =>
+    typeof value === "object" && value !== null && !Array.isArray(value);
+  const within = (value: unknown): unknown => {
+    if (!isMap(value)) return value;
+    const child = withoutKeys(value, names);
+    if (child !== value) changed = true;
+    return child;
+  };
+
+  if (isMap(schema["properties"])) {
+    const properties = Object.entries(schema["properties"]);
+    const keys = new Set(drop(properties.map(([key]) => key)));
+    out["properties"] = Object.fromEntries(
+      properties.filter(([key]) => keys.has(key)),
+    );
+  }
+  if (Array.isArray(schema["required"])) {
+    const required = drop(schema["required"]);
+    if (required.length > 0) out["required"] = required;
+    else delete out["required"];
+  }
+  if (typeof schema["minProperties"] === "number")
+    out["minProperties"] = Math.max(0, schema["minProperties"] - left.size);
+  if (isMap(schema["dependentRequired"]))
+    out["dependentRequired"] = Object.fromEntries(
+      Object.entries(schema["dependentRequired"]).map(([key, list]) => [
+        key,
+        Array.isArray(list) ? drop(list) : list,
+      ]),
+    );
+  if (isMap(schema["dependentSchemas"]))
+    out["dependentSchemas"] = Object.fromEntries(
+      Object.entries(schema["dependentSchemas"]).map(([key, value]) => [
+        key,
+        within(value),
+      ]),
+    );
+  for (const key of SAME_OBJECT_LISTS)
+    if (Array.isArray(schema[key])) out[key] = schema[key].map(within);
+  for (const key of SAME_OBJECT_SCHEMAS)
+    if (Object.hasOwn(schema, key)) out[key] = within(schema[key]);
+  return changed ? out : schema;
 }
 
 /**

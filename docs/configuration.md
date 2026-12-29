@@ -858,7 +858,7 @@ A document that declares `openapi: 3.2.x` is read by the rules of 3.1, and gives
 | --- | --- |
 | `query` (the `QUERY` method) | A read, with its request body. HTTP defines `QUERY` as safe, like `GET`. |
 | `additionalOperations` | An operation with the method that is the key, such as `COPY`. It is a write, whatever the method, and needs `allowWrite: true`. When you know that it changes nothing, write `access: read` in its entry instead: it is then a read, which may be sent again after a 401. |
-| `in: querystring` | One argument that is the whole query, sent as a form: an object of plain values, whose keys are the names. None may be the parameter that carries the credential. |
+| `in: querystring` | One argument that is the whole query, sent as a form: an object of plain values, whose keys are the names. The key that carries the credential is not offered, also when the description requires it, and a call that sets it is refused. |
 | `$self` | The document's own address. A `$ref` that starts with it is followed inside the document. Nothing is requested, and a reference to any other document is still refused. |
 | A `security` requirement that names a scheme by its address (`#/components/securitySchemes/<key>`) | The same as one that names it by its key. |
 
@@ -1503,7 +1503,7 @@ An AWS Lambda function (the package's `instant-mcp/lambda` entry, see [Deploy to
 
 Prints, as `NAME=value` lines on stdout, the variables that make `serve` from the environment expose what a read-only configuration exposes. `INSTANT_MCP_API` is `api.source.url`, or the path of the local document when the file records no URL; `INSTANT_MCP_API_SHA256` is the hash of the local document; `INSTANT_MCP_BASE_URL` is `api.baseUrl`. No secret is read or printed: stderr names the variables to set them in.
 
-A configuration that says something no variable can say is refused with exit status 1, and nothing is printed: operations with a `request`, an operation with `allowWrite: true`, a `response` section or a `name` other than the one made from its operationId, `api.headers`, `http.maxCallsPerMinute`, `server.cors`, more than one `server.auth` token, OAuth `requiredScopes`, `writeScopes`, `impliedScopes`, `tokens` or `allow`, a `resource` that differs from the audience, or `allowPrivateNetwork`, a credential of type `oauth2-client-credentials`, and a credential sent another way than the OpenAPI document declares for the selected operations. A write operation listed without `allowWrite` is not exposed by the file and is left out.
+A configuration that says something no variable can say is refused with exit status 1, and nothing is printed: operations with a `request`, an operation with `allowWrite: true`, an `access`, a `response` section or a `name` other than the one made from its operationId, `api.headers`, `http.maxCallsPerMinute`, `server.cors`, more than one `server.auth` token, OAuth `requiredScopes`, `writeScopes`, `impliedScopes`, `tokens` or `allow`, a `resource` that differs from the audience, or `allowPrivateNetwork`, a credential of type `oauth2-client-credentials`, and a credential sent another way than the OpenAPI document declares for the selected operations. A write operation listed without `allowWrite` is not exposed by the file and is left out.
 
 ### `instant-mcp fetch <url>`
 

@@ -6,6 +6,7 @@ import { resolve } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { buildToolCatalog, CatalogError } from "../src/catalog/index.js";
 import type { OperationPolicy } from "../src/config/index.js";
+import { ArgumentValidator } from "../src/executor/arguments.js";
 import { ArgumentError, buildRequest } from "../src/executor/request.js";
 import { NodeHttpClient } from "../src/executor/node-http-client.js";
 import { chooseCredentialScheme } from "../src/init/document.js";
@@ -242,6 +243,78 @@ describe("in: querystring", () => {
   it("keeps the argument when its name is that of the credential", () => {
     const [tool] = catalog(description, { form: {} }, ["filter"]).tools;
     expect(tool?.inputSchema.required).toEqual(["filter"]);
+  });
+
+  const whole = (schema: Json) => {
+    const read = normalizeOpenApiDocument({
+      openapi: "3.2.0",
+      info: { title: "t", version: "1" },
+      paths: {
+        "/a": {
+          get: {
+            operationId: "a",
+            parameters: [
+              {
+                name: "filter",
+                in: "querystring",
+                required: true,
+                content: { "application/x-www-form-urlencoded": { schema } },
+              },
+            ],
+          },
+        },
+      },
+    });
+    const [tool] = catalog(read, { a: {} }, ["api_key"]).tools;
+    if (tool === undefined) throw new Error("no tool");
+    return tool;
+  };
+
+  it("does not ask for the credential, which the server sends", () => {
+    const text = { type: "string" };
+    const tool = whole({
+      type: "object",
+      properties: { api_key: text, q: text },
+      required: ["api_key", "q"],
+      minProperties: 2,
+      dependentRequired: { q: ["api_key"] },
+      dependentSchemas: { q: { required: ["api_key"] } },
+      allOf: [{ required: ["API_KEY"] }],
+      if: { required: ["api_key"] },
+      then: { required: ["q"] },
+    });
+    const filter = tool.inputSchema.properties["filter"];
+    expect(JSON.stringify(filter)).not.toMatch(/api_key/i);
+    expect(filter).toMatchObject({
+      properties: { q: text },
+      required: ["q"],
+      minProperties: 1,
+      then: { required: ["q"] },
+    });
+    // The operation the executor checks the arguments with says the same.
+    const check = (query: Record<string, unknown>) =>
+      new ArgumentValidator().check(tool.operation, { query });
+    expect(check({ filter: { q: "x" } }).ok).toBe(true);
+    expect(check({ filter: {} }).ok).toBe(false);
+    expect(
+      buildRequest(
+        "https://api.example.com",
+        tool.operation,
+        { query: { filter: { q: "x" } } },
+        {},
+        ["api_key"],
+      ).url.search,
+    ).toBe("?q=x");
+  });
+
+  it("keeps a schema that does not name the credential", () => {
+    const schema = {
+      type: "object",
+      properties: { q: { type: "string" } },
+      required: ["q"],
+      anyOf: [{ minProperties: 1 }],
+    };
+    expect(whole(schema).operation.parameters[0]?.schema).toEqual(schema);
   });
 
   it("accepts only an object when the description gives no schema", () => {
