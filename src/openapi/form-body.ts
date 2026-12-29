@@ -22,7 +22,7 @@ import { requestSchema } from "./request-schema.js";
 import { quote } from "./sanitize.js";
 import type { FormField, JsonSchema } from "./types.js";
 
-type Kind = "scalar" | "array" | "object";
+export type Kind = "scalar" | "array" | "object";
 type SchemaObject = Readonly<Record<string, unknown>>;
 
 const SCALAR: ReadonlySet<Kind> = new Set<Kind>(["scalar"]);
@@ -145,7 +145,7 @@ function isNullSchema(schema: unknown): boolean {
  * form, so it is removed. A schema that does not say what its values are is
  * kept; the encoder refuses a value it cannot write.
  */
-function narrow(
+export function narrow(
   schema: JsonSchema,
   allowed: ReadonlySet<Kind>,
 ): Narrowed | undefined {

@@ -141,6 +141,8 @@ export interface AppliedCredential {
    * put on the URL as it is sent and on no other copy of it.
    */
   readonly query?: Readonly<Record<string, string>>;
+  /** Cookies to add to the `Cookie` header, by name. Sent as they are. */
+  readonly cookies?: Readonly<Record<string, string>>;
 }
 
 /**
@@ -162,14 +164,18 @@ export type CredentialUnavailable =
       readonly keychain: string;
     }
   | {
-      /** The variable's value is one HTTP Basic cannot carry. */
+      /** The variable's value is one HTTP Basic, or a cookie, cannot carry. */
       readonly unavailable: "env-invalid";
       readonly env: string;
+      /** Set for a cookie. */
+      readonly place?: "cookie";
     }
   | {
-      /** The keychain entry's value is one HTTP Basic cannot carry. */
+      /** The keychain entry's value is one HTTP Basic, or a cookie, cannot carry. */
       readonly unavailable: "keychain-invalid";
       readonly keychain: string;
+      /** Set for a cookie. */
+      readonly place?: "cookie";
     }
   | {
       /** The credential could not be obtained for this request. */

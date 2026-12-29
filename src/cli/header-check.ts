@@ -3,6 +3,7 @@ import {
   credentialEntries,
   credentialParameters,
   QUERY_CREDENTIAL_RISK,
+  COOKIE_CREDENTIALS,
   QUERY_CREDENTIALS,
   type RuntimeConfig,
 } from "../config/index.js";
@@ -44,9 +45,9 @@ export function missingHeaderWarnings(
   const sent = new Set(
     Object.keys(config.api.headers ?? {}).map((name) => name.toLowerCase()),
   );
-  // A key in the query is in no header.
+  // A key in the query, or in a cookie, is in none of the headers named here.
   for (const { ref } of credentialEntries(config.credentials))
-    if (ref.type !== QUERY_CREDENTIALS)
+    if (ref.type !== QUERY_CREDENTIALS && ref.type !== COOKIE_CREDENTIALS)
       sent.add(
         ref.type === "header" ? ref.header.toLowerCase() : "authorization",
       );

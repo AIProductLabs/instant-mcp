@@ -168,7 +168,7 @@ a `DOCTYPE`, is returned as text with a line that says why. All the rules are in
 ## What is never shaped
 
 - **Errors.** A response with a status other than 2xx is returned as the API sent it, so the agent
-  sees the real error.
+  sees the real error. Headers you [list](follow-pages.md) are returned with it.
 - **Responses that are not JSON.** Text, HTML and the rest pass through unchanged, and so does XML
   without `xmlToJson`. A response counts as JSON when its `Content-Type` is `application/json` or
   ends in `+json`. An image or another file is left out, unless you

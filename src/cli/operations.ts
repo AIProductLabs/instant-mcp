@@ -145,6 +145,9 @@ function credentialFields(located: Located): Record<string, unknown> | null {
     ...(scheme.proposal.type === "query" && {
       parameter: scheme.proposal.parameter,
     }),
+    ...(scheme.proposal.type === "cookie" && {
+      cookie: scheme.proposal.cookie,
+    }),
     // Only when it is the token endpoint of the scheme the read operations
     // name, which the choice decides; not any scheme that has one.
     ...(choice.ok &&
@@ -246,7 +249,9 @@ export async function operationsCommand(
               ? "username and password (HTTP Basic)"
               : credential["type"] === "query"
                 ? `${String(credential["parameter"])} query parameter (in the URL, which can end up in logs)`
-                : `${String(credential["header"])} header`
+                : credential["type"] === "cookie"
+                  ? `${String(credential["cookie"])} cookie`
+                  : `${String(credential["header"])} header`
         } (scheme ${String(credential["scheme"])})`,
     ...(Array.isArray(credential?.["together"])
       ? [

@@ -9,6 +9,7 @@ import {
   type ToolInputSchema,
 } from "../catalog/index.js";
 import {
+  credentialCookies,
   credentialParameters,
   type RuntimeConfig,
   type ToolMode,
@@ -135,6 +136,7 @@ export function buildCatalog(
     description,
     operations: config.operations,
     credentialParameters: credentialParameters(config.credentials),
+    credentialCookies: credentialCookies(config.credentials),
     ...(config.api.headers !== undefined && {
       fixedHeaders: config.api.headers,
     }),

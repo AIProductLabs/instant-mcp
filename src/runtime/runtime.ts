@@ -6,6 +6,7 @@ import {
   type ToolCatalog,
 } from "../catalog/index.js";
 import {
+  credentialCookies,
   credentialParameters,
   type GraphqlUpstreamSettings,
   type McpUpstreamSettings,
@@ -487,6 +488,7 @@ export async function createRuntime(options: RuntimeOptions): Promise<Runtime> {
     operations: config.operations,
     policy,
     credentialParameters: credentialParameters(config.credentials),
+    credentialCookies: credentialCookies(config.credentials),
     ...(config.api.headers !== undefined && {
       fixedHeaders: config.api.headers,
     }),
@@ -545,6 +547,7 @@ export async function createRuntime(options: RuntimeOptions): Promise<Runtime> {
                   credentialParameters: credentialParameters(
                     config.credentials,
                   ),
+                  credentialCookies: credentialCookies(config.credentials),
                   ...(responses.size > 0 && { responses }),
                   ...(callLimiter !== undefined && { callLimiter }),
                   ...(options.httpClient !== undefined && {

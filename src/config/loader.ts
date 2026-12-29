@@ -10,6 +10,7 @@ import {
   credentialEnvPlaces,
   OAUTH_CLIENT_CREDENTIALS,
   PERSON_CREDENTIALS,
+  COOKIE_CREDENTIALS,
   QUERY_CREDENTIALS,
   UPSTREAM_AUTH,
   type CredentialsRef,
@@ -196,6 +197,19 @@ export function parseConfig(
           message: `must not be the header named by ${path}.header, which carries the credential`,
         })),
       );
+    const listed = [...parsed.operations].flatMap(([id, { response }]) =>
+      (response?.headers ?? []).flatMap((name, index) =>
+        name.toLowerCase() === used
+          ? [
+              {
+                path: `${formatPath(["operations", id])}.response.headers[${index}]`,
+                message: `must not be the header named by ${path}.header, which carries the credential`,
+              },
+            ]
+          : [],
+      ),
+    );
+    if (listed.length > 0) throw new ConfigError(source, listed);
   }
   // First: with an MCP server, per-person sign-in is not half configured,
   // it is not available.
@@ -482,16 +496,16 @@ function apiShapeIssues(doc: unknown): ConfigIssue[] {
     }));
 }
 
-function noQueryCredential(
+function headerCredentialOnly(
   credentials: CredentialsRef | undefined,
   upstream: string,
 ): ConfigIssue[] {
   return credentialEntries(credentials).flatMap(({ path, ref }) =>
-    ref.type === QUERY_CREDENTIALS
+    ref.type === QUERY_CREDENTIALS || ref.type === COOKIE_CREDENTIALS
       ? [
           {
             path: `${path}.type`,
-            message: `${QUERY_CREDENTIALS} is not supported with ${upstream}: send the credential in a header, with bearer, header or basic`,
+            message: `${ref.type} is not supported with ${upstream}: send the credential in a header, with bearer, header or basic`,
           },
         ]
       : [],
@@ -508,8 +522,8 @@ function mcpUpstreamIssues(
   const issues: ConfigIssue[] = [];
   const { graphql, soap } = parsed.api;
   if (soap !== undefined) return soapIssues(parsed, soap);
-  // Neither answers in XML or with a file of its own, so the keys would say
-  // what never happens.
+  // Neither answers in XML or with a file of its own, and the headers of
+  // either belong to its protocol, so the keys would say what never happens.
   if (graphql !== undefined || parsed.api.mcp !== undefined)
     for (const [id, policy] of parsed.operations) {
       if (policy.response?.xmlToJson === true)
@@ -521,6 +535,11 @@ function mcpUpstreamIssues(
         issues.push({
           path: `${formatPath(["operations", id])}.response.files`,
           message: `is not used with ${graphql !== undefined ? "api.graphql" : "api.mcp"}: only the files of an HTTP API are returned`,
+        });
+      if (policy.response?.headers !== undefined)
+        issues.push({
+          path: `${formatPath(["operations", id])}.response.headers`,
+          message: `is not used with ${graphql !== undefined ? "api.graphql" : "api.mcp"}: only the headers of an HTTP API are returned`,
         });
     }
   if (graphql !== undefined) {
@@ -540,7 +559,7 @@ function mcpUpstreamIssues(
         path: "credentials.type",
         message: `${PERSON_CREDENTIALS} is not supported with api.graphql yet: a GraphQL endpoint is called with one credential for the deployment`,
       });
-    issues.push(...noQueryCredential(parsed.credentials, "api.graphql"));
+    issues.push(...headerCredentialOnly(parsed.credentials, "api.graphql"));
     if (parsed.server.auth?.type === UPSTREAM_AUTH)
       issues.push({
         path: "server.auth.type",
@@ -577,7 +596,7 @@ function mcpUpstreamIssues(
       path: "credentials.type",
       message: `${PERSON_CREDENTIALS} is not supported with api.mcp: an MCP server is called with one credential for the deployment`,
     });
-  issues.push(...noQueryCredential(parsed.credentials, "api.mcp"));
+  issues.push(...headerCredentialOnly(parsed.credentials, "api.mcp"));
   if (parsed.server.auth?.type === UPSTREAM_AUTH)
     issues.push({
       path: "server.auth.type",
@@ -605,6 +624,12 @@ function soapIssues(
         message:
           "is not used with api.soap: only the files of an HTTP API are returned",
       });
+    if (policy.response?.headers !== undefined)
+      issues.push({
+        path: `${formatPath(["operations", id])}.response.headers`,
+        message:
+          "is not used with api.soap: only the headers of an HTTP API are returned",
+      });
   }
   if (
     new URL(soap.url).protocol !== "https:" &&
@@ -620,7 +645,7 @@ function soapIssues(
       path: "credentials.type",
       message: `${PERSON_CREDENTIALS} is not supported with api.soap: a SOAP service is called with one credential for the deployment`,
     });
-  issues.push(...noQueryCredential(parsed.credentials, "api.soap"));
+  issues.push(...headerCredentialOnly(parsed.credentials, "api.soap"));
   if (parsed.server.auth?.type === UPSTREAM_AUTH)
     issues.push({
       path: "server.auth.type",

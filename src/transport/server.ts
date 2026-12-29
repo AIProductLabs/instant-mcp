@@ -110,10 +110,11 @@ function fileContent({
 
 /**
  * The MCP `tools/call` result for a call's neutral result: one text item, the
- * file when there is one, and `isError` when the call was not `ok`. An upstream response is a status
- * line, the content type and the body; a call that ended without a response
- * is its error code and message; an answer the runtime made itself is the
- * answer alone.
+ * file when there is one, and `isError` when the call was not `ok`. An
+ * upstream response is a status line, the content type, the headers the
+ * operation returns and the body; a call that ended without a response is its
+ * error code and message; an answer the runtime made itself is the answer
+ * alone.
  */
 export function toMcpToolResult(result: OperationResult): CallToolResult {
   let text: string;
@@ -125,6 +126,8 @@ export function toMcpToolResult(result: OperationResult): CallToolResult {
     ];
     if (result.contentType !== undefined)
       lines.push(`Content-Type: ${result.contentType}`);
+    for (const [name, value] of Object.entries(result.headers ?? {}))
+      lines.push(`${name}: ${value}`);
     text = `${lines.join("\n")}\n\n${result.body}`;
   } else if (result.errorCode !== undefined) {
     text = `Error (${result.errorCode}): ${result.body}`;

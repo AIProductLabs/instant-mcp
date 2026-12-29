@@ -22,6 +22,7 @@ with [Getting started](../getting-started.md). Every field is described in the
 | Let the agent create, change, or delete something   | [Allow a write operation safely](allow-a-write.md)       |
 | Make a large result smaller                         | [Return only the fields an agent needs](shape-a-response.md) |
 | Let the agent see an image, a PDF or another file   | [Return an image or a file](return-a-file.md)            |
+| Let the agent read the next page of a list          | [Let the agent read the next page](follow-pages.md)      |
 | Get completion and error marks while I edit the file | [Get completion in your editor](editor-completion.md)   |
 | Review a configuration before an agent uses it      | [Check a configuration](check-a-configuration.md)        |
 | Add the server to Claude, Cursor, or VS Code        | [Add the server to an MCP client](connect-a-client.md)   |

@@ -37,11 +37,13 @@ export class TogetherCredentialProvider implements CredentialProvider {
       parts.push(answer);
     }
     const query = parts.flatMap((part) => Object.entries(part.query ?? {}));
+    const cookies = parts.flatMap((part) => Object.entries(part.cookies ?? {}));
     const applied: AppliedCredential = {
       headers: Object.fromEntries(
         parts.flatMap((part) => Object.entries(part.headers)),
       ),
       ...(query.length > 0 && { query: Object.fromEntries(query) }),
+      ...(cookies.length > 0 && { cookies: Object.fromEntries(cookies) }),
     };
     this.#parts.set(applied, parts);
     return applied;

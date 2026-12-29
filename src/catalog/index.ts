@@ -20,7 +20,7 @@ import {
   type Operation,
   type ParameterLocation,
 } from "../openapi/types.js";
-import { sameQueryName } from "../openapi/query-name.js";
+import { sameCookieName, sameQueryName } from "../openapi/query-name.js";
 import { requestSchema } from "../openapi/request-schema.js";
 import {
   MAX_DESCRIPTION_LENGTH,
@@ -215,6 +215,11 @@ export interface BuildToolCatalogOptions<
    */
   readonly credentialParameters?: readonly string[];
   /**
+   * The cookies that carry credentials. A cookie parameter of the same name
+   * is not an argument of any tool.
+   */
+  readonly credentialCookies?: readonly string[];
+  /**
    * `tools.names`: how a name is derived from an operationId. With `strict`,
    * names are also compared without case.
    */
@@ -305,6 +310,7 @@ export function buildToolCatalog<O extends Operation = NormalizedOperation>(
           : withMediaDownload(operation),
         fixed,
         options.credentialParameters ?? [],
+        options.credentialCookies ?? [],
       ),
       nameOf(id),
       issues,
@@ -367,7 +373,7 @@ function withMediaDownload(operation: Operation): Operation {
 
 /**
  * The operation without the header parameters whose value is fixed and the
- * query parameters that carry credentials. The tool keeps this operation,
+ * query and cookie parameters that carry credentials. The tool keeps this operation,
  * so neither its schema nor the check of its arguments knows them, also when
  * the description says they are required.
  */
@@ -375,6 +381,7 @@ function withoutOwnParameters(
   operation: Operation,
   fixed: ReadonlySet<string>,
   credentialParameters: readonly string[],
+  credentialCookies: readonly string[],
 ): Operation {
   if (!isHttpOperation(operation)) return operation;
   const parameters = operation.parameters.filter((p) => {
@@ -384,6 +391,8 @@ function withoutOwnParameters(
       return (
         operation.described !== undefined || !fixed.has(p.name.toLowerCase())
       );
+    if (p.in === "cookie")
+      return !credentialCookies.some((name) => sameCookieName(p.name, name));
     return (
       p.in !== "query" ||
       !credentialParameters.some((name) => sameQueryName(p.name, name))

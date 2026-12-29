@@ -3,6 +3,7 @@
 // untrusted; everything returned here is validated or reduced to one line.
 import {
   isCredentialHeaderName,
+  isCredentialCookieName,
   isCredentialParameterName,
   isScopeName,
   MAX_CREDENTIAL_SCOPES,
@@ -55,7 +56,8 @@ export type CredentialProposal =
   | { readonly type: "bearer" }
   | { readonly type: "header"; readonly header: string }
   | { readonly type: "basic" }
-  | { readonly type: "query"; readonly parameter: string };
+  | { readonly type: "query"; readonly parameter: string }
+  | { readonly type: "cookie"; readonly cookie: string };
 
 export interface SecurityScheme {
   /** The scheme's name in `components.securitySchemes`, as one line. */
@@ -242,6 +244,8 @@ function proposalKey(proposal: CredentialProposal): string {
       return `header:${proposal.header.toLowerCase()}`;
     case "query":
       return `${QUERY_KEY}${proposal.parameter}`;
+    case "cookie":
+      return `${COOKIE_KEY}${proposal.cookie}`;
     default:
       return proposal.type;
   }
@@ -249,6 +253,8 @@ function proposalKey(proposal: CredentialProposal): string {
 
 const QUERY_KEY = "query:";
 const isQueryKey = (key: string) => key.startsWith(QUERY_KEY);
+const COOKIE_KEY = "cookie:";
+const isCookieKey = (key: string) => key.startsWith(COOKIE_KEY);
 
 /** An operation that asks for several schemes in one request. */
 export interface NeededTogether {
@@ -309,6 +315,8 @@ export type SchemeChoice =
  * when no other credential will do: it needs two values where a token is one.
  * A key in the query comes last, since it ends up in logs: it is chosen only
  * when nothing that is sent in a header will do for any of the operations.
+ * A cookie is chosen after everything else: it is most often the session of
+ * a person's browser, which ends, and not a key made for a program.
  */
 export function chooseCredentialScheme(
   document: Json,
@@ -366,13 +374,16 @@ export function chooseCredentialScheme(
     } else several.push({ op, alternatives });
   }
 
-  // An operation that takes its key only in the query does not put the
-  // credential of the others in the URL: its own calls are refused upstream.
-  const inHeader = needs.flatMap((need) => {
-    const keys = new Set([...need.keys].filter((key) => !isQueryKey(key)));
-    return keys.size > 0 ? [{ ...need, keys }] : [];
-  });
-  if (inHeader.length > 0) needs = inHeader;
+  // An operation that takes only a cookie does not decide for the others, and
+  // one that takes its key only in the query does not put the credential of
+  // the others in the URL: their own calls are refused upstream.
+  for (const isLast of [isCookieKey, isQueryKey]) {
+    const rest = needs.flatMap((need) => {
+      const keys = new Set([...need.keys].filter((key) => !isLast(key)));
+      return keys.size > 0 ? [{ ...need, keys }] : [];
+    });
+    if (rest.length > 0) needs = rest;
+  }
 
   const shared = () =>
     needs.reduce<Set<string> | undefined>(
@@ -407,7 +418,9 @@ export function chooseCredentialScheme(
           ? "a username and password"
           : isQueryKey(key)
             ? `the ${key.slice(QUERY_KEY.length)} query parameter`
-            : `the ${key.slice(7)} header`;
+            : isCookieKey(key)
+              ? `the ${key.slice(COOKIE_KEY.length)} cookie`
+              : `the ${key.slice(7)} header`;
     const shown = needs
       .slice(0, 4)
       .map(
@@ -431,7 +444,7 @@ export function chooseCredentialScheme(
       (common === undefined || common.has(proposalKey(scheme.proposal))),
   );
   const rank = (type: CredentialProposal["type"] | undefined) =>
-    type === "query" ? 2 : type === "basic" ? 1 : 0;
+    type === "cookie" ? 3 : type === "query" ? 2 : type === "basic" ? 1 : 0;
   const best = Math.min(
     ...matching.map(({ scheme }) => rank(scheme.proposal?.type)),
   );
@@ -462,6 +475,7 @@ export function chooseCredentialScheme(
     ...(chosen !== undefined && { scheme: chosen.scheme }),
     ...(chosen !== undefined &&
       chosen.scheme.proposal?.type !== "query" &&
+      chosen.scheme.proposal?.type !== "cookie" &&
       inQuery !== undefined && { insteadOfQuery: inQuery }),
     ...(chosen !== undefined &&
       flow !== undefined && {
@@ -570,18 +584,32 @@ function has(list: SchemeList, schemes: readonly SecurityScheme[]): boolean {
 }
 
 /**
- * The options that fit beside `list`, as the lists they give: without a key
- * in the URL first, then with the fewest secrets to ask for.
+ * The options that fit beside `list`, as the lists they give: without a
+ * cookie first, then without a key in the URL, then with the fewest secrets
+ * to ask for.
  */
 function nextLists(list: SchemeList, options: Options): SchemeList[] {
-  const inQuery = (schemes: readonly SecurityScheme[]) =>
-    schemes.filter((s) => s.proposal?.type === "query").length;
+  const count = (
+    schemes: readonly SecurityScheme[],
+    type: CredentialProposal["type"],
+  ) => schemes.filter((s) => s.proposal?.type === type).length;
   return options
     .flatMap((schemes) => {
       const next = extended(list, schemes);
-      return next === undefined ? [] : [{ next, urls: inQuery(schemes) }];
+      return next === undefined
+        ? []
+        : [
+            {
+              next,
+              cookies: count(schemes, "cookie"),
+              urls: count(schemes, "query"),
+            },
+          ];
     })
-    .sort((a, b) => a.urls - b.urls || a.next.size - b.next.size)
+    .sort(
+      (a, b) =>
+        a.cookies - b.cookies || a.urls - b.urls || a.next.size - b.next.size,
+    )
     .map(({ next }) => next);
 }
 
@@ -779,6 +807,14 @@ function describeScheme(
             proposal: { type: "query", parameter: header },
           }
         : { name, kind: "API key in a query parameter that cannot be set" };
+    if (raw["in"] === "cookie" && typeof header === "string")
+      return isCredentialCookieName(header)
+        ? {
+            name,
+            kind: `API key in the ${header} cookie`,
+            proposal: { type: "cookie", cookie: header },
+          }
+        : { name, kind: "API key in a cookie that cannot be set" };
     if (raw["in"] !== "header" || typeof header !== "string")
       return { name, kind: "API key outside a header" };
     if (needsNoCredential(raw)) return undefined;

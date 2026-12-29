@@ -11,11 +11,18 @@ import {
   type ResolveLimits,
   type SchemaBudget,
 } from "./refs.js";
-import { formBody, isEmptyForm, type FormBody } from "./form-body.js";
+import {
+  formBody,
+  isEmptyForm,
+  narrow,
+  type FormBody,
+  type Kind,
+} from "./form-body.js";
 import { madeOperationId } from "./made-id.js";
 import {
   FORM_MEDIA_TYPE,
   isJsonSuffixType,
+  isJsonType,
   isSingleBodyType,
   JSON_MEDIA_TYPE,
   MULTIPART_MEDIA_TYPE,
@@ -587,12 +594,13 @@ function normalizeParameter(
   const name = param["name"] as string;
   const location = param["in"] as string;
 
-  if (location === "cookie") {
-    throw new UnsupportedConstructError(
-      `cookie parameter ${quote(name)} is not supported`,
-    );
-  }
-  if (location !== "path" && location !== "query" && location !== "header") {
+  if (
+    location !== "path" &&
+    location !== "query" &&
+    location !== "header" &&
+    // Swagger 2.0 has no cookie parameters.
+    (location !== "cookie" || ctx.swagger2)
+  ) {
     throw new OperationSkip(
       "invalid-operation",
       `parameter ${quote(name)} has unknown location ${quote(location)}`,
@@ -602,6 +610,13 @@ function normalizeParameter(
     throw new OperationSkip(
       "invalid-operation",
       `parameter name ${quote(name)} is empty, too long, or has control characters`,
+    );
+  }
+  // A cookie's name has the characters of a header's (RFC 6265, 4.1.1).
+  if (location === "cookie" && !HEADER_TOKEN_PATTERN.test(name)) {
+    throw new OperationSkip(
+      "invalid-operation",
+      `cookie parameter ${quote(name)} is not a valid cookie name`,
     );
   }
   if (location === "header") {
@@ -638,15 +653,16 @@ function normalizeParameter(
       throw new OperationSkip(converted.code, converted.message);
     }
   }
-  if (param["content"] !== undefined) {
-    throw new UnsupportedConstructError(
-      `parameter ${quote(name)} uses "content"; only "schema" is supported`,
-    );
-  }
-  if (param["schema"] === undefined) {
+  if (param["content"] === undefined && param["schema"] === undefined) {
     throw new OperationSkip(
       "invalid-operation",
-      `parameter ${quote(name)} has no "schema"`,
+      `parameter ${quote(name)} has no "schema" or "content"`,
+    );
+  }
+  if (param["content"] !== undefined && param["schema"] !== undefined) {
+    throw new OperationSkip(
+      "invalid-operation",
+      `parameter ${quote(name)} has both "schema" and "content"`,
     );
   }
   if (location === "path" && param["required"] !== true) {
@@ -657,10 +673,30 @@ function normalizeParameter(
   }
 
   const required = param["required"] === true;
-  const serialization = parameterSerialization(ctx, param, location, required);
-  if (serialization === undefined) return undefined;
+  const how =
+    param["content"] === undefined
+      ? styledParameter(ctx, param, location)
+      : contentParameter(ctx, param, location);
+  // What has no defined form is not guessed: an optional parameter is left
+  // out, and an operation that requires one is skipped.
+  if ("problem" in how) {
+    const message = `${location} parameter ${quote(name)} ${how.problem}`;
+    if (required)
+      throw new OperationSkip("unsupported-parameter-style", message);
+    ctx.warnings.push({
+      code: "unsupported-parameter-style",
+      message: `${ctx.label}: ${message}, so the optional parameter was ignored`,
+      operation: ctx.label,
+    });
+    return undefined;
+  }
+  if (how.lossy === true)
+    ctx.warnings.push({
+      code: "unsupported-parameter-style",
+      message: `${ctx.label}: ${location} parameter ${quote(name)} is offered without the kinds of value that style ${quote(how.style)} does not define`,
+      operation: ctx.label,
+    });
 
-  const schema = inlineSchema(param["schema"], ctx);
   const description = sanitizeText(
     param["description"],
     MAX_DESCRIPTION_LENGTH,
@@ -671,29 +707,44 @@ function normalizeParameter(
     required,
     ...(description !== undefined && { description }),
     ...(param["deprecated"] === true && { deprecated: true }),
-    ...serialization,
-    schema,
+    style: how.style,
+    explode: how.explode,
+    ...(how.content !== undefined && { content: how.content }),
+    schema: how.schema,
   };
 }
 
-/** The one style per location the executor can serialize. */
-const SUPPORTED_STYLE: Readonly<Record<ParameterLocation, ParameterStyle>> = {
-  path: "simple",
-  query: "form",
-  header: "simple",
-};
+/** The styles OpenAPI defines per location; the first is the default. */
+const STYLES = {
+  path: ["simple", "label", "matrix"],
+  query: ["form", "spaceDelimited", "pipeDelimited", "deepObject"],
+  header: ["simple"],
+  cookie: ["form"],
+} as const satisfies Record<ParameterLocation, readonly ParameterStyle[]>;
+
+/** A name `matrix` can write into a path without changing the path. */
+const MATRIX_NAME = /^(?!.*\.\.)[A-Za-z0-9_.~$-]+$/;
+
+type Written =
+  | {
+      readonly style: ParameterStyle;
+      readonly explode: boolean;
+      readonly content?: string;
+      readonly schema: JsonSchema;
+      /** Some kinds of value the description allows are not in `schema`. */
+      readonly lossy?: boolean;
+    }
+  | { readonly problem: string };
 
 /**
- * Resolve `style` and `explode` with the OpenAPI defaults. A style the
- * executor cannot serialize drops an optional parameter, or skips the
- * operation when the parameter is required, rather than guessing a format.
+ * A parameter described with `schema`: its `style` and `explode`, with the
+ * OpenAPI defaults, and the part of its schema they define a form for.
  */
-function parameterSerialization(
+function styledParameter(
   ctx: OperationContext,
   param: JsonObject,
   location: ParameterLocation,
-  required: boolean,
-): { style: ParameterStyle; explode: boolean } | undefined {
+): Written {
   const name = param["name"] as string;
   const rawStyle = param["style"];
   const rawExplode = param["explode"];
@@ -709,20 +760,101 @@ function parameterSerialization(
       `parameter ${quote(name)} has a non-boolean "explode"`,
     );
   }
-  const supported = SUPPORTED_STYLE[location];
-  const style = rawStyle ?? supported;
-  if (style !== supported) {
-    const message = `${location} parameter ${quote(name)} uses style ${quote(style)}; only ${quote(supported)} is supported`;
-    if (required)
-      throw new OperationSkip("unsupported-parameter-style", message);
-    ctx.warnings.push({
-      code: "unsupported-parameter-style",
-      message: `${ctx.label}: ${message}, so the optional parameter was ignored`,
-      operation: ctx.label,
-    });
-    return undefined;
+  const defined: readonly ParameterStyle[] = STYLES[location];
+  const style =
+    rawStyle === undefined
+      ? STYLES[location][0]
+      : // Only the conversion from Swagger 2.0 writes this one.
+        ctx.swagger2 && rawStyle === "tabDelimited"
+        ? rawStyle
+        : defined.find((known) => known === rawStyle);
+  if (style === undefined) {
+    const shown = defined.map((known) => quote(known)).join(", ");
+    return {
+      problem: `uses style ${quote(rawStyle)}; only ${shown} ${defined.length === 1 ? "is" : "are"} supported`,
+    };
   }
-  return { style, explode: rawExplode ?? style === "form" };
+  const explode = rawExplode ?? (style === "form" || style === "deepObject");
+  if (style === "matrix" && !MATRIX_NAME.test(name))
+    return { problem: 'has a name that style "matrix" cannot carry' };
+
+  let allowed: ReadonlySet<Kind> | undefined;
+  switch (style) {
+    case "deepObject":
+      if (!explode)
+        return {
+          problem:
+            'uses style "deepObject" with "explode: false", which is not defined',
+        };
+      allowed = new Set<Kind>(["object"]);
+      break;
+    case "spaceDelimited":
+    case "pipeDelimited":
+    case "tabDelimited":
+      if (explode)
+        return {
+          problem: `uses style ${quote(style)} with "explode: true", which is not defined`,
+        };
+      allowed = new Set<Kind>(["array", "object"]);
+      break;
+    default:
+      // Exploded, a list or an object would be several cookies, joined with
+      // the "&" of a query: the specification has no form for it.
+      if (location === "cookie")
+        allowed = new Set<Kind>(
+          explode ? ["scalar"] : ["scalar", "array", "object"],
+        );
+  }
+  const schema = inlineSchema(param["schema"] as Json, ctx);
+  if (allowed === undefined) return { style, explode, schema };
+  const kept = narrow(schema, allowed);
+  if (kept === undefined)
+    return {
+      problem:
+        location === "cookie"
+          ? explode
+            ? 'is a list or an object with "explode: true" (the default), which has no defined form in a cookie'
+            : "has a nested value, which has no defined form"
+          : `uses style ${quote(style)}, which is defined only for ${style === "deepObject" ? "an object" : "a list or an object"} of plain values`,
+    };
+  return { style, explode, schema: kept.schema, lossy: kept.lossy };
+}
+
+/** A parameter described with `content`: JSON text, whatever the location. */
+function contentParameter(
+  ctx: OperationContext,
+  param: JsonObject,
+  location: ParameterLocation,
+): Written {
+  const name = param["name"] as string;
+  const { content } = param;
+  if (!isObject(content))
+    throw new OperationSkip(
+      "invalid-operation",
+      `parameter ${quote(name)} has a "content" that is not an object`,
+    );
+  const types = Object.keys(content);
+  const [type] = types;
+  if (type === undefined || types.length > 1)
+    return { problem: 'has a "content" without exactly one media type' };
+  if (!isJsonType(type))
+    return {
+      problem: `is sent as ${quote(type)}; only JSON is supported in "content"`,
+    };
+  const media = derefObject(ctx.root, content[type] as Json);
+  if (!isObject(media))
+    throw new OperationSkip(
+      "invalid-operation",
+      `parameter ${quote(name)} has a media type that is not an object`,
+    );
+  const style = STYLES[location][0];
+  return {
+    style,
+    explode: style === "form",
+    content: type.trim(),
+    schema:
+      media["schema"] === undefined ? {} : inlineSchema(media["schema"], ctx),
+  };
 }
 
 const FORM = "application/x-www-form-urlencoded";

@@ -50,6 +50,7 @@ const KEY: Json = { type: "apiKey", in: "header", name: "X-App-Key" };
 const TOKEN: Json = { type: "http", scheme: "bearer" };
 const BASIC: Json = { type: "http", scheme: "basic" };
 const COOKIE: Json = { type: "apiKey", in: "cookie", name: "sid" };
+const DIGEST: Json = { type: "http", scheme: "digest" };
 const Q_ID: Json = { type: "apiKey", in: "query", name: "app_id" };
 const Q_KEY: Json = { type: "apiKey", in: "query", name: "app_key" };
 const SCHEMES: Json = {
@@ -57,7 +58,8 @@ const SCHEMES: Json = {
   key: KEY,
   token: TOKEN,
   basic: BASIC,
-  cookie: COOKIE,
+  sid: COOKIE,
+  digest: DIGEST,
   qId: Q_ID,
   qKey: Q_KEY,
   auth: { type: "apiKey", in: "header", name: "Authorization" },
@@ -169,7 +171,7 @@ describe("configuration: a list of credentials", () => {
     [
       [PAIR[0], { type: "basic", username: "u", env: "B" }],
       "credentials[1].type",
-      "'bearer', 'header' or 'query' in a list",
+      "'bearer', 'header', 'query' or 'cookie' in a list",
     ],
     [[PAIR[0], { type: "person" }], "credentials[1].type", "in a list"],
     [{ type: "together", all: PAIR }, "credentials.type", "type must be"],
@@ -360,6 +362,10 @@ describe("init", () => {
       ["key", "qId"],
       ["header", "query"],
     ],
+    [
+      ["key", "sid"],
+      ["header", "cookie"],
+    ],
   ])("proposes a list for %j", async (names, types) => {
     const { code, out, text, credential } = await init([[all(...names)]]);
     expect(code).toBe(0);
@@ -386,10 +392,10 @@ describe("init", () => {
   });
 
   it.each([
-    [["key", "cookie"], "cookie (API key outside a header)"],
+    [["key", "digest"], "digest (HTTP authentication)"],
     [["basic", "key"], "basic (HTTP basic)"],
     [["token", "auth"], "auth (API key in the Authorization header)"],
-    [["basic", "cookie"], "cookie (API key outside a header)"],
+    [["basic", "digest"], "digest (HTTP authentication)"],
   ])(
     "says what is missing for %j, and writes no section",
     async (names, missing) => {
@@ -415,7 +421,7 @@ describe("init", () => {
 
   it("keeps the credential the others use, and says it is not complete", async () => {
     const { out, text, credential } = await init(
-      [[all("key")], [all("key", "cookie")]],
+      [[all("key")], [all("key", "digest")]],
       "--token-env",
       "T",
     );
@@ -424,7 +430,7 @@ describe("init", () => {
     expect(out).toContain("Not complete: op1 needs");
     expect(credential).toMatchObject({
       state: "written",
-      unmet: { missing: [{ name: "cookie" }] },
+      unmet: { missing: [{ name: "digest" }] },
     });
   });
 });
@@ -475,8 +481,14 @@ describe("chooseCredentialScheme", () => {
       undefined,
     ],
     [
+      "a pair without a cookie is preferred",
+      [[all("id", "sid"), all("qId", "qKey")]],
+      ["qId", "qKey"],
+      undefined,
+    ],
+    [
       "a pair that can be sent is preferred",
-      [[all("id", "cookie"), all("qId", "qKey")]],
+      [[all("id", "digest"), all("qId", "qKey")]],
       ["qId", "qKey"],
       undefined,
     ],
@@ -554,9 +566,9 @@ describe("chooseCredentialScheme", () => {
     ],
     [
       "a pair, and one that cannot be sent",
-      [[all("id", "key")], [all("id", "cookie")]],
+      [[all("id", "key")], [all("id", "digest")]],
       ["id", "key"],
-      ["cookie"],
+      ["digest"],
     ],
     [
       "a scheme that is not declared",
@@ -612,8 +624,8 @@ describe("init with --username-env", () => {
     ["a pair a list can send", ["id", "key"], ["id", "key"]],
     [
       "a pair with one that cannot be sent",
-      ["key", "cookie"],
-      ["key", "cookie"],
+      ["key", "digest"],
+      ["key", "digest"],
     ],
     ["HTTP Basic beside a header", ["basic", "key"], ["key"]],
   ])(
@@ -686,7 +698,7 @@ describe("operations that share no one credential", () => {
   it("are refused as before when none needs several, or a list cannot serve all", async () => {
     for (const security of [
       [[all("id")], [all("key")]],
-      [[all("id", "cookie")], [all("id")], [all("key")]],
+      [[all("id", "digest")], [all("id")], [all("key")]],
     ]) {
       const path = join(tempDir(), "api.json");
       writeFileSync(path, JSON.stringify(api(...security)));

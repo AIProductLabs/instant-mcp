@@ -297,7 +297,7 @@
               },
               "response": {
                 "title": "operations.<id>.response",
-                "description": "What is returned of this operation's successful responses: part of a JSON one, an XML one as JSON (xmlToJson), a file (files). Error responses and other text are returned as they are.",
+                "description": "What is returned of this operation's successful responses: part of a JSON one, an XML one as JSON (xmlToJson), a file (files). Error responses and other text are returned as they are. headers adds response headers, for errors too.",
                 "type": "object",
                 "properties": {
                   "select": {
@@ -348,6 +348,17 @@
                     "type": "integer",
                     "exclusiveMinimum": 0,
                     "maximum": 104857600
+                  },
+                  "headers": {
+                    "description": "Return these headers of a response to the agent, of an error response too: Link, Location, Retry-After, or the header an API puts its cursor in. By default only Content-Type is returned. Nothing in a header is followed. Set-Cookie and headers that carry a credential are refused. Not with api.mcp or api.graphql.",
+                    "minItems": 1,
+                    "maxItems": 20,
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "maxLength": 128,
+                      "pattern": "^[!#$%&'*+.^_`|~0-9A-Za-z-]+$"
+                    }
                   }
                 },
                 "additionalProperties": false
@@ -839,6 +850,61 @@
               "properties": {
                 "type": {
                   "type": "string",
+                  "const": "cookie",
+                  "description": "Sends the secret as the cookie named by credentials.cookie."
+                },
+                "env": {
+                  "description": "Name of the environment variable that holds the secret. The secret itself never goes in this file. Give env or keychain, not both.",
+                  "type": "string",
+                  "pattern": "^[A-Za-z_][A-Za-z0-9_]*$"
+                },
+                "keychain": {
+                  "description": "Name of an entry in the operating system's keychain, as <service>/<account>, stored with 'instant-mcp secret set'. For a server on a desktop; where there is no keychain (a container, a host), use env. Give env or keychain, not both.",
+                  "type": "string",
+                  "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,63}\\/[A-Za-z0-9][A-Za-z0-9._-]{0,63}$"
+                },
+                "cookie": {
+                  "type": "string",
+                  "maxLength": 128,
+                  "pattern": "^[!#$%&'*+.^_`|~0-9A-Za-z-]+$",
+                  "description": "Cookie name, for example session_id. A cookie parameter of this name in the API description is not offered to the agent."
+                }
+              },
+              "required": [
+                "type",
+                "cookie"
+              ],
+              "additionalProperties": false,
+              "allOf": [
+                {
+                  "oneOf": [
+                    {
+                      "type": "object",
+                      "properties": {
+                        "env": {}
+                      },
+                      "required": [
+                        "env"
+                      ]
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "keychain": {}
+                      },
+                      "required": [
+                        "keychain"
+                      ]
+                    }
+                  ]
+                }
+              ]
+            },
+            {
+              "type": "object",
+              "properties": {
+                "type": {
+                  "type": "string",
                   "const": "basic",
                   "description": "Sends a username and a password as \"Authorization: Basic <base64 of username:password>\", encoded as UTF-8."
                 },
@@ -1008,7 +1074,7 @@
           ]
         },
         {
-          "description": "Several credentials that are all sent with every request, for an API that asks for two together. Each is 'bearer', 'header' or 'query', with its own env or keychain, and no two go in the same header or query parameter.",
+          "description": "Several credentials that are all sent with every request, for an API that asks for two together. Each is 'bearer', 'header', 'query' or 'cookie', with its own env or keychain, and no two go in the same header, query parameter or cookie.",
           "minItems": 2,
           "maxItems": 8,
           "type": "array",
@@ -1143,6 +1209,61 @@
                 "required": [
                   "type",
                   "parameter"
+                ],
+                "additionalProperties": false,
+                "allOf": [
+                  {
+                    "oneOf": [
+                      {
+                        "type": "object",
+                        "properties": {
+                          "env": {}
+                        },
+                        "required": [
+                          "env"
+                        ]
+                      },
+                      {
+                        "type": "object",
+                        "properties": {
+                          "keychain": {}
+                        },
+                        "required": [
+                          "keychain"
+                        ]
+                      }
+                    ]
+                  }
+                ]
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "type": {
+                    "type": "string",
+                    "const": "cookie",
+                    "description": "Sends the secret as the cookie named by credentials.cookie."
+                  },
+                  "env": {
+                    "description": "Name of the environment variable that holds the secret. The secret itself never goes in this file. Give env or keychain, not both.",
+                    "type": "string",
+                    "pattern": "^[A-Za-z_][A-Za-z0-9_]*$"
+                  },
+                  "keychain": {
+                    "description": "Name of an entry in the operating system's keychain, as <service>/<account>, stored with 'instant-mcp secret set'. For a server on a desktop; where there is no keychain (a container, a host), use env. Give env or keychain, not both.",
+                    "type": "string",
+                    "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,63}\\/[A-Za-z0-9][A-Za-z0-9._-]{0,63}$"
+                  },
+                  "cookie": {
+                    "type": "string",
+                    "maxLength": 128,
+                    "pattern": "^[!#$%&'*+.^_`|~0-9A-Za-z-]+$",
+                    "description": "Cookie name, for example session_id. A cookie parameter of this name in the API description is not offered to the agent."
+                  }
+                },
+                "required": [
+                  "type",
+                  "cookie"
                 ],
                 "additionalProperties": false,
                 "allOf": [

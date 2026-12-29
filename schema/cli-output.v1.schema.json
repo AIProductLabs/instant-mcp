@@ -519,7 +519,8 @@
                 "bearer",
                 "header",
                 "basic",
-                "query"
+                "query",
+                "cookie"
               ]
             },
             "header": {
@@ -528,6 +529,10 @@
             "parameter": {
               "type": "string",
               "description": "With type query: the query parameter the key is sent in."
+            },
+            "cookie": {
+              "type": "string",
+              "description": "With type cookie: the name of the cookie the key is sent in."
             },
             "scheme": {
               "type": "string"
@@ -548,13 +553,17 @@
                       "bearer",
                       "header",
                       "basic",
-                      "query"
+                      "query",
+                      "cookie"
                     ]
                   },
                   "header": {
                     "type": "string"
                   },
                   "parameter": {
+                    "type": "string"
+                  },
+                  "cookie": {
                     "type": "string"
                   }
                 },
@@ -617,7 +626,7 @@
             },
             "together": {
               "type": "array",
-              "description": "Of a preset that sends several: each credential's type, its header or parameter, and its env or keychain.",
+              "description": "Of a preset that sends several: each credential's type, its header, parameter or cookie, and its env or keychain.",
               "items": {
                 "type": "object",
                 "properties": {
@@ -626,13 +635,17 @@
                       "bearer",
                       "header",
                       "basic",
-                      "query"
+                      "query",
+                      "cookie"
                     ]
                   },
                   "header": {
                     "type": "string"
                   },
                   "parameter": {
+                    "type": "string"
+                  },
+                  "cookie": {
                     "type": "string"
                   },
                   "env": {
@@ -836,7 +849,8 @@
                     "bearer",
                     "header",
                     "basic",
-                    "query"
+                    "query",
+                    "cookie"
                   ]
                 },
                 "header": {
@@ -845,6 +859,10 @@
                 "parameter": {
                   "type": "string",
                   "description": "With type query: the query parameter the key is sent in."
+                },
+                "cookie": {
+                  "type": "string",
+                  "description": "With type cookie: the name of the cookie the key is sent in."
                 },
                 "required": {
                   "type": [

@@ -649,6 +649,11 @@ describe("the configuration", () => {
       {},
       "api.soap",
     ],
+    [
+      { credentials: { type: "cookie", cookie: "k", env: "T" } },
+      {},
+      "api.soap",
+    ],
     [{ credentials: { type: "person" } }, {}, "credentials.type"],
     [
       { operations: { Op: { response: { xmlToJson: true } } } },
@@ -659,6 +664,11 @@ describe("the configuration", () => {
       { operations: { Op: { response: { files: ["image/*"] } } } },
       {},
       "only the files of an HTTP API",
+    ],
+    [
+      { operations: { Op: { response: { headers: ["Link"] } } } },
+      {},
+      "only the headers of an HTTP API",
     ],
     [
       { operations: { Op: { request: { method: "GET", path: "/a" } } } },

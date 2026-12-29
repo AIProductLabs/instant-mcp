@@ -2,12 +2,16 @@
  * What credential providers share: telling two credentials apart, and when
  * a token that expires is replaced.
  */
-import { queryPairName, sameQueryName } from "../openapi/query-name.js";
+import {
+  queryPairName,
+  sameCookieName,
+  sameQueryName,
+} from "../openapi/query-name.js";
 import type { AppliedCredential } from "./types.js";
 
 /**
- * Whether two credentials put the same headers and query parameters on a
- * request. Header names are compared without regard to case, all else exactly.
+ * Whether two credentials put the same headers, query parameters and cookies
+ * on a request. Header names are compared without regard to case, all else exactly.
  */
 export function sameCredential(
   a: AppliedCredential,
@@ -20,6 +24,9 @@ export function sameCredential(
       ),
       ...Object.entries(credential.query ?? {}).map(
         ([name, value]) => [`query ${name}`, value] as const,
+      ),
+      ...Object.entries(credential.cookies ?? {}).map(
+        ([name, value]) => [`cookie ${name}`, value] as const,
       ),
     ]);
   const left = lower(a);
@@ -58,6 +65,48 @@ export function withCredentialQuery(
     ),
   ].join("&");
   return sent;
+}
+
+/**
+ * The `Cookie` header to send: `cookie`, what the call's arguments made of it,
+ * with the credential's cookies, each there once. Undefined when there is no
+ * cookie at all.
+ */
+export function withCredentialCookies(
+  cookie: string | undefined,
+  credential: AppliedCredential,
+): string | undefined {
+  const added = Object.entries(credential.cookies ?? {});
+  if (added.length === 0) return cookie;
+  const kept = (cookie ?? "")
+    .split("; ")
+    .filter(
+      (pair) =>
+        pair !== "" &&
+        !added.some(([name]) =>
+          sameCookieName(pair.split("=", 1)[0] ?? "", name),
+        ),
+    );
+  return [...kept, ...added.map(([name, value]) => `${name}=${value}`)].join(
+    "; ",
+  );
+}
+
+/**
+ * The forms in which an API can echo the value of a cookie: as sent, without
+ * the quotes around it, and percent-decoded, as many servers read one.
+ */
+export function echoedCookieForms(value: string): string[] {
+  const forms = [value];
+  const quoted = /^"(.+)"$/.exec(value)?.[1];
+  if (quoted !== undefined) forms.push(quoted);
+  for (const form of [...forms])
+    try {
+      forms.push(decodeURIComponent(form));
+    } catch {
+      // Not percent-encoded, so not read as that.
+    }
+  return [...new Set(forms)];
 }
 
 /**

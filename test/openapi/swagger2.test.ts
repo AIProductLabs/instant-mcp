@@ -286,7 +286,36 @@ describe("Swagger 2.0: parameters", () => {
     });
   });
 
-  it.each(["ssv", "tsv", "pipes", "other"])(
+  it.each([
+    ["ssv", "spaceDelimited"],
+    ["tsv", "tabDelimited"],
+    ["pipes", "pipeDelimited"],
+  ])("maps collectionFormat %s to style %s", (collectionFormat, style) => {
+    const api = load(get([arrayParam({ collectionFormat, required: true })]));
+    expect(api.warnings).toEqual([]);
+    expect(api.operations[0]?.parameters[0]).toMatchObject({
+      style,
+      explode: false,
+      schema: { type: "array", items: { type: "integer" } },
+    });
+  });
+
+  it.each(["ssv", "tsv", "pipes", "multi"])(
+    "refuses collectionFormat %s in a header",
+    (collectionFormat) => {
+      const api = load(get([arrayParam({ collectionFormat, in: "header" })]));
+      expect(api.operations[0]?.parameters).toEqual([]);
+      expect(api.warnings[0]?.message).toContain('only "csv" is supported');
+    },
+  );
+
+  it("has no cookie parameters", () => {
+    const api = load(get([arrayParam({ in: "cookie", required: true })]));
+    expect(api.operations).toEqual([]);
+    expect(api.warnings[0]?.message).toContain('unknown location "cookie"');
+  });
+
+  it.each(["other", "PIPES"])(
     "drops an optional parameter with collectionFormat %s, with a warning",
     (collectionFormat) => {
       const api = load(get([arrayParam({ collectionFormat })]));
@@ -304,7 +333,7 @@ describe("Swagger 2.0: parameters", () => {
 
   it("skips the operation when such a parameter is required", () => {
     const api = load(
-      get([arrayParam({ collectionFormat: "pipes", required: true })]),
+      get([arrayParam({ collectionFormat: "other", required: true })]),
     );
     expect(api.operations).toEqual([]);
     expect(api.warnings[0]).toMatchObject({
