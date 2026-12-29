@@ -246,8 +246,8 @@ Commands:
   auth             With per-person sign-in: list who has signed in, remove a
                    person, or replace the key that signs access tokens
 
-init, presets, operations, validate, fetch and refresh take --json: stdout is then one
-JSON document, also on failure (see docs/json-output.md).
+init, presets, operations, validate, fetch, refresh and import take --json: stdout is
+then one JSON document, also on failure (see docs/json-output.md).
 
 Options:
   -h, --help       Show help
@@ -666,6 +666,7 @@ Options:
 
 const IMPORT_HELP = `Usage: instant-mcp import postman <file> [--out <file>] [--force]
                          [--host <host>[,<host>...]] [--max-document-bytes <n>]
+                         [--json]
 
 Write an OpenAPI document from a Postman collection (format 2.1), once. A
 collection has no types and does not say what is required, so the schemas are
@@ -688,6 +689,7 @@ Options:
       --max-document-bytes <n>    Largest collection to read, in bytes
                                   (default ${DEFAULT_MAX_DOCUMENT_BYTES}; at most
                                   ${MAX_DOCUMENT_BYTES_LIMIT})
+      --json                      Print the result as one JSON document
   -h, --help                      Show help
 `;
 
@@ -1128,7 +1130,7 @@ const COMMANDS: Readonly<Record<string, CommandSpec>> = {
   },
   import: {
     help: IMPORT_HELP,
-    options: ["out", "force", "host", "max-document-bytes"],
+    options: ["out", "force", "host", "max-document-bytes", "json"],
     positional: "format",
     secondPositional: true,
     checksOwnArguments: true,
@@ -1185,6 +1187,7 @@ const JSON_COMMANDS: readonly string[] = [
   "validate",
   "fetch",
   "refresh",
+  "import",
 ];
 
 /** Runs the CLI with the given arguments (excluding node and script path) and resolves to an exit code. */
@@ -1531,6 +1534,7 @@ async function runCommand(
         force: values.force ?? false,
         ...(hosts !== undefined && { hosts }),
         ...(maxDocumentBytes !== undefined && { maxDocumentBytes }),
+        json,
       },
       io,
       deps,

@@ -55,6 +55,28 @@ npx instant-mcp import postman ./collection.json --host '{{baseUrl}}'
 
 Two names for the same API can be given together: `--host '{{baseUrl}},api.example.com'`.
 
+#### From a script
+
+With `--json` the command prints one JSON document in place of the text, also when it fails. The
+exit status is the same. This imports a collection in a CI job, stops with the reason if it cannot,
+and lists the requests that were left out:
+
+```sh
+npx instant-mcp import postman ./collection.json --force --json > result.json \
+  || { jq -r '.errors[] | "\(.code): \(.message)"' result.json; exit 1; }
+jq -r '.leftOut[] | [.code, .request, .reason] | @tsv' result.json
+```
+
+Decide on `code`, which does not change between releases; `reason` and `message` are for a person.
+When the requests go to several hosts, the error is `several-hosts` and has them as a list, each as
+`--host` takes it:
+
+```sh
+jq -r '.errors[] | select(.code == "several-hosts") | .hosts[] | "\(.requests)\t\(.host)"' result.json
+```
+
+All fields and codes are in [JSON output](../json-output.md#import-postman-file---json).
+
 ### 3. Review the file
 
 Open `openapi.yaml` and correct what was guessed. Each guess is marked `x-inferred: true`:

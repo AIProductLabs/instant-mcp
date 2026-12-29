@@ -70,7 +70,7 @@ Earlier work: [209-more-sources](../209-more-sources/spec.md) ("The other source
 - **A credential in a body or a path is kept and pointed out**: signing in, or accepting an
   invitation, may be what the operation is for.
 - **Saved responses are not read**, so results have no documented shape.
-- **No `--json`.** The result is the file.
+- **`--json` came later**, with [334-import-postman-json](../334-import-postman-json/spec.md).
 
 ## Limits
 
