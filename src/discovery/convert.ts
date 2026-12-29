@@ -92,6 +92,8 @@ export interface ConvertedDiscovery {
   readonly warnings: readonly LoadWarning[];
   /** `METHOD /path` of each converted operation, to its method id. */
   readonly methodIds: ReadonlyMap<string, string>;
+  /** `METHOD /path` of each operation that can answer with a file's content. */
+  readonly mediaDownloads: ReadonlySet<string>;
 }
 
 export interface ConvertOptions {
@@ -529,6 +531,7 @@ export function convertDiscovery(
 
   const paths: JsonObject = {};
   const methodIds = new Map<string, string>();
+  const mediaDownloads = new Set<string>();
   // `METHOD path` already taken, so that two methods on one path and
   // method are both skipped rather than one silently replacing the other.
   const taken = new Map<string, string>();
@@ -646,6 +649,7 @@ export function convertDiscovery(
       continue;
     }
     taken.set(label, shownId);
+    if (method["supportsMediaDownload"] === true) mediaDownloads.add(label);
     placed.push({ label, template, verb: httpMethod.toLowerCase(), operation });
   }
 
@@ -674,5 +678,5 @@ export function convertDiscovery(
   for (const note of new Set(notes))
     warnings.push({ code: "unsupported-construct", message: note });
 
-  return { document, warnings, methodIds };
+  return { document, warnings, methodIds, mediaDownloads };
 }

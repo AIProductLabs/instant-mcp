@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { Server } from "@modelcontextprotocol/sdk/server/index.js";
 import {
   CallToolRequestSchema,
@@ -8,7 +9,14 @@ import {
   type Tool,
 } from "@modelcontextprotocol/sdk/types.js";
 import type { ListedTool } from "../catalog/index.js";
-import { encodedForms, redact } from "../executor/index.js";
+import {
+  encodedForms,
+  fileWithSecret,
+  holdsSecret,
+  isShownImage,
+  redact,
+  type ResultFile,
+} from "../executor/index.js";
 import {
   UnknownToolError,
   type OperationResult,
@@ -78,8 +86,31 @@ export function toMcpTool(tool: ListedTool): Tool {
 }
 
 /**
- * The MCP `tools/call` result for a call's neutral result: one text item,
- * and `isError` when the call was not `ok`. An upstream response is a status
+ * The MCP content a file becomes: an image of a type that clients show,
+ * audio, or else an embedded resource. A resource must have an address; this
+ * one is made from the bytes, says nothing of the API's, and cannot be read.
+ */
+function fileContent({
+  mimeType,
+  data: bytes,
+}: ResultFile): CallToolResult["content"][number] {
+  const data = Buffer.from(
+    bytes.buffer,
+    bytes.byteOffset,
+    bytes.byteLength,
+  ).toString("base64");
+  if (isShownImage(mimeType)) return { type: "image", mimeType, data };
+  if (mimeType.startsWith("audio/")) return { type: "audio", mimeType, data };
+  const id = createHash("sha256").update(bytes).digest("hex").slice(0, 32);
+  return {
+    type: "resource",
+    resource: { uri: `instant-mcp://file/${id}`, mimeType, blob: data },
+  };
+}
+
+/**
+ * The MCP `tools/call` result for a call's neutral result: one text item, the
+ * file when there is one, and `isError` when the call was not `ok`. An upstream response is a status
  * line, the content type and the body; a call that ended without a response
  * is its error code and message; an answer the runtime made itself is the
  * answer alone.
@@ -102,8 +133,22 @@ export function toMcpToolResult(result: OperationResult): CallToolResult {
   }
   return {
     ...(!result.ok && { isError: true }),
-    content: [{ type: "text", text }],
+    content: [
+      { type: "text", text },
+      ...(result.file === undefined ? [] : [fileContent(result.file)]),
+    ],
   };
+}
+
+/** The result without a file that contains one of `secrets`. */
+function withoutSecretFile(
+  result: OperationResult,
+  secrets: readonly string[],
+): OperationResult {
+  const { file, ...rest } = result;
+  return file === undefined || !holdsSecret(file.data, secrets)
+    ? result
+    : { ...rest, body: fileWithSecret(file.data.byteLength) };
 }
 
 /**
@@ -139,12 +184,15 @@ export async function callRuntimeTool(
       };
     const subject = currentSubject();
     const result = toMcpToolResult(
-      await runtime.callTool(
-        toolName,
-        searchArguments(runtime, toolName, args, secrets),
-        // The caller's identity goes to the upstream credential provider
-        // only. The token that proved it is never passed on.
-        { signal, ...(subject !== undefined && { subject }) },
+      withoutSecretFile(
+        await runtime.callTool(
+          toolName,
+          searchArguments(runtime, toolName, args, secrets),
+          // The caller's identity goes to the upstream credential provider
+          // only. The token that proved it is never passed on.
+          { signal, ...(subject !== undefined && { subject }) },
+        ),
+        secrets,
       ),
     );
     if (secrets.length === 0) return result;

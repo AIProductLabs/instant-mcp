@@ -1,4 +1,5 @@
 import { JSON_RESPONSE_TYPE } from "../openapi/response-schema.js";
+import { isTextAnswerType } from "../openapi/media-type.js";
 import { sanitizeLine } from "../openapi/sanitize.js";
 import {
   shapingNote,
@@ -8,10 +9,13 @@ import {
 import { decodeXml, type DecodedXml } from "../xml/decode.js";
 // Types only: the module loads the XML parser.
 import type { XmlProblem, xmlToJson } from "../xml/read.js";
+import {
+  base64Length,
+  readFile,
+  type FileRule,
+  type ResultFile,
+} from "./file.js";
 import type { HttpResponse } from "./types.js";
-
-const TEXT_TYPE =
-  /^(text\/[^;]+|application\/(json|[^;]*\+json|xml|[^;]*\+xml|javascript|x-www-form-urlencoded|yaml|x-yaml|problem\+json))\s*(;|$)/i;
 
 /** `text/xml`, `application/xml` and every `+xml` type, `image/svg+xml` too. */
 const XML_TYPE = /^((text|application)\/xml|[^;\s/]+\/[^;\s/]*\+xml)\s*(;|$)/i;
@@ -83,9 +87,15 @@ export interface OperationResult {
   /**
    * The text for the agent: the response body (a binary body is summarized,
    * an empty one is said to be empty) with a note when it was truncated or
-   * shaped, or the message of an error.
+   * shaped, or the message of an error. With `file`, a line that says so.
    */
   readonly body: string;
+  /**
+   * The file the API answered with, when `response.files` allows its type
+   * and it is within the limits. Its bytes hold no secret of the request, as
+   * far as they are not compressed.
+   */
+  readonly file?: ResultFile;
   /** Whether the upstream body was cut at `http.maxResponseBytes`. */
   readonly truncated: boolean;
   /** Why the call ended without a response. */
@@ -352,13 +362,17 @@ export function needsXmlReader(
 
 export interface RenderedResponse {
   readonly result: OperationResult;
-  /** Size of the body in `result`, when `shaper` applied to it. */
+  /**
+   * Size of the body in `result` when `shaper` applied to it, or of its file
+   * as base64.
+   */
   readonly returnedBytes?: number;
 }
 
 /**
  * Map an upstream response to a neutral result: status, content type, and
- * the body as text (binary bodies are summarized, not returned). Non-2xx
+ * the body as text (binary bodies are summarized, not returned, unless
+ * `files` allows them). Non-2xx
  * responses are not `ok`. Response headers other than Content-Type are
  * not returned. Every upstream-controlled string (status text, content type,
  * body) has each of `secrets` redacted, so an upstream that echoes the
@@ -376,6 +390,7 @@ export function renderResponse(
   secrets: readonly string[] = [],
   shaper?: ResponseShaper,
   readXml?: typeof xmlToJson,
+  files?: FileRule,
 ): RenderedResponse {
   // Kept apart from "no status text": a status text that sanitizes to
   // nothing is "", which a front end can still tell from none.
@@ -388,6 +403,9 @@ export function renderResponse(
   let body: string;
   let note: string | undefined;
   let returnedBytes: number | undefined;
+  let file: ResultFile | undefined;
+  // A file that was cut is not returned, and its line says so.
+  let cutNote = response.truncated;
   if (response.body.byteLength === 0) {
     body = "(empty body)";
   } else if (
@@ -401,7 +419,7 @@ export function renderResponse(
     returnedBytes = xml.shaped.bytes;
     note = xml.note;
     if (xml.converted) contentType = "application/json";
-  } else if (contentType === undefined || TEXT_TYPE.test(contentType)) {
+  } else if (contentType === undefined || isTextAnswerType(contentType)) {
     body = new TextDecoder("utf-8", { fatal: false }).decode(response.body);
     if (
       ok &&
@@ -419,10 +437,16 @@ export function renderResponse(
       returnedBytes = shaped.bytes;
       note = shapingNote(shaped, response.body.byteLength, shaper.maxBytes);
     }
+  } else if (ok && files !== undefined) {
+    const read = readFile(response, contentType, files, secrets);
+    body = read.text;
+    file = read.file;
+    cutNote = false;
+    if (file !== undefined) returnedBytes = base64Length(file.data.byteLength);
   } else {
     body = `(binary body of ${response.body.byteLength} bytes omitted)`;
   }
-  if (response.truncated) {
+  if (cutNote) {
     body += `\n\n[response truncated: only the first ${maxResponseBytes} bytes are shown]`;
   }
   if (note !== undefined) body += `\n\n${note}`;
@@ -437,6 +461,7 @@ export function renderResponse(
         contentType: redact(contentType, secrets),
       }),
       body: redact(body, secrets),
+      ...(file !== undefined && { file }),
       truncated: response.truncated,
     },
     ...(returnedBytes !== undefined && { returnedBytes }),
