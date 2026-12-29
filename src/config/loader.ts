@@ -197,6 +197,19 @@ export function parseConfig(
           message: `must not be the header named by ${path}.header, which carries the credential`,
         })),
       );
+    const listed = [...parsed.operations].flatMap(([id, { response }]) =>
+      (response?.headers ?? []).flatMap((name, index) =>
+        name.toLowerCase() === used
+          ? [
+              {
+                path: `${formatPath(["operations", id])}.response.headers[${index}]`,
+                message: `must not be the header named by ${path}.header, which carries the credential`,
+              },
+            ]
+          : [],
+      ),
+    );
+    if (listed.length > 0) throw new ConfigError(source, listed);
   }
   // First: with an MCP server, per-person sign-in is not half configured,
   // it is not available.
@@ -479,8 +492,8 @@ function mcpUpstreamIssues(
 ): ConfigIssue[] {
   const issues: ConfigIssue[] = [];
   const graphql = parsed.api.graphql;
-  // Neither answers in XML or with a file of its own, so the keys would say
-  // what never happens.
+  // Neither answers in XML or with a file of its own, and the headers of
+  // either belong to its protocol, so the keys would say what never happens.
   if (graphql !== undefined || parsed.api.mcp !== undefined)
     for (const [id, policy] of parsed.operations) {
       if (policy.response?.xmlToJson === true)
@@ -492,6 +505,11 @@ function mcpUpstreamIssues(
         issues.push({
           path: `${formatPath(["operations", id])}.response.files`,
           message: `is not used with ${graphql !== undefined ? "api.graphql" : "api.mcp"}: only the files of an HTTP API are returned`,
+        });
+      if (policy.response?.headers !== undefined)
+        issues.push({
+          path: `${formatPath(["operations", id])}.response.headers`,
+          message: `is not used with ${graphql !== undefined ? "api.graphql" : "api.mcp"}: only the headers of an HTTP API are returned`,
         });
     }
   if (graphql !== undefined) {

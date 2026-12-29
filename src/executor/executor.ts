@@ -55,7 +55,7 @@ export interface ApiExecutorOptions {
   /**
    * The `response` section of each operation that has one, by operationId.
    * It shapes that operation's successful JSON results, and its XML ones
-   * with `xmlToJson`, and says which files are returned.
+   * with `xmlToJson`, and says which files and headers are returned.
    */
   readonly responses?: ReadonlyMap<string, ResponseOptions>;
   /**
@@ -92,6 +92,7 @@ export class ApiExecutor {
   private readonly userAgent = `instant-mcp/${readVersion()}`;
   private readonly shapers = new Map<string, ResponseShaper>();
   private readonly files = new Map<string, FileRule>();
+  private readonly headers = new Map<string, readonly string[]>();
 
   constructor(private readonly options: ApiExecutorOptions) {
     this.base = new URL(options.baseUrl);
@@ -108,6 +109,8 @@ export class ApiExecutor {
       if (shaper.active) this.shapers.set(operationId, shaper);
       const files = fileRule(response);
       if (files !== undefined) this.files.set(operationId, files);
+      if (response.headers !== undefined)
+        this.headers.set(operationId, response.headers);
     }
   }
 
@@ -266,6 +269,7 @@ export class ApiExecutor {
       shaper,
       readXml,
       files,
+      this.headers.get(operation.operationId),
     );
     log({
       method,

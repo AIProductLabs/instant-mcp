@@ -17,6 +17,8 @@ export interface ResponseOptions {
   readonly files?: readonly string[];
   /** The largest file, counted as base64. Only with `files`. */
   readonly maxFileBytes?: number;
+  /** Response headers to return, by name. For operations of kind `http`. */
+  readonly headers?: readonly string[];
 }
 
 /** What {@link ResponseShaper.shape} did to one JSON body. */

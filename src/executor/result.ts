@@ -15,6 +15,7 @@ import {
   type FileRule,
   type ResultFile,
 } from "./file.js";
+import { listedHeaders } from "./headers.js";
 import type { HttpResponse } from "./types.js";
 
 /** `text/xml`, `application/xml` and every `+xml` type, `image/svg+xml` too. */
@@ -84,6 +85,11 @@ export interface OperationResult {
    * an XML answer that `response.xmlToJson` turned into JSON.
    */
   readonly contentType?: string;
+  /**
+   * The response's headers that `response.headers` lists, by the name as
+   * listed, each cut to one line. Absent when the response has none of them.
+   */
+  readonly headers?: Readonly<Record<string, string>>;
   /**
    * The text for the agent: the response body (a binary body is summarized,
    * an empty one is said to be empty) with a note when it was truncated or
@@ -373,9 +379,9 @@ export interface RenderedResponse {
  * Map an upstream response to a neutral result: status, content type, and
  * the body as text (binary bodies are summarized, not returned, unless
  * `files` allows them). Non-2xx
- * responses are not `ok`. Response headers other than Content-Type are
- * not returned. Every upstream-controlled string (status text, content type,
- * body) has each of `secrets` redacted, so an upstream that echoes the
+ * responses are not `ok`. Of the response's headers, Content-Type and those
+ * that `headerNames` lists are returned, whatever the status. Every
+ * upstream-controlled string (status text, headers, body) has each of `secrets` redacted, so an upstream that echoes the
  * request's credential does not hand it to the agent.
  *
  * `shaper` is the operation's response shaping, if it has any. It applies to
@@ -391,6 +397,7 @@ export function renderResponse(
   shaper?: ResponseShaper,
   readXml?: typeof xmlToJson,
   files?: FileRule,
+  headerNames: readonly string[] = [],
 ): RenderedResponse {
   // Kept apart from "no status text": a status text that sanitizes to
   // nothing is "", which a front end can still tell from none.
@@ -450,6 +457,7 @@ export function renderResponse(
     body += `\n\n[response truncated: only the first ${maxResponseBytes} bytes are shown]`;
   }
   if (note !== undefined) body += `\n\n${note}`;
+  const headers = listedHeaders(response, headerNames, secrets);
   return {
     result: {
       ok,
@@ -460,6 +468,7 @@ export function renderResponse(
       ...(contentType !== undefined && {
         contentType: redact(contentType, secrets),
       }),
+      ...(headers !== undefined && { headers }),
       body: redact(body, secrets),
       ...(file !== undefined && { file }),
       truncated: response.truncated,

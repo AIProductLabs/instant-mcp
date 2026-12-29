@@ -132,6 +132,40 @@ describe("operations.<id>.response", () => {
     });
   });
 
+  it("reads headers", () => {
+    const response = {
+      headers: ["Link", "Location", "Retry-After", "X-Next-Page-Token"],
+    };
+    expect(load({ a: { response } }).operations.get("a")).toEqual({
+      allowWrite: false,
+      response,
+    });
+  });
+
+  it.each([
+    "Set-Cookie",
+    "set-cookie2",
+    "Cookie",
+    "Authorization",
+    "Proxy-Authorization",
+    "Proxy-Authenticate",
+    "WWW-Authenticate",
+    "Authentication-Info",
+    "X-Api-Key",
+    "X-Auth-Token",
+    "X-Subject-Token",
+    "X-CSRF-Token",
+    "X-Amz-Security-Token",
+    "Mcp-Session-Id",
+  ])("refuses the header %s", (name) => {
+    expect(issues({ a: { response: { headers: ["Link", name] } } })).toEqual([
+      {
+        path: "operations.a.response.headers[1]",
+        message: "must not be a header that carries a credential or a cookie",
+      },
+    ]);
+  });
+
   it("keeps allowWrite next to response", () => {
     expect(
       load({
@@ -197,6 +231,23 @@ describe("operations.<id>.response", () => {
       "must be one media type without parameters, such as application/pdf, or a range, such as image/*",
     ],
     [{ maxFileBytes: 10 }, "response.maxFileBytes", "is used only with files"],
+    [{ headers: [] }, "response.headers", "must list at least one header"],
+    [{ headers: "Link" }, "response.headers", "must be a list of header names"],
+    [
+      { headers: ["a b"] },
+      "response.headers[0]",
+      "must be a valid HTTP header name",
+    ],
+    [
+      { headers: ["Content-Type"] },
+      "response.headers[0]",
+      "is always returned, so it is not listed",
+    ],
+    [
+      { headers: ["Link", "link"] },
+      "response.headers[1]",
+      "is given twice; header names do not differ by case",
+    ],
   ])("rejects %j", (response, path, message) => {
     expect(issues({ a: { response } })).toEqual([
       { path: `operations.a.${path}`, message },
@@ -208,7 +259,7 @@ describe("operations.<id>.response", () => {
       {
         path: "operations.a.response",
         message:
-          "must be a mapping with select, omit, maxBytes, xmlToJson, files, or maxFileBytes",
+          "must be a mapping with select, omit, maxBytes, xmlToJson, files, maxFileBytes, or headers",
       },
     ]);
   });
