@@ -79,6 +79,14 @@ export default defineConfig({
           functions: 99,
           lines: 99,
         },
+        // The Insomnia import: where an export keeps its values, so that
+        // each is looked for in what is written.
+        "src/insomnia/**": {
+          statements: 98,
+          branches: 95,
+          functions: 99,
+          lines: 98,
+        },
         // The connection to an MCP upstream: the one place a request to it
         // is made, and the client that keeps its session.
         "src/mcp-upstream/**": {

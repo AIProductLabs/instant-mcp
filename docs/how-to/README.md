@@ -17,6 +17,7 @@ with [Getting started](../getting-started.md). Every field is described in the
 | Use Google Calendar, Drive, Gmail or another Google API | [Use a Google API](use-a-google-api.md) |
 | Use a gRPC service                                  | [Use a gRPC service](use-a-grpc-service.md) |
 | Use an API that has only a Postman collection       | [Import a Postman collection](import-a-postman-collection.md) |
+| Use an API that I have only as requests in Insomnia | [Import an Insomnia export](import-an-insomnia-export.md) |
 | Use an API call that I have only as a curl command  | [Import a curl command](import-a-curl-command.md) |
 | Call an API that needs a key or token               | [Add an API key or token](add-credentials.md)            |
 | Keep that key out of my client's configuration file | [Keep an API token in the keychain](keep-a-token-in-the-keychain.md) |
