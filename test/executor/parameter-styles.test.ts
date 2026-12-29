@@ -148,6 +148,28 @@ describe("no argument adds or sets another parameter", () => {
     expect(() => send({ B: 2 })).toThrow('must not set "b"');
   });
 
+  it("in a path, where only the parameters of one segment share names", () => {
+    const parameters = ["filter", "version"].map((name) =>
+      param(name, "path", { style: "matrix", explode: true }),
+    );
+    const send = (template: string) =>
+      build(
+        parameters,
+        { path: { filter: { version: "latest" }, version: "v1" } },
+        template,
+      ).url.pathname;
+    expect(send("/items{filter}/versions{version}")).toBe(
+      "/items;version=latest/versions;version=v1",
+    );
+    for (const template of [
+      "/items{filter}{version}",
+      "/items{filter}.x{version}/y",
+      // One segment they share is enough.
+      "/items{filter}/versions{version}/{version}{filter}",
+    ])
+      expect(() => send(template)).toThrow('must not set "version"');
+  });
+
   it("in a query", () => {
     const parameters = [
       param("page", "query"),

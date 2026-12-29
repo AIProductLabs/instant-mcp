@@ -407,6 +407,17 @@ export function isWithinBase(url: URL, base: URL): boolean {
   );
 }
 
+/** The names of the variables in each segment of a path template. */
+function variablesBySegment(pathTemplate: string): Set<string>[] {
+  const segments = [new Set<string>()];
+  // A "/" inside braces is part of a name.
+  for (const [token, name] of pathTemplate.matchAll(/\{([^{}]*)\}|\//g)) {
+    if (token === "/") segments.push(new Set());
+    else if (name !== undefined) segments.at(-1)?.add(name);
+  }
+  return segments;
+}
+
 /**
  * Build the upstream request from the configured base URL and the operation's
  * path template. Arguments only fill template variables, query pairs, header
@@ -436,11 +447,19 @@ export function buildRequest(
 
   const pathValues = new Map<string, string>();
   const inPath = byLocation("path");
+  const segments = variablesBySegment(operation.pathTemplate);
   for (const p of inPath) {
     const value = valueOf(p);
     if (value === undefined) throw new ArgumentError(`${label(p)} is required`);
+    // Matrix parameters belong to their segment: the same name in another one
+    // is another parameter.
+    const beside = segments.filter((names) => names.has(p.name));
     const others = inPath.flatMap((o) =>
-      o !== p && o.style === "matrix" ? [o.name] : [],
+      o !== p &&
+      o.style === "matrix" &&
+      beside.some((names) => names.has(o.name))
+        ? [o.name]
+        : [],
     );
     pathValues.set(p.name, serializePath(p, value, others));
   }
