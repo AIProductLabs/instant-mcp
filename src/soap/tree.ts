@@ -153,9 +153,28 @@ export function childOf(
 }
 
 /** The attributes of XSD whose value is a name, or a list of names. */
-const NAMING = ["type", "ref", "base", "itemType", "substitutionGroup"];
+const NAMING = new Set([
+  "type",
+  "ref",
+  "base",
+  "itemType",
+  "substitutionGroup",
+]);
 
-/** Two elements that say the same, whatever prefixes they use for elements. */
+/** An attribute's value, with each name in it by its namespace. */
+function meaning(node: XmlNode, attribute: string, value: string): string {
+  if (!NAMING.has(attribute)) return value;
+  return value
+    .trim()
+    .split(/\s+/)
+    .map((written) => {
+      const name = resolveQName(node, written);
+      return name === undefined ? written : keyOf(name);
+    })
+    .join(" ");
+}
+
+/** Two elements that say the same, whatever prefixes they use. */
 export function sameTree(a: XmlNode, b: XmlNode): boolean {
   const sameMap = (
     x: ReadonlyMap<string, string>,
@@ -165,13 +184,14 @@ export function sameTree(a: XmlNode, b: XmlNode): boolean {
     a.ns === b.ns &&
     a.local === b.local &&
     a.text === b.text &&
-    sameMap(a.attributes, b.attributes) &&
-    // One prefix can stand for two namespaces in two files.
-    NAMING.every((name) =>
-      (a.attributes.get(name)?.trim().split(/\s+/) ?? []).every(
-        (value) => resolveQName(a, value)?.ns === resolveQName(b, value)?.ns,
-      ),
-    ) &&
+    a.attributes.size === b.attributes.size &&
+    [...a.attributes].every(([name, value]) => {
+      const other = b.attributes.get(name);
+      return (
+        other !== undefined &&
+        meaning(a, name, value) === meaning(b, name, other)
+      );
+    }) &&
     sameMap(a.foreign, b.foreign) &&
     a.children.length === b.children.length &&
     a.children.every((child, i) => {

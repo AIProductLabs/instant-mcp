@@ -525,6 +525,29 @@ describe("what has no safe form", () => {
     ]);
   });
 
+  it("a choice that could be empty still can, without the branch that was", () => {
+    const any = '<xs:element name="x" minOccurs="0"/>';
+    for (const branch of [any, `<xs:sequence>${any}</xs:sequence>`]) {
+      const check = accepts(op(`<xs:choice>${branch}${el("a")}</xs:choice>`));
+      expect(check({})).toBe(true);
+      expect(check({ a: "1" })).toBe(true);
+    }
+    const two = op(`<xs:choice>${any}${el("a")}${el("b")}</xs:choice>`);
+    expect(input(two)).toMatchObject({
+      description: "Give at most one of: a; b.",
+    });
+    // Nested deeply, each level is still looked at once.
+    let nested = `${any}${el("a")}`;
+    for (let i = 0; i < 40; i++) nested = `<xs:choice>${nested}</xs:choice>`;
+    expect(accepts(op(nested))({})).toBe(true);
+    // A branch that had to be given leaves the other one required.
+    expect(
+      accepts(op(`<xs:choice><xs:element name="x"/>${el("a")}</xs:choice>`))(
+        {},
+      ),
+    ).toBe(false);
+  });
+
   it("anyAttribute is left out, with a note", () => {
     const service = op(
       `<xs:sequence>${el("a")}</xs:sequence><xs:anyAttribute/>`,
@@ -950,6 +973,23 @@ describe("one definition in two files", () => {
         ),
       ),
     ).toContain("defined twice");
+    // The same names, by another prefix.
+    const list = (prefix: string) =>
+      type.replace("xs:string", `${prefix}:string`);
+    const files = (second: string) =>
+      readWsdl(
+        filesOf(
+          wsdl({
+            schemas:
+              schema(`${list("xs")}<xs:element name="Op" type="t:T"/>`) +
+              schema(second, 'xmlns:xsd="http://www.w3.org/2001/XMLSchema"'),
+          }),
+        ),
+      );
+    expect(files(list("xsd")).operations).toHaveLength(1);
+    expect(rule(files(type.replace("xs:string", "xsd:int")))).toContain(
+      "defined twice",
+    );
   });
 });
 

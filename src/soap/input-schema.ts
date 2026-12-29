@@ -284,8 +284,16 @@ class Writer {
       return undefined;
     }
     if (part.kind !== "group") return part;
-    const items = part.items.flatMap((i) => this.offered(i, report) ?? []);
-    return { ...part, items };
+    const items: Particle[] = [];
+    // Where a branch that could be empty is left out, giving nothing is still
+    // a way to meet the choice.
+    let empty = false;
+    for (const item of part.items) {
+      const kept = this.offered(item, report);
+      if (kept !== undefined) items.push(kept);
+      else if (part.order === "choice" && mayBeEmpty(item)) empty = true;
+    }
+    return { ...part, items, ...(empty && { min: 0 }) };
   }
 
   /** The WSDL's own text, as long as there is room for. */
