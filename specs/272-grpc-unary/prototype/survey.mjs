@@ -1,0 +1,17 @@
+import {readFileSync,readdirSync} from 'fs'; import {fromBinary,createFileRegistry,ScalarType as T} from '@bufbuild/protobuf'; import {FileDescriptorSetSchema} from '@bufbuild/protobuf/wkt'; import Ajv from 'ajv/dist/2020.js';
+const I32={type:'integer',minimum:-2147483648,maximum:2147483647},U32={type:'integer',minimum:0,maximum:4294967295},S64={type:'string',pattern:'^-?[0-9]{1,19}$'},U64={type:'string',pattern:'^[0-9]{1,20}$'},FL={anyOf:[{type:'number'},{enum:['NaN','Infinity','-Infinity']}]};
+const sc=s=>({[T.STRING]:{type:'string'},[T.BOOL]:{type:'boolean'},[T.BYTES]:{type:'string',contentEncoding:'base64'},[T.DOUBLE]:FL,[T.FLOAT]:FL,[T.INT32]:I32,[T.SINT32]:I32,[T.SFIXED32]:I32,[T.UINT32]:U32,[T.FIXED32]:U32,[T.UINT64]:U64,[T.FIXED64]:U64}[s]??S64);
+const W={Timestamp:{type:'string',format:'date-time'},Duration:{type:'string',pattern:'^-?[0-9]+(\\.[0-9]{1,9})?s$'},FieldMask:{type:'string'},Struct:{type:'object'},Value:{},ListValue:{type:'array'},Empty:{type:'object',additionalProperties:false}};
+function schema(root,st){const defs={};const msg=m=>{const n=m.typeName;if(n==='google.protobuf.Any'){st.any=true;return null}
+ if(n.startsWith('google.protobuf.')){const k=n.slice(16);if(W[k])return W[k];if(k.endsWith('Value')&&m.fields.length===1)return sc(m.fields[0].scalar)}
+ if(!(n in defs)){defs[n]=true;const p={};for(const f of m.fields){const v=field(f);if(v)p[f.jsonName]=f.kindDesc??v}defs[n]={type:'object',properties:p,additionalProperties:false}}
+ else st.shared=true;return {$ref:'#/$defs/'+n}};
+ const en=e=>e.typeName==='google.protobuf.NullValue'?{type:'null'}:{enum:e.values.map(v=>v.name)};
+ const one=(k,f)=>k==='message'?msg(f.message):k==='enum'?en(f.enum):sc(f.scalar);
+ const field=f=>{if(f.oneof)st.oneof=true;if(f.fieldKind==='list'){const i=one(f.listKind,f);return i&&{type:'array',items:i}}if(f.fieldKind==='map'){st.map=true;const v=one(f.mapKind,f);return v&&{type:'object',additionalProperties:v}}return one(f.fieldKind,f)};
+ const r=msg(root);return {type:'object',...(r?.$ref?{$ref:r.$ref,$defs:defs}:r)}}
+const rec=(m,seen=new Set(),path=new Set())=>{if(path.has(m.typeName))return true;if(seen.has(m.typeName)||m.typeName==='google.protobuf.Struct')return false;seen.add(m.typeName);path.add(m.typeName);const r=m.fields.some(f=>f.message&&f.message.typeName!=='google.protobuf.Struct'&&f.message.typeName!=='google.protobuf.Value'&&rec(f.message,seen,path));path.delete(m.typeName);return r};
+for(const f of readdirSync('../desc').filter(f=>f.endsWith('.binpb'))){let reg;try{reg=createFileRegistry(fromBinary(FileDescriptorSetSchema,readFileSync('../desc/'+f)))}catch(e){console.log(f,'UNREADABLE',e.message);continue}
+ const o={services:0,unary:0,streaming:0,nse:0,http:0,rec:0,any:0,oneof:0,map:0,max:0,maxName:'',over20k:0,over256k:0,compileFail:0};const ajv=new Ajv({strict:false,validateFormats:false});let n=0;
+ for(const s of reg)if(s.kind==='service'){o.services++;for(const m of s.methods){if(m.methodKind!=='unary'){o.streaming++;continue}o.unary++;if(m.idempotency===1)o.nse++;if(m.proto.options?.$unknown?.some(u=>u.no===72295728))o.http++;const st={};const j=schema(m.input,st);const l=JSON.stringify(j).length;if(rec(m.input))o.rec++;for(const k of ['any','oneof','map'])if(st[k])o[k]++;if(l>o.max){o.max=l;o.maxName=s.name+'.'+m.name}if(l>20480)o.over20k++;if(l>262144)o.over256k++;if(n++<150)try{ajv.compile(j)}catch{o.compileFail++}}}
+ console.log(f,JSON.stringify(o))}
