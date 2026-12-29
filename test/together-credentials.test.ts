@@ -439,7 +439,8 @@ describe("chooseCredentialScheme", () => {
         pathTemplate: `/items${i}`,
       })),
     );
-    if (!choice.ok) throw new Error(choice.message);
+    if (!choice.ok)
+      return { together: choice.together?.schemes.map((s) => s.name) };
     return {
       together: choice.together?.schemes.map((s) => s.name),
       missing: choice.unmet?.missing.map((s) => s.name),
@@ -516,6 +517,36 @@ describe("chooseCredentialScheme", () => {
       ["auth", "key"],
     ],
     [
+      "a pair another operation accepts in place of one credential",
+      [[all("token", "key")], [all("auth"), all("token", "key")]],
+      ["token", "key"],
+      undefined,
+    ],
+    [
+      "a pair another operation accepts in place of HTTP Basic",
+      [[all("id", "key")], [all("basic"), all("id", "key")]],
+      ["id", "key"],
+      undefined,
+    ],
+    [
+      "a key in the URL another operation accepts in place of a header",
+      [[all("token", "key")], [all("auth"), all("qId")]],
+      ["token", "key", "qId"],
+      undefined,
+    ],
+    [
+      "an operation that takes only a key in the URL, and one with a header",
+      [[all("id", "key")], [all("id")], [all("qKey")]],
+      ["id", "key", "qKey"],
+      undefined,
+    ],
+    [
+      "either of two shared credentials, beside a pair that is not met",
+      [[all("auth", "key")], [all("token", "id")], [all("token"), all("id")]],
+      ["auth", "key", "id"],
+      ["token", "id"],
+    ],
+    [
       "a pair beside HTTP Basic",
       [[all("basic")], [all("id", "key")]],
       undefined,
@@ -572,6 +603,43 @@ it("gives up on a description made to have too many combinations", () => {
   );
   expect(performance.now() - started).toBeLessThan(5000);
   expect(choice).toMatchObject({ ok: true, unmet: { operation: "op0" } });
+});
+
+describe("operations that share no one credential", () => {
+  const PAIR_AND_EACH = [[all("id", "key")], [all("id")], [all("key")]];
+
+  it("get the list that one of them needs anyway", async () => {
+    const { text, credential } = await init(PAIR_AND_EACH);
+    expect(credential).toMatchObject({
+      state: "together",
+      schemes: [{ name: "id" }, { name: "key" }],
+    });
+    expect(completed(text)).toContain("env: YOUR_VARIABLE_2");
+  });
+
+  it("are refused as before when none needs several, or a list cannot serve all", async () => {
+    for (const security of [
+      [[all("id")], [all("key")]],
+      [[all("id", "cookie")], [all("id")], [all("key")]],
+    ]) {
+      const path = join(tempDir(), "api.json");
+      writeFileSync(path, JSON.stringify(api(...security)));
+      const { code, err } = await cli(["init", path, "--dry-run"]);
+      expect(code).toBe(1);
+      expect(err).toContain("need different credentials");
+    }
+  });
+
+  it("are refused by serve --api, which sends one", async () => {
+    const path = join(tempDir(), "api.json");
+    writeFileSync(path, JSON.stringify(api(...PAIR_AND_EACH)));
+    const { code, err } = await cli(
+      ["serve", "--api", path, "--print-config"],
+      { env: ENV, cwd: tempDir() },
+    );
+    expect(code).toBe(1);
+    expect(err).toContain("need different credentials");
+  });
 });
 
 describe("where one secret is given", () => {

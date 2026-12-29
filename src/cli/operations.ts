@@ -153,13 +153,12 @@ function credentialFields(located: Located): Record<string, unknown> | null {
     // Known only when one scheme serves every read operation.
     required: choice.ok ? choice.required : null,
     // A read operation asks for several in one request.
-    ...(choice.ok &&
-      choice.together !== undefined && {
-        together: choice.together.schemes.map((s) => ({
-          scheme: s.name,
-          kind: s.kind,
-        })),
-      }),
+    ...(choice.together !== undefined && {
+      together: choice.together.schemes.map((s) => ({
+        scheme: s.name,
+        kind: s.kind,
+      })),
+    }),
   };
 }
 

@@ -288,7 +288,15 @@ export type SchemeChoice =
       /** True when one of the operations cannot be called without `scheme`. */
       readonly required: boolean;
     }
-  | { readonly ok: false; readonly message: string };
+  | {
+      readonly ok: false;
+      readonly message: string;
+      /**
+       * Present when one of the operations needs several schemes in one
+       * request anyway, and a list of credentials meets every operation.
+       */
+      readonly together?: NeededTogether;
+    };
 
 /**
  * Which scheme the one credential of a configuration is sent with, decided
@@ -323,7 +331,10 @@ export function chooseCredentialScheme(
     keys: Set<string>;
     names: Set<string>;
   }[] = [];
-  const several: { op: SecuredOperation; alternatives: string[][] }[] = [];
+  // For a list of credentials: every operation with all its alternatives,
+  // whatever is left out below to find the one credential.
+  const several: SecuredAlternatives[] = [];
+  const single: SecuredAlternatives[] = [];
   for (const op of operations) {
     const alternatives = credentialAlternatives(
       document,
@@ -349,8 +360,10 @@ export function chooseCredentialScheme(
     }
     // An operation no credential instant-mcp sends can satisfy does not
     // decide the choice; its calls are refused upstream.
-    if (keys.size > 0) needs.push({ op, keys, names });
-    else several.push({ op, alternatives });
+    if (keys.size > 0) {
+      needs.push({ op, keys, names });
+      single.push({ op, alternatives });
+    } else several.push({ op, alternatives });
   }
 
   // An operation that takes its key only in the query does not put the
@@ -379,7 +392,14 @@ export function chooseCredentialScheme(
     common = shared();
     if (common?.size === 0) needs = all;
   }
+  const declared = new Map(entries.map(({ key, scheme }) => [key, scheme]));
   if (common !== undefined && common.size === 0) {
+    const { together, unmet } = neededTogether(
+      several,
+      single,
+      declared,
+      undefined,
+    );
     const describe = (key: string) =>
       key === "bearer"
         ? "a bearer token"
@@ -402,6 +422,7 @@ export function chooseCredentialScheme(
           ? `; and ${needs.length - shown.length} more`
           : "") +
         ". Select operations that share a credential with --operations or --tag",
+      ...(together !== undefined && unmet === undefined && { together }),
     };
   }
   const matching = entries.filter(
@@ -449,14 +470,15 @@ export function chooseCredentialScheme(
           scopes: requestedScopes(document, operations, chosen.key),
         },
       }),
-    ...neededTogether(
-      several,
-      new Map(entries.map(({ key, scheme }) => [key, scheme])),
-      needs.map((need) => need.keys),
-      chosen?.scheme,
-    ),
+    ...neededTogether(several, single, declared, chosen?.scheme),
     required: needs.length > 0,
   };
+}
+
+interface SecuredAlternatives {
+  readonly op: SecuredOperation;
+  /** The scheme keys of each alternative of its `security`. */
+  readonly alternatives: readonly (readonly string[])[];
 }
 
 function operationName(op: SecuredOperation): string {
@@ -568,13 +590,15 @@ function nextLists(list: SchemeList, options: Options): SchemeList[] {
 const MAX_LIST_STEPS = 2000;
 
 /**
- * A list that meets every operation, or undefined when there is none (or it
- * was not found within the limit). An option that leaves a later operation
+ * A list that meets every operation, or undefined when there is none (or no
+ * steps are left to find it). An option that leaves a later operation
  * without one is taken back, so the order of a document's alternatives does
  * not decide whether a list is found.
  */
-function listForAll(operations: readonly Options[]): SchemeList | undefined {
-  let steps = 0;
+function listForAll(
+  operations: readonly Options[],
+  steps: { left: number },
+): SchemeList | undefined {
   const search = (list: SchemeList, from: number): SchemeList | undefined => {
     let index = from;
     let options = operations[index];
@@ -583,7 +607,8 @@ function listForAll(operations: readonly Options[]): SchemeList | undefined {
     if (options === undefined) return list;
     // Each step adds to the list, so its size limits the depth.
     for (const next of nextLists(list, options)) {
-      if (++steps > MAX_LIST_STEPS) return undefined;
+      if (steps.left <= 0) return undefined;
+      steps.left--;
       const found = search(next, index + 1);
       if (found !== undefined) return found;
     }
@@ -594,80 +619,81 @@ function listForAll(operations: readonly Options[]): SchemeList | undefined {
 
 /**
  * What the operations need that no single scheme meets. `several` are the
- * operations that one scheme does not meet, `single` the credentials that
- * meet each of the others, and `chosen` the scheme they share. A list sends
- * all it has with every request, so the operations need not agree: it has
- * what each of them asks for, once.
+ * operations that one scheme does not meet, `single` the others, and
+ * `chosen` the one scheme that would be sent without a list. A list sends all
+ * it has with every request, so the operations need not agree: it has what
+ * each of them asks for, once.
  */
 function neededTogether(
-  several: readonly {
-    readonly op: SecuredOperation;
-    readonly alternatives: readonly (readonly string[])[];
-  }[],
+  several: readonly SecuredAlternatives[],
+  single: readonly SecuredAlternatives[],
   declared: ReadonlyMap<string, SecurityScheme>,
-  single: readonly ReadonlySet<string>[],
   chosen: SecurityScheme | undefined,
 ): { together?: NeededTogether; unmet?: UnmetNeed } {
-  const asked = several.flatMap(({ op, alternatives }) => {
+  if (several.length === 0) return {};
+  const split = ({ alternatives }: SecuredAlternatives) =>
+    alternatives.map((names) => splitAlternative(names, declared));
+  /** The alternatives a list can send, of one scheme or of more. */
+  const sendable = (found: ReturnType<typeof split>): Options =>
+    found
+      .filter(
+        ({ schemes, missing }) =>
+          missing.length === 0 &&
+          schemes.every((s) => s.proposal?.type !== "basic"),
+      )
+      .map(({ schemes }) => schemes);
+
+  const asked = several.flatMap((one) => {
+    const found = split(one);
     // One scheme that cannot be sent is not this function's concern, nor are
     // several of which none can.
-    const found = alternatives
-      .map((names) => splitAlternative(names, declared))
+    const [best] = found
       .filter(
         (a) => a.schemes.length > 1 && a.missing.length < a.schemes.length,
       )
       .sort((a, b) => a.missing.length - b.missing.length);
-    const [best] = found;
     if (best === undefined) return [];
-    const options: Options = found
-      .filter((a) => a.missing.length === 0)
-      .map((a) => a.schemes);
-    return [{ name: operationName(op), best, options }];
+    return [{ name: operationName(one.op), best, options: sendable(found) }];
   });
-  const sendable = asked.filter(({ options }) => options.length > 0);
 
-  // The scheme for each credential, the chosen one before another that puts
-  // the same thing on the wire.
-  const byKey = new Map<string, SecurityScheme>();
-  for (const scheme of [
-    ...(chosen === undefined ? [] : [chosen]),
-    ...declared.values(),
-  ])
-    if (scheme.proposal !== undefined) {
-      const key = proposalKey(scheme.proposal);
-      if (!byKey.has(key)) byKey.set(key, scheme);
-    }
-  const alone = single.map((keys): Options =>
-    [...byKey].flatMap(([key, scheme]) => (keys.has(key) ? [[scheme]] : [])),
+  // An operation that takes only HTTP Basic cannot be met by a list. It
+  // does not stop the others when they share something else.
+  const others = single
+    .map((one) => sendable(split(one)))
+    .filter(
+      (options) =>
+        options.length > 0 ||
+        chosen === undefined ||
+        chosen.proposal?.type === "basic",
+    );
+
+  const steps = { left: MAX_LIST_STEPS };
+  const wanted = asked.flatMap(({ options }) =>
+    options.length > 0 ? [options] : [],
   );
-
   let list =
-    sendable.length === 0
-      ? undefined
-      : listForAll([...sendable.map(({ options }) => options), ...alone]);
-  if (list === undefined) {
-    // Not all can be met. What the others share stays, and each operation
-    // that still fits beside it is added.
-    list =
-      single.length > 0 && chosen?.proposal !== undefined
-        ? new Map([[proposalKey(chosen.proposal), chosen]])
-        : new Map();
-    for (const { options } of sendable) {
-      const soFar: SchemeList = list;
-      if (!options.some((schemes) => has(soFar, schemes)))
-        list = nextLists(soFar, options)[0] ?? soFar;
+    wanted.length === 0 ? undefined : listForAll([...wanted, ...others], steps);
+  if (list === undefined && listForAll(others, steps) !== undefined) {
+    // Not all can be met: the operations one scheme meets come first, and
+    // each of the rest that can be met with them and those before it.
+    const kept: Options[] = [];
+    for (const options of wanted) {
+      const found = listForAll([...kept, options, ...others], steps);
+      if (found === undefined) continue;
+      kept.push(options);
+      list = found;
     }
   }
 
-  const result: SchemeList = list;
   const isMet = ({ options }: (typeof asked)[number]) =>
-    options.some((schemes) => has(result, schemes));
+    list !== undefined && options.some((schemes) => has(list, schemes));
   const met = asked.find(isMet);
   const left = asked.find((one) => !isMet(one));
   return {
-    ...(met !== undefined && {
-      together: { operation: met.name, schemes: [...result.values()] },
-    }),
+    ...(met !== undefined &&
+      list !== undefined && {
+        together: { operation: met.name, schemes: [...list.values()] },
+      }),
     ...(left !== undefined && {
       unmet: {
         operation: left.name,

@@ -746,8 +746,19 @@ export function buildConfiguration(
   const selected = new Set(selection.selected.map((op) => op.operationId));
 
   const choice = chooseCredentialScheme(document, selection.selected);
-  if (!choice.ok) return fail("credential-conflict", choice.message);
-  const credentials = credentialPlan(choice, args, target.defaultToken);
+  // A file that a person completes can have a list where no one credential
+  // serves every operation.
+  const together =
+    choice.ok || target.defaultToken !== undefined
+      ? undefined
+      : choice.together;
+  if (!choice.ok && together === undefined)
+    return fail("credential-conflict", choice.message);
+  const credentials: CredentialPlan = choice.ok
+    ? credentialPlan(choice, args, target.defaultToken)
+    : together !== undefined
+      ? { state: "together", needed: together }
+      : { state: "none" };
 
   const text = renderConfig({
     description,
