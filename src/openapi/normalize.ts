@@ -16,9 +16,11 @@ import { madeOperationId } from "./made-id.js";
 import {
   FORM_MEDIA_TYPE,
   isJsonSuffixType,
+  isSingleBodyType,
   JSON_MEDIA_TYPE,
   MULTIPART_MEDIA_TYPE,
 } from "./media-type.js";
+import { rawBody } from "./raw-body.js";
 import { documentedResponse } from "./response-schema.js";
 import { documentedSecurity } from "./security.js";
 import {
@@ -727,6 +729,7 @@ interface BodyType {
 /**
  * The media types of a body that can be sent, in order of preference: JSON,
  * then the first `+json` type, then a URL-encoded form, then a multipart one.
+ * A body that has none of them can still be one text or one file.
  */
 function bodyMediaTypes(content: JsonObject): BodyType[] {
   const types = Object.keys(content);
@@ -771,17 +774,6 @@ function normalizeRequestBody(
   const content = body["content"];
   const types = bodyMediaTypes(content);
   const [first, second] = types;
-  if (first === undefined) {
-    if (required) {
-      throw new UnsupportedConstructError(
-        `required requestBody has no JSON or form (${FORM} or ${MULTIPART}) media type`,
-      );
-    }
-    warn(
-      `optional requestBody has no JSON or form (${FORM} or ${MULTIPART}) media type and was ignored`,
-    );
-    return undefined;
-  }
   const description = sanitizeText(body["description"], MAX_DESCRIPTION_LENGTH);
   const read = (type: BodyType) => {
     const media = derefObject(ctx.root, content[type.key] as Json);
@@ -795,6 +787,37 @@ function normalizeRequestBody(
       media["schema"] === undefined ? {} : inlineSchema(media["schema"], ctx);
     return { schema, encoding: media["encoding"] };
   };
+  if (first === undefined) {
+    // Nothing with a structure: one text or one file, if it is that.
+    const single = Object.keys(content).filter(isSingleBodyType);
+    const raw =
+      single.length === 0
+        ? {
+            reason: `it has no media type that can be sent: JSON, a form (${FORM} or ${MULTIPART}), or one text or binary type that is not XML`,
+          }
+        : rawBody(
+            single.map((key) => ({
+              type: key.trim(),
+              schema: read({ key, contentType: key }).schema,
+            })),
+          );
+    if ("reason" in raw) {
+      if (required)
+        throw new UnsupportedConstructError(
+          `the required requestBody cannot be sent: ${raw.reason}`,
+        );
+      warn(`the optional requestBody was ignored: ${raw.reason}`);
+      return undefined;
+    }
+    raw.notes.forEach(warn);
+    return {
+      required,
+      contentType: raw.contentTypes[0] ?? "application/octet-stream",
+      ...(description !== undefined && { description }),
+      schema: raw.schema,
+      raw: { contentTypes: raw.contentTypes },
+    };
+  }
   const readForm = (type: BodyType, { schema, encoding }: Media) =>
     type.contentType === MULTIPART
       ? formBody(schema, encoding, {

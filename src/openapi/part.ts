@@ -38,7 +38,7 @@ export interface MultipartRules {
   readonly resolve: (value: Json) => Json;
 }
 
-const ANNOTATIONS: ReadonlySet<string> = new Set([
+export const ANNOTATIONS: ReadonlySet<string> = new Set([
   "title",
   "description",
   "deprecated",
@@ -418,23 +418,27 @@ export function mergeDeclarations(schema: JsonSchema): JsonSchema {
   return visit(schema);
 }
 
-function fileSchema(
+/**
+ * The schema of the object an agent gives in place of a file, or of a body
+ * that is one text or one file, which has no name.
+ */
+export function contentSchema(
   source: SchemaObject,
   contentTypes: readonly string[],
+  noun: "file" | "body",
 ): JsonSchema {
   const fixed = contentTypes.length === 1 && isPartType(contentTypes[0] ?? "");
   const contentType =
     contentTypes.length === 0
       ? {
           type: "string",
-          description:
-            "The file's media type. Default: application/octet-stream",
+          description: `The ${noun}'s media type. Default: application/octet-stream`,
         }
       : contentTypes.every(isPartType)
         ? { type: "string", enum: contentTypes }
         : {
             type: "string",
-            description: `The file's media type, one of: ${contentTypes.join(", ")}`,
+            description: `The ${noun}'s media type, one of: ${contentTypes.join(", ")}`,
           };
   return {
     type: "object",
@@ -445,24 +449,26 @@ function fileSchema(
       return kept;
     }, {}),
     properties: {
-      filename: {
-        type: "string",
-        minLength: 1,
-        description: "The file's name, without a directory",
-      },
+      ...(noun === "file" && {
+        filename: {
+          type: "string",
+          minLength: 1,
+          description: "The file's name, without a directory",
+        },
+      }),
       content: {
         type: "string",
-        description: "The file's content itself, not a path or a URL",
+        description: `The ${noun}'s content itself, not a path or a URL`,
       },
       encoding: {
         type: "string",
         enum: ["text", "base64"],
-        description: "How content is written; base64 for a binary file",
+        description: `How content is written; base64 for a binary ${noun}`,
       },
       ...(!fixed && { contentType }),
     },
     required: [
-      "filename",
+      ...(noun === "file" ? ["filename"] : []),
       "content",
       "encoding",
       ...(contentTypes.length > 0 && !fixed ? ["contentType"] : []),
@@ -640,7 +646,7 @@ export class PartReader {
       return undefined;
     this.kinds = { ...this.kinds, object: "file", fileTypes };
     this.files++;
-    return fileSchema(schema, fileTypes);
+    return contentSchema(schema, fileTypes, "file");
   }
 
   private visit(

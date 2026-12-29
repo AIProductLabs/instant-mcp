@@ -1,6 +1,7 @@
 # Upload a file
 
-**Goal:** let the agent send a file to an API operation that takes `multipart/form-data`.
+**Goal:** let the agent send a file to an API operation that takes `multipart/form-data`, or a file as
+the whole body.
 
 The example uses Swagger's public sandbox, which needs no key and keeps nothing of value. Do not
 send it anything private.
@@ -61,6 +62,26 @@ http:
   maxUploadBytes: 262144
 ```
 
+## When the file is the whole body
+
+Storage APIs often take the file itself, as `application/octet-stream` or `image/*`, with no form
+around it. Such an operation is allowed in the same way, and the tool's `body` has no field and no
+`filename`:
+
+```json
+{
+  "body": {
+    "content": "iVBORw0KGgo=",
+    "encoding": "base64",
+    "contentType": "image/png"
+  }
+}
+```
+
+`contentType` is there only when the description gives several types or a range. The size limit is the
+same. For an API with no description, write
+[`raw: true`](../configuration.md#a-text-or-binary-body) as the body of the call.
+
 ## Check it worked
 
 Call the tool by hand:
@@ -81,5 +102,6 @@ The API answers with the name and the size it received:
 ## Related
 
 - [Multipart forms and files](../configuration.md#multipart-forms-and-files): every rule
+- [One text or binary body](../configuration.md#one-text-or-binary-body)
 - [Allow a write operation safely](allow-a-write.md)
 - [Fix common errors](fix-common-errors.md)
