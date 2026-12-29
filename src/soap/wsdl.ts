@@ -405,12 +405,20 @@ function readOperations(
       const asked = childOf(operation, WSDL_NS, "input");
       if (asked === undefined)
         throw new Unusable("it has no input: the service sends it");
+      const answers = childOf(operation, WSDL_NS, "output");
+      // WSDL 1.1 (2.4.3) tells the two apart by nothing but this order.
+      if (
+        answers !== undefined &&
+        operation.children.indexOf(answers) < operation.children.indexOf(asked)
+      )
+        throw new Unusable(
+          "its output comes before its input: the service sends the request",
+        );
       const body = schemas.element(
         bodyElement(refer(messages, asked, "message")?.node, input, "input"),
       );
       if (body.kind === "refused")
         throw new Unusable(`${body.name}: ${body.reason}`);
-      const answers = childOf(operation, WSDL_NS, "output");
       const answer =
         answers === undefined
           ? undefined

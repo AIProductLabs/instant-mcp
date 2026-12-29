@@ -247,6 +247,19 @@ describe("an operation that cannot be used", () => {
     ).toContain("no input");
   });
 
+  it("is one where the service asks, which only the order says", () => {
+    const input = '<wsdl:input message="t:In"/>';
+    const output = '<wsdl:output message="t:In"/>';
+    const portType = (content: string) => ({
+      portType: `<wsdl:operation name="Op">${content}</wsdl:operation>`,
+    });
+    expect(ruleOf(portType(output + input))).toContain(
+      "output comes before its input",
+    );
+    expect(read(portType(output + input)).operations).toEqual([]);
+    expect(read(portType(input + output)).operations).toHaveLength(1);
+  });
+
   it("has an action that cannot be put in a header", () => {
     for (const action of ["a&#10;b", "a&quot;b", "caf\u00e9"])
       expect(
