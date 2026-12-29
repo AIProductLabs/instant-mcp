@@ -150,6 +150,21 @@ describe("a single body: what the description gives", () => {
       "format: byte",
       { "image/png": { schema: { allOf: [{ format: "byte" }] } } },
     ],
+    ...(
+      [
+        ["anyOf", { anyOf: [{ type: "string", format: "byte" }] }],
+        ["oneOf beside a file", { oneOf: [FILE, { format: "base64" }] }],
+        [
+          "nested alternatives",
+          { allOf: [{ anyOf: [{ oneOf: [{ contentEncoding: "base64" }] }] }] },
+        ],
+        ["then", { if: {}, then: { format: "byte" } }],
+        ["else", { if: {}, else: { format: "byte" } }],
+      ] as [string, Json][]
+    ).map(([where, schema]): [string, Json] => [
+      `encoded text in ${where}`,
+      { "image/png": { schema } },
+    ]),
   ])("does not guess %s", (_name, content) => {
     const required = load(content);
     expect(required.operations).toEqual([]);

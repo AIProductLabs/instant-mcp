@@ -2,7 +2,8 @@
 // (specs/308-single-body). It has no fields: the agent gives the content
 // itself, as text or base64, and it is sent as it is. The input is untrusted
 // and already inlined (see inlineSchema).
-import { ANNOTATIONS, conjuncts, contentSchema } from "./part.js";
+import { alternatives, ANNOTATIONS, conjuncts, contentSchema } from "./part.js";
+import { isObject } from "./refs.js";
 import type { JsonSchema } from "./types.js";
 
 /** One media type of the body, and what the description says of its content. */
@@ -20,13 +21,21 @@ export interface RawBody {
   readonly notes: readonly string[];
 }
 
-/** Base64 on the wire, by the description. The bytes would be something else. */
+/**
+ * Base64 on the wire, by the description. The bytes would be something else.
+ * One alternative that says so is enough: which of them applies to what the
+ * agent gives is not known.
+ */
 function isEncoded(schema: JsonSchema): boolean {
   return conjuncts(schema).some(
     (part) =>
       Object.hasOwn(part, "contentEncoding") ||
       part["format"] === "byte" ||
-      part["format"] === "base64",
+      part["format"] === "base64" ||
+      alternatives(part).some(isEncoded) ||
+      [part["then"], part["else"]].some(
+        (branch) => isObject(branch) && isEncoded(branch),
+      ),
   );
 }
 

@@ -91,7 +91,8 @@ export function conjuncts(schema: JsonSchema): SchemaObject[] {
 const ALTERNATIVES = ["anyOf", "oneOf"] as const;
 const SCALARS = ["string", "number", "boolean"];
 
-function alternatives(schema: SchemaObject): JsonSchema[] {
+/** What `anyOf` and `oneOf` list. */
+export function alternatives(schema: SchemaObject): JsonSchema[] {
   return ALTERNATIVES.flatMap((key) =>
     Array.isArray(schema[key]) ? (schema[key] as JsonSchema[]) : [],
   );
