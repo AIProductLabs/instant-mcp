@@ -480,6 +480,42 @@ describe("chooseCredentialScheme", () => {
       undefined,
     ],
     [
+      "an alternative that fits the credential of another operation",
+      [[all("auth", "key"), all("token", "key")], [all("token")]],
+      ["token", "key"],
+      undefined,
+    ],
+    [
+      "the same, with the other operation first",
+      [[all("token")], [all("auth", "key"), all("token", "key")]],
+      ["token", "key"],
+      undefined,
+    ],
+    [
+      "an alternative that fits another pair",
+      [[all("auth", "key"), all("token", "key")], [all("token", "id")]],
+      ["token", "key", "id"],
+      undefined,
+    ],
+    [
+      "one of two credentials another operation accepts",
+      [[all("auth", "key")], [all("token"), all("id")]],
+      ["auth", "key", "id"],
+      undefined,
+    ],
+    [
+      "a key in the URL, when nothing else fits",
+      [[all("auth", "key"), all("qId", "qKey")], [all("token")]],
+      ["qId", "qKey", "token"],
+      undefined,
+    ],
+    [
+      "a pair that conflicts with another operation, and one that does not",
+      [[all("auth", "key")], [all("token", "id")], [all("token")]],
+      ["token", "id"],
+      ["auth", "key"],
+    ],
+    [
       "a pair beside HTTP Basic",
       [[all("basic")], [all("id", "key")]],
       undefined,
@@ -501,6 +537,41 @@ describe("chooseCredentialScheme", () => {
   ])("%s", (_name, security, together, missing) => {
     expect(choose(...security)).toMatchObject({ together, missing });
   });
+});
+
+it("gives up on a description made to have too many combinations", () => {
+  const names = Array.from({ length: 24 }, (_, i) => `s${i}`);
+  const doc = {
+    ...api(
+      ...Array.from({ length: 12 }, (_, i) =>
+        names.map((name) => all(name, names[(i * 5 + 7) % 24] ?? "", "key")),
+      ),
+      [all("basic")],
+    ),
+    components: {
+      securitySchemes: {
+        key: KEY,
+        basic: BASIC,
+        ...Object.fromEntries(
+          names.map((name) => [
+            name,
+            { type: "apiKey", in: "header", name: `X-${name}` },
+          ]),
+        ),
+      },
+    },
+  };
+  const started = performance.now();
+  const choice = chooseCredentialScheme(
+    doc as unknown as Json,
+    Array.from({ length: 13 }, (_, i) => ({
+      operationId: `op${i}`,
+      method: "GET",
+      pathTemplate: `/items${i}`,
+    })),
+  );
+  expect(performance.now() - started).toBeLessThan(5000);
+  expect(choice).toMatchObject({ ok: true, unmet: { operation: "op0" } });
 });
 
 describe("where one secret is given", () => {
