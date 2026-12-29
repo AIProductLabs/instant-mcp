@@ -14,6 +14,7 @@ import {
 } from "../openapi/media-type.js";
 import { sameQueryName } from "../openapi/query-name.js";
 import { MAX_DESCRIPTION_LENGTH, sanitizeText } from "../openapi/sanitize.js";
+import { unlistedHeaderProblem } from "./response-header.js";
 import { SECRET_NAME_PATTERN } from "../keychain/types.js";
 import {
   MAX_PATH_LENGTH,
@@ -324,7 +325,40 @@ const fileType = z
   })
   .meta({ minLength: 3, maxLength: 256 });
 
-/** What is returned of one operation's successful results. */
+/** Most entries in `response.headers`. */
+export const MAX_RESPONSE_HEADERS = 20;
+
+const responseHeader = z
+  .string({ error: "must be an HTTP header name" })
+  .regex(HEADER_NAME, { error: "must be a valid HTTP header name" })
+  .max(MAX_HEADER_NAME_LENGTH, { error: "is too long" })
+  .superRefine((value, ctx) => {
+    const problem = unlistedHeaderProblem(value);
+    if (problem !== undefined)
+      ctx.addIssue({ code: "custom", message: problem });
+  });
+
+const responseHeaders = z
+  .array(responseHeader, { error: "must be a list of header names" })
+  .min(1, { error: "must list at least one header" })
+  .max(MAX_RESPONSE_HEADERS, {
+    error: `must list at most ${MAX_RESPONSE_HEADERS} headers`,
+  })
+  .superRefine((names, ctx) => {
+    const seen = new Set<string>();
+    names.forEach((name, index) => {
+      const lower = name.toLowerCase();
+      if (seen.has(lower))
+        ctx.addIssue({
+          code: "custom",
+          path: [index],
+          message: "is given twice; header names do not differ by case",
+        });
+      seen.add(lower);
+    });
+  });
+
+/** What is returned of one operation's results. */
 const operationResponse = z
   .strictObject(
     {
@@ -364,10 +398,15 @@ const operationResponse = z
         .describe(
           "The largest file that files returns, counted as base64, which is a third larger than the file. A larger one is not returned, and never cut. http.maxResponseBytes applies as well. Default: 1048576 (1 MiB).",
         ),
+      headers: responseHeaders
+        .optional()
+        .describe(
+          "Return these headers of a response to the agent, of an error response too: Link, Location, Retry-After, or the header an API puts its cursor in. By default only Content-Type is returned. Nothing in a header is followed. Set-Cookie and headers that carry a credential are refused. Not with api.mcp or api.graphql.",
+        ),
     },
     {
       error:
-        "must be a mapping with select, omit, maxBytes, xmlToJson, files, or maxFileBytes",
+        "must be a mapping with select, omit, maxBytes, xmlToJson, files, maxFileBytes, or headers",
     },
   )
   .superRefine((value, ctx) => {
@@ -800,7 +839,7 @@ const operationPolicy = z
     response: operationResponse.meta({
       title: "operations.<id>.response",
       description:
-        "What is returned of this operation's successful responses: part of a JSON one, an XML one as JSON (xmlToJson), a file (files). Error responses and other text are returned as they are.",
+        "What is returned of this operation's successful responses: part of a JSON one, an XML one as JSON (xmlToJson), a file (files). Error responses and other text are returned as they are. headers adds response headers, for errors too.",
     }),
     access: z
       .enum(OPERATION_ACCESS, { error: "must be read or write" })
@@ -846,7 +885,8 @@ const operationPolicy = z
         response.omit !== undefined ||
         response.maxBytes !== undefined ||
         response.xmlToJson === true ||
-        response.files !== undefined);
+        response.files !== undefined ||
+        response.headers !== undefined);
     return {
       allowWrite: v?.allowWrite ?? false,
       ...(v?.access !== undefined && { access: v.access }),
@@ -865,6 +905,7 @@ const operationPolicy = z
           ...(response.maxFileBytes !== undefined && {
             maxFileBytes: response.maxFileBytes,
           }),
+          ...(response.headers !== undefined && { headers: response.headers }),
         },
       }),
     };

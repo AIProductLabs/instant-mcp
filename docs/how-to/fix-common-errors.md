@@ -75,6 +75,9 @@ These follow `Invalid configuration in <file>:`, one per line, each starting wit
 | `operations.<id>.response.files: is not used with api.mcp: ...` (also `api.graphql`) | Remove `files`. Only an HTTP API's files are returned. |
 | `operations.<id>.response.files[0]: is a type of text, ...`, `must not be */*: ...`, `must be one media type without parameters, ...` | Text needs no entry. List types such as `application/pdf`, or a range such as `image/*`. |
 | `operations.<id>.response.maxFileBytes: is used only with files` | Add `files`, or remove `maxFileBytes`. |
+| `operations.<id>.response.headers[0]: must not be a header that carries a credential or a cookie`, `must not be the header named by credentials.header, ...` | Remove the header. It is never given to an agent. |
+| `operations.<id>.response.headers[0]: is always returned, so it is not listed` | Remove `Content-Type`. |
+| `operations.<id>.response.headers: is not used with api.mcp: ...` (also `api.graphql`) | Remove `headers`. Only an HTTP API's headers are returned. |
 | `credentials.env: is required, unless keychain is given` | `credentials` names where the secret comes from: add `env`, or `keychain` for an entry in the operating system's keychain. |
 | `credentials: must have env or keychain, not both` | Keep one. The secret comes from one place. |
 | `credentials.keychain: must be <service>/<account>: ...` | The name of a keychain entry, such as `instant-mcp/github`, not the token: [Keep an API token in the keychain](keep-a-token-in-the-keychain.md). |

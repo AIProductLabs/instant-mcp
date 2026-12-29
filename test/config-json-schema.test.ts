@@ -380,6 +380,9 @@ describe("the schema and the loader agree", () => {
     "files that is not a list": base({
       operations: { listPets: { response: { files: "image/png" } } },
     }),
+    "a response header that is not a name": base({
+      operations: { listPets: { response: { headers: ["a b"] } } },
+    }),
     "no operation selected": base({ operations: {} }),
     "operations as a list": base({ operations: ["listPets"] }),
     "an empty operationId": base({ operations: { "": null } }),
@@ -630,6 +633,23 @@ describe("the schema and the loader agree", () => {
     }),
     "maxFileBytes without files": base({
       operations: { listPets: { response: { maxFileBytes: 10 } } },
+    }),
+    "Set-Cookie in headers": base({
+      operations: { listPets: { response: { headers: ["Set-Cookie"] } } },
+    }),
+    "headers with an MCP server": base({
+      api: {
+        mcp: {
+          url: "https://mcp.example.com/mcp",
+          tools: "./tools.json",
+          sha256: "a".repeat(64),
+        },
+      },
+      operations: { search: { response: { headers: ["Link"] } } },
+    }),
+    "the header of the credential in headers": base({
+      credentials: { type: "header", header: "X-Mine", env: "KEY" },
+      operations: { listPets: { response: { headers: ["x-mine"] } } },
     }),
     "files with an MCP server": base({
       api: {

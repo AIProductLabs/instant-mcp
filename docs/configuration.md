@@ -98,6 +98,7 @@ store:
 | `operations.<id>.response.xmlToJson` | no | `true` turns a successful XML answer into JSON, before `select`, `omit` and `maxBytes`. Default `false`: XML is returned as text. Not with `api.mcp` or `api.graphql`. See [An XML answer as JSON](#an-xml-answer-as-json). |
 | `operations.<id>.response.files` | no | List of media types (`application/pdf`) and ranges (`image/*`) that are returned to the agent as a file. Default: none, and a file is replaced with a line that gives its size. At most 50. Not with `api.mcp` or `api.graphql`. See [A file as the answer](#a-file-as-the-answer). |
 | `operations.<id>.response.maxFileBytes` | no | The largest file that `files` returns, counted as base64. Integer from 1 to 104857600. Default 1048576 (1 MiB). Only with `files`. |
+| `operations.<id>.response.headers` | no | List of response headers to return to the agent, of an error response too. Default: none, and only `Content-Type` is returned. At most 20. Not `Set-Cookie` or a header that carries a credential. Not with `api.mcp` or `api.graphql`. See [Response headers](#response-headers). |
 | `operations.<id>.request.method` | with `request` | `GET`, `HEAD`, `POST`, `PUT`, `PATCH` or `DELETE`. Every method except `GET` and `HEAD` is a write and needs `allowWrite: true`. See [A call described by hand](#a-call-described-by-hand), also for the rows below. |
 | `operations.<id>.request.path` | with `request` | The path under `api.baseUrl`, starting with one `/`. `{name}` is an input. No host, query, fragment, or `.` or `..` segment. |
 | `operations.<id>.request.query` | no | Map of query parameters sent with the call. |
@@ -608,7 +609,7 @@ operations:
 
 **What is shaped.** Only a response with a 2xx status, a `Content-Type` of `application/json` or one ending in `+json`, and a body. It is shaped after `http.maxResponseBytes` and after the credential is redacted, and the result is redacted again.
 
-- An error response (any other status) is returned as the API sent it.
+- An error response (any other status) is returned as the API sent it. Only [`headers`](#response-headers) applies to it.
 - A response that is not JSON passes through unchanged, except an XML one with [`xmlToJson`](#an-xml-answer-as-json). One that is not text is left out, unless [`files`](#a-file-as-the-answer) lists its type.
 - A body that does not parse as JSON, which includes one cut off by `http.maxResponseBytes`, keeps all its fields; `maxBytes` still applies, and the result says the body was not shaped.
 - Numbers are written back as the API wrote them, so a 64-bit id or `1.10` is not rounded. Other values are written without the API's whitespace.
@@ -682,6 +683,26 @@ operations:
 - **The log** has the size of the file as `responseBytes` and its size as base64 as `returnedBytes`.
 - An error response is handled as without the option.
 - **With a [Google Discovery document](#google-discovery-documents)**, a method that can download has an argument `alt` when `files` is set: `media` answers with the content of the file. A text file is then returned as text.
+
+### Response headers
+
+Of a response's headers the agent is given the `Content-Type`. `response.headers` lists others to return, such as the one that names the next page. [Let the agent read the next page](how-to/follow-pages.md) is the guide.
+
+```yaml
+operations:
+  listItems:
+    response:
+      headers:
+        - Link
+        - Retry-After
+```
+
+- **Each is a line under the `Content-Type`**, with the name as you wrote it. Upper and lower case do not matter. A header the response does not have gets no line.
+- **Errors have them too**, unlike the rest of `response`: `Retry-After` comes with a 429 or a 503.
+- **Nothing in a header is followed.** `Link` is returned as the API sent it. For the next page the agent calls an operation again, with the arguments it reads there, and they are checked as for any call.
+- **A value is untrusted.** It is cut to one line without hidden characters and to 4096 characters, where a longer one ends in `…`. The credential is redacted.
+- **Refused when the configuration is loaded:** `Set-Cookie` and other cookie headers, `Authorization` and other headers whose name says that they carry a credential (`X-Api-Key`, `X-Auth-Token`), and the header that `credentials.header` names. A secret in a header with another name is not recognised: do not list it.
+- The log does not have the headers.
 
 Values are never transformed, renamed, or summarized, and results of several calls are never joined. `serve --api`, `serve` from the environment, and `env --config` have no way to state a `response` section; it needs a configuration file.
 

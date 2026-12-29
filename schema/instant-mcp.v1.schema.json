@@ -232,7 +232,7 @@
               },
               "response": {
                 "title": "operations.<id>.response",
-                "description": "What is returned of this operation's successful responses: part of a JSON one, an XML one as JSON (xmlToJson), a file (files). Error responses and other text are returned as they are.",
+                "description": "What is returned of this operation's successful responses: part of a JSON one, an XML one as JSON (xmlToJson), a file (files). Error responses and other text are returned as they are. headers adds response headers, for errors too.",
                 "type": "object",
                 "properties": {
                   "select": {
@@ -283,6 +283,17 @@
                     "type": "integer",
                     "exclusiveMinimum": 0,
                     "maximum": 104857600
+                  },
+                  "headers": {
+                    "description": "Return these headers of a response to the agent, of an error response too: Link, Location, Retry-After, or the header an API puts its cursor in. By default only Content-Type is returned. Nothing in a header is followed. Set-Cookie and headers that carry a credential are refused. Not with api.mcp or api.graphql.",
+                    "minItems": 1,
+                    "maxItems": 20,
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "maxLength": 128,
+                      "pattern": "^[!#$%&'*+.^_`|~0-9A-Za-z-]+$"
+                    }
                   }
                 },
                 "additionalProperties": false
