@@ -58,6 +58,8 @@ export interface ElementPart extends Occurs {
   readonly doc?: string;
   /** Rules of the schema that nothing checks. */
   readonly rules: readonly string[];
+  /** What those rules say, with names in place of prefixes. For `refresh`. */
+  readonly constraints: readonly string[];
   /** The head of a substitution group, which is offered as itself. */
   readonly head: boolean;
   readonly type: () => TypeModel;
@@ -203,7 +205,7 @@ function occursOf(node: XmlNode): Occurs | undefined {
   const read = (value: string | undefined) =>
     value === undefined
       ? 1
-      : /^\s*\d{1,9}\s*$/.test(value)
+      : /^\s*\+?\d{1,15}\s*$/.test(value)
         ? Number(value)
         : NaN;
   const min = read(node.attributes.get("minOccurs"));
@@ -212,6 +214,40 @@ function occursOf(node: XmlNode): Occurs | undefined {
       ? Infinity
       : read(node.attributes.get("maxOccurs"));
   return min <= max ? { min, max } : undefined;
+}
+
+/** A name an attribute holds, with its namespace in place of the prefix. */
+function nameIn(node: XmlNode, value: string): string {
+  const name = resolveQName(node, value);
+  return name === undefined ? value : keyOf(name);
+}
+
+/** An XPath of a rule, the same for every way to write its names. */
+const pathIn = (node: XmlNode): string =>
+  (node.attributes.get("xpath") ?? "")
+    .split(/([\s/|@]+)/)
+    .map((part) => {
+      const step = part
+        .replace(/\s+/g, "")
+        .replace(/^child::/, "")
+        .replace(/^attribute::/, "@");
+      const at = step.startsWith("@") ? "@" : "";
+      const name = step.slice(at.length);
+      // Without a prefix a name in an XPath has no namespace.
+      return name.includes(":") ? at + nameIn(node, name) : step;
+    })
+    .join("");
+
+/** What an `xs:key`, `xs:keyref` or `xs:unique` says. */
+function constraintOf(node: XmlNode): string {
+  const refer = node.attributes.get("refer");
+  const paths = (local: string) => childrenOf(node, XSD_NS, local).map(pathIn);
+  return JSON.stringify([
+    node.local,
+    refer === undefined ? null : nameIn(node, refer),
+    paths("selector"),
+    paths("field"),
+  ]);
 }
 
 /** How many elements and groups a particle has, each counted where it is used. */
@@ -477,16 +513,18 @@ export class Schemas {
     if (isTrue(node.attributes.get("abstract")))
       return refused(name, "it is an abstract element");
     const rules: string[] = [];
+    const constraints: string[] = [];
     let inline: XmlNode | undefined;
     for (const child of node.children) {
       if (child.ns !== XSD_NS || child.local === "annotation") continue;
       if (child.local === "complexType" || child.local === "simpleType")
         inline = child;
-      else if (["key", "keyref", "unique"].includes(child.local))
+      else if (["key", "keyref", "unique"].includes(child.local)) {
         rules.push(
           `The schema has the rule xs:${child.local} ${quote(child.attributes.get("name") ?? "")} for it, which is not checked before the call.`,
         );
-      else
+        constraints.push(constraintOf(child));
+      } else
         return refused(
           name,
           `it has xs:${child.local}, which is not supported`,
@@ -507,6 +545,7 @@ export class Schemas {
       ...(byDefault !== undefined && { default: byDefault }),
       ...(docText !== undefined && { doc: docText }),
       rules,
+      constraints,
       head,
       type,
     };
@@ -733,7 +772,8 @@ export class Schemas {
           text = {
             ...narrowed,
             facets: { ...text.facets, ...narrowed.facets },
-            patterns: [...text.patterns, ...narrowed.patterns],
+            // Once each: its type can be made from this very text.
+            patterns: [...new Set([...text.patterns, ...narrowed.patterns])],
             ...(narrowed.values === undefined &&
               text.values !== undefined && { values: text.values }),
           };

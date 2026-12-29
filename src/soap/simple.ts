@@ -241,9 +241,13 @@ export function restrict(
     else if (name === "pattern") patterns.push(value);
     else if (name === "whiteSpace") collapse ||= value === "collapse";
     else if ((COUNTS as readonly string[]).includes(name)) {
-      if (!/^\s*\+?\d{1,9}\s*$/.test(value))
+      if (!/^\s*\+?\d{1,15}\s*$/.test(value))
         return { refused: `an xs:${name} that is not a number` };
-      next[name] = Number(value);
+      // A whole number stays one, whatever a type made from it says.
+      next[name] =
+        name === "fractionDigits" && base.facets.fractionDigits === 0
+          ? 0
+          : Number(value);
     } else if ((BOUNDS as readonly string[]).includes(name)) {
       const bound = value.trim();
       const { family } = base;
@@ -448,7 +452,13 @@ export function limitText(type: SimpleType): string[] {
       "Spaces at the ends, and all but one between words, do not count for the length.",
     );
   if (item === undefined && facets.totalDigits !== undefined)
-    lines.push(`At most ${facets.totalDigits} digits.`);
+    lines.push(
+      `At most ${facets.totalDigits} digits${
+        family === "digits" && facets.fractionDigits !== 0
+          ? ", with the zeros right after the decimal point"
+          : ""
+      }.`,
+    );
   if (item === undefined && (facets.fractionDigits ?? 0) > 0)
     lines.push(
       `At most ${facets.fractionDigits} digits after the decimal point.`,
@@ -510,6 +520,8 @@ function digitProblem(
     return "must be a whole number";
   if (fractionDigits !== undefined && digits.fraction.length > fractionDigits)
     return `has more than ${fractionDigits} digits after the decimal point`;
+  // XSD's own rule is i / 10^n with |i| < 10^totalDigits and n <= totalDigits:
+  // the zeros of 0.00123 count, and it has five digits.
   if (
     totalDigits !== undefined &&
     digits.whole.length + digits.fraction.length > totalDigits
@@ -535,14 +547,19 @@ function digitProblem(
 
 function byteProblem(type: SimpleType, value: string): string | undefined {
   const { facets, family } = type;
-  const written = value.replace(/[ \t\r\n]/g, "");
   let bytes: number;
   if (family === "hex") {
+    const written = collapsed(value);
     if (!/^(?:[0-9a-fA-F]{2})*$/.test(written))
-      return "must be pairs of hexadecimal digits";
+      return "must be pairs of hexadecimal digits, with no space in it";
     bytes = written.length / 2;
   } else {
-    if (written.length % 4 !== 0 || !/^[A-Za-z0-9+/]*={0,2}$/.test(written))
+    const written = value.replace(/[ \t\r\n]/g, "");
+    // The bits that a last character has too many are zero.
+    if (
+      written.length % 4 !== 0 ||
+      !/^[A-Za-z0-9+/]*(?:[AEIMQUYcgkosw048]=|[AQgw]==)?$/.test(written)
+    )
       return "must be Base64";
     bytes = (written.length / 4) * 3 - (/=*$/.exec(written)?.[0].length ?? 0);
   }
@@ -568,13 +585,15 @@ export function limitProblem(
 ): string | undefined {
   const { item, family, facets, builtin } = type;
   if (item !== undefined) {
+    // Spaces divide the items of a list, so none has any, whatever its type.
+    const inList = { ...item, collapse: true };
     for (const member of Array.isArray(value) ? value : []) {
       if (
         typeof member === "string" &&
         !/^[^ \t\r\n]+$/.test(collapsed(member))
       )
         return "has an item that is empty or has a space in it";
-      const problem = limitProblem(item, member);
+      const problem = limitProblem(inList, member);
       if (problem !== undefined) return problem;
     }
     return undefined;
@@ -587,7 +606,7 @@ export function limitProblem(
   }
   if (family === "digits")
     return typeof value === "string"
-      ? digitProblem(facets, value.trim(), builtin !== "decimal")
+      ? digitProblem(facets, collapsed(value), builtin !== "decimal")
       : "must be a number written as text";
   if (family === "integer" && facets.totalDigits !== undefined)
     return digitProblem({ totalDigits: facets.totalDigits }, String(value));

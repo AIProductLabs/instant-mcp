@@ -81,7 +81,8 @@ says what this step decides where the design was open, and what it leaves to the
 ### What `refresh` compares
 
 The element of the request and of the answer, with its types, names, namespaces, order, occurrence, limits
-and defaults. Not the words, not the names of types, and not the prefixes. A new required field is named by its
+and defaults, and what each `key`, `keyref` and `unique` says. Not the words, not the names of types, and not the
+prefixes. Nor the order of attributes, of allowed values and of the parts of an `xs:all`. A new required field is named by its
 path, with `[]` after a list.
 
 ## What is left to the calls

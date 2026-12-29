@@ -1500,6 +1500,29 @@ describe("limits on a value", () => {
       ["12.34", "0012.3400", "-1234"],
       ["123.45", "12345"],
     ],
+    // XSD: i / 10^n with |i| < 1000 and n <= 3. So 0.00123 has five digits,
+    // as libxml2 has it too.
+    [
+      "totalDigits of a small fraction",
+      "decimal",
+      '<xs:totalDigits value="3"/>',
+      ["0.123", ".123", "0.001", "0.1230", "0", "100"],
+      ["0.00123", "0.0123", "0.0001", "1230"],
+    ],
+    [
+      "fractionDigits on a whole number, which stays one",
+      "integer",
+      '<xs:fractionDigits value="2"/>',
+      ["5"],
+      ["1.5", "5.0"],
+    ],
+    [
+      "a number with spaces around it, of the four XML has",
+      "decimal",
+      "",
+      [" 5\t"],
+      ["\u00a05", "5 5"],
+    ],
     [
       "fractionDigits",
       "decimal",
@@ -1523,6 +1546,15 @@ describe("limits on a value", () => {
       ["AAAA", "AA==", "", "AA AA"],
       ["AAAAAA==", "AAA", "????"],
     ],
+    // The bits left over in the last character are zero.
+    [
+      "the end of base64",
+      "base64Binary",
+      "",
+      ["AQ==", "AAE="],
+      ["AB==", "AAB="],
+    ],
+    ["spaces in hex", "hexBinary", "", [" 00ff "], ["00 ff"]],
     [
       "bytes of hex",
       "hexBinary",
@@ -1611,6 +1643,42 @@ describe("limits on a value", () => {
       ["token", ""],
     ] as const)
       expect(made(base, facets)).not.toHaveProperty("description");
+  });
+
+  it("takes a limit of ten digits, as some tools write for none", () => {
+    const max = "2147483647";
+    expect(limited("string", `<xs:maxLength value="${max}"/>`).facets).toEqual({
+      maxLength: Number(max),
+    });
+    expect(
+      input(seq(el("a", "xs:string", `minOccurs="0" maxOccurs="${max}"`)))
+        .properties["a"],
+    ).toMatchObject({ type: "array", maxItems: Number(max) });
+  });
+
+  it("counts an item of a list of strings without the spaces around it", () => {
+    const item = limited("string", '<xs:minLength value="3"/>');
+    expect(limitProblem(item, " a ")).toBeUndefined();
+    const list = { ...item, item };
+    expect(limitProblem(list, ["abc"])).toBeUndefined();
+    expect(limitProblem(list, [" a "])).toContain("at least 3");
+  });
+
+  it("says that the zeros of a small fraction count", () => {
+    const said = (base: string) =>
+      input(
+        seq(
+          el("a", "t:T"),
+          `<xs:simpleType name="T"><xs:restriction base="xs:${base}"><xs:totalDigits value="3"/></xs:restriction></xs:simpleType>`,
+        ),
+      ).properties["a"];
+    expect(said("decimal")).toMatchObject({
+      description:
+        "A decimal number, written as text.\nAt most 3 digits, with the zeros right after the decimal point.",
+    });
+    expect(said("integer")).toMatchObject({
+      description: "A whole number, written as text.\nAt most 3 digits.",
+    });
   });
 
   it("refuses an item of a list that would be none or several", () => {

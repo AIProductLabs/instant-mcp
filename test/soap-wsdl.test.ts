@@ -491,6 +491,57 @@ describe("what changed", () => {
       ).toMatchObject([{ inputChanged: true, newRequired: [] }]);
   });
 
+  it("sees what a rule says, and not how it is written", () => {
+    const by = (rule: string) => of(a.replace("/>", `>${rule}</xs:element>`));
+    const key = (selector: string, field: string, more = "") =>
+      `<xs:key name="K" ${more}><xs:selector xpath="${selector}"/><xs:field xpath="${field}"/></xs:key>`;
+    const ref = (refer: string) =>
+      `<xs:keyref name="R" refer="${refer}"><xs:selector xpath="t:c"/><xs:field xpath="@id"/></xs:keyref>`;
+    const before = by(key("t:b", "@id"));
+    const changed = (x: typeof before, y: typeof before) =>
+      compareServices(x, y, new Set(["Op"])).operations.length > 0;
+    for (const same of [
+      key("child::t:b", "attribute::id"),
+      key(" t:b ", "@id"),
+      key("q:b", "@id", 'xmlns:q="urn:t"'),
+    ])
+      expect(changed(before, by(same)), same).toBe(false);
+    for (const other of [
+      key("t:b", "@code"),
+      key("t:c", "@id"),
+      key(".//t:b", "@id"),
+      key("u:b", "@id"),
+      key("b", "@id"),
+      key("t:b|t:c", "@id"),
+      key("t:b", "@id").replace("</xs:key>", '<xs:field xpath="@x"/></xs:key>'),
+      key("t:b", "@id").replaceAll("xs:key", "xs:unique"),
+    ])
+      expect(changed(before, by(other)), other).toBe(true);
+    expect(changed(by(ref("t:K")), by(ref("t:L")))).toBe(true);
+    expect(changed(by(ref("t:K")), by(ref("t:K")))).toBe(false);
+  });
+
+  it("is nothing for another order where order says nothing", () => {
+    const type = (values: string[], attributes: string[], all: string[]) =>
+      read({
+        schemas: schema(
+          `<xs:element name="Op"><xs:complexType><xs:all>${all.map((n) => `<xs:element name="${n}" type="t:${n}"/>`).join("")}</xs:all>${attributes.map((n) => `<xs:attribute name="${n}" type="t:x"/>`).join("")}</xs:complexType></xs:element><xs:simpleType name="x"><xs:restriction base="xs:string">${values.map((v) => `<xs:enumeration value="${v}"/>`).join("")}</xs:restriction></xs:simpleType><xs:simpleType name="y"><xs:restriction base="xs:int"/></xs:simpleType>`,
+        ),
+      });
+    const one = type(["1", "2"], ["m", "n"], ["x", "y"]);
+    const two = type(["2", "1"], ["n", "m"], ["y", "x"]);
+    expect(compareServices(one, two, new Set(["Op"])).operations).toEqual([]);
+    const three = type(["2", "3"], ["n", "m"], ["y", "x"]);
+    expect(
+      compareServices(one, three, new Set(["Op"])).operations,
+    ).toHaveLength(1);
+    // In a sequence the order is part of the message.
+    const b = a.replace('"a"', '"b"');
+    expect(
+      compareServices(of(a + b), of(b + a), new Set(["Op"])).operations,
+    ).toHaveLength(1);
+  });
+
   it("names new required input, also inside a list", () => {
     const now = of(
       `${a}<xs:element name="b" maxOccurs="9"><xs:complexType><xs:sequence><xs:element name="c" type="xs:int"/><xs:element name="d" type="xs:int" minOccurs="0"/></xs:sequence></xs:complexType></xs:element>`,

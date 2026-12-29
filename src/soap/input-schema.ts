@@ -3,7 +3,7 @@
 // element the input leaves out. A part with no safe form is left out where it
 // may be, and makes the operation unusable where it may not.
 import { createHash } from "node:crypto";
-import { canonicalJson } from "../openapi/canonical.js";
+import { byText, canonicalJson } from "../openapi/canonical.js";
 import { sanitizeText } from "../openapi/sanitize.js";
 import type { JsonSchema, SoapInputSchema } from "../openapi/types.js";
 import {
@@ -11,6 +11,7 @@ import {
   type AttributePart,
   type ComplexType,
   type ElementPart,
+  type GroupPart,
   type Particle,
   type RefusedPart,
   type TypeModel,
@@ -775,13 +776,17 @@ export class Shapes {
     return made;
   }
 
-  /** The same for a list, which types made from one another share. */
+  /**
+   * The same for a list, which types made from one another share. The order
+   * says nothing in any of them: values, patterns that all hold, and rules.
+   */
   #list(list: readonly string[] | undefined): string | null {
     if (list === undefined) return null;
     const known = this.#lists.get(list);
     if (known !== undefined) return known;
     const hash = createHash("sha256");
-    for (const text of list) hash.update(JSON.stringify(text)).update("\n");
+    for (const text of [...new Set(list)].sort())
+      hash.update(JSON.stringify(text)).update("\n");
     const made = list.length === 0 ? "" : `sha256:${hash.digest("hex")}`;
     this.#lists.set(list, made);
     return made;
@@ -793,7 +798,7 @@ export class Shapes {
       return [
         part.order,
         ...occurs,
-        part.items.map((item) => this.#particle(item, numberOf)),
+        inOrder(part).map((item) => this.#particle(item, numberOf)),
       ];
     if (part.kind === "refused")
       return [
@@ -810,6 +815,7 @@ export class Shapes {
       this.#text(part.fixed),
       this.#text(part.default),
       this.#list(part.rules),
+      this.#list(part.constraints),
       numberOf(part.type()),
     ];
   }
@@ -839,18 +845,33 @@ export class Shapes {
         ? null
         : this.#particle(type.content, numberOf),
       type.text === undefined ? null : this.#simple(type.text),
-      type.attributes.map((a) => [
-        this.#text(a.name),
-        this.#text(a.ns),
-        a.required,
-        this.#text(a.fixed),
-        this.#text(a.default),
-        this.#text(a.refused),
-        a.type === undefined ? null : this.#simple(a.type),
-      ]),
+      [...type.attributes]
+        .sort(byName)
+        .map((a) => [
+          this.#text(a.name),
+          this.#text(a.ns),
+          a.required,
+          this.#text(a.fixed),
+          this.#text(a.default),
+          this.#text(a.refused),
+          a.type === undefined ? null : this.#simple(a.type),
+        ]),
     ];
   }
 }
+
+const byName = (
+  a: { readonly name: string; readonly ns?: string },
+  b: { readonly name: string; readonly ns?: string },
+) => byText(a.name, b.name) || byText(a.ns ?? "", b.ns ?? "");
+
+/** The parts of a group. An `xs:all` can be given in any order. */
+const inOrder = ({ order, items }: GroupPart): readonly Particle[] =>
+  order === "all"
+    ? [...items].sort((a, b) =>
+        a.kind === "group" || b.kind === "group" ? 0 : byName(a, b),
+      )
+    : items;
 
 const sha256 = (text: string) =>
   `sha256:${createHash("sha256").update(text).digest("hex")}`;
