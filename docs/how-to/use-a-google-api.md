@@ -183,17 +183,15 @@ with `GOOGLE_ACCESS_TOKEN` in its `env`.
 ## Methods that cannot be used yet
 
 `validate` names each method it skips, with a warning, and listing one in `operations` is an
-error. On 2026-12-14:
+error. On 2026-12-29:
 
 | API | Methods skipped | Why |
 | --- | --- | --- |
-| Gmail v1 | `gmail.users.messages.send`, `.insert`, `.import`; `gmail.users.drafts.create`, `.update`, `.send` | The request body (`MessagePart`) contains itself. Recursive request schemas are not supported. |
-| Docs v1 | `docs.documents.create` | The same, with `StructuralElement`. |
-| Sheets v4 | `sheets.spreadsheets.batchUpdate`, `sheets.spreadsheets.create` | The request body expands to more than 10,000 schema nodes. |
+| Docs v1 | `docs.documents.create` | The request body expands to more than 10,000 schema nodes. |
+| Sheets v4 | `sheets.spreadsheets.batchUpdate`, `sheets.spreadsheets.create` | The same. |
 
-So an agent can read mail, labels and drafts through Gmail, but cannot send or draft one, and can
-read a spreadsheet but not change its cells' format or create one (`values.update` and
-`values.append` work). Calendar (38 methods), Drive (64), People (24) and Tasks (14) convert
+So an agent can read a spreadsheet but not change its cells' format or create one
+(`values.update` and `values.append` work). Gmail (79 methods), Calendar (38), Drive (64), People (24) and Tasks (14) convert
 completely.
 
 Also skipped: a method whose path variable spans segments and that has no `flatPath`, and a
@@ -208,7 +206,8 @@ listed, but nothing receives what Google sends).
 | What | With | When | Result |
 | --- | --- | --- | --- |
 | `init` and `refresh` for Calendar | Google's Discovery document | 2026-12-14 | The output in step 2; `refresh`: `No change` |
-| `init` and `validate` for Gmail, Sheets and Docs | Google's Discovery documents | 2026-12-14 | The skipped methods in the table above |
+| `init` and `validate` for Gmail, Sheets and Docs | Google's Discovery documents | 2026-12-14 | Sheets and Docs: the skipped methods in the table above |
+| Loading Gmail, Sheets and Docs again, for the table above | Google's Discovery documents | 2026-12-29 | Gmail: all 79 methods, `gmail.users.messages.send` among them. No message was sent |
 | `calendar.events.list` with a made-up access token | `www.googleapis.com/calendar/v3` | 2026-12-14 | Google answered `401 UNAUTHENTICATED`, as shown in step 4 |
 | `calendar.events.list` with a made-up key in `x-goog-api-key` | The same | 2026-12-14 | Google answered `400 API key not valid` |
 

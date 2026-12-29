@@ -351,6 +351,14 @@ you expect to work; if those are refused too, correct the description file.
 
 A path value containing `/`, `\`, or `..` is always refused, whatever the schema says.
 
+Where a tool's schema [contains itself](../configuration.md#schemas-that-contain-themselves), such as
+a filter inside a filter, the arguments have a limit. Send less, or in several calls:
+
+```text
+Error (invalid-arguments): invalid arguments: they nest deeper than 64 levels
+Error (invalid-arguments): invalid arguments: they take too many steps to check; send fewer or less deeply nested values
+```
+
 For an API that takes a form, these are refused too, because a form cannot carry the value or the
 API would read another one ([Request bodies](../configuration.md#request-bodies)):
 

@@ -547,6 +547,16 @@ body:
 - **`contentType`** is sent as written and can have parameters. The body is always UTF-8, so another `charset` is refused. For a service that takes `text/xml`, write `text/xml; charset=utf-8`: some older ones read another character set without it.
 - **The answer** is returned as text, and `response.select` and `response.omit` do not apply to it, unless [`response.xmlToJson`](#an-xml-answer-as-json) turns it into JSON.
 
+### Schemas that contain themselves
+
+A filter with conditions inside conditions, a tree of folders or comments, and the message of Gmail's `messages.send` have a schema that refers to itself. Such a schema is written once in `$defs` at the root of the tool's input schema, and a local `$ref` (`#/$defs/Folder`) stands wherever it is used again. The first level is written out as well, so a client that does not follow references still shows the fields. Every other schema is inlined.
+
+- **Clients.** Claude Code takes such a tool and fills in nested values (tested with 2.1.358). An API that compiles a tool's schema to enforce it can refuse one: the Claude API does so for strict tools. If a client refuses the tool, take the operation out of `operations`.
+- **Size.** Each definition counts once toward the limit of 10,000 nodes for one schema. An operation over it is skipped with a warning.
+- **Arguments** of such a tool may nest at most 64 levels deep, and a call that takes too many steps to check is refused. Both are `invalid-arguments`, and nothing is sent.
+- **In a form**, a field of a `multipart/form-data` body can hold such a value, as JSON. A URL-encoded form has no way to write one: an optional field is left out, and an operation that requires it is skipped.
+- **A schema that is only itself**, such as `A: { allOf: [A] }`, describes nothing. The operation is skipped with a warning.
+
 ### Operations without an operationId
 
 `operationId` is optional in OpenAPI. An operation that has none gets an id made from its method and path, and is used like any other: the configuration can name it, and a write still needs `allowWrite: true`. `instant-mcp operations` lists the ids and marks these "made id" (`"madeId": true` with `--json`).
@@ -923,7 +933,7 @@ instant-mcp init 'https://www.googleapis.com/discovery/v1/apis/calendar/v3/rest'
 | A `{+name}` path variable | The method's `flatPath`, with one string argument per segment: `v1/projects/{projectsId}/topics/{topicsId}`. The tool takes ids, not the full resource name, and refuses a value with a `/`, as for any path value. The last argument's description gives the original one and its pattern. |
 | `parameters` | Path and query parameters. `repeated: true` is an array, sent as the name repeated once per value. A pattern is shown in the description, not enforced. |
 | `request`, `response` | The JSON request body; the documented response. |
-| `schemas` | Schemas, inlined as for OpenAPI 3. `type: any` accepts any value. `default`, `minimum` and `maximum`, which Discovery writes as text, take the schema's type; a 64-bit integer stays a string. `annotations.required` is added to the description, not enforced. `enumDescriptions` are left out. |
+| `schemas` | Schemas, inlined as for OpenAPI 3; one that [contains itself](#schemas-that-contain-themselves) is referred to. `type: any` accepts any value. `default`, `minimum` and `maximum`, which Discovery writes as text, take the schema's type; a 64-bit integer stays a string. `annotations.required` is added to the description, not enforced. `enumDescriptions` are left out. |
 | Resources, nested to any depth | Tags (`projects.topics`), which `init --tag` selects by. |
 | `scopes` | An OAuth 2.0 requirement, so `init` proposes a bearer token. Getting the token is up to you: see [Use a Google API](how-to/use-a-google-api.md#3-get-an-access-token). |
 | `deprecated` | Deprecated. |
@@ -935,7 +945,7 @@ Parameters that apply to the whole API: `fields` is offered on every method as a
 What cannot be sent is not guessed. Each method below is skipped with a warning that names its id, and listing one in `operations` is an error:
 
 - **A `{+name}` path with no `flatPath`**, or a `flatPath` that has a `{+name}` variable itself.
-- **A recursive request schema**, such as Gmail's `MessagePart` in `messages.send`, or one over the schema size limit, such as Sheets' `spreadsheets.batchUpdate`.
+- **A request schema over the size limit**, such as Sheets' `spreadsheets.batchUpdate`.
 - **A reference to a schema the document does not define**, a path variable with no parameter, a parameter outside the path and the query, or two methods with the same method and path.
 
 Not supported: media upload (a method that supports it is called with its JSON metadata only), batch requests and push subscriptions. Media download (`alt=media`) is offered where [`response.files`](#a-file-as-the-answer) is set.

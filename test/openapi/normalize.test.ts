@@ -631,38 +631,6 @@ describe("normalizeOpenApiDocument: $ref handling", () => {
     });
   });
 
-  it("rejects recursive schemas", () => {
-    const api = normalizeOpenApiDocument(
-      doc(
-        {
-          "/a": {
-            post: op("a", {
-              requestBody: {
-                content: {
-                  "application/json": {
-                    schema: { $ref: "#/components/schemas/Node" },
-                  },
-                },
-              },
-            }),
-          },
-        },
-        {
-          components: {
-            schemas: {
-              Node: {
-                type: "object",
-                properties: { next: { $ref: "#/components/schemas/Node" } },
-              },
-            },
-          },
-        },
-      ),
-    );
-    expect(api.operations).toEqual([]);
-    expect(api.warnings[0]?.message).toMatch(/recursive schema/);
-  });
-
   it("rejects circular reference-object chains", () => {
     const api = normalizeOpenApiDocument(
       doc(

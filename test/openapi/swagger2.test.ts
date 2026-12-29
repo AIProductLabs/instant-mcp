@@ -548,7 +548,7 @@ describe("Swagger 2.0: the limits and sanitizing of 3.x documents", () => {
     expect((error as OpenApiLoadError).code).toBe("too-large");
   });
 
-  it("rejects a recursive definition and bounds schema size", () => {
+  it("refers to a recursive definition and bounds schema size", () => {
     const paths = {
       "/x": {
         post: {
@@ -566,9 +566,12 @@ describe("Swagger 2.0: the limits and sanitizing of 3.x documents", () => {
       },
     };
     const api = load(paths, { definitions });
-    expect(api.operations).toEqual([]);
-    expect(api.warnings[0]?.code).toBe("unsupported-construct");
-    expect(api.warnings[0]?.message).toContain("recursive schema");
+    const next = { $ref: "#/$defs/Node" };
+    expect(api.operations[0]?.requestBody?.schema).toEqual({
+      type: "object",
+      properties: { next },
+      $defs: { Node: { type: "object", properties: { next } } },
+    });
 
     expect(() =>
       normalizeOpenApiDocument(
