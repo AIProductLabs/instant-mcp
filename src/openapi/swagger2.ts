@@ -9,6 +9,7 @@ import {
   FORM_MEDIA_TYPE,
   isJsonSuffixType,
   JSON_MEDIA_TYPE,
+  isSingleBodyType,
   MULTIPART_MEDIA_TYPE,
 } from "./media-type.js";
 import { isObject, type Json, type JsonObject } from "./refs.js";
@@ -196,9 +197,9 @@ function shownTypes(types: readonly string[]): string {
 
 /**
  * Turn the `in: body` and `in: formData` parameters of a 2.0 operation into
- * a request body: JSON, a `+json` type, a URL-encoded form, or a multipart
- * form. A body the operation consumes only as something else, such as XML, is
- * not converted.
+ * a request body: JSON, a `+json` type, a URL-encoded form, a multipart form,
+ * or one text or one file. A body the operation consumes only as something
+ * else, such as XML, is not converted.
  */
 export function convertBody(
   root: JsonObject,
@@ -226,24 +227,25 @@ export function convertBody(
     types.length === 0 || types.some((t) => JSON_MEDIA_TYPE.test(t))
       ? "application/json"
       : types.find(isJsonSuffixType);
-  if (type === undefined) {
+  const sent = type === undefined ? types.filter(isSingleBodyType) : [type];
+  if (sent.length === 0) {
     const shown = shownTypes(types);
     if (required) {
       return {
         kind: "unsupported",
-        message: `the required body is sent as ${shown}; only JSON is supported`,
+        message: `the required body is sent as ${shown}; only JSON, a form, and one text or binary body are supported`,
       };
     }
     return {
       kind: "none",
-      ignored: `the optional body is sent as ${shown}, not JSON, and was ignored`,
+      ignored: `the optional body is sent as ${shown}, which is not supported, and was ignored`,
     };
   }
   const media: JsonObject = {};
   if (body["schema"] !== undefined) media["schema"] = body["schema"];
   const requestBody: JsonObject = {
     required,
-    content: { [type]: media },
+    content: Object.fromEntries(sent.map((name) => [name, media])),
   };
   if (body["description"] !== undefined)
     requestBody["description"] = body["description"];

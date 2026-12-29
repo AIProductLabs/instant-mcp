@@ -583,6 +583,8 @@ const requestInput = z
 const REFERENCE_TEXT =
   'An input, as "{name}" in quotes, or fixed text that is always sent and that the agent does not see. "{{name}}" is the text {name}.';
 
+const BODY_KINDS = ["json", "form", "xml", "raw"] as const;
+
 const requestBody = z
   .strictObject(
     {
@@ -620,45 +622,41 @@ const requestBody = z
           'An XML body: a mapping with one key, the root element. A key is an element, "@name" an attribute and "#text" the text beside attributes; a list repeats the element. A value is an input, as "{name}" in quotes, or fixed text.',
         )
         .meta({ type: "object", minProperties: 1, maxProperties: 1 }),
+      raw: z
+        .literal(true, { error: "must be true" })
+        .optional()
+        .describe(
+          "true for a body that is one text or one file. The agent gives all of it, as text or base64, and http.maxUploadBytes applies.",
+        ),
       contentType: z
         .string({ error: "must be a string" })
         .optional()
         .describe(
-          "The media type sent. With json: application/json (the default) or an application/...+json type. With form it can only be application/x-www-form-urlencoded. With xml: application/xml (the default), text/xml or a type that ends in +xml.",
+          "The media type sent. With json: application/json (the default) or an application/...+json type. With form it can only be application/x-www-form-urlencoded. With xml: application/xml (the default), text/xml or a type that ends in +xml. With raw: any other type, application/octet-stream by default, or a range such as image/*, for which the agent states the type.",
         ),
     },
-    { error: "must be a mapping with json, form or xml" },
+    { error: "must be a mapping with json, form, xml or raw" },
   )
   .superRefine((body, ctx) => {
-    const given = (["json", "form", "xml"] as const).filter(
-      (key) => body[key] !== undefined,
-    );
+    const given = BODY_KINDS.filter((key) => body[key] !== undefined);
     if (given.length !== 1)
       ctx.addIssue({
         code: "custom",
         message:
           given.length === 0
-            ? "must have json, form or xml"
-            : "must have only one of json, form and xml",
+            ? "must have json, form, xml or raw"
+            : "must have only one of json, form, xml and raw",
       });
   })
   .meta({
     allOf: [
       {
-        oneOf: [
-          {
-            properties: { json: {}, form: false, xml: false },
-            required: ["json"],
-          },
-          {
-            properties: { form: {}, json: false, xml: false },
-            required: ["form"],
-          },
-          {
-            properties: { xml: {}, json: false, form: false },
-            required: ["xml"],
-          },
-        ],
+        oneOf: BODY_KINDS.map((kind) => ({
+          properties: Object.fromEntries(
+            BODY_KINDS.map((key) => [key, key === kind ? {} : false]),
+          ),
+          required: [kind],
+        })),
       },
     ],
   });
@@ -1384,7 +1382,7 @@ const http = z
     maxUploadBytes: positiveInt(MAX_UPLOAD_BYTES_LIMIT, "bytes")
       .optional()
       .describe(
-        "Largest multipart/form-data body a tool sends, in bytes: files, fields and part headers together. A call above it is refused and nothing is sent. Default: 1048576 (1 MiB).",
+        "Largest upload a tool sends, in bytes: a multipart/form-data body with its files, fields and part headers together, or a body that is one text or one file. A call above it is refused and nothing is sent. Default: 1048576 (1 MiB).",
       ),
     maxCallsPerMinute: positiveInt(MAX_CALLS_PER_MINUTE_LIMIT, "calls")
       .optional()

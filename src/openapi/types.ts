@@ -91,14 +91,22 @@ export interface NormalizedRequestBody {
   /**
    * The media type sent: `application/json`, an `application/...+json` type
    * as the description names it, `application/x-www-form-urlencoded`, or
-   * `multipart/form-data`, to which a request adds its boundary.
+   * `multipart/form-data`, to which a request adds its boundary. With `raw`,
+   * the first of its types.
    */
   readonly contentType: string;
   /**
    * The fields of an `application/x-www-form-urlencoded` or
-   * `multipart/form-data` body. Without it the body is sent as JSON.
+   * `multipart/form-data` body. Without it and `raw` the body is sent as JSON.
    */
   readonly form?: readonly FormField[];
+  /**
+   * For a body that is one text or one file: the argument is an object with
+   * `content`, `encoding` (`text` or `base64`) and perhaps `contentType`.
+   * `contentTypes` are the media types and ranges the description allows, at
+   * least one.
+   */
+  readonly raw?: { readonly contentTypes: readonly string[] };
   /**
    * For a form: names the description gives to fields that are not sent. No
    * value may set one of them. Absent when there are none.

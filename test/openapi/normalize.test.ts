@@ -342,13 +342,13 @@ describe("normalizeOpenApiDocument: operations", () => {
       "invalid-operation",
     ],
     [
-      "required non-JSON body",
+      "required XML body",
       {
         "/a": {
           post: op("a", {
             requestBody: {
               required: true,
-              content: { "text/plain": { schema: {} } },
+              content: { "application/xml": { schema: {} } },
             },
           }),
         },

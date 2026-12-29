@@ -21,6 +21,7 @@ import {
 import {
   JSON_MEDIA_TYPE,
   isJsonSuffixType,
+  isSingleBodyType,
   isXmlType,
 } from "../openapi/media-type.js";
 import { normalizeOpenApiDocument } from "../openapi/normalize.js";
@@ -53,6 +54,7 @@ export type Described =
   | { readonly ok: false; readonly issues: readonly DescribeIssue[] };
 
 const FORM_TYPE = "application/x-www-form-urlencoded";
+const RAW_TYPE = "application/octet-stream";
 const READS: ReadonlySet<string> = new Set(["GET", "HEAD"]);
 /** What `api.headers` accepts as a value. */
 const HEADER_VALUE = /^[\x21-\x7e]([\t\x20-\x7e]*[\x21-\x7e])?$/;
@@ -291,6 +293,15 @@ function readBody(
   };
 
   const { contentType } = body;
+  if (body.raw !== undefined) {
+    if (contentType !== undefined && !isSingleBodyType(contentType))
+      problem(
+        ["body", "contentType"],
+        "must be one media type, such as text/csv, or a range, such as image/*, with raw; JSON, a form and XML are written under json, form and xml",
+      );
+    // No template: the normalizer reads it like the body of a description.
+    return undefined;
+  }
   if (body.xml !== undefined) {
     if (contentType !== undefined && !isXmlType(contentType))
       problem(
@@ -444,6 +455,16 @@ function normalize(
         [request.method.toLowerCase()]: {
           operationId,
           parameters,
+          ...(request.body?.raw !== undefined && {
+            requestBody: {
+              required: true,
+              content: {
+                [request.body.contentType ?? RAW_TYPE]: {
+                  schema: { type: "string", format: "binary" },
+                },
+              },
+            },
+          }),
           ...(properties.length > 0 && {
             requestBody: {
               required: required.length > 0,

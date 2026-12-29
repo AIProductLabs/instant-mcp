@@ -69,6 +69,20 @@ export function isXmlType(type: string): boolean {
   );
 }
 
+/**
+ * True for a type, or a range of types, of a body that is one text or one
+ * file. JSON, forms and XML have a structure that is sent in ways of its own.
+ */
+export function isSingleBodyType(type: string): boolean {
+  return (
+    (isPartType(type) || isTypeRange(type)) &&
+    !isJsonType(type) &&
+    !FORM_MEDIA_TYPE.test(type) &&
+    // An image in SVG is a file like any other.
+    !/^(?:application|text)\/(?:.+\+)?xml$/.test(essence(type))
+  );
+}
+
 /** The media types of a comma-separated list. A comma in quotes separates nothing. */
 export function splitTypes(list: string): string[] {
   const types: string[] = [];

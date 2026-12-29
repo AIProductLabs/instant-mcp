@@ -243,8 +243,9 @@ Until 1.0 the configuration schema may still change, in a minor version and with
 | OpenAPI 3.0 and 3.1 descriptions, from a local JSON or YAML file         | Available                                                               |
 | Swagger 2.0 (OpenAPI 2.0) descriptions                                   | Available since 0.4.0; see [Swagger 2.0 descriptions](docs/configuration.md#swagger-20-descriptions) |
 | Form bodies (`application/x-www-form-urlencoded`) and `+json` bodies      | Available after 0.14.1; see [Request bodies](docs/configuration.md#request-bodies) |
-| HTTP calls described by hand in the configuration, for an API that publishes no description | Available after 0.14.1; see [Describe an API that has no description](docs/how-to/describe-an-api-by-hand.md). XML bodies: after 0.15.0 |
+| HTTP calls described by hand in the configuration, for an API that publishes no description | Available after 0.14.1; see [Describe an API that has no description](docs/how-to/describe-an-api-by-hand.md). XML bodies: after 0.15.0. One text or binary body: after 0.17.0 |
 | File uploads (`multipart/form-data`)                                     | Available after 0.14.1; see [Upload a file](docs/how-to/upload-a-file.md) |
+| A body that is one text or one file (`text/csv`, `application/octet-stream`, `image/*`) | Available after 0.17.0; see [One text or binary body](docs/configuration.md#one-text-or-binary-body) |
 | Google Discovery documents, for Google APIs that publish no OpenAPI description | Available after 0.10.0; see [Google Discovery documents](docs/configuration.md#google-discovery-documents) |
 | `import postman`: write an OpenAPI file from a Postman collection, to review | Available after 0.14.1; see [Import a Postman collection](docs/how-to/import-a-postman-collection.md) |
 | Bearer, header and username-and-password (HTTP Basic) credentials        | Available                                                               |
