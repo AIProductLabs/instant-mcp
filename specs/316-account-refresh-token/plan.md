@@ -52,8 +52,8 @@ token is needed beside the login command.
 - Atlassian documents a JSON body for its token endpoint. Whether it accepts a form, which is what
   `UpstreamClient` sends, is not known.
 - Opening a browser was not tried on any system.
-- Taking over a lease, writing again every second, and the ended mark were added in review and are not in the
-  prototype. P3 used a lease whose holder always finished.
+- Taking over a lease, writing again every second, the ended marks, and most of the table "What an answer does to the
+  store" were added in review and are not in the prototype. P3 used a lease whose holder always finished.
 
 ## What is used again
 
@@ -63,7 +63,7 @@ token is needed beside the login command.
 | `UpstreamClient.refresh`, `revoke` | Renewal, `auth logout` | The secret optional; `clientAuthentication`; a token endpoint alone is enough for `refresh` |
 | `PersonCredentialProvider` | All of the renewal | Takes the lease through its store; keeps tokens that could not be written |
 | `grant`, `renewGrant`, `endGrant` | The interface to the store | A second implementation, for the account's record |
-| `FileSecretStore`, shared | The record, the lease and the ended mark | A record can be marked as not deleted when unused, for the ended mark. The lease needs nothing new. |
+| `FileSecretStore`, shared | The sign-in, the lease and the ended marks | A record can be marked as not deleted when unused, for the ended marks. The lease needs nothing new. |
 | The provider schema of `server.auth.provider` | `credentials.provider` | One definition with the shared fields |
 
 New code: the account's record, the loopback listener, starting a browser, and three commands.
@@ -82,7 +82,7 @@ One pull request each, in this order, all for #316:
 
 Step 3 is useful alone: a person who has a refresh token can use it.
 
-**Every new rule gets a test that fails without it**, as in #184: remove the lease, the second read after it, the wait when it is taken over, the ended mark, the
+**Every new rule gets a test that fails without it**, as in #184: remove the lease, the second read after it, the wait when it is taken over, each row of "What an answer does to the store", the
 order of storing and using, the binding to the provider, and the check of `state`, one at a time.
 
 ## Constitution Check

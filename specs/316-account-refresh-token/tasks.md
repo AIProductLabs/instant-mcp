@@ -17,8 +17,8 @@ Each phase after the first is one pull request. Phases 2 to 5 start after the sp
       holder whose write failed
 - [ ] T006 Tokens kept in memory and written again when the store cannot be written, for both modes
 - [ ] T007 `UpstreamClient`: no secret, `clientAuthentication`, a token endpoint alone, a given redirect URI, no identity
-- [ ] T008 The account's record: its binding, the digest of the given token, the ended mark that is not deleted
-      when unused
+- [ ] T008 The account's record: its binding, the digest of the given token, the ended marks that are not
+      deleted when unused, and every row of "What an answer does to the store"
 
 ## Phase 3: The type, with a given token
 

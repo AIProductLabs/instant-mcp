@@ -83,15 +83,18 @@ allowed change, what that person can. The API's audit log would name that person
 
 ## What the store keeps
 
-One record of the server itself (kind `auth.account`), encrypted like the others:
+Two records of the server itself, encrypted like the others. The **sign-in** (kind `auth.account`):
 
 | Kept | Why |
 | --- | --- |
 | Refresh token, access token, when obtained, when it expires, scopes | As for a person in #183. With the access token there, a restart asks for nothing. |
 | The token endpoint or issuer, and the client id | **The refresh token is sent only to the provider and client it came from.** After either is changed in the configuration, the sign-in is not used. |
 | A SHA-256 digest of the given token it started from | To tell a new given token from the old one |
-| That it has ended, when, and whether the provider refused it or `auth logout` ended it | So that a given token is not used again after either. This **ended mark** has the digests and no token. |
 | The account's id, with `identity` | To show it |
+
+And the **ended marks** (kind `auth.account-ended`): for each given token that the provider refused or that
+`auth logout` ended, its digest, which of the two it was, and when. A mark holds no token. It stays beside a sign-in
+that comes later, so a token that ended stays ended when the variable is set back to it. The newest 100 are kept.
 
 - **`store` is required**, for both ways. Without it, a replaced refresh token would be lost at the next restart,
   and nothing would say so until then.
@@ -100,22 +103,21 @@ One record of the server itself (kind `auth.account`), encrypted like the others
   copied store, end each other's at a provider that replaces tokens. Each needs its own sign-in.
 - **A sign-in unused for `store.deleteUnusedAfterDays` (90 by default) is deleted**, like every record. Nothing
   is renewed without a tool call.
-- **An ended mark is not deleted for being unused.** Otherwise a given token would come back to life after 90
-  days. `instant-mcp store delete --owner ""` removes it, and is how to start again with the same given token.
+- **Ended marks are not deleted for being unused.** Otherwise a given token would come back to life after 90
+  days. `instant-mcp store delete --owner ""` removes them, and is how to start again with the same given token.
 
 ### Which token is used
 
+The first row that fits decides.
+
 | In the store | `refreshTokenEnv` | What happens |
 | --- | --- | --- |
-| Nothing | Set | The given token is used, and what comes back is stored |
+| Records of another provider or client | Either | As if there were nothing |
+| An ended mark for this given token | Set | No request. The call says that a new token is needed. |
 | A sign-in that started from this given token | Set | **The stored one is used.** It is newer. |
-| A sign-in from another given token | Set | The operator gave a new one. It is used, and replaces the stored one. |
-| An ended mark with this given token, by a refusal or by `auth logout` | Set | No request. The call says that a new token is needed. |
-| An ended mark with another given token | Set | The operator gave a new one. It is used. |
-| A sign-in from `auth login` | Set | The given token is used, as if it were new |
-| A sign-in from `auth login` | Not named | The stored one is used |
-| Nothing, or one that ended | Not named | The call says to run `instant-mcp auth login` |
-| A sign-in of another provider or client | Either | As if there were nothing |
+| Any other sign-in, or none | Set | The operator gave a new token. It is used. What comes back replaces a sign-in that is there. |
+| A sign-in | Not named | The stored one is used |
+| No sign-in | Not named | The call says to run `instant-mcp auth login` |
 
 `auth login` is refused while `refreshTokenEnv` is named, so there is never a question of which one counts.
 
@@ -151,10 +153,7 @@ Claude Code each start their own copy of a stdio server, with one configuration 
 3. **If that write fails, the tokens stay in memory** and are used, and the lease stays. **The process tries the write
    again every second**, whether or not it is called, and once more when it stops. A warning on stderr says that
    ending the server now would lose the sign-in. It holds no token.
-4. **The late write depends on the refresh token it replaces**, not on who has the lease. It is made while the store
-   still has that token, has nothing yet (the first use of a given token), or has an ended mark because the provider
-   refused that very token. After `auth logout` or
-   a new sign-in it is not made: the tokens are dropped, and revoked where there is an endpoint.
+4. **Whether an answer is still wanted is decided when it is written**, by the table below, also for a late write.
 5. **A command that renews or signs in has no later call.** `validate --check-credentials` tries the write until it
    succeeds or 30 seconds have passed, and then fails and says that the sign-in is lost. `auth login` writes to the
    store before it opens the browser, and does the same after it.
@@ -163,10 +162,32 @@ What cannot be closed: a process that is killed or suspended while it holds toke
 that is lost, after the provider replaced the token. The old one is then sent once more. Some
 providers accept that for a short time. Another refuses it, and the account signs in again.
 
+### What an answer does to the store
+
+A renewal remembers what it sent and which sign-in the store had when it began, if any. The answer is applied in one
+change, which compares that with what the store has now. Another process, a command or a person may have changed it
+since. The first row that fits decides.
+
+| The store has now | New tokens arrived | The provider says the grant ended |
+| --- | --- | --- |
+| Another sign-in than when the renewal began: a new one, or one that another process renewed | Dropped, and **not revoked** | Nothing changes. The call uses that sign-in. |
+| A mark that `auth logout` left since | Dropped, and revoked | Nothing changes |
+| A mark left since because the provider refused the very token that was sent | Stored, and that mark is removed | Nothing changes |
+| The same sign-in, and its token was sent | Stored in its place | The sign-in is deleted. An ended mark is left for the given token it started from, if any. |
+| The same sign-in, or none as before, and a given token was sent | Stored, replacing what is there | An ended mark is left for the given token. **A sign-in that is there stays.** |
+| No sign-in any more, for another reason (`auth logout` without a given token, `store delete`) | Dropped, and revoked | Nothing changes |
+
+- **Tokens are revoked only when no sign-in is meant to be left.** Where another sign-in took their place they are only
+  dropped: at some providers revoking one token ends every token of the account and client, the new sign-in's too.
+  Per-person sign-in does the same (#184). "Revoked" needs a `revocationEndpoint`.
+- **A given token can be refused before anything from it was stored.** It gets its mark all the same.
+- **A new given token that is refused does not cost the old sign-in.** With the variable set back, the old one is used.
+- **A mark left by a refusal also has the digest of the token that was refused**, which the third row compares.
+  Without a given token such a mark is left too, for that row only.
+
 ### Access that was withdrawn
 
-- **Only `invalid_grant`, and GitHub's `bad_refresh_token`, end a sign-in**, and only while the refused token is
-  still the one stored. The tokens are deleted and an ended mark is left.
+- **Only `invalid_grant`, and GitHub's `bad_refresh_token`, say that a grant ended.** The table above says what follows.
 - **Any other failure ends nothing**: a wrong client secret, a provider that is down, a timeout.
 - **The tool call says what to do.** `not-obtained` is too little here, since a person can repair it. A new
   reason gives fixed text: `the sign-in at Example has ended. Run "instant-mcp auth login" for this
@@ -184,7 +205,7 @@ on the other kind of configuration.
 | `auth login --config <file>` | Opens the sign-in page, waits, and stores the sign-in. Replaces one that is there. |
 | `auth login --no-browser` | Prints the address, and accepts the address the browser ended at, pasted into the terminal |
 | `auth status` | Whether there is a sign-in, since when, for which account and scopes, and when the access token expires. No network, no token shown. |
-| `auth logout` | Revokes the refresh token when there is a `revocationEndpoint`, deletes the sign-in either way, and leaves an ended mark. Says which happened. |
+| `auth logout` | Revokes the refresh token when there is a `revocationEndpoint`, deletes the sign-in either way, and leaves an ended mark for the given token. Says which happened. |
 
 ### `auth login`
 
@@ -202,7 +223,7 @@ on the other kind of configuration.
 - **`client_secret`, the code and the tokens are never printed.** The address holds none of them.
 - **An answer without a refresh token is an error**, and nothing is stored. The message names the usual reasons: a
   missing scope such as `offline_access`, or Google's `access_type: offline`.
-- **The old sign-in is not revoked** when a new one replaces it. At some providers that would end the new one too.
+- **The old sign-in is not revoked** when a new one replaces it. At some providers that would end the new one too. So neither are tokens that a server had not written yet.
 
 ### `auth logout`
 
@@ -264,7 +285,10 @@ All of it runs offline, against `test/helpers/upstream-provider.ts` of #184.
    tokens, **Then** the second uses the tokens of the first, the provider receives no second refresh request, and the
    sign-in is kept.
 9. **Given** the same and a first process that was killed, **Then** the second takes the lease over and renews.
-10. **Given** tokens waiting to be written, **When** `auth logout` or `auth login` runs, **Then** they are dropped.
+10. **Given** tokens waiting to be written, **When** `auth logout` runs, **Then** they are dropped and revoked.
+11. **Given** the same, **When** `auth login` stores a new sign-in instead, **Then** they are dropped, the provider
+    receives no revocation, and the new sign-in works. The same when `auth logout` ran before `auth login`.
+12. **Given** a renewal whose answer is still on its way, **Then** 10 and 11 hold for it as well.
 
 ### User Story 2 - A person signs in from their own machine (Priority: P1)
 
@@ -287,6 +311,14 @@ All of it runs offline, against `test/helpers/upstream-provider.ts` of #184.
    `auth logout` has run, **Then** neither a running server nor a restarted one sends that token, also after
    `store.deleteUnusedAfterDays`.
 6. **Given** a different given token after that, **Then** calls work again.
+7. **Given** an empty store and a given token that the provider refuses, **Then** it is sent once, and not at the next
+   call or after a restart.
+8. **Given** a sign-in and a new given token that the provider refuses, **Then** the same holds, and with the variable
+   set back the old sign-in is used.
+9. **Given** a given token that is refused while another process stores a new sign-in, **Then** the new sign-in is
+   kept and used.
+10. **Given** a given token that ended and a second one that works, **When** the variable is set back to the first,
+    **Then** it is not sent.
 
 ### User Story 4 - Others use the server (Priority: P1)
 
@@ -310,8 +342,8 @@ All of it runs offline, against `test/helpers/upstream-provider.ts` of #184.
 - **FR-005**: New tokens MUST be stored before they are used. If storing fails they MUST be kept in memory, with a
   warning, and the write MUST be tried again without waiting for a call. Another process MUST NOT send the replaced
   token before the one that holds newer tokens had time to write them.
-- **FR-006**: Only an answer that says the grant ended MUST end a sign-in, and only if the refused token is still
-  the one stored.
+- **FR-006**: Only an answer that says the grant ended MUST end a sign-in, and only the sign-in whose token was
+  refused. An answer MUST NOT change a sign-in that was stored after its request began.
 - **FR-007**: A given token that the provider refused, or that `auth logout` ended, MUST NOT be sent again from that
   store, however much time passes. A different one MUST be used.
 - **FR-008**: Every call MUST use the account, whoever the caller is. `validate`, `serve` and the documentation MUST
@@ -324,6 +356,7 @@ All of it runs offline, against `test/helpers/upstream-provider.ts` of #184.
 - **FR-013**: Requests to the provider MUST follow the address rule of `http.allowPrivateNetwork`, and MUST NOT
   follow a redirect.
 - **FR-014**: `install` and `connect` MUST name every variable the configuration reads, the store's key included.
+- **FR-015**: Tokens that a newer sign-in replaced MUST NOT be revoked.
 
 ## Decisions for the reviewer
 
