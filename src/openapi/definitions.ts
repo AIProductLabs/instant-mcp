@@ -2,8 +2,10 @@
 // references lead back to themselves is found before anything is inlined, so
 // that such a schema is written once, in `$defs`, and referred to.
 
+import { isDeepStrictEqual } from "node:util";
 import {
   isObject,
+  mapSchemaChildren,
   resolvePointer,
   schemaChildren,
   UnsupportedConstructError,
@@ -205,12 +207,47 @@ export function definitionOf(
     : undefined;
 }
 
+/** The definitions a schema reaches, by name; `rest` is all but its `$defs`. */
+function reachedFrom(rest: Json, $defs: Json): Map<string, JsonSchema> {
+  const reached = new Map<string, JsonSchema>();
+  const pending: Json[] = [rest];
+  for (let at = pending.pop(); at !== undefined; at = pending.pop()) {
+    if (!isObject(at)) continue;
+    const definition = definitionOf(at, $defs);
+    if (definition !== undefined) {
+      const name = (at["$ref"] as string).slice(PREFIX.length);
+      if (!reached.has(name)) {
+        reached.set(name, definition);
+        pending.push(definition as Json);
+      }
+    }
+    for (const child of schemaChildren(at)) pending.push(child.schema);
+  }
+  return reached;
+}
+
+/** The same schema, whose references use the new names. */
+function withNames(schema: Json, names: ReadonlyMap<string, string>): Json {
+  if (!isObject(schema)) return schema;
+  const out = mapSchemaChildren(schema, (child) => withNames(child, names));
+  const ref = schema["$ref"];
+  const name =
+    typeof ref === "string" && ref.startsWith(PREFIX)
+      ? names.get(ref.slice(PREFIX.length))
+      : undefined;
+  return name === undefined ? out : { ...out, $ref: definitionRef(name) };
+}
+
 /**
  * Moves the definitions of the arguments' schemas to where their references
  * look for them: the root of the input schema. A definition nothing refers
  * to is left out. An argument without a reference is returned as it is, also
- * when it has a `$defs` that the description wrote. When two arguments bring
- * the same definition, the later one is kept.
+ * when it has a `$defs` that the description wrote.
+ *
+ * Arguments share a definition only when it says the same for both. It does
+ * not when it requires a `readOnly` property: a body need not have it (see
+ * requestSchema), a parameter must. The later argument's definitions then get
+ * names of their own, all of them, since they can refer to each other.
  */
 export function hoistDefinitions(
   entries: readonly (readonly [string, JsonSchema])[],
@@ -219,28 +256,42 @@ export function hoistDefinitions(
   readonly $defs?: Readonly<Record<string, JsonSchema>>;
 } {
   const found = new Map<string, JsonSchema>();
+  const taken = new Set(
+    entries.flatMap(([, schema]) =>
+      isObject(schema) && isObject(schema["$defs"])
+        ? Object.keys(schema["$defs"])
+        : [],
+    ),
+  );
   const moved = entries.map(([argument, schema]) => {
     if (!isObject(schema) || !isObject(schema["$defs"]))
       return [argument, schema] as const;
     const { $defs, ...rest } = schema;
-    const reached = new Set<string>();
-    const pending: Json[] = [rest];
-    for (let at = pending.pop(); at !== undefined; at = pending.pop()) {
-      if (!isObject(at)) continue;
-      const definition = definitionOf(at, $defs);
-      if (definition !== undefined) {
-        const name = (at["$ref"] as string).slice(PREFIX.length);
-        if (!reached.has(name)) {
-          reached.add(name);
-          found.set(name, definition);
-          pending.push(definition as Json);
-        }
+    const reached = reachedFrom(rest, $defs);
+    if (reached.size === 0) return [argument, schema] as const;
+    const names = new Map<string, string>();
+    if (
+      [...reached].some(
+        ([name, definition]) =>
+          found.has(name) && !isDeepStrictEqual(found.get(name), definition),
+      )
+    )
+      for (const base of reached.keys()) {
+        let name = base;
+        for (let n = 2; taken.has(name); n++) name = `${base}_${n}`;
+        taken.add(name);
+        names.set(base, name);
       }
-      for (const child of schemaChildren(at)) pending.push(child.schema);
-    }
+    for (const [name, definition] of reached)
+      found.set(
+        names.get(name) ?? name,
+        names.size === 0
+          ? definition
+          : (withNames(definition as Json, names) as JsonSchema),
+      );
     return [
       argument,
-      reached.size > 0 ? (rest as JsonSchema) : schema,
+      (names.size === 0 ? rest : withNames(rest, names)) as JsonSchema,
     ] as const;
   });
   return {

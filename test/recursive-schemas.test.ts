@@ -264,6 +264,57 @@ describe("a schema that contains itself", () => {
       .toBe(false);
   });
 
+  it("keeps a parameter's required readOnly property that the body may leave out", () => {
+    const { input, check } = only(
+      load(
+        {
+          // Reached through a schema that is the same in both.
+          Node: { type: "object", properties: { item: ref("Item") } },
+          Item: {
+            type: "object",
+            properties: {
+              id: { type: "string", readOnly: true },
+              node: ref("Node"),
+            },
+            required: ["id"],
+            // Data, not a reference.
+            example: { $ref: "#/$defs/Item" },
+          },
+        },
+        {
+          more: {
+            parameters: ["first", "second"].map((name) => ({
+              name,
+              in: "query",
+              content: { "application/json": { schema: ref("Node") } },
+            })),
+          },
+        },
+      ),
+    );
+    const definitions = input["$defs"] as Record<string, Record<string, Json>>;
+    expect(Object.keys(definitions).sort()).toEqual([
+      "Item",
+      "Item_2",
+      "Node",
+      "Node_2",
+    ]);
+    expect(definitions["Item_2"]?.["example"]).toEqual({
+      $ref: "#/$defs/Item",
+    });
+    expect(JSON.stringify(input["properties"])).toContain("#/$defs/Item_2");
+    const without = { item: { node: { item: {} } } };
+    const inside = { item: { id: "a", node: { item: {} } } };
+    const whole = { item: { id: "a", node: { item: { id: "b" } } } };
+    expect(check({ body: without }).ok).toBe(true);
+    for (const name of ["first", "second"]) {
+      expect(check({ query: { [name]: whole }, body: without }).ok).toBe(true);
+      expect(check({ query: { [name]: inside }, body: without }).ok).toBe(
+        false,
+      );
+    }
+  });
+
   it("in place of a `$defs` the description wrote", () => {
     const { input, accepts } = only(
       load(

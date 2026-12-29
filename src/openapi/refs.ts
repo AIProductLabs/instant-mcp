@@ -229,6 +229,27 @@ export function* schemaChildren(
   }
 }
 
+/** A copy of an inlined schema with `change` applied to its direct subschemas. */
+export function mapSchemaChildren(
+  schema: JsonObject,
+  change: (child: Json) => Json,
+): JsonObject {
+  const out: JsonObject = {};
+  for (const [key, item] of Object.entries(schema)) {
+    let value = item;
+    if (SCHEMA_KEYWORDS.has(key)) value = change(item);
+    else if (SCHEMA_ARRAY_KEYWORDS.has(key) && Array.isArray(item))
+      value = item.map(change);
+    else if (SCHEMA_MAP_KEYWORDS.has(key) && isObject(item)) {
+      value = {};
+      for (const [name, sub] of Object.entries(item))
+        define(value, name, change(sub));
+    }
+    define(out, key, value);
+  }
+  return out;
+}
+
 // Keywords that change how references resolve; not supported in the MVP.
 const UNSUPPORTED_KEYWORDS = [
   "$id",
