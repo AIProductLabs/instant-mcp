@@ -3,6 +3,7 @@
  * "Provider boundaries"): outbound HTTP, credentials, cache, and logging.
  */
 import type { HttpMethod } from "../openapi/index.js";
+import type { StreamedItems } from "./stream.js";
 
 export interface HttpRequest {
   readonly method: HttpMethod;
@@ -25,6 +26,12 @@ export interface HttpResponse {
   readonly headers: Readonly<Record<string, string>>;
   readonly body: Uint8Array;
   readonly truncated: boolean;
+  /**
+   * What was read of an answer that arrived as a stream, in place of `body`,
+   * which is then empty. Set for an operation with `response.stream` only,
+   * and never by an {@link HttpClient} itself.
+   */
+  readonly stream?: StreamedItems;
 }
 
 /**

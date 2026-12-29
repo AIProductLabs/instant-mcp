@@ -99,6 +99,10 @@ store:
 | `operations.<id>.response.files` | no | List of media types (`application/pdf`) and ranges (`image/*`) that are returned to the agent as a file. Default: none, and a file is replaced with a line that gives its size. At most 50. Not with `api.mcp` or `api.graphql`. See [A file as the answer](#a-file-as-the-answer). |
 | `operations.<id>.response.maxFileBytes` | no | The largest file that `files` returns, counted as base64. Integer from 1 to 104857600. Default 1048576 (1 MiB). Only with `files`. |
 | `operations.<id>.response.headers` | no | List of response headers to return to the agent, of an error response too. Default: none, and only `Content-Type` is returned. At most 20. Not `Set-Cookie` or a header that carries a credential. Not with `api.mcp` or `api.graphql`. See [Response headers](#response-headers). |
+| `operations.<id>.response.stream.maxItems` | no | `response.stream` reads a successful answer that arrives as a stream, and returns its items as a JSON list; `stream: {}` takes the defaults. Stop after this many items. Integer from 1 to 100000. Default 1000. Not with `api.mcp` or `api.graphql`, like the three rows below. See [An answer that arrives as a stream](#an-answer-that-arrives-as-a-stream). |
+| `operations.<id>.response.stream.maxMs` | no | Stop this many milliseconds after the answer began. Integer from 1 to 300000. Default: none, and `http.timeoutMs` alone applies. |
+| `operations.<id>.response.stream.endEvent` | no | The name of the server-sent event that is the last one. Its data is returned. At most 200 characters. |
+| `operations.<id>.response.stream.endData` | no | The text of the item that marks the end, such as `[DONE]`. It is not returned. At most 200 characters. |
 | `operations.<id>.request.method` | with `request` | `GET`, `HEAD`, `POST`, `PUT`, `PATCH` or `DELETE`. Every method except `GET` and `HEAD` is a write and needs `allowWrite: true`. See [A call described by hand](#a-call-described-by-hand), also for the rows below. |
 | `operations.<id>.request.path` | with `request` | The path under `api.baseUrl`, starting with one `/`. `{name}` is an input. No host, query, fragment, or `.` or `..` segment. |
 | `operations.<id>.request.query` | no | Map of query parameters sent with the call. |
@@ -668,7 +672,7 @@ operations:
 **What is shaped.** Only a response with a 2xx status, a `Content-Type` of `application/json` or one ending in `+json`, and a body. It is shaped after `http.maxResponseBytes` and after the credential is redacted, and the result is redacted again.
 
 - An error response (any other status) is returned as the API sent it. Only [`headers`](#response-headers) applies to it.
-- A response that is not JSON passes through unchanged, except an XML one with [`xmlToJson`](#an-xml-answer-as-json). One that is not text is left out, unless [`files`](#a-file-as-the-answer) lists its type.
+- A response that is not JSON passes through unchanged, except an XML one with [`xmlToJson`](#an-xml-answer-as-json). One that is not text is left out, unless [`files`](#a-file-as-the-answer) lists its type. The items of a [stream](#an-answer-that-arrives-as-a-stream) are shaped as a JSON list.
 - A body that does not parse as JSON, which includes one cut off by `http.maxResponseBytes`, keeps all its fields; `maxBytes` still applies, and the result says the body was not shaped.
 - Numbers are written back as the API wrote them, so a 64-bit id or `1.10` is not rounded. Other values are written without the API's whitespace.
 - An operation without a `response` section behaves exactly as it did before.
@@ -761,6 +765,38 @@ operations:
 - **A value is untrusted.** It is cut to one line without hidden characters and to 4096 characters, where a longer one ends in `…`. The credential is redacted.
 - **Refused when the configuration is loaded:** `Set-Cookie` and other cookie headers, `Authorization` and other headers whose name says that they carry a credential (`X-Api-Key`, `X-Auth-Token`), and the header that `credentials.header` names. A secret in a header with another name is not recognised: do not list it.
 - The log does not have the headers.
+
+### An answer that arrives as a stream
+
+Some APIs send one answer in pieces: server-sent events, or one JSON value per line. With `response.stream` they are read as they arrive, up to a limit, and returned as one JSON list. [Read an answer that arrives as a stream](how-to/read-a-stream.md) is the guide.
+
+```yaml
+operations:
+  recentChanges:
+    response:
+      stream:
+        maxItems: 50
+        maxMs: 10000
+      select:
+        - "[].title"
+```
+
+| `Content-Type` of the answer | An item is |
+| --- | --- |
+| `text/event-stream` | The data of one event. Its name and id are not returned. |
+| `application/x-ndjson`, `application/ndjson`, `application/jsonl`, `application/x-jsonl`, `application/jsonlines`, `application/x-jsonlines`, `application/stream+json` | One line |
+
+- **An item is a JSON value.** One that is not JSON is its text, as a string.
+- **The stream ends** when the API closes it, at `endEvent` or `endData`, or at the first limit: `maxItems`, `maxMs`, `http.timeoutMs` or `http.maxResponseBytes`. The connection is then dropped, which some APIs take as a request to stop the work.
+- **At a limit the items so far are returned**, and a line says which limit it was and that there may be more. An item that had not arrived completely is left out. If the first item is larger than `http.maxResponseBytes`, the list is empty.
+- **A connection that breaks** gives the items so far too, but the result is marked as an error. The request is not sent again, whether it is a read or a write. A write may have taken effect.
+- **`select`, `omit` and `maxBytes` apply to the list**, so a path starts with `[]`: `[].title`. `validate` does not check these paths. If the operation can also answer with one JSON object, the same paths apply to that and match nothing in it.
+- **The credential is redacted, also where the API sends it in parts**, a few characters in each of several items: what is at the same place in the items is searched as one text. Where a limit ends the stream in the middle of the credential, the part that arrived is not recognised.
+- **The request's `Accept`** names the types of a stream first.
+- **The log** has the bytes that were read as `responseBytes`, and `truncated: true` when the stream was left before its end.
+- An error response and an answer of any other type are handled as without the option. Without it, server-sent events are returned as text once the API closes the stream, or the call ends in a `timeout`; lines of JSON are left out.
+
+A subscription that stays open between calls is not supported.
 
 Values are never transformed, renamed, or summarized, and results of several calls are never joined. `serve --api`, `serve` from the environment, and `env --config` have no way to state a `response` section; it needs a configuration file.
 

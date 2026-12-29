@@ -10,7 +10,7 @@ import {
   type HttpStreamResponse,
   type StreamingHttpClient,
 } from "../executor/types.js";
-import { EventStreamReader } from "./sse.js";
+import { EventStreamReader } from "../executor/event-stream.js";
 import {
   MAX_REDIRECTS,
   SESSION_END_TIMEOUT_MS,

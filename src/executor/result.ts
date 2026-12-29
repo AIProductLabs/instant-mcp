@@ -16,6 +16,7 @@ import {
   type ResultFile,
 } from "./file.js";
 import { listedHeaders } from "./headers.js";
+import { renderStream } from "./stream.js";
 import type { HttpResponse } from "./types.js";
 
 /** `text/xml`, `application/xml` and every `+xml` type, `image/svg+xml` too. */
@@ -58,8 +59,8 @@ export type ExecutorErrorCode =
  * What a call gave, in no protocol's terms. A front end (the MCP transport
  * is the one there is) turns it into its own result. It is one of four:
  *
- * - an upstream response: `status` is set, `ok` says whether it is 2xx, and
- *   `body` is the response body as text;
+ * - an upstream response: `status` is set, `ok` says whether it is 2xx (and,
+ *   for a stream, did not break), and `body` is the response body as text;
  * - a call that ended without a response: `errorCode` is set, `ok` is false,
  *   and `body` is the message;
  * - the result of a tool of an MCP server: neither is set, `body` is the
@@ -72,8 +73,9 @@ export type ExecutorErrorCode =
  */
 export interface OperationResult {
   /**
-   * False for a non-2xx response, for a call that ended without one, and
-   * for a tool of an MCP server that reported a failure.
+   * False for a non-2xx response, for a call that ended without one, for a
+   * stream whose connection failed before its end, and for a tool of an MCP
+   * server that reported a failure.
    */
   readonly ok: boolean;
   /** The upstream response's HTTP status. */
@@ -82,7 +84,8 @@ export interface OperationResult {
   readonly statusText?: string;
   /**
    * The response's `Content-Type`, cut to one line. `application/json` for
-   * an XML answer that `response.xmlToJson` turned into JSON.
+   * an XML answer that `response.xmlToJson` turned into JSON, and for the
+   * items of a stream that `response.stream` read.
    */
   readonly contentType?: string;
   /**
@@ -102,7 +105,10 @@ export interface OperationResult {
    * far as they are not compressed.
    */
   readonly file?: ResultFile;
-  /** Whether the upstream body was cut at `http.maxResponseBytes`. */
+  /**
+   * Whether the upstream body was cut at `http.maxResponseBytes`. For a
+   * stream: whether it was left, or broke, before its end.
+   */
   readonly truncated: boolean;
   /** Why the call ended without a response. */
   readonly errorCode?: ExecutorErrorCode;
@@ -387,7 +393,8 @@ export interface RenderedResponse {
  * `shaper` is the operation's response shaping, if it has any. It applies to
  * a 2xx response with a JSON content type and a body, after the size limit
  * and after redaction. With `readXml` it applies to an XML answer as well,
- * once that is JSON: pass it when {@link needsXmlReader} says so. Every other
+ * once that is JSON: pass it when {@link needsXmlReader} says so. It applies
+ * to the list of a stream's items too. Every other
  * response is left as it is.
  */
 export function renderResponse(
@@ -406,14 +413,23 @@ export function renderResponse(
     : undefined;
   let contentType = sanitizeLine(response.headers["content-type"], 200);
 
-  const ok = response.status >= 200 && response.status < 300;
+  const { stream } = response;
+  const ok =
+    response.status >= 200 && response.status < 300 && stream?.end !== "broken";
   let body: string;
   let note: string | undefined;
   let returnedBytes: number | undefined;
   let file: ResultFile | undefined;
   // A file that was cut is not returned, and its line says so.
   let cutNote = response.truncated;
-  if (response.body.byteLength === 0) {
+  if (stream !== undefined) {
+    const rendered = renderStream(stream, secrets, shaper);
+    body = rendered.text;
+    note = rendered.note;
+    returnedBytes = rendered.returnedBytes;
+    contentType = "application/json";
+    cutNote = false;
+  } else if (response.body.byteLength === 0) {
     body = "(empty body)";
   } else if (
     ok &&

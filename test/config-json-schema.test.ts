@@ -380,6 +380,12 @@ describe("the schema and the loader agree", () => {
     "files that is not a list": base({
       operations: { listPets: { response: { files: "image/png" } } },
     }),
+    "a stream that is not a mapping": base({
+      operations: { listPets: { response: { stream: true } } },
+    }),
+    "an unknown field of a stream": base({
+      operations: { listPets: { response: { stream: { maxBytes: 1 } } } },
+    }),
     "a response header that is not a name": base({
       operations: { listPets: { response: { headers: ["a b"] } } },
     }),
@@ -636,6 +642,9 @@ describe("the schema and the loader agree", () => {
     }),
     "Set-Cookie in headers": base({
       operations: { listPets: { response: { headers: ["Set-Cookie"] } } },
+    }),
+    "space around the end of a stream": base({
+      operations: { listPets: { response: { stream: { endData: " x" } } } },
     }),
     "headers with an MCP server": base({
       api: {
