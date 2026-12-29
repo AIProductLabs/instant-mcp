@@ -15,6 +15,7 @@ with [Getting started](../getting-started.md). Every field is described in the
 | Pick the operations an agent may use                | [Choose which operations to expose](choose-operations.md) |
 | Give an agent hundreds of operations without filling its context | [Serve a large API through three tools](serve-a-large-api.md) |
 | Use Google Calendar, Drive, Gmail or another Google API | [Use a Google API](use-a-google-api.md) |
+| Use a gRPC service                                  | [Use a gRPC service](use-a-grpc-service.md) |
 | Use an API that has only a Postman collection       | [Import a Postman collection](import-a-postman-collection.md) |
 | Call an API that needs a key or token               | [Add an API key or token](add-credentials.md)            |
 | Keep that key out of my client's configuration file | [Keep an API token in the keychain](keep-a-token-in-the-keychain.md) |

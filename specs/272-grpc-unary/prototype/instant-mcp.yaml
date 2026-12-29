@@ -1,8 +1,0 @@
-version: 1
-api:
-  openapi: ./shop.openapi.json
-  baseUrl: http://127.0.0.1:18080
-http: { allowPrivateNetwork: true }
-credentials: { type: bearer, env: SHOP_TOKEN }
-operations:
-  shop.v1.OrderService.GetOrder: { allowWrite: true }
