@@ -307,6 +307,50 @@ describe("in: querystring", () => {
     ).toBe("?q=x");
   });
 
+  it("applies what depends on the credential's key, which is always sent", () => {
+    const argument = (rules: Record<string, Json>) =>
+      whole({
+        type: "object",
+        properties: { api_key: { type: "string" }, q: { type: "string" } },
+        ...rules,
+      }).operation;
+    const accepts = (rules: Record<string, Json>, filter: object) =>
+      new ArgumentValidator().check(argument(rules), { query: { filter } }).ok;
+    for (const rules of [
+      { dependentRequired: { api_key: ["q"] } },
+      { dependentSchemas: { api_key: { required: ["q"] } } },
+      { allOf: [{ dependentRequired: { api_key: ["q"] } }] },
+      { if: { required: ["api_key"] }, then: { required: ["q"] } },
+      { allOf: [{ minProperties: 2 }] },
+    ]) {
+      expect(accepts(rules, {}), JSON.stringify(rules)).toBe(false);
+      expect(accepts(rules, { q: "x" }), JSON.stringify(rules)).toBe(true);
+    }
+    const alone = { not: { required: ["api_key", "q"] } };
+    expect(accepts(alone, {})).toBe(true);
+    expect(accepts(alone, { q: "x" })).toBe(false);
+  });
+
+  it("leaves to the API what it cannot decide about the credential's key", () => {
+    const key = { properties: { api_key: { const: "x" } } };
+    for (const rules of [
+      { not: { required: ["api_key"] } },
+      { not: { anyOf: [{ required: ["api_key"] }] } },
+      { not: key },
+      { if: key, then: { required: ["q"] } },
+    ] as Record<string, Json>[]) {
+      const { operation } = whole({
+        type: "object",
+        properties: { q: { type: "string" } },
+        ...rules,
+      });
+      expect(
+        new ArgumentValidator().check(operation, { query: { filter: {} } }).ok,
+        JSON.stringify(rules),
+      ).toBe(true);
+    }
+  });
+
   it("keeps a schema that does not name the credential", () => {
     const schema = {
       type: "object",
