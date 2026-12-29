@@ -81,7 +81,7 @@ A front end is the code that speaks one agent protocol. It is given a `Runtime` 
 | The front end needs | It uses | What it gets |
 | --- | --- | --- |
 | The tools to offer | `runtime.tools` | Each tool's name, title, description, JSON Schema for its arguments, and annotations, as plain values |
-| To run a call | `runtime.callTool(name, args, { signal, subject })` | An `OperationResult`: `ok`, the upstream `status`, `statusText` and `contentType`, the `body` as text, `truncated`, or an `errorCode` when the call ended without a response |
+| To run a call | `runtime.callTool(name, args, { signal, subject })` | An `OperationResult`: `ok`, the upstream `status`, `statusText` and `contentType`, the `body` as text, a `file` when the operation returns files, `truncated`, or an `errorCode` when the call ended without a response |
 
 A new front end must implement:
 

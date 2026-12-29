@@ -17,6 +17,17 @@ export function isJsonSuffixType(type: string): boolean {
 
 export const MULTIPART_MEDIA_TYPE = /^multipart\/form-data\s*(;.*)?$/i;
 
+const TEXT_ANSWER_TYPE =
+  /^(text\/[^;]+|application\/(json|[^;]*\+json|xml|[^;]*\+xml|javascript|x-www-form-urlencoded|yaml|x-yaml|problem\+json))\s*(;|$)/i;
+
+/**
+ * True for the type of an answer that is given to the agent as text. An
+ * image in SVG is not: it is a file like any other.
+ */
+export function isTextAnswerType(type: string): boolean {
+  return TEXT_ANSWER_TYPE.test(type);
+}
+
 // RFC 9110 "token" without "*", which only a range such as `image/*` has.
 const TOKEN = "[A-Za-z0-9!#$%&'+.^_`|~-]+";
 const PART_TYPE = new RegExp(

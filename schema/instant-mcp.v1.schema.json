@@ -232,7 +232,7 @@
               },
               "response": {
                 "title": "operations.<id>.response",
-                "description": "Return only part of this operation's successful JSON responses. Error responses and responses that are not JSON are returned as they are; xmlToJson turns an XML response into JSON first.",
+                "description": "What is returned of this operation's successful responses: part of a JSON one, an XML one as JSON (xmlToJson), a file (files). Error responses and other text are returned as they are.",
                 "type": "object",
                 "properties": {
                   "select": {
@@ -266,6 +266,23 @@
                   "xmlToJson": {
                     "description": "true turns a successful XML response into JSON, before select, omit and maxBytes. '[]' after an element's name in select or omit makes it an array also when there is one. An XML response that cannot be converted is returned as text with a note. Not with api.mcp or api.graphql. Default: false.",
                     "type": "boolean"
+                  },
+                  "files": {
+                    "description": "Return a successful response of one of these media types to the agent as a file: an image, audio or an embedded resource. A type such as application/pdf, or a range such as image/*. Without it, a file is replaced with a line that gives its size. A file stays in the agent's context. Not with api.mcp or api.graphql.",
+                    "minItems": 1,
+                    "maxItems": 50,
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "minLength": 3,
+                      "maxLength": 256
+                    }
+                  },
+                  "maxFileBytes": {
+                    "description": "The largest file that files returns, counted as base64, which is a third larger than the file. A larger one is not returned, and never cut. http.maxResponseBytes applies as well. Default: 1048576 (1 MiB).",
+                    "type": "integer",
+                    "exclusiveMinimum": 0,
+                    "maximum": 104857600
                   }
                 },
                 "additionalProperties": false

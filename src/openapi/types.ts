@@ -237,6 +237,12 @@ export interface NormalizedOperation {
   readonly deprecated?: boolean;
   readonly parameters: readonly NormalizedParameter[];
   readonly requestBody?: NormalizedRequestBody;
+  /**
+   * True for a method of a Google Discovery document that can answer with the
+   * content of a file (`alt=media`). The argument for it is offered only
+   * where the configuration returns files.
+   */
+  readonly mediaDownload?: true;
   /** True for any method other than GET, HEAD, and OPTIONS. */
   readonly isWrite: boolean;
   /**

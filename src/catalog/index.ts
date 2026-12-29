@@ -291,7 +291,9 @@ export function buildToolCatalog<O extends Operation = NormalizedOperation>(
     // A tool is of the kind of its operation, which `O` names.
     const tool = buildTool(
       withoutOwnParameters(
-        operation,
+        operations.get(id)?.response?.files === undefined
+          ? operation
+          : withMediaDownload(operation),
         fixed,
         options.credentialParameters ?? [],
         options.credentialCookies ?? [],
@@ -328,6 +330,31 @@ export function buildToolCatalog<O extends Operation = NormalizedOperation>(
     excluded: Object.freeze(excluded),
     get: (name: string) => index.get(name),
   });
+}
+
+/**
+ * A Google method that can answer with a file's content, with the argument
+ * that asks for it. Without `response.files` it is not offered: an operation
+ * selected for a file's metadata must not begin to give its content.
+ */
+function withMediaDownload(operation: Operation): Operation {
+  if (
+    !isHttpOperation(operation) ||
+    operation.mediaDownload !== true ||
+    operation.parameters.some((p) => p.in === "query" && p.name === "alt")
+  )
+    return operation;
+  const alt: NormalizedParameter = {
+    name: "alt",
+    in: "query",
+    required: false,
+    description:
+      "media answers with the content of the file; json, the default, with its metadata.",
+    style: "form",
+    explode: true,
+    schema: { type: "string", enum: ["json", "media"] },
+  };
+  return { ...operation, parameters: [...operation.parameters, alt] };
 }
 
 /**

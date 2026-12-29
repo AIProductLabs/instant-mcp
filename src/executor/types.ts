@@ -277,7 +277,7 @@ export interface ExecutionLogEntry {
   readonly truncated?: boolean;
   /**
    * Size of the body the agent was given, when the operation's `response`
-   * section applied to this result. `responseBytes` is the size before it.
+   * section applied to this result; for a file, its size as base64. `responseBytes` is the size before it.
    */
   readonly returnedBytes?: number;
 }

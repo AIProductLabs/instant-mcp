@@ -10,6 +10,13 @@ export interface ResponseOptions {
   readonly maxBytes?: number;
   /** Turn an XML answer into JSON first. For operations of kind `http`. */
   readonly xmlToJson?: boolean;
+  /**
+   * Return an answer of these media types as a file. Ranges such as
+   * `image/*` are allowed. For operations of kind `http`.
+   */
+  readonly files?: readonly string[];
+  /** The largest file, counted as base64. Only with `files`. */
+  readonly maxFileBytes?: number;
 }
 
 /** What {@link ResponseShaper.shape} did to one JSON body. */

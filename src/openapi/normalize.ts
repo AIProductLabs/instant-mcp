@@ -352,6 +352,13 @@ function normalizeDiscovery(
   return {
     ...description,
     format: "Google Discovery",
+    operations: description.operations.map((operation) =>
+      converted.mediaDownloads.has(
+        `${operation.method} ${operation.pathTemplate}`,
+      )
+        ? { ...operation, mediaDownload: true as const }
+        : operation,
+    ),
     warnings: [...converted.warnings, ...warnings],
   };
 }

@@ -120,6 +120,7 @@ export type {
   ExecuteOptions,
   ExecutorErrorCode,
   OperationResult,
+  ResultFile,
 } from "./executor/index.js";
 export type { ToolCallLogEntry } from "./transport/log.js";
 

@@ -377,6 +377,9 @@ describe("the schema and the loader agree", () => {
     "an xmlToJson that is not true or false": base({
       operations: { listPets: { response: { xmlToJson: "yes" } } },
     }),
+    "files that is not a list": base({
+      operations: { listPets: { response: { files: "image/png" } } },
+    }),
     "no operation selected": base({ operations: {} }),
     "operations as a list": base({ operations: ["listPets"] }),
     "an empty operationId": base({ operations: { "": null } }),
@@ -622,6 +625,22 @@ describe("the schema and the loader agree", () => {
   // schema must not reject what the loader accepts, so these pass it;
   // `validate` reports them.
   const loaderOnly: Record<string, unknown> = {
+    "a text type in files": base({
+      operations: { listPets: { response: { files: ["text/csv"] } } },
+    }),
+    "maxFileBytes without files": base({
+      operations: { listPets: { response: { maxFileBytes: 10 } } },
+    }),
+    "files with an MCP server": base({
+      api: {
+        mcp: {
+          url: "https://mcp.example.com/mcp",
+          tools: "./tools.json",
+          sha256: "a".repeat(64),
+        },
+      },
+      operations: { search: { response: { files: ["image/png"] } } },
+    }),
     "xmlToJson with an MCP server": base({
       api: {
         mcp: {

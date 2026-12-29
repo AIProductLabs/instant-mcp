@@ -197,9 +197,10 @@ read a spreadsheet but not change its cells' format or create one (`values.updat
 completely.
 
 Also skipped: a method whose path variable spans segments and that has no `flatPath`, and a
-method with a parameter outside the path and the query. Not supported for any API: uploading or
-downloading a file's content (Drive's `files.create` sends the metadata only, and
-`alt=media` is not offered), batch requests, and push notifications (`watch` methods are
+method with a parameter outside the path and the query. A file's content can be downloaded
+(`alt=media`) where the operation has [`response.files`](return-a-file.md#files-at-google). Not
+supported for any API: uploading a file's content (Drive's `files.create` sends the metadata
+only), batch requests, and push notifications (`watch` methods are
 listed, but nothing receives what Google sends).
 
 ## What has been run
