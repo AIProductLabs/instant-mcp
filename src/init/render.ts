@@ -110,6 +110,8 @@ export function describeProposal(proposal: CredentialProposal): string {
       return "username and password (HTTP Basic)";
     case "query":
       return `${proposal.parameter} query parameter`;
+    case "cookie":
+      return `${proposal.cookie} cookie`;
   }
 }
 
@@ -208,8 +210,8 @@ function credentialSection(plan: CredentialPlan): string[] {
     return [
       `# No credentials section: the document asks for ${kinds},`,
       "# which init cannot set up. instant-mcp sends a bearer token, a header, a",
-      "# username and password, a key in the query, or a token it gets with OAuth",
-      "# client credentials; see docs/how-to/add-credentials.md.",
+      "# username and password, a key in the query or a cookie, or a token it gets",
+      "# with OAuth client credentials; see docs/how-to/add-credentials.md.",
     ];
   }
   if (plan.state === "incomplete")
@@ -236,7 +238,9 @@ function credentialSection(plan: CredentialPlan): string[] {
             ? [`#     header: ${yamlString(proposal.header)}`]
             : proposal.type === "query"
               ? [`#     parameter: ${yamlString(proposal.parameter)}`]
-              : []),
+              : proposal.type === "cookie"
+                ? [`#     cookie: ${yamlString(proposal.cookie)}`]
+                : []),
           `#     env: YOUR_VARIABLE_${index + 1}`,
         ];
       }),
@@ -269,6 +273,13 @@ function credentialSection(plan: CredentialPlan): string[] {
           "  # If the API also accepts the key in a header, use type: header instead.",
           `  type: query # adds "${comment(proposal.parameter)}=<value of ${name}>" to the URL`,
           `  parameter: ${yamlString(proposal.parameter)}`,
+        ];
+      case "cookie":
+        return [
+          "  # The value alone, without the cookie's name. A cookie from a browser's",
+          "  # sign-in ends after a while, and Instant MCP does not renew it.",
+          `  type: cookie # sends "Cookie: ${comment(proposal.cookie)}=<value of ${name}>"`,
+          `  cookie: ${yamlString(proposal.cookie)}`,
         ];
     }
   };
@@ -315,7 +326,7 @@ function credentialSection(plan: CredentialPlan): string[] {
         : [`#   scopes: [${scopes.map(yamlString).join(", ")}]`]),
     ];
   }
-  if (proposal.type === "query")
+  if (proposal.type === "query" || proposal.type === "cookie")
     return [
       `# The document asks for a credential: ${comment(plan.scheme.name)} (${comment(plan.scheme.kind)}).`,
       '# If your calls need it, remove the first "# " from the lines below and name',

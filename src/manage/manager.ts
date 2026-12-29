@@ -226,7 +226,9 @@ function credentialLine(plan: Built["credentials"]): string {
             ? "a username and password (HTTP Basic)"
             : plan.proposal.type === "query"
               ? `the query parameter ${plan.proposal.parameter}, in the URL, where the API and any proxy may log it`
-              : `the ${line(plan.proposal.header, 80)} header`) +
+              : plan.proposal.type === "cookie"
+                ? `the cookie ${line(plan.proposal.cookie, 80)}`
+                : `the ${line(plan.proposal.header, 80)} header`) +
         (plan.unmet === undefined
           ? ""
           : `. ${line(plan.unmet.operation, 80)} needs several credentials together, so the API may refuse its calls`)

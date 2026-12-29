@@ -15,11 +15,13 @@ import {
   BASIC_CREDENTIALS,
   ConfigError,
   credentialEnvNames,
+  credentialCookies,
   credentialParameters,
   DEFAULT_MAX_DOCUMENT_BYTES,
   DEFAULT_TIMEOUT_MS,
   OAUTH_CLIENT_CREDENTIALS,
   PERSON_CREDENTIALS,
+  COOKIE_CREDENTIALS,
   QUERY_CREDENTIALS,
   TOGETHER_CREDENTIALS,
   parseConfig,
@@ -151,6 +153,7 @@ function valueFields(ref: ValueCredentialsRef): Record<string, unknown> {
     type: ref.type,
     ...(ref.type === "header" && { header: ref.header }),
     ...(ref.type === QUERY_CREDENTIALS && { parameter: ref.parameter }),
+    ...(ref.type === COOKIE_CREDENTIALS && { cookie: ref.cookie }),
   };
 }
 
@@ -368,6 +371,7 @@ export async function initPresetCommand(
       description,
       operations: config.operations,
       credentialParameters: credentialParameters(config.credentials),
+      credentialCookies: credentialCookies(config.credentials),
       ...(config.api.headers !== undefined && {
         fixedHeaders: config.api.headers,
       }),

@@ -10,6 +10,7 @@ import {
   credentialEnvPlaces,
   OAUTH_CLIENT_CREDENTIALS,
   PERSON_CREDENTIALS,
+  COOKIE_CREDENTIALS,
   QUERY_CREDENTIALS,
   UPSTREAM_AUTH,
   type CredentialsRef,
@@ -453,16 +454,16 @@ function apiShapeIssues(doc: unknown): ConfigIssue[] {
     }));
 }
 
-function noQueryCredential(
+function headerCredentialOnly(
   credentials: CredentialsRef | undefined,
   upstream: string,
 ): ConfigIssue[] {
   return credentialEntries(credentials).flatMap(({ path, ref }) =>
-    ref.type === QUERY_CREDENTIALS
+    ref.type === QUERY_CREDENTIALS || ref.type === COOKIE_CREDENTIALS
       ? [
           {
             path: `${path}.type`,
-            message: `${QUERY_CREDENTIALS} is not supported with ${upstream}: send the credential in a header, with bearer, header or basic`,
+            message: `${ref.type} is not supported with ${upstream}: send the credential in a header, with bearer, header or basic`,
           },
         ]
       : [],
@@ -510,7 +511,7 @@ function mcpUpstreamIssues(
         path: "credentials.type",
         message: `${PERSON_CREDENTIALS} is not supported with api.graphql yet: a GraphQL endpoint is called with one credential for the deployment`,
       });
-    issues.push(...noQueryCredential(parsed.credentials, "api.graphql"));
+    issues.push(...headerCredentialOnly(parsed.credentials, "api.graphql"));
     if (parsed.server.auth?.type === UPSTREAM_AUTH)
       issues.push({
         path: "server.auth.type",
@@ -547,7 +548,7 @@ function mcpUpstreamIssues(
       path: "credentials.type",
       message: `${PERSON_CREDENTIALS} is not supported with api.mcp: an MCP server is called with one credential for the deployment`,
     });
-  issues.push(...noQueryCredential(parsed.credentials, "api.mcp"));
+  issues.push(...headerCredentialOnly(parsed.credentials, "api.mcp"));
   if (parsed.server.auth?.type === UPSTREAM_AUTH)
     issues.push({
       path: "server.auth.type",

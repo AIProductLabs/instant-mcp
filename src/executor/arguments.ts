@@ -26,10 +26,16 @@ export interface ToolArguments {
   readonly path?: Readonly<Record<string, unknown>>;
   readonly query?: Readonly<Record<string, unknown>>;
   readonly header?: Readonly<Record<string, unknown>>;
+  readonly cookie?: Readonly<Record<string, unknown>>;
   readonly body?: unknown;
 }
 
-const GROUPS: readonly ParameterLocation[] = ["path", "query", "header"];
+const GROUPS: readonly ParameterLocation[] = [
+  "path",
+  "query",
+  "header",
+  "cookie",
+];
 
 /** The JSON Schema for an operation's tool arguments (see {@link ToolArguments}). */
 export function buildInputSchema(

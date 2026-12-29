@@ -67,6 +67,19 @@ offer the parameter to the agent, and `validate` warns about it. If you use it, 
 the least access the API offers, and replace it from time to time. See
 [A key in the query](../configuration.md#a-key-in-the-query).
 
+For an API that reads its key or session from a cookie:
+
+```yaml
+credentials:
+  type: cookie
+  cookie: session_id
+  env: MY_API_SESSION
+```
+
+Store the cookie's value alone, without `session_id=`. Instant MCP does not keep the cookies the API
+sets, so a session that ends has to be replaced in the variable. Use a key or a token instead if the
+API offers one. See [A secret in a cookie](../configuration.md#a-secret-in-a-cookie).
+
 For an API that gives you a client id and secret and issues short-lived tokens, use
 `type: oauth2-client-credentials`:
 [Call an API that issues short-lived tokens](use-oauth-client-credentials.md).
@@ -87,7 +100,7 @@ credentials:
     env: MY_APP_KEY
 ```
 
-An entry is `bearer`, `header` or `query`, in any combination. Pass every variable in the next step;
+An entry is `bearer`, `header`, `query` or `cookie`, in any combination. Pass every variable in the next step;
 `validate` names the one that is missing, as `credentials[1].env` for the second. See
 [Several credentials together](../configuration.md#several-credentials-together).
 
