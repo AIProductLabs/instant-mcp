@@ -50,20 +50,72 @@ const HEADER_NAME = /^[!#$%&'*+.^_`|~0-9A-Za-z-]{1,128}$/;
 const OWN_HEADERS =
   /^(?:accept|accept-encoding|connection|content-length|content-type|expect|forwarded|host|keep-alive|postman-token|proxy-.*|te|trailer|transfer-encoding|upgrade|user-agent|x-forwarded-.*)$/i;
 
+/** A host with the number of requests that go to it. */
+export interface HostRequests {
+  /**
+   * As `--host` takes it. Null for a host that `--host` cannot name: there is
+   * none, or its name is not written down as it is.
+   */
+  readonly host: string | null;
+  readonly requests: number;
+}
+
 export class PostmanImportError extends Error {
   constructor(
     readonly code: string,
     message: string,
+    /** What a program needs to act on the error. */
+    readonly detail: {
+      /** The hosts to choose from. */
+      readonly hosts?: readonly HostRequests[];
+      /** Why no request can be imported. */
+      readonly leftOut?: readonly LeftOut[];
+    } = {},
   ) {
     super(message);
     this.name = "PostmanImportError";
   }
 }
 
+/** Why something is not in the document, or is to be checked. In docs/json-output.md. */
+export type ReasonCode =
+  // A request that is left out.
+  | "no-url"
+  | "other-host"
+  | "unsupported-method"
+  | "duplicate-request"
+  | "dot-segment"
+  | "unsupported-body"
+  | "multipart-body"
+  | "file-body"
+  | "graphql-request"
+  | "secret-content-type"
+  // A part of an operation that is left out.
+  | "credential-parameter"
+  | "unusable-name"
+  | "read-request-body"
+  // Something to check.
+  | "path-value-replaced"
+  | "path-parameters-renamed"
+  | "credential-in-path"
+  | "credential-in-body"
+  | "repeated-name"
+  | "unknown-body-schema"
+  | "content-type-parameters";
+
 /** A request, or a part of one, that is not in the document. */
 export interface LeftOut {
   readonly request: string;
+  readonly code: ReasonCode;
   readonly reason: string;
+}
+
+/** Why a request cannot be imported. */
+class Refusal {
+  constructor(
+    readonly code: ReasonCode,
+    readonly reason: string,
+  ) {}
 }
 
 export interface ConvertedCollection {
@@ -71,6 +123,8 @@ export interface ConvertedCollection {
   readonly operations: number;
   /** The hosts of the imported requests, as the collection writes them. */
   readonly hosts: readonly string[];
+  /** The same hosts for a program, each once, with the number of operations. */
+  readonly hostRequests: readonly HostRequests[];
   /** Requests that are not in the document. */
   readonly leftOut: readonly LeftOut[];
   /** Parts of an imported request that are not in the document. */
@@ -81,6 +135,17 @@ export interface ConvertedCollection {
   readonly scripts: number;
   /** How many `auth` blocks it has. None was copied. */
   readonly authBlocks: number;
+}
+
+/** The code for a file that is not a collection of format 2. */
+function otherFile(root: Json): string {
+  if (!isObject(root) || root["item"] !== undefined) return "not-a-collection";
+  // An environment, or the globals, as Postman exports them.
+  if (Array.isArray(root["values"])) return "postman-environment";
+  // Format 1 has its requests in one list, and no "info".
+  return Array.isArray(root["requests"]) && root["info"] === undefined
+    ? "unsupported-version"
+    : "not-a-collection";
 }
 
 /** Reads the file's text. The parser's message quotes it, so it is not repeated. */
@@ -94,7 +159,7 @@ export function parseCollection(text: string): JsonObject {
   const info = isObject(root) ? root["info"] : undefined;
   if (!isObject(root) || !isObject(info) || !Array.isArray(root["item"]))
     throw new PostmanImportError(
-      "not-a-collection",
+      otherFile(root),
       'the file is not a Postman collection: it needs "info" and "item"',
     );
   const schema = info["schema"];
@@ -231,12 +296,12 @@ class RequestConverter {
     this.label = label;
   }
 
-  private drop(reason: string): void {
-    this.dropped.push({ request: this.label, reason });
+  private drop(code: ReasonCode, reason: string): void {
+    this.dropped.push({ request: this.label, code, reason });
   }
 
-  private look(reason: string): void {
-    this.check.push({ request: this.label, reason });
+  private look(code: ReasonCode, reason: string): void {
+    this.check.push({ request: this.label, code, reason });
   }
 
   private line(value: Json | undefined, max: number): string | undefined {
@@ -263,7 +328,7 @@ class RequestConverter {
   /** The path template and its parameters, or the reason there is none. */
   path(
     address: Address,
-  ): { template: string; parameters: JsonObject[] } | string {
+  ): { template: string; parameters: JsonObject[] } | Refusal {
     const names = new Map<string, string>();
     const used = new Set<string>();
     /** The number to try next for a name that is taken. */
@@ -305,12 +370,13 @@ class RequestConverter {
         );
         written.push(name);
         this.look(
+          "path-value-replaced",
           `a part of the path looked like an example value and is now the parameter ${name}`,
         );
         continue;
       }
       if (/^(?:\.|%2e){1,2}$/i.test(segment))
-        return 'its path has a "." or ".." segment';
+        return new Refusal("dot-segment", 'its path has a "." or ".." segment');
       written.push(
         segment
           .split(/(\{\{[^{}]*\}\}|\{[^{}]+\})/)
@@ -336,6 +402,7 @@ class RequestConverter {
     const parameters = [...names].map(([key, name]): JsonObject => {
       if (isCredentialName(name))
         this.look(
+          "credential-in-path",
           `the path parameter ${name} looks like a credential: an agent would have to know it`,
         );
       const description = this.description(described.get(key));
@@ -378,7 +445,7 @@ class RequestConverter {
         this.refused(name) ||
         (place === "header" && !HEADER_NAME.test(name))
       ) {
-        this.drop(`a ${what} whose name cannot be used`);
+        this.drop("unusable-name", `a ${what} whose name cannot be used`);
         continue;
       }
       const from = /^\s*(?:\w+\s+)?\{\{([^{}]*)\}\}\s*$/.exec(
@@ -389,14 +456,21 @@ class RequestConverter {
         (isCredentialName(name) ||
           (from !== undefined && isCredentialName(from)))
       ) {
-        this.drop(`the ${what} ${name}, which carries a credential`);
+        this.drop(
+          "credential-parameter",
+          `the ${what} ${name}, which carries a credential`,
+        );
         continue;
       }
       if (place === "form" && isCredentialName(name))
-        this.look(`the form field ${name} looks like a credential`);
+        this.look(
+          "credential-in-body",
+          `the form field ${name} looks like a credential`,
+        );
       const key = place === "header" ? name.toLowerCase() : name;
       if (seen.has(key)) {
         this.look(
+          "repeated-name",
           `the ${what} ${name} is repeated; the document takes one value`,
         );
         continue;
@@ -415,7 +489,7 @@ class RequestConverter {
   body(
     body: Json | undefined,
     contentType: string,
-  ): JsonObject | string | undefined {
+  ): JsonObject | Refusal | undefined {
     if (!isObject(body) || body["disabled"] === true) return undefined;
     const mode = body["mode"];
     const content = typeof mode === "string" ? body[mode] : undefined;
@@ -433,18 +507,29 @@ class RequestConverter {
         JSON_MEDIA_TYPE.test(contentType) || isJsonSuffixType(contentType);
       const typed = contentType !== "" && !contentType.includes("{{");
       if (typed ? !json : language !== "json" && example === undefined)
-        return "its body is not JSON or a URL-encoded form";
+        return new Refusal(
+          "unsupported-body",
+          "its body is not JSON or a URL-encoded form",
+        );
       if (example === undefined || example === null)
         this.look(
+          "unknown-body-schema",
           example === null
             ? "its body is null or a variable, so any JSON is accepted"
             : "its body could not be read as JSON, so any JSON is accepted",
         );
       const refused = (name: string): boolean => {
         const no = name !== "" && this.refused(name);
-        if (no) this.drop("a body property whose name cannot be used");
+        if (no)
+          this.drop(
+            "unusable-name",
+            "a body property whose name cannot be used",
+          );
         else if (isCredentialName(name))
-          this.look(`the body property ${name} looks like a credential`);
+          this.look(
+            "credential-in-body",
+            `the body property ${name} looks like a credential`,
+          );
         return no;
       };
       // Its parameters are values, which are not copied.
@@ -452,9 +537,13 @@ class RequestConverter {
         ? contentType.split(";")
         : [];
       if (this.secrets.within(suffixed))
-        return "its Content-Type holds what may be a secret";
+        return new Refusal(
+          "secret-content-type",
+          "its Content-Type holds what may be a secret",
+        );
       if (rest.some((part) => !/^\s*(?:charset=.*)?$/i.test(part)))
         this.look(
+          "content-type-parameters",
           "the parameters of its Content-Type were not copied: add them if the API needs them",
         );
       return media(
@@ -480,10 +569,20 @@ class RequestConverter {
     if (mode === "formdata")
       return objects(content).length === 0
         ? undefined
-        : "its body is a multipart form, which cannot be sent";
+        : new Refusal(
+            "multipart-body",
+            "its body is a multipart form, which cannot be sent",
+          );
     if (mode === "graphql")
-      return "it is a GraphQL request; use instant-mcp init --graphql <url>";
-    if (mode === "file") return "its body is a file, which cannot be sent";
+      return new Refusal(
+        "graphql-request",
+        "it is a GraphQL request; use instant-mcp init --graphql <url>",
+      );
+    if (mode === "file")
+      return new Refusal(
+        "file-body",
+        "its body is a file, which cannot be sent",
+      );
     return undefined;
   }
 
@@ -491,10 +590,10 @@ class RequestConverter {
     found: Found,
     method: HttpMethod,
     address: Address,
-  ): { template: string; operation: JsonObject } | string {
+  ): { template: string; operation: JsonObject } | Refusal {
     const request = isObject(found.request) ? found.request : {};
     const path = this.path(address);
-    if (typeof path === "string") return path;
+    if (path instanceof Refusal) return path;
     const headers =
       typeof request["header"] === "string"
         ? splitHeaders(request["header"])
@@ -508,10 +607,10 @@ class RequestConverter {
     ).trim();
     let body = this.body(request["body"], contentType);
     if (READ_METHODS.has(method) && body !== undefined) {
-      this.drop(`the body of a ${method} request`);
+      this.drop("read-request-body", `the body of a ${method} request`);
       body = undefined;
     }
-    if (typeof body === "string") return body;
+    if (body instanceof Refusal) return body;
     const parameters = [...path.parameters];
     for (const place of ["query", "header"] as const) {
       const entries = place === "query" ? address.query : headers;
@@ -667,6 +766,17 @@ export function convertCollection(
       perHost.set(hostKey(address.host), { host: address.host, requests: 1 });
   }
   const wanted = options.hosts?.map((host) => hostKey(splitUrl(host).host));
+  /** The host if `--host` finds it by that name, null if not. */
+  const hostName = (host: string): string | null => {
+    const name = hostLabel(host);
+    return !name.includes(",") && hostKey(splitUrl(name).host) === hostKey(host)
+      ? name
+      : null;
+  };
+  const choices = [...perHost.values()].map(({ host, requests: n }) => ({
+    host: hostName(host),
+    requests: n,
+  }));
   const listed = [...perHost.values()]
     .map(({ host, requests: n }) => `${hostLabel(host)} (${n})`)
     .join(", ");
@@ -675,17 +785,20 @@ export function convertCollection(
       "several-hosts",
       `the requests go to ${perHost.size} hosts, and a document describes one API: ${listed}. ` +
         "Name the one to import with --host, or several, separated by commas, when they are the same API",
+      { hosts: choices },
     );
   if (wanted?.some((host) => !perHost.has(host)))
     throw new PostmanImportError(
       "unknown-host",
       `no request goes to a host given with --host; the hosts are: ${listed}`,
+      { hosts: choices },
     );
 
   const leftOut: LeftOut[] = [];
   const dropped: LeftOut[] = [];
   const check: LeftOut[] = [];
   const hosts = new Set<string>();
+  const imported = new Map<string, number>();
   const taken = new Map<string, string>();
   const operations: {
     method: HttpMethod;
@@ -696,40 +809,46 @@ export function convertCollection(
   }[] = [];
   for (const entry of addressed) {
     const request = label(entry.name);
-    const skip = (reason: string) => leftOut.push({ request, reason });
+    const skip = (code: ReasonCode, reason: string) =>
+      leftOut.push({ request, code, reason });
     const { address } = entry;
     const rawMethod = isObject(entry.request)
       ? (entry.request["method"] ?? "GET")
       : "GET";
     const method = text(rawMethod).toUpperCase();
     if (address === undefined) {
-      skip("it has no URL");
+      skip("no-url", "it has no URL");
       continue;
     }
     if (wanted !== undefined && !wanted.includes(hostKey(address.host))) {
-      skip(`it goes to another host, ${hostLabel(address.host)}`);
+      skip("other-host", `it goes to another host, ${hostLabel(address.host)}`);
       continue;
     }
     if (!METHODS.has(method)) {
-      skip("its method is not one OpenAPI describes");
+      skip("unsupported-method", "its method is not one OpenAPI describes");
       continue;
     }
     const converter = new RequestConverter(secrets, request);
     const result = converter.operation(entry, method as HttpMethod, address);
-    if (typeof result === "string") {
-      skip(result);
+    if (result instanceof Refusal) {
+      skip(result.code, result.reason);
       continue;
     }
     const same = `${method} ${shapeOf(result.template)}`;
     const first = taken.get(same);
     if (first !== undefined) {
-      skip(`it has the method and path of "${first}", which was imported`);
+      skip(
+        "duplicate-request",
+        `it has the method and path of "${first}", which was imported`,
+      );
       continue;
     }
     taken.set(same, request);
     dropped.push(...converter.dropped);
     check.push(...converter.check);
     hosts.add(hostLabel(address.host));
+    const key = hostKey(address.host);
+    imported.set(key, (imported.get(key) ?? 0) + 1);
     const id = idFromName(result.operation["summary"] as string | undefined);
     operations.push({
       method: method as HttpMethod,
@@ -749,6 +868,7 @@ export function convertCollection(
             .slice(0, 5)
             .map(({ request, reason }) => `"${request}": ${reason}`)
             .join("; ")}`,
+      { leftOut },
     );
 
   // An id that two requests share is given to neither, so that it does not
@@ -760,7 +880,11 @@ export function convertCollection(
   for (const renamed of sharePaths(operations)) {
     const { method, template, operation, id } = renamed;
     if (renamed.note !== undefined)
-      check.push({ request: renamed.request, reason: renamed.note });
+      check.push({
+        request: renamed.request,
+        code: "path-parameters-renamed",
+        reason: renamed.note,
+      });
     const item = paths.get(template) ?? {};
     paths.set(template, item);
     item[method.toLowerCase()] = {
@@ -794,6 +918,10 @@ export function convertCollection(
     },
     operations: operations.length,
     hosts: [...hosts],
+    hostRequests: [...imported].map(([key, n]) => ({
+      host: hostName(perHost.get(key)?.host ?? ""),
+      requests: n,
+    })),
     leftOut,
     dropped,
     check,

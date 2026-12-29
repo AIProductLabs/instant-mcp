@@ -20,6 +20,7 @@ import {
   type LeftOut,
 } from "../postman/index.js";
 import { alreadyExists, exists, replaceFile } from "./fetch.js";
+import { apiFields, CommandOutput } from "./output.js";
 import type { CliDeps, CliIo } from "./run.js";
 
 export const IMPORT_FORMATS = ["postman"] as const;
@@ -32,6 +33,7 @@ export interface ImportArgs {
   /** Import only the requests to these hosts. */
   readonly hosts?: readonly string[];
   readonly maxDocumentBytes?: number;
+  readonly json?: boolean;
 }
 
 /** One line per different reason, with the requests it is about. */
@@ -73,21 +75,24 @@ export async function importPostmanCommand(
   io: CliIo,
   deps: CliDeps,
 ): Promise<number> {
-  const fail = (message: string) => {
-    io.stderr(`instant-mcp import: ${message}\n`);
-    return 1;
-  };
+  const output = new CommandOutput("import", io, args.json ?? false);
+  const fail = (code: string, message: string) => output.fail(code, message);
   const cwd = deps.cwd ?? process.cwd();
   const source = resolve(cwd, args.file);
   const out = resolve(cwd, args.out ?? DEFAULT_IMPORT_FILE);
   if (out === source || (await sameFile(out, source)))
-    return fail("--out is the collection itself; name another file");
+    return fail(
+      "output-is-input",
+      "--out is the collection itself; name another file",
+    );
   const cannotWrite = (error: unknown) =>
     fail(
+      "write-failed",
       `cannot write ${out} (${(error as NodeJS.ErrnoException).code ?? "error"})`,
     );
   try {
-    if (!args.force && (await exists(out))) return fail(alreadyExists(out));
+    if (!args.force && (await exists(out)))
+      return fail("file-exists", alreadyExists(out));
   } catch (error) {
     return cannotWrite(error);
   }
@@ -101,9 +106,18 @@ export async function importPostmanCommand(
       args.hosts === undefined ? {} : { hosts: args.hosts },
     );
   } catch (error) {
-    if (error instanceof PostmanImportError) return fail(error.message);
+    if (error instanceof PostmanImportError) {
+      const { hosts, leftOut } = error.detail;
+      if (leftOut !== undefined) output.set({ leftOut });
+      return output.fail(
+        error.code,
+        error.message,
+        hosts === undefined ? {} : { hosts },
+      );
+    }
     if (error instanceof OpenApiLoadError)
       return fail(
+        error.code,
         error.code === "too-large"
           ? `the collection is larger than ${maxBytes} bytes; raise the limit with --max-document-bytes`
           : `cannot read ${source}`,
@@ -127,20 +141,33 @@ export async function importPostmanCommand(
   } catch (error) {
     if (error instanceof OpenApiLoadError)
       return fail(
+        "converted-document-invalid",
         `the converted document does not load, so nothing was written: ${error.message}`,
       );
     throw error;
   }
+  output.warnLoad(description);
   try {
     if (args.force) await replaceFile(out, bytes);
     else await writeFile(out, bytes, { flag: "wx" });
   } catch (error) {
     return (error as NodeJS.ErrnoException).code === "EEXIST"
-      ? fail(alreadyExists(out))
+      ? fail("file-exists", alreadyExists(out))
       : cannotWrite(error);
   }
 
   const { leftOut, dropped, check, scripts, authBlocks, hosts } = converted;
+  output.set({
+    path: out,
+    api: apiFields(description),
+    operations: description.operations.length,
+    hosts: converted.hostRequests,
+    leftOut,
+    dropped,
+    check,
+    scripts,
+    authBlocks,
+  });
   const never = [
     ...(scripts > 0 ? [`  - ${scripts} script(s): none was run`] : []),
     ...(authBlocks > 0
@@ -149,32 +176,29 @@ export async function importPostmanCommand(
         ]
       : []),
   ];
-  io.stdout(
-    [
-      `Wrote: ${out}`,
-      `API: ${description.title} ${description.version}`,
-      `Operations: ${description.operations.length}`,
-      ...section(`Requests left out (${leftOut.length}):`, grouped(leftOut)),
-      ...section("Left out of the operations:", [
-        ...grouped(dropped),
-        ...never,
-        "  - saved values, example values and example responses",
-      ]),
-      ...section(
-        "Warnings when the document is loaded:",
-        description.warnings.map(({ message }) => `  - ${message}`),
-      ),
-      ...section("Check in the file:", [
-        ...grouped(check),
-        "  - the types of parameters and bodies: they are guessed, and marked x-inferred",
-        "  - what is required: only path parameters are marked so",
-        "  - names, descriptions and paths: remove anything private that is left",
-      ]),
-      "",
-      `The requests go to ${hosts.join(", ")}. The file does not say so: give the base URL yourself.`,
-      `Next: instant-mcp init ${args.out ?? DEFAULT_IMPORT_FILE} --base-url <url>`,
-      "",
-    ].join("\n"),
-  );
-  return 0;
+  output.text([
+    `Wrote: ${out}`,
+    `API: ${description.title} ${description.version}`,
+    `Operations: ${description.operations.length}`,
+    ...section(`Requests left out (${leftOut.length}):`, grouped(leftOut)),
+    ...section("Left out of the operations:", [
+      ...grouped(dropped),
+      ...never,
+      "  - saved values, example values and example responses",
+    ]),
+    ...section(
+      "Warnings when the document is loaded:",
+      description.warnings.map(({ message }) => `  - ${message}`),
+    ),
+    ...section("Check in the file:", [
+      ...grouped(check),
+      "  - the types of parameters and bodies: they are guessed, and marked x-inferred",
+      "  - what is required: only path parameters are marked so",
+      "  - names, descriptions and paths: remove anything private that is left",
+    ]),
+    "",
+    `The requests go to ${hosts.join(", ")}. The file does not say so: give the base URL yourself.`,
+    `Next: instant-mcp init ${args.out ?? DEFAULT_IMPORT_FILE} --base-url <url>`,
+  ]);
+  return output.end(0);
 }

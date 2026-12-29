@@ -1,6 +1,6 @@
 # JSON output for scripts and tools
 
-A program that drives Instant MCP (a setup script, a CI job, a web page that lets someone pick operations before deploying) should not read the text the commands print for a person: that text changes between releases. Five commands take `--json` and then print one JSON document in one format:
+A program that drives Instant MCP (a setup script, a CI job, a web page that lets someone pick operations before deploying) should not read the text the commands print for a person: that text changes between releases. These commands take `--json` and then print one JSON document in one format:
 
 | Command      | What the document holds                                                                 |
 | ------------ | --------------------------------------------------------------------------------------- |
@@ -10,6 +10,7 @@ A program that drives Instant MCP (a setup script, a CI job, a web page that let
 | `validate`   | The tools a configuration exposes and what they cost.                                   |
 | `fetch`      | The saved path, the URL, the SHA-256 and the size.                                      |
 | `refresh`    | Whether the document changed, the old and new SHA-256, and the operations added, removed and changed. |
+| `import postman` | The file written, the hosts, and what of the collection was left out or is to be checked, each with a code. |
 
 `serve` is not one of them: it already logs one JSON line per tool call (see [Read the logs](how-to/read-the-logs.md)). `stats --json` prints its own report and is described in [See which tools are used](how-to/see-which-tools-are-used.md).
 
@@ -165,6 +166,69 @@ With `--check-credentials` the document has `credentials`: `checked` is `true` w
 
 `path` (where the document was saved), `url` (what was downloaded), `sha256`, `bytes`, `api`, and `operations`, the number of operations in the document. The example at the top of this page is a whole document.
 
+## `import postman <file> --json`
+
+```json
+{
+  "ok": true,
+  "command": "import",
+  "path": "/work/openapi.yaml",
+  "api": { "title": "Pets", "version": "unversioned", "format": "OpenAPI 3.1" },
+  "operations": 5,
+  "hosts": [{ "host": "{{baseUrl}}", "requests": 5 }],
+  "leftOut": [
+    {
+      "request": "Upload",
+      "code": "multipart-body",
+      "reason": "its body is a multipart form, which cannot be sent"
+    }
+  ],
+  "dropped": [
+    {
+      "request": "List pets",
+      "code": "credential-parameter",
+      "reason": "the header X-Api-Key, which carries a credential"
+    }
+  ],
+  "check": [],
+  "scripts": 2,
+  "authBlocks": 2,
+  "warnings": [],
+  "errors": []
+}
+```
+
+| Field | Meaning |
+| ----- | ------- |
+| `path`, `api`, `operations` | The OpenAPI file that was written, its title, version and format, and the number of operations that can be loaded from it. One that cannot is a warning with the loader's code. |
+| `hosts` | The hosts of the imported requests: `host`, as the collection writes it, and `requests`, the number imported. `host` is what `--host` takes. It is `null` when `--host` cannot name the host: the requests have none, or its name cannot be written down as it is, for example because it holds what may be a secret. |
+| `leftOut` | The requests that are not in the file. |
+| `dropped` | Parts of the imported requests that are not in the file. |
+| `check` | What to look at in the file. What holds for every import is not repeated here: types are guessed, only path parameters are required, and names and descriptions may hold something private. |
+| `scripts`, `authBlocks` | How many the collection has. No script was run, and neither is copied. |
+
+An entry of `leftOut`, `dropped` or `check` is `{ "request", "code", "reason" }`. `request` is the request's name, cleaned and on one line; two requests can have the same one. A request has one entry for each thing there is to say.
+
+| List | `code` | Meaning |
+| ---- | ------ | ------- |
+| `leftOut` | `no-url`, `dot-segment` | The request has no URL; its path has a `.` or `..` segment. |
+| `leftOut` | `other-host` | It goes to a host that `--host` does not name. |
+| `leftOut` | `unsupported-method` | OpenAPI does not describe its method. |
+| `leftOut` | `duplicate-request` | Another request with the same method and path was imported. |
+| `leftOut` | `unsupported-body`, `multipart-body`, `file-body`, `graphql-request` | Its body is not JSON or a URL-encoded form; is a multipart form; is a file; is a GraphQL query. |
+| `leftOut` | `secret-content-type` | Its `Content-Type` holds what may be a secret. |
+| `dropped` | `credential-parameter` | A header or query parameter that carries a credential. |
+| `dropped` | `unusable-name` | A parameter, field or property whose name cannot be used. |
+| `dropped` | `read-request-body` | The body of a GET, HEAD or OPTIONS request. |
+| `check` | `path-value-replaced` | A part of the path looked like an example value and is now a parameter. |
+| `check` | `path-parameters-renamed` | The path parameters have the names another request to the same path gives them. |
+| `check` | `credential-in-path`, `credential-in-body` | A path parameter, or a field of the body, looks like a credential. |
+| `check` | `repeated-name` | A parameter or field is repeated in the request, and is in the file once. |
+| `check` | `unknown-body-schema` | Nothing is known of the body, so any JSON is accepted. |
+| `check` | `content-type-parameters` | The parameters of the `Content-Type` were not copied. |
+
+On failure nothing was written. The errors `several-hosts` and `unknown-host` have `hosts`, the hosts to choose from, in the form above. With `no-operations`, `leftOut` says why for each request.
+
 ## `refresh --config <file> --json`
 
 | Field | Meaning |
@@ -246,8 +310,13 @@ The same commands, for a GraphQL endpoint ([configuration](configuration.md#a-gr
 | `timeout`, `network`, `http-status`, `redirect-refused`, `too-many-redirects`, `unsupported-encoding` | `fetch`, `refresh`, `init <preset>` | The download failed: no answer in time; no connection; an error status; a redirect that was not followed; too many of them; a content encoding that is not read. |
 | `description-not-found` | `init`, `operations` | No OpenAPI or Swagger 2.0 document was found at the URL or at the common paths under it. The message lists each path tried and why it failed, which covers a host that cannot be reached. |
 | `too-large` | all | The document is larger than `--max-document-bytes`. |
-| `file-not-found`, `not-a-file` | `init`, `operations`, `validate` | The local document is not there, or is not a file. |
-| `parse-error`, `invalid-document`, `unsupported-version`, `limit-exceeded` | all | The document is not JSON or YAML; is not a valid description; is not OpenAPI 3.0, 3.1, Swagger 2.0 or a Google Discovery document with `protocol: rest`; or is beyond a limit of the loader. |
+| `file-not-found`, `not-a-file` | `init`, `operations`, `validate`, `import` | The local document is not there or cannot be read, or is not a file. |
+| `parse-error`, `invalid-document`, `unsupported-version`, `limit-exceeded` | all | The document is not JSON or YAML; is not a valid description; is not OpenAPI 3.0, 3.1, Swagger 2.0 or a Google Discovery document with `protocol: rest`; or is beyond a limit of the loader. For `import`: the file is not JSON; is a collection of another format than 2.1; or has too many requests or nested folders. |
+| `not-a-collection`, `postman-environment` | `import` | The file is JSON and not a Postman collection; is an environment, or the globals, exported from Postman. |
+| `several-hosts`, `unknown-host` | `import` | The requests go to several hosts and `--host` was not given; or `--host` names one that no request goes to. `hosts` lists them. |
+| `no-operations` | `import` | No request of the collection can be imported. |
+| `converted-document-invalid` | `import` | The document made from the collection does not load. |
+| `output-is-input` | `import` | `--out` is the collection itself. |
 | `hash-mismatch` | `validate` | The local document is not the one `api.source.sha256` pins. |
 | `invalid-config` | `validate`, `refresh` | A problem in the configuration file. One error per problem, with `path`, the field. |
 | `credential-unavailable` | `validate --check-credentials` | The token endpoint gave no token. The message has its status code, or says that it could not be reached. |
@@ -256,7 +325,7 @@ The same commands, for a GraphQL endpoint ([configuration](configuration.md#a-gr
 | `unknown-operation`, `write-operation`, `unknown-tag` | `init` | `--operations` names an operationId the document does not have, or a write; `--tag` matches no read operation. |
 | `credential-conflict` | `init` | The selected operations need different credentials, and a configuration sends one. |
 | `no-operations-selected` | `init` | Nothing was selected, so the configuration is not usable yet. |
-| `config-path-conflict`, `not-a-directory`, `file-exists`, `write-failed` | `init`, `fetch`, `refresh` | The document is at the path the configuration would get; `--out` is not a directory; a file is in the way (pass `--force`); a file could not be written. |
+| `config-path-conflict`, `not-a-directory`, `file-exists`, `write-failed` | `init`, `fetch`, `refresh`, `import` | The document is at the path the configuration would get; `--out` is not a directory; a file is in the way (pass `--force`); a file could not be written. |
 | `unexpected-error` | all | Something the command does not expect, such as a file system error it has no more precise code for. The message is the error's own. |
 | `generated-config-invalid` | `init` | The configuration `init` built does not load. A bug; please report it. |
 | `unknown-preset` | `init` | The argument is a plain name that is no preset, and no file has that name. The message lists the presets. |

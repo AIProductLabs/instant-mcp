@@ -6,5 +6,6 @@ export {
   parseCollection,
   PostmanImportError,
   type ConvertedCollection,
+  type HostRequests,
   type LeftOut,
 } from "./convert.js";

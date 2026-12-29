@@ -250,7 +250,7 @@ describe("the command", () => {
     [["har", "c.json"], "<format> is required"],
     [["postman", "a", "b"], "unexpected argument"],
     [["postman", "c.json", "--out", ""], "--out must not be empty"],
-    [["postman", "c.json", "--json"], "--json is not valid here"],
+    [["postman", "c.json", "--write"], "--write is not valid here"],
   ])("refuses the arguments %j", async (args, message) => {
     const { status, err } = await cli(...args);
     expect(status).toBe(2);
@@ -329,7 +329,11 @@ describe("hosts", () => {
     const one = convert(two, { hosts: ["api.example.com:8443"] });
     expect(one.loaded.map((op) => op.pathTemplate)).toEqual(["/a", "/c"]);
     expect(one.leftOut).toEqual([
-      { request: "B", reason: "it goes to another host, {{Auth}}" },
+      {
+        request: "B",
+        code: "other-host",
+        reason: "it goes to another host, {{Auth}}",
+      },
     ]);
     const both = { hosts: ["api.example.com:8443", "{{Auth}}"] };
     expect(convert(two, both).operations).toBe(3);
@@ -449,6 +453,7 @@ describe("requests to one path", () => {
     expect(check).toEqual([
       {
         request: "Two",
+        code: "path-parameters-renamed",
         reason:
           "its path parameters have the names another request to the same path gives them: id is petId",
       },
@@ -572,7 +577,11 @@ describe("parameters and bodies", () => {
       properties: { a: { type: "number" }, b: { type: "string" } },
     });
     expect(convert([request("G", "h/g", { body: form })]).dropped).toEqual([
-      { request: "G", reason: "the body of a GET request" },
+      {
+        request: "G",
+        code: "read-request-body",
+        reason: "the body of a GET request",
+      },
     ]);
   });
 });

@@ -1544,6 +1544,7 @@ Writes an OpenAPI document from a Postman collection (format 2.1), once, for a p
 | `--force`                    | Replace the file if it already exists. The collection itself is never replaced.              |
 | `--host <host>[,<host>...]`  | Import only the requests to these hosts, as the collection writes them (`api.example.com`, `{{baseUrl}}`). Needed when the requests go to more than one. |
 | `--max-document-bytes <n>`   | Largest collection to read. Default 5242880 (5 MiB), at most 67108864 (64 MiB).              |
+| `--json`                     | Print the result as one JSON document: the file, the hosts, and what was left out or is to be checked. See [JSON output for scripts and tools](json-output.md#import-postman-file---json). |
 
 ### The pin
 
