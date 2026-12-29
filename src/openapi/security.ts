@@ -2,7 +2,17 @@
 // sent because of it: `validate` compares it with what the configuration
 // sends. `init` proposes a credential from the same part of the document,
 // with rules of its own (src/init/document.ts).
-import { derefObject, isObject, type Json, type JsonObject } from "./refs.js";
+import {
+  decodePointer,
+  derefObject,
+  isObject,
+  isOpenApi32,
+  localRef,
+  type Json,
+  type JsonObject,
+} from "./refs.js";
+import { quote } from "./sanitize.js";
+import type { LoadWarning } from "./types.js";
 
 /** One entry of a `security` list: everything in it applies together. */
 export interface SecurityAlternative {
@@ -16,6 +26,85 @@ export interface SecurityAlternative {
 // warning rather than a partial one.
 const MAX_ENTRIES = 32;
 const HEADER_NAME = /^[!#$%&'*+.^_`|~0-9A-Za-z-]{1,128}$/;
+
+/**
+ * The schemes a requirement names, by their key in
+ * `components.securitySchemes`. OpenAPI 3.2 also names one by its address,
+ * `#/components/securitySchemes/<key>`; a key that reads the same comes first.
+ * Any other name is kept as it is, which no scheme has.
+ */
+export function requirementEntries(
+  root: Json,
+  requirement: JsonObject,
+): [string, Json][] {
+  const entries = Object.entries(requirement);
+  if (!isOpenApi32(root)) return entries;
+  const components = root["components"];
+  const declared = isObject(components)
+    ? components["securitySchemes"]
+    : undefined;
+  if (!isObject(declared)) return entries;
+  return entries.map(([name, value]) => {
+    if (Object.hasOwn(declared, name)) return [name, value];
+    const [at, list, key, ...rest] = pointerOf(localRef(root, name));
+    return at === "components" &&
+      list === "securitySchemes" &&
+      key !== undefined &&
+      rest.length === 0 &&
+      Object.hasOwn(declared, key)
+      ? [key, value]
+      : [name, value];
+  });
+}
+
+function pointerOf(ref: string): string[] {
+  try {
+    return decodePointer(ref);
+  } catch {
+    return [];
+  }
+}
+
+/**
+ * What OpenAPI 3.2 says of the document's security schemes and nothing here
+ * acts on, each named once.
+ */
+export function securityWarnings(root: Json): LoadWarning[] {
+  if (!isOpenApi32(root)) return [];
+  const components = root["components"];
+  const declared = isObject(components)
+    ? components["securitySchemes"]
+    : undefined;
+  if (!isObject(declared)) return [];
+  return Object.entries(declared)
+    .slice(0, MAX_ENTRIES)
+    .flatMap(([name, raw]) => {
+      let scheme: Json;
+      try {
+        scheme = derefObject(root, raw);
+      } catch {
+        return [];
+      }
+      if (!isObject(scheme)) return [];
+      const flows = scheme["flows"];
+      return [
+        ...(scheme["deprecated"] === true
+          ? ["it is deprecated: ask the API's provider what replaces it"]
+          : []),
+        ...(scheme["oauth2MetadataUrl"] !== undefined
+          ? ['"oauth2MetadataUrl" is not read']
+          : []),
+        ...(isObject(flows) && flows["deviceAuthorization"] !== undefined
+          ? [
+              'the flow "deviceAuthorization" is not supported: obtain the token yourself',
+            ]
+          : []),
+      ].map((what) => ({
+        code: "unsupported-construct" as const,
+        message: `security scheme ${quote(name)}: ${what}`,
+      }));
+    });
+}
 
 /**
  * The alternatives that apply to an operation: its own `security` when it
@@ -44,7 +133,7 @@ export function documentedSecurity(
   for (const requirement of security) {
     // Not a requirement: it cannot be met, so it frees nothing.
     if (!isObject(requirement)) continue;
-    const names = Object.keys(requirement);
+    const names = requirementEntries(root, requirement).map(([name]) => name);
     if (names.length > MAX_ENTRIES) return undefined;
     const headers = new Map<string, string>();
     let other = false;

@@ -64,7 +64,40 @@ export const DEFAULT_RESOLVE_LIMITS: ResolveLimits = {
 
 const MAX_REFERENCE_HOPS = 32;
 
-function decodePointer(ref: string): string[] {
+/** True for a document that declares OpenAPI 3.2. */
+export function isOpenApi32(root: Json): root is JsonObject {
+  return (
+    isObject(root) &&
+    typeof root["openapi"] === "string" &&
+    root["openapi"].startsWith("3.2.")
+  );
+}
+
+/** Stands for the address of a document whose `$self` is relative. Never requested. */
+const NO_BASE = "https://document.invalid/";
+
+/**
+ * A reference as one inside the document (`#/...`) when it names the document
+ * by its own address, `$self` of OpenAPI 3.2. Any other is returned as it is.
+ * Addresses are only compared; nothing is requested.
+ */
+export function localRef(root: Json, ref: string): string {
+  if (ref.startsWith("#") || !isOpenApi32(root)) return ref;
+  const self = root["$self"];
+  if (typeof self !== "string") return ref;
+  try {
+    const own = new URL(self, NO_BASE);
+    own.hash = "";
+    const target = new URL(ref, own);
+    const { hash } = target;
+    target.hash = "";
+    return target.href === own.href ? hash || "#" : ref;
+  } catch {
+    return ref;
+  }
+}
+
+export function decodePointer(ref: string): string[] {
   if (!ref.startsWith("#/") && ref !== "#") {
     throw new UnsupportedConstructError(
       `only local "$ref" values starting with "#/" are supported, got ${quote(ref)}`,
@@ -86,7 +119,7 @@ function decodePointer(ref: string): string[] {
 /** Follow a local JSON Pointer using own properties only. */
 export function resolvePointer(root: Json, ref: string): Json {
   let current: Json = root;
-  for (const token of decodePointer(ref)) {
+  for (const token of decodePointer(localRef(root, ref))) {
     if (Array.isArray(current)) {
       if (!/^(0|[1-9][0-9]*)$/.test(token) || Number(token) >= current.length) {
         throw new UnsupportedConstructError(
@@ -370,7 +403,7 @@ export function inlineSchema(
     if (typeof value === "boolean") {
       if (openapi30)
         throw new UnsupportedConstructError(
-          "boolean schemas require OpenAPI 3.1",
+          "boolean schemas require OpenAPI 3.1 or later",
         );
       return value;
     }

@@ -960,6 +960,37 @@ describe("env --config", () => {
     expect(vars).not.toHaveProperty("PORT");
   });
 
+  it("refuses access: read, which no variable can say", async () => {
+    // The file exposes both; the description alone says that one is a write.
+    const document = join(tempDir(), "api.json");
+    writeFileSync(
+      document,
+      JSON.stringify({
+        openapi: "3.2.0",
+        info: { title: "t", version: "1" },
+        paths: {
+          "/a": {
+            get: { operationId: "listPets" },
+            additionalOperations: { PROPFIND: { operationId: "findPets" } },
+          },
+        },
+      }),
+    );
+    const config = writeConfig([
+      "version: 1",
+      "api:",
+      `  openapi: ${JSON.stringify(document)}`,
+      "  baseUrl: https://api.example.com/v1",
+      "operations:",
+      "  listPets: {}",
+      "  findPets: { access: read }",
+    ]);
+    const { code, io } = await env(config);
+    expect(code).toBe(1);
+    expect(io.out).toBe("");
+    expect(io.err).toContain('"findPets" has access: read');
+  });
+
   it.each([
     [
       "an operation with allowWrite",

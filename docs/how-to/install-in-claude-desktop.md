@@ -5,7 +5,7 @@ JSON file, and no Node.js to install.
 
 The extension is a file named `instant-mcp.mcpb`. It contains Instant MCP and runs
 [`serve --api`](run-from-an-api-url.md) with what you enter in the form, so it exposes read
-operations only (GET, HEAD, OPTIONS). It is attached to each release after 0.4.0.
+operations only (GET, HEAD, OPTIONS, QUERY). It is attached to each release after 0.4.0.
 
 > Installing this extension by hand and calling a tool was checked with 0.7.0: see
 > [Clients](../clients.md#the-claude-desktop-extension), which records what was checked. What is

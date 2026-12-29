@@ -268,7 +268,7 @@ describe("an entry", () => {
         version: 1,
         api: API,
         operations: {
-          createPet: { access: "read" },
+          createPet: { access: "write" },
           "pets.list": { access: "write" },
           showPet: {},
         },

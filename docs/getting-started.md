@@ -301,7 +301,7 @@ The mock API listens on loopback, which Instant MCP refuses by default. The exam
   `operations`. Everything else in the OpenAPI document stays invisible, and calling an unlisted
   name is rejected without an upstream request. An allowlisted operationId that is not in the
   description stops startup.
-- **Writes are off unless `allowWrite: true`.** Any method other than GET, HEAD, or OPTIONS is
+- **Writes are off unless `allowWrite: true`.** Any method other than GET, HEAD, OPTIONS, or QUERY is
   left out unless its entry opts in. The check runs again on every call. Tool annotations such as
   `readOnlyHint` are hints for the client, not the enforcement.
 - **Origin pinning.** Every request goes to `api.baseUrl` plus the operation's path. Tool arguments

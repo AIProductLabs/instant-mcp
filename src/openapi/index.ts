@@ -1,5 +1,5 @@
 // API-description boundary (see docs/architecture.md). The loader reads a
-// local OpenAPI 3.0/3.1 or Swagger 2.0 file; other formats would add another
+// local OpenAPI 3.0, 3.1 or 3.2 or Swagger 2.0 file; other formats would add another
 // ApiDescriptionSource.
 export {
   loadOpenApiBytes,
@@ -9,6 +9,7 @@ export {
 } from "./source.js";
 export {
   normalizeOpenApiDocument,
+  operationAt,
   DEFAULT_MAX_OPERATIONS,
   MAX_OPERATION_ID_LENGTH,
   type NormalizeOptions,
@@ -68,6 +69,7 @@ export {
   type OperationKind,
   type ParameterLocation,
   type ParameterStyle,
+  type StandardMethod,
   type PinnedDefinition,
   type SoapInputSchema,
   type SoapOperation,

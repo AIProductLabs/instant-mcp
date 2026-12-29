@@ -324,6 +324,11 @@ export async function envCommand(
       problems.push(
         `operations: ${JSON.stringify(id)} has allowWrite: true, and a write operation needs a configuration file`,
       );
+    } else if (policy.access !== undefined) {
+      // Before `isWrite`, which is the description's and not the entry's.
+      problems.push(
+        `operations: ${JSON.stringify(id)} has access: ${policy.access}, and saying whether an operation is a read needs a configuration file`,
+      );
     } else if (policy.response !== undefined) {
       problems.push(
         `operations: ${JSON.stringify(id)} has a response section, and response shaping needs a configuration file`,

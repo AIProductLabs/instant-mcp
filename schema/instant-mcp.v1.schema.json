@@ -292,7 +292,7 @@
             "properties": {
               "allowWrite": {
                 "default": false,
-                "description": "true lets the operation use methods other than GET, HEAD, and OPTIONS. Without it, a write operation is not exposed.",
+                "description": "true lets the operation use methods other than GET, HEAD, OPTIONS, and QUERY. Without it, a write operation is not exposed.",
                 "type": "boolean"
               },
               "response": {
@@ -395,7 +395,7 @@
                 "additionalProperties": false
               },
               "access": {
-                "description": "With api.mcp: whether the tool of the MCP server is a read or a write. Without it the tool is a write, whatever the server says of it, and needs allowWrite: true. With api.graphql: write makes a query a write; a mutation is always one, and read is refused for it. With api.soap: an operation is a write unless this says read, because a WSDL cannot say it. With request: write makes a GET or HEAD a write, for an API where one changes something. With api.openapi the HTTP method decides, and access is refused.",
+                "description": "With api.mcp: whether the tool of the MCP server is a read or a write. Without it the tool is a write, whatever the server says of it, and needs allowWrite: true. With api.graphql: write makes a query a write; a mutation is always one, and read is refused for it. With api.soap: an operation is a write unless this says read, because a WSDL cannot say it. With request: write makes a GET or HEAD a write, for an API where one changes something. With api.openapi the HTTP method decides, and access is refused, except that read makes an operation from additionalOperations (OpenAPI 3.2) a read.",
                 "type": "string",
                 "enum": [
                   "read",

@@ -88,7 +88,7 @@ Options are `env` and `requireCredentialEnv` as above, and `cwd`, from which a r
 
 ## `loadApiDescription`
 
-Loads an OpenAPI 3.0 or 3.1, Swagger 2.0 or Google Discovery document, in JSON or YAML, and returns its operations and the warnings about what was left out.
+Loads an OpenAPI 3.0, 3.1 or 3.2, Swagger 2.0 or Google Discovery document, in JSON or YAML, and returns its operations and the warnings about what was left out.
 
 ```ts
 import { loadApiDescription } from "instant-mcp";

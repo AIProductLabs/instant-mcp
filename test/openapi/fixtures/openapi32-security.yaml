@@ -1,0 +1,25 @@
+openapi: 3.2.0
+info: { title: Security, version: "1" }
+security:
+  - "#/components/securitySchemes/device": [files.read]
+paths:
+  /files:
+    get: { operationId: listFiles }
+    additionalOperations:
+      COPY:
+        operationId: copyFiles
+        security: [{ old: [] }]
+components:
+  securitySchemes:
+    old: { type: apiKey, in: header, name: X-Old-Key, deprecated: true }
+    device:
+      type: oauth2
+      oauth2MetadataUrl: https://login.example.com/.well-known/oauth-authorization-server
+      flows:
+        deviceAuthorization:
+          deviceAuthorizationUrl: https://login.example.com/device
+          tokenUrl: https://login.example.com/token
+          scopes: { files.read: Read files }
+        clientCredentials:
+          tokenUrl: https://login.example.com/token
+          scopes: { files.read: Read files }
