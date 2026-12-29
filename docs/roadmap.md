@@ -70,6 +70,7 @@ Not built: the formats below.
 - **Shipped, in no release yet:** An image, a PDF or another file in an answer, for the operations and types the operator lists, and Google's `alt=media` ([#307](https://github.com/AIProductLabs/instant-mcp/issues/307), [`specs/307-files-in-answers`](../specs/307-files-in-answers/spec.md)).
 - **Shipped, in no release yet:** Response headers the operator lists, such as `Link`, for the next page of a list ([#306](https://github.com/AIProductLabs/instant-mcp/issues/306), [`specs/306-response-headers`](../specs/306-response-headers/spec.md)).
 - **Specified, awaiting a decision:** SOAP services from a WSDL 1.1 file, as a kind of their own with document/literal messages ([#271](https://github.com/AIProductLabs/instant-mcp/issues/271), [`specs/271-soap-wsdl`](../specs/271-soap-wsdl/spec.md)). One SOAP call can be written by hand today.
+- **Specified, awaiting a decision:** gRPC services, unary calls ([#272](https://github.com/AIProductLabs/instant-mcp/issues/272), [`specs/272-grpc-unary`](../specs/272-grpc-unary/spec.md)). The recommendation is not to build a gRPC client now: a service that speaks the Connect protocol, or has a gateway in front, works today. The guide is [Use a gRPC service](how-to/use-a-grpc-service.md).
 - Add a format when it can be validated, represented in the common configuration model, and maintained without weakening safety controls
 
 ## First milestone
