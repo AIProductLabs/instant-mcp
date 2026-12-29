@@ -2,7 +2,7 @@
   "$schema": "http://json-schema.org/draft-07/schema#",
   "$id": "https://raw.githubusercontent.com/AIProductLabs/instant-mcp/main/schema/cli-output.v1.schema.json",
   "title": "Instant MCP command output",
-  "description": "What init, presets, operations, validate, fetch and refresh print on stdout with --json: one document, also on failure. Within a major version fields are only added, so a reader must ignore fields it does not know. See docs/json-output.md.",
+  "description": "What init, presets, operations, validate, fetch, refresh and import print on stdout with --json: one document, also on failure. Within a major version fields are only added, so a reader must ignore fields it does not know. See docs/json-output.md.",
   "type": "object",
   "properties": {
     "ok": {
@@ -16,7 +16,8 @@
         "operations",
         "fetch",
         "refresh",
-        "validate"
+        "validate",
+        "import"
       ],
       "description": "The command that ran. Absent when the arguments named none."
     },
@@ -300,6 +301,50 @@
     {
       "if": {
         "properties": {
+          "command": {
+            "const": "import"
+          }
+        },
+        "required": [
+          "command"
+        ]
+      },
+      "then": {
+        "$ref": "#/definitions/import"
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "command": {
+            "const": "import"
+          },
+          "ok": {
+            "const": true
+          }
+        },
+        "required": [
+          "command",
+          "ok"
+        ]
+      },
+      "then": {
+        "required": [
+          "path",
+          "api",
+          "operations",
+          "hosts",
+          "leftOut",
+          "dropped",
+          "check",
+          "scripts",
+          "authBlocks"
+        ]
+      }
+    },
+    {
+      "if": {
+        "properties": {
           "ok": {
             "const": true
           }
@@ -342,6 +387,14 @@
         "operation": {
           "type": "string",
           "description": "With a warning from the loader: METHOD /path of the operation."
+        },
+        "hosts": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/hostRequests"
+            }
+          ],
+          "description": "With code several-hosts or unknown-host: the hosts to choose from, each with its number of requests."
         }
       },
       "required": [
@@ -1382,6 +1435,113 @@
               "reason"
             ]
           }
+        }
+      }
+    },
+    "hostRequests": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "host": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "As the collection writes it and --host takes it. Null when --host cannot name it: the requests have no host, or its name cannot be written down as it is, for example because it holds what may be a secret."
+          },
+          "requests": {
+            "type": "integer",
+            "minimum": 1
+          }
+        },
+        "required": [
+          "host",
+          "requests"
+        ]
+      }
+    },
+    "importNotes": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "request": {
+            "type": "string",
+            "description": "The request's name, cleaned, on one line. Not unique."
+          },
+          "code": {
+            "type": "string",
+            "description": "Stable identifier of the reason. See docs/json-output.md."
+          },
+          "reason": {
+            "type": "string",
+            "description": "The words a person reads. They may change between releases."
+          }
+        },
+        "required": [
+          "request",
+          "code",
+          "reason"
+        ]
+      }
+    },
+    "import": {
+      "type": "object",
+      "properties": {
+        "path": {
+          "type": "string",
+          "description": "Where the OpenAPI document was written."
+        },
+        "api": {
+          "$ref": "#/definitions/api"
+        },
+        "operations": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Number of operations that load from the document. One that does not is a warning."
+        },
+        "hosts": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/hostRequests"
+            }
+          ],
+          "description": "The hosts of the imported requests, each with the number imported."
+        },
+        "leftOut": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/importNotes"
+            }
+          ],
+          "description": "Requests that are not in the document. Also with the error no-operations."
+        },
+        "dropped": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/importNotes"
+            }
+          ],
+          "description": "Parts of imported requests that are not in the document."
+        },
+        "check": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/importNotes"
+            }
+          ],
+          "description": "What a person should look at in the document."
+        },
+        "scripts": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Scripts in the collection. None was run or copied."
+        },
+        "authBlocks": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "auth blocks in the collection. None was copied."
         }
       }
     }
