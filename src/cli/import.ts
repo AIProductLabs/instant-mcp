@@ -1,10 +1,12 @@
 // The `import` command: a file of another format, written once as an OpenAPI
-// document for a person to review (see specs/270-import-postman). Nothing is
-// downloaded, and no value from the collection is printed.
+// document for a person to review (see specs/270-import-postman and
+// specs/319-more-imports). Nothing is downloaded or run, and no value from the
+// file is printed.
 import { stat, writeFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import { stringify } from "yaml";
 import { DEFAULT_MAX_DOCUMENT_BYTES } from "../config/index.js";
+import { CurlImportError, parseCurl } from "../curl/index.js";
 import {
   formatForPath,
   loadOpenApiBytes,
@@ -23,10 +25,55 @@ import { alreadyExists, exists, replaceFile } from "./fetch.js";
 import { apiFields, CommandOutput } from "./output.js";
 import type { CliDeps, CliIo } from "./run.js";
 
-export const IMPORT_FORMATS = ["postman"] as const;
+export const IMPORT_FORMATS = ["postman", "curl"] as const;
+export type ImportFormat = (typeof IMPORT_FORMATS)[number];
+export const isImportFormat = (name: unknown): name is ImportFormat =>
+  (IMPORT_FORMATS as readonly unknown[]).includes(name);
 export const DEFAULT_IMPORT_FILE = "openapi.yaml";
 
+/** What differs between the formats: how one is read, and its words. */
+const FORMATS: Readonly<
+  Record<
+    ImportFormat,
+    {
+      readonly input: string;
+      readonly convert: (
+        text: string,
+        hosts: readonly string[] | undefined,
+      ) => ConvertedCollection;
+      readonly auth: string;
+      readonly values: string;
+      readonly goTo: string;
+    }
+  >
+> = {
+  postman: {
+    input: "the collection",
+    convert: (text, hosts) =>
+      convertCollection(
+        parseCollection(text),
+        hosts === undefined ? {} : { hosts },
+      ),
+    auth: "auth block(s)",
+    values: "saved values, example values and example responses",
+    goTo: "The requests go to",
+  },
+  curl: {
+    input: "the curl command",
+    convert: (text) =>
+      convertCollection(parseCurl(text), {
+        source: "a curl command",
+        unnamed: "the curl command",
+      }),
+    auth: "sign-in option(s) (--user, --oauth2-bearer)",
+    values: "the values in the command",
+    goTo: "The request goes to",
+  },
+};
+
 export interface ImportArgs {
+  readonly format: ImportFormat;
+  /** A path, or "-" for standard input. */
   readonly file: string;
   readonly out?: string;
   readonly force: boolean;
@@ -69,8 +116,28 @@ async function sameFile(a: string, b: string): Promise<boolean> {
   }
 }
 
-/** `instant-mcp import postman <file>`. */
-export async function importPostmanCommand(
+/** All of standard input, with the limit a file has. */
+async function readInput(
+  input: AsyncIterable<Uint8Array | string>,
+  maxBytes: number,
+): Promise<Uint8Array> {
+  const chunks: Uint8Array[] = [];
+  let size = 0;
+  for await (const chunk of input) {
+    const bytes = Buffer.from(chunk);
+    size += bytes.length;
+    if (size > maxBytes)
+      throw new OpenApiLoadError(
+        "too-large",
+        `standard input is larger than ${maxBytes} bytes`,
+      );
+    chunks.push(bytes);
+  }
+  return Buffer.concat(chunks);
+}
+
+/** `instant-mcp import <format> <file>`. */
+export async function importCommand(
   args: ImportArgs,
   io: CliIo,
   deps: CliDeps,
@@ -78,12 +145,14 @@ export async function importPostmanCommand(
   const output = new CommandOutput("import", io, args.json ?? false);
   const fail = (code: string, message: string) => output.fail(code, message);
   const cwd = deps.cwd ?? process.cwd();
+  const format = FORMATS[args.format];
+  const fromInput = args.file === "-";
   const source = resolve(cwd, args.file);
   const out = resolve(cwd, args.out ?? DEFAULT_IMPORT_FILE);
-  if (out === source || (await sameFile(out, source)))
+  if (!fromInput && (out === source || (await sameFile(out, source))))
     return fail(
       "output-is-input",
-      "--out is the collection itself; name another file",
+      `--out is ${format.input} itself; name another file`,
     );
   const cannotWrite = (error: unknown) =>
     fail(
@@ -100,12 +169,13 @@ export async function importPostmanCommand(
   const maxBytes = args.maxDocumentBytes ?? DEFAULT_MAX_DOCUMENT_BYTES;
   let converted: ConvertedCollection;
   try {
-    const bytes = await readBoundedBytes(source, maxBytes);
-    converted = convertCollection(
-      parseCollection(new TextDecoder().decode(bytes)),
-      args.hosts === undefined ? {} : { hosts: args.hosts },
-    );
+    const bytes = fromInput
+      ? await readInput(deps.stdin ?? process.stdin, maxBytes)
+      : await readBoundedBytes(source, maxBytes);
+    converted = format.convert(new TextDecoder().decode(bytes), args.hosts);
   } catch (error) {
+    if (error instanceof CurlImportError)
+      return fail(error.code, error.message);
     if (error instanceof PostmanImportError) {
       const { hosts, leftOut } = error.detail;
       if (leftOut !== undefined) output.set({ leftOut });
@@ -119,15 +189,15 @@ export async function importPostmanCommand(
       return fail(
         error.code,
         error.code === "too-large"
-          ? `the collection is larger than ${maxBytes} bytes; raise the limit with --max-document-bytes`
+          ? `${format.input} is larger than ${maxBytes} bytes; raise the limit with --max-document-bytes`
           : `cannot read ${source}`,
       );
     throw error;
   }
 
-  const format = formatForPath(out);
+  const written = formatForPath(out);
   const bytes = new TextEncoder().encode(
-    format === "json"
+    written === "json"
       ? `${JSON.stringify(converted.document, null, 2)}\n`
       : stringify(converted.document, {
           aliasDuplicateObjects: false,
@@ -137,7 +207,7 @@ export async function importPostmanCommand(
   // What is written is what the loader accepts, or nothing is.
   let description: ApiDescription;
   try {
-    description = loadOpenApiBytes(bytes, format);
+    description = loadOpenApiBytes(bytes, written);
   } catch (error) {
     if (error instanceof OpenApiLoadError)
       return fail(
@@ -172,7 +242,7 @@ export async function importPostmanCommand(
     ...(scripts > 0 ? [`  - ${scripts} script(s): none was run`] : []),
     ...(authBlocks > 0
       ? [
-          `  - ${authBlocks} auth block(s): give the credential to init with --token-env`,
+          `  - ${authBlocks} ${format.auth}: give the credential to init with --token-env`,
         ]
       : []),
   ];
@@ -184,7 +254,7 @@ export async function importPostmanCommand(
     ...section("Left out of the operations:", [
       ...grouped(dropped),
       ...never,
-      "  - saved values, example values and example responses",
+      `  - ${format.values}`,
     ]),
     ...section(
       "Warnings when the document is loaded:",
@@ -197,7 +267,7 @@ export async function importPostmanCommand(
       "  - names, descriptions and paths: remove anything private that is left",
     ]),
     "",
-    `The requests go to ${hosts.join(", ")}. The file does not say so: give the base URL yourself.`,
+    `${format.goTo} ${hosts.join(", ")}. The file does not say so: give the base URL yourself.`,
     `Next: instant-mcp init ${args.out ?? DEFAULT_IMPORT_FILE} --base-url <url>`,
   ]);
   return output.end(0);

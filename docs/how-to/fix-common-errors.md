@@ -198,6 +198,22 @@ Printed after `instant-mcp import:`. See [Import a Postman collection](import-a-
 | `--out is the collection itself; name another file` | Give `--out` another name. |
 | `the converted document does not load, so nothing was written: ...` | The collection has something the converter let through and the loader refuses, most often its size. Remove that request from the collection, or [open an issue](https://github.com/AIProductLabs/instant-mcp/issues). |
 
+### Importing a curl command
+
+Printed after `instant-mcp import:`. The command is never quoted: it may hold secrets. See [Import a curl command](import-a-curl-command.md).
+
+| Message | What to change |
+| ------- | -------------- |
+| `the file is not a curl command: ...` | Take out what comes before `curl`, such as `sudo` or a line that sets a variable. |
+| `there is more than one command: ...` | Leave one command. If there is only one, its URL has `&` and is not in quotes. |
+| `the command has more than one URL: ...` | Leave one URL. If there is only one, a value with a space is not in quotes. |
+| `the command has $(...) or a ${...} ...`, `the command has a backtick, ...` | Write a value or `$NAME` there. A command for PowerShell or the Windows command prompt has to be copied for bash. |
+| `the command has a < outside quotes: ...` | Put the URL in quotes, or write the body into the command in place of the file. |
+| `word N of the command looks like an option, ...` | Count the words from `curl`, which is the first. Correct the option, or put the value before it in quotes. |
+| `the command has --request-target, ...` | Write that path in the URL and take the option out. |
+| `the command has --no-head, ...` | Take it out. |
+| `a part of the request is in another file ...` | Write the content in place of `@file`. |
+
 ### Running from an API URL
 
 These come from `instant-mcp serve --api`. See [Run from an API URL](run-from-an-api-url.md).
