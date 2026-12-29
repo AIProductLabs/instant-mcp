@@ -2,6 +2,11 @@
 // ("#/components/...") are followed; anything else is rejected so the loader
 // never reads another file or fetches a URL.
 
+import {
+  definitionRef,
+  ReferenceGraph,
+  type DefinitionNames,
+} from "./definitions.js";
 import type { JsonSchema } from "./types.js";
 import {
   hasUnsafeNameChars,
@@ -196,6 +201,55 @@ const SCHEMA_MAP_KEYWORDS = new Set([
   "$defs",
   "definitions",
 ]);
+// Keywords whose subschemas apply to the value itself, not to one inside it.
+const SAME_PLACE_KEYWORDS = new Set([
+  "allOf",
+  "anyOf",
+  "oneOf",
+  "not",
+  "if",
+  "then",
+  "else",
+  "dependentSchemas",
+]);
+// Keywords that hold schemas and apply none of them.
+const DEFINITION_KEYWORDS = new Set(["$defs", "definitions"]);
+
+/** The subschemas written directly in a schema; what is malformed is left out. */
+export function* schemaChildren(
+  schema: JsonObject,
+): Generator<{ readonly schema: Json; readonly samePlace: boolean }> {
+  for (const [key, item] of Object.entries(schema)) {
+    const samePlace = SAME_PLACE_KEYWORDS.has(key);
+    if (SCHEMA_KEYWORDS.has(key)) yield { schema: item, samePlace };
+    else if (SCHEMA_ARRAY_KEYWORDS.has(key) && Array.isArray(item))
+      for (const sub of item) yield { schema: sub, samePlace };
+    else if (SCHEMA_MAP_KEYWORDS.has(key) && isObject(item))
+      for (const sub of Object.values(item)) yield { schema: sub, samePlace };
+  }
+}
+
+/** A copy of an inlined schema with `change` applied to its direct subschemas. */
+export function mapSchemaChildren(
+  schema: JsonObject,
+  change: (child: Json) => Json,
+): JsonObject {
+  const out: JsonObject = {};
+  for (const [key, item] of Object.entries(schema)) {
+    let value = item;
+    if (SCHEMA_KEYWORDS.has(key)) value = change(item);
+    else if (SCHEMA_ARRAY_KEYWORDS.has(key) && Array.isArray(item))
+      value = item.map(change);
+    else if (SCHEMA_MAP_KEYWORDS.has(key) && isObject(item)) {
+      value = {};
+      for (const [name, sub] of Object.entries(item))
+        define(value, name, change(sub));
+    }
+    define(out, key, value);
+  }
+  return out;
+}
+
 // Keywords that change how references resolve; not supported in the MVP.
 const UNSUPPORTED_KEYWORDS = [
   "$id",
@@ -225,6 +279,23 @@ export interface SchemaInlineOptions {
   readonly limits: ResolveLimits;
   /** Shared across one document so many small schemas cannot add up unbounded. */
   readonly budget: SchemaBudget;
+  /** Shared by the schemas of one operation. */
+  readonly names: DefinitionNames;
+}
+
+/** One graph for each document, read once for all of its operations. */
+const graphs = new WeakMap<object, ReferenceGraph>();
+
+function graphOf({
+  root,
+  openapi30,
+  limits,
+}: SchemaInlineOptions): ReferenceGraph {
+  const known = isObject(root) ? graphs.get(root) : undefined;
+  if (known !== undefined) return known;
+  const graph = new ReferenceGraph(root, openapi30, limits.maxDepth);
+  if (isObject(root)) graphs.set(root, graph);
+  return graph;
 }
 
 // Free-text schema annotations that end up in tool metadata.
@@ -242,16 +313,23 @@ const TEXT_ANNOTATIONS: ReadonlyMap<string, (value: unknown) => unknown> =
   ]);
 
 /**
- * Produce a self-contained JSON Schema: every local `$ref` is inlined,
- * recursive schemas are rejected, and the output size is bounded.
+ * Produce a self-contained JSON Schema: every local `$ref` is inlined, and
+ * the output size is bounded. A schema that contains itself is written once in
+ * the result's `$defs` and referred to. It is still inlined where it applies
+ * to a value at most `exposed` levels inside the whole one, so that what reads
+ * the result finds the types there without following a reference.
  */
 export function inlineSchema(
   schema: Json,
   options: SchemaInlineOptions,
+  exposed = 0,
 ): JsonSchema {
-  const { root, openapi30, limits, budget } = options;
+  const { root, openapi30, limits, budget, names } = options;
+  const graph = graphOf(options);
   let nodes = 0;
-  const refStack: string[] = [];
+  const definitions = new Map<string, JsonSchema | undefined>();
+  /** The definitions still to be made. */
+  const pending: { readonly name: string; readonly target: JsonObject }[] = [];
 
   // Every emitted node, schema or copied data, is charged to both budgets.
   const charge = (depth: number): void => {
@@ -286,7 +364,8 @@ export function inlineSchema(
     return value;
   };
 
-  const visit = (value: Json, depth: number): JsonSchema => {
+  /** `level`: how far inside the whole value the schema applies. */
+  const visit = (value: Json, depth: number, level: number): JsonSchema => {
     charge(depth);
     if (typeof value === "boolean") {
       if (openapi30)
@@ -308,20 +387,30 @@ export function inlineSchema(
 
     if (typeof value["$ref"] === "string") {
       const ref = value["$ref"];
-      if (refStack.includes(ref)) {
+      const resolved = resolvePointer(root, ref);
+      let target: JsonSchema;
+      if (isObject(resolved) && graph.isEndless(resolved)) {
         throw new UnsupportedConstructError(
-          `recursive schema at ${quote(ref)} is not supported`,
+          `the schema at ${quote(ref)} refers to itself without describing a value inside it`,
         );
-      }
-      refStack.push(ref);
-      const target = visit(resolvePointer(root, ref), depth + 1);
-      refStack.pop();
+      } else if (
+        level > exposed &&
+        isObject(resolved) &&
+        graph.isRecursive(resolved)
+      ) {
+        const name = names.nameOf(resolved, ref);
+        if (!definitions.has(name)) {
+          definitions.set(name, undefined);
+          pending.push({ name, target: resolved });
+        }
+        target = { $ref: definitionRef(name) };
+      } else target = visit(resolved, depth + 1, level);
       const siblings = Object.keys(value).filter((key) => key !== "$ref");
       // OpenAPI 3.0: siblings of $ref are ignored. 3.1: they apply alongside it.
       if (openapi30 || siblings.length === 0) return target;
       const rest: JsonObject = {};
       for (const key of siblings) define(rest, key, value[key] as Json);
-      const merged = visit(rest, depth + 1) as Record<string, unknown>;
+      const merged = visit(rest, depth + 1, level) as Record<string, unknown>;
       define(merged, "allOf", [
         target,
         ...((merged["allOf"] as JsonSchema[] | undefined) ?? []),
@@ -331,11 +420,16 @@ export function inlineSchema(
 
     const out: Record<string, unknown> = {};
     for (const [key, item] of Object.entries(value)) {
+      const inner = DEFINITION_KEYWORDS.has(key)
+        ? Infinity
+        : SAME_PLACE_KEYWORDS.has(key)
+          ? level
+          : level + 1;
       if (key === "additionalProperties" && typeof item === "boolean") {
         // Valid in both 3.0 and 3.1, unlike standalone boolean schemas.
         define(out, key, item);
       } else if (SCHEMA_KEYWORDS.has(key)) {
-        define(out, key, visit(item, depth + 1));
+        define(out, key, visit(item, depth + 1, inner));
       } else if (SCHEMA_ARRAY_KEYWORDS.has(key)) {
         if (!Array.isArray(item)) {
           throw new UnsupportedConstructError(
@@ -345,7 +439,7 @@ export function inlineSchema(
         define(
           out,
           key,
-          item.map((sub) => visit(sub, depth + 1)),
+          item.map((sub) => visit(sub, depth + 1, inner)),
         );
       } else if (SCHEMA_MAP_KEYWORDS.has(key)) {
         if (!isObject(item)) {
@@ -360,7 +454,7 @@ export function inlineSchema(
               `property name ${quote(name)} has control characters`,
             );
           }
-          define(map, name, visit(sub, depth + 1));
+          define(map, name, visit(sub, depth + 1, inner));
         }
         define(out, key, map);
       } else if (TEXT_ANNOTATIONS.has(key)) {
@@ -409,5 +503,11 @@ export function inlineSchema(
     return out;
   };
 
-  return visit(schema, 0);
+  const out = visit(schema, 0, 0);
+  for (let next = pending.pop(); next !== undefined; next = pending.pop())
+    definitions.set(next.name, visit(next.target, 0, Infinity));
+  if (definitions.size === 0 || typeof out === "boolean") return out;
+  // Every reference is resolved, so a `$defs` of the description's own is not
+  // referred to, and its place is free.
+  return { ...out, $defs: Object.fromEntries(definitions) } as JsonSchema;
 }

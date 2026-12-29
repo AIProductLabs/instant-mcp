@@ -19,6 +19,7 @@ import {
   type ParameterLocation,
 } from "../openapi/types.js";
 import { sameCookieName, sameQueryName } from "../openapi/query-name.js";
+import { hoistDefinitions } from "../openapi/definitions.js";
 import { requestSchema } from "../openapi/request-schema.js";
 import {
   MAX_DESCRIPTION_LENGTH,
@@ -68,6 +69,8 @@ export interface ToolInputSchema {
   readonly properties: { readonly [argument: string]: JsonSchema };
   readonly required?: readonly string[];
   readonly additionalProperties: false;
+  /** Schemas that contain themselves, by name. */
+  readonly $defs?: { readonly [name: string]: JsonSchema };
 }
 
 /** MCP tool annotations. Descriptive hints only; never used to enforce anything. */
@@ -593,13 +596,15 @@ function inputSchema(
     ]);
     if (body.required) required.push(BODY_ARGUMENT);
   }
+  const hoisted = hoistDefinitions(entries);
   // Object.fromEntries defines own data properties, so a parameter named
   // `__proto__` stays an ordinary property.
   return deepFreeze({
     type: "object",
-    properties: Object.fromEntries(entries),
+    properties: Object.fromEntries(hoisted.entries),
     ...(required.length > 0 ? { required } : {}),
     additionalProperties: false,
+    ...(hoisted.$defs !== undefined && { $defs: hoisted.$defs }),
   });
 }
 

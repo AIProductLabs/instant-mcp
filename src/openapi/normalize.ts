@@ -18,6 +18,7 @@ import {
   type FormBody,
   type Kind,
 } from "./form-body.js";
+import { DefinitionNames } from "./definitions.js";
 import { madeOperationId } from "./made-id.js";
 import {
   FORM_MEDIA_TYPE,
@@ -257,6 +258,7 @@ export function normalizeOpenApiDocument(
             swagger2,
             limits,
             budget,
+            names: new DefinitionNames(),
             method,
             pathTemplate,
             pathItem,
@@ -370,6 +372,7 @@ interface OperationContext {
   readonly swagger2: boolean;
   readonly limits: ResolveLimits;
   readonly budget: SchemaBudget;
+  readonly names: DefinitionNames;
   readonly method: HttpMethod;
   readonly pathTemplate: string;
   readonly pathItem: JsonObject;
@@ -805,7 +808,8 @@ function styledParameter(
           explode ? ["scalar"] : ["scalar", "array", "object"],
         );
   }
-  const schema = inlineSchema(param["schema"] as Json, ctx);
+  // `narrow` reads the types of the value and of what is directly inside it.
+  const schema = inlineSchema(param["schema"] as Json, ctx, 1);
   if (allowed === undefined) return { style, explode, schema };
   const kept = narrow(schema, allowed);
   if (kept === undefined)
@@ -921,9 +925,13 @@ function normalizeRequestBody(
         "invalid-operation",
         "requestBody media type must be an object",
       );
-    // A JSON body with no schema accepts any JSON value.
+    const isForm = type.contentType === FORM || type.contentType === MULTIPART;
+    // A JSON body with no schema accepts any JSON value. Of a form, the types
+    // of the fields are read, and of what is directly inside a field.
     const schema =
-      media["schema"] === undefined ? {} : inlineSchema(media["schema"], ctx);
+      media["schema"] === undefined
+        ? {}
+        : inlineSchema(media["schema"], ctx, isForm ? 2 : 0);
     return { schema, encoding: media["encoding"] };
   };
   if (first === undefined) {
