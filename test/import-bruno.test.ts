@@ -14,7 +14,9 @@ import { Ajv } from "ajv";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { stringify } from "yaml";
 import { BruSyntaxError, parseBru } from "../src/bruno/bru.js";
+import { dotenvValues } from "../src/bruno/values.js";
 import { run } from "../src/cli/run.js";
+import { readBoundedBytes } from "../src/openapi/index.js";
 import {
   PETS_BRU,
   PETS_EXPORT,
@@ -283,6 +285,23 @@ describe("the folder", () => {
     expect(out + file).not.toContain("broken-secret");
   });
 
+  it("opens no file that has become a link since it was looked at", async () => {
+    writeFiles(dir, { a: "outside" });
+    symlinkSync(join(dir, "a"), join(dir, "link"));
+    const read = (name: string) =>
+      readBoundedBytes(join(dir, name), 100, { noFollow: true });
+    await expect(read("link")).rejects.toThrow("cannot open");
+    expect(new TextDecoder().decode(await read("a"))).toBe("outside");
+  });
+
+  it("takes time in proportion to the length of a .env file", () => {
+    const start = performance.now();
+    for (const piece of ['A="', "A='\\'", "A=`\n", "A=#", "A: ", '\\"', "\t"])
+      for (const first of ["", 'A="'])
+        dotenvValues(first + piece.repeat(100_000));
+    expect(performance.now() - start).toBeLessThan(5_000);
+  });
+
   it("does not follow links out of the collection", async () => {
     writeFiles(dir, {
       "out/linked.bru": get("h/linked"),
@@ -297,6 +316,58 @@ describe("the folder", () => {
     expect(report.leftOut).toMatchObject([
       { request: "linked", code: "unreadable" },
     ]);
+  });
+
+  it.each<[string, Files]>([
+    ["bruno.json", { "bruno.json": '{"name": "outside"}' }],
+    ["collection.bru", { "collection.bru": "docs {\n  outside\n}\n" }],
+    ["sub/folder.bru", { "sub/folder.bru": "docs {\n  outside\n}\n" }],
+    ["opencollection.yml", { "opencollection.yml": "info: {name: outside}" }],
+  ])("is refused when %s is a link", async (path, files) => {
+    writeFiles(join(dir, "out"), files);
+    bru({ "a.bru": get("h/a"), "sub/b.bru": get("h/b") });
+    rmSync(join(dir, "in", path), { force: true });
+    symlinkSync(join(dir, "out", path), join(dir, "in", path));
+    const { report, out } = await convert("in");
+    expect(report.errors).toMatchObject([{ code: "parse-error" }]);
+    expect(report.errors[0]?.message).toContain(`${path} in the collection`);
+    expect(out).not.toContain("outside");
+    expect(readdirSync(dir)).not.toContain("o.json");
+  });
+
+  it.each([
+    ["KEY=huntersecret#production", "huntersecret"],
+    ["KEY=huntersecret # production", "huntersecret"],
+    ["KEY=huntersecret#production", "huntersecret#production"],
+    ["KEY: huntersecret", "huntersecret"],
+    ['export KEY = "hunter#secret" # production', "hunter#secret"],
+    ["KEY='hunter#secret'#production", "hunter#secret"],
+    ['KEY=`hunter"#secret`', 'hunter"#secret'],
+    ["A='it\\'\nKEY=huntersecret", "huntersecret"],
+    ['KEY="huntersecret1\\nhuntersecret2"', "huntersecret2"],
+    ['KEY="huntersecret1\nhuntersecret2"\nB=c', "huntersecret2"],
+  ])("has the values of its .env file removed: %j", async (env, value) => {
+    // Not a credential by its name, which is the weaker of the two searches.
+    for (const text of [env, env.replace("KEY", "API_KEY")]) {
+      bru({
+        ".env": `${text}\n`,
+        "a.bru": `${get("h/a")}docs {\n  Use ${value} here.\n}\n`,
+      });
+      const { file } = await convert("in");
+      expect(file).toContain("Use [removed]");
+      expect(file).not.toContain("hunter");
+    }
+  });
+
+  it("has a value removed that a content type follows", async () => {
+    for (const end of ["\n}", ""]) {
+      bru({
+        "a.bru": `${get("h/a")}docs {\n  Use huntersecret here.\n}\n`,
+        // The second time the file has a mistake.
+        "b.bru": `body:multipart-form {\n  a: huntersecret@contentType(text/plain)${end}`,
+      });
+      expect((await convert("in")).file).toContain("Use [removed] here.");
+    }
   });
 
   it("has one size limit for all its files", async () => {
@@ -340,6 +411,15 @@ describe("a request", () => {
     const url = "h/a?a%20b=1&only=2&off=3#c";
     const { call } = await converted({ url, params });
     expect(call?.parameters).toEqual(["query a b", "query only", "query off"]);
+  });
+
+  it("has the names of its query decoded once", async () => {
+    const url = "h/a?a%2Bb=1&c%252Ed=2&e+f=3&g%2Bh=4";
+    const params = [{ name: "g%2Bh", value: "4", type: "query" }];
+    const { call } = await converted({ url, params });
+    expect(call?.parameters.sort()).toEqual([
+      ...["query a+b", "query c%2Ed", "query e f", "query g+h"],
+    ]);
   });
 
   it("has its body read by its type", async () => {

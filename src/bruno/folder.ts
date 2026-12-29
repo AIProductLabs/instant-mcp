@@ -3,7 +3,7 @@
 // that Bruno exports, so that there is one reader for all of them (parse.ts).
 // Nothing outside the folder is read: a link is not followed.
 
-import { readdir } from "node:fs/promises";
+import { lstat, readdir } from "node:fs/promises";
 import { join } from "node:path";
 import {
   OpenApiLoadError,
@@ -135,13 +135,28 @@ class FolderReader {
     for (const value of values) this.values.push(value);
   }
 
-  /** `path` is inside the collection, with "/" between its parts. */
+  /**
+   * Every file is read here, so that none is outside the collection: a link
+   * is refused, whatever its name. `path` is inside the collection, with "/"
+   * between its parts.
+   */
   async read(path: string): Promise<string> {
-    const bytes = await readBoundedBytes(
-      join(this.directory, path),
-      // All files together have the limit that one file has.
-      this.maxBytes - this.bytes,
-    );
+    const file = join(this.directory, path);
+    let bytes;
+    try {
+      if (!(await lstat(file)).isFile()) throw unreadable(path);
+      bytes = await readBoundedBytes(
+        file,
+        // All files together have the limit that one file has.
+        this.maxBytes - this.bytes,
+        // It may have become a link since.
+        { noFollow: true },
+      );
+    } catch (error) {
+      if (error instanceof OpenApiLoadError && error.code === "too-large")
+        throw error;
+      throw unreadable(path);
+    }
     this.bytes += bytes.length;
     return new TextDecoder().decode(bytes);
   }
@@ -237,7 +252,7 @@ class FolderReader {
         add({ ...own, info: { name, ...info, type: "folder" }, items });
       } else if (path === "" && /^\.env(?:\..+)?$/.test(name)) {
         if (entry.isFile()) this.take(dotenvValues(await this.read(inside)));
-      } else if (name === names.folder && path !== "" && entry.isFile())
+      } else if (name === names.folder && path !== "")
         folder = await this.defaults(inside);
       else if (
         name.endsWith(`.${this.format}`) &&
@@ -264,7 +279,7 @@ const tooDeep = () =>
 const unreadable = (path: string) =>
   new BrunoImportError(
     "parse-error",
-    `${sanitizeLine(path, 200) ?? "a file"} in the collection cannot be read or is not valid`,
+    `${sanitizeLine(path, 200) ?? "a file"} in the collection cannot be read, is a link, or is not valid`,
   );
 
 const strings = (value: Json | undefined): string[] =>

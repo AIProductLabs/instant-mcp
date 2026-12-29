@@ -83,6 +83,12 @@ const named = (key: string, value: string, secret = false): JsonObject => ({
 const body = (raw: string): JsonObject => ({ raw: plainVariables(raw) });
 const address = (url: string): JsonObject => ({ url: plainVariables(url) });
 
+/** A part of a multipart body may end in `@contentType(...)`, which is not sent. */
+function withoutType(value: string): string {
+  const at = value.lastIndexOf("@contentType(");
+  return at === -1 ? value : value.slice(0, at).trimEnd();
+}
+
 /** Members that are no value: text, or a word of the format such as `inherit`. */
 const NO_VALUE =
   /^(?:auth|body|code|description|docs|method|mode|name|seq|title|type)$/i;
@@ -106,10 +112,14 @@ export function looseValues(text: string): JsonObject[] {
       const value = line
         .slice(colon + 1)
         .trim()
-        .replace(/,$/, "")
-        .replace(/^(["'])(.*)\1$/, "$2");
+        .replace(/,$/, "");
       if (value === "" || NO_VALUE.test(key)) continue;
-      found.push(/^url$/i.test(key) ? address(value) : named(key, value));
+      // What is in quotes is a value without what is around it.
+      const quoted = [...value.matchAll(/"([^"]*)"|'([^']*)'/g)].map(
+        ([, double, single]) => double ?? single ?? "",
+      );
+      for (const it of [withoutType(value), value, ...quoted])
+        found.push(/^url$/i.test(key) ? address(it) : named(key, it));
     }
   });
   return found;
@@ -139,7 +149,10 @@ export function bruValues(blocks: readonly BruBlock[]): JsonObject[] {
             ? [address(pair.value)]
             : NO_VALUE.test(pair.name) && METHOD.test(name)
               ? []
-              : [named(pair.name, pair.value)]),
+              : [
+                  named(pair.name, pair.value),
+                  named(pair.name, withoutType(pair.value)),
+                ]),
           // A message of gRPC or a WebSocket, a variable that is an object.
           ...(/^\s*[[{]/.test(pair.value) ? [body(pair.value)] : []),
         );
@@ -204,12 +217,22 @@ const credential = (name: string, value: string): JsonObject[] =>
       ? [named(name, value)]
       : [];
 
-/** The values of a `.env` file, which `{{process.env.NAME}}` stands for. */
+/**
+ * The values of a `.env` file, which `{{process.env.NAME}}` stands for. Read
+ * as the dotenv package does, which Bruno uses: in quotes a `#` is a part of
+ * the value, and without them it starts a comment, also with no space before.
+ */
 export const dotenvValues = (text: string): JsonObject[] =>
   [
     ...text.matchAll(
-      /^[ \t]*(?:export[ \t]+)?([\w.-]+)[ \t]*=[ \t]*("(?:\\[^]|[^"\\])*"|'[^']*'|.*)/gm,
+      /^[ \t]*(?:export[ \t]+)?([\w.-]+)(?:[ \t]*=|:[ \t])[ \t]*(?:"((?:\\"|[^"])*)"|'((?:\\'|[^'])*)'|`((?:\\`|[^`])*)`|(.*))/gm,
     ),
-  ].map(([, key = "", value = ""]) =>
-    named(key, value.trim().replace(/^(["'])([^]*)\1$/, "$2")),
-  );
+  ].flatMap(([, key = "", double, single, back, plain = ""]) => {
+    const quoted = double ?? single ?? back;
+    const written =
+      quoted === undefined
+        ? // Another program may read the "#" as a part of the value.
+          [plain.replace(/#.*$/, ""), plain]
+        : [quoted, quoted.replaceAll("\\n", "\n")];
+    return [...new Set(written)].map((value) => named(key, value.trim()));
+  });

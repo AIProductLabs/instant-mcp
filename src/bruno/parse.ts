@@ -52,16 +52,24 @@ const fields = (value: Json | undefined): JsonObject[] =>
 function urlOf(details: JsonObject): JsonObject | undefined {
   const raw = text(details["url"]).trim();
   if (raw === "") return undefined;
-  const { host, segments, query } = splitUrl(raw);
+  const { host, segments } = splitUrl(raw);
   const params = objects(details["params"]);
   const named = fields(params.filter((it) => it["type"] !== "path"));
   const known = new Set(named.map(({ key }) => decodedField(String(key))));
+  // As it is written: the converter decodes the names, and must do so once.
+  const query = raw
+    .replace(/#.*$/s, "")
+    .split("?")
+    .slice(1)
+    .join("?")
+    .split("&")
+    .filter((pair) => !known.has(decodedField(pair.replace(/=.*$/s, ""))));
   return {
     // Only looked at for secrets: a login, and the query.
     raw,
     host,
-    path: segments.map((segment) => `/${segment}`).join(""),
-    query: [...named, ...query.filter(({ key }) => !known.has(String(key)))],
+    path: `${segments.map((it) => `/${it}`).join("")}?${query.join("&")}`,
+    query: named,
     variable: fields(params.filter((it) => it["type"] === "path")),
   };
 }
