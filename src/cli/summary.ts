@@ -7,6 +7,7 @@ import {
 import {
   isGraphqlOperation,
   isHttpOperation,
+  isSoapOperation,
   operationKind,
   type ApiDescription,
   type Operation,
@@ -92,14 +93,17 @@ const SEARCH_TOOL_ROLES: Readonly<Record<string, string>> = {
  * The method and path of an API operation, as the summary prints them. An
  * operation of the `mcp` kind has neither, and nothing stands in for them.
  * A GraphQL operation has its type and the root fields it selects, so that
- * the operator sees what one allowlist entry allows.
+ * the operator sees what one allowlist entry allows. A SOAP operation has the
+ * version it is called with.
  */
 const where = (operation: Operation): string =>
   isHttpOperation(operation)
     ? `${operation.method} ${operation.pathTemplate}`
     : isGraphqlOperation(operation)
       ? `${operation.operationType} ${operation.rootFields.join(", ")}`
-      : "";
+      : isSoapOperation(operation)
+        ? `SOAP ${operation.soapVersion}`
+        : "";
 
 /** The same for `--json`: `kind` is written for every kind but `http`. */
 const whereJson = (operation: Operation): Record<string, unknown> =>
@@ -111,7 +115,13 @@ const whereJson = (operation: Operation): Record<string, unknown> =>
           operationType: operation.operationType,
           rootFields: operation.rootFields,
         }
-      : { kind: operationKind(operation) ?? "unknown" };
+      : isSoapOperation(operation)
+        ? {
+            kind: "soap",
+            soapVersion: operation.soapVersion,
+            action: operation.action,
+          }
+        : { kind: operationKind(operation) ?? "unknown" };
 
 const TOKENS_HEADING = "approx. tokens";
 const BYTES_HEADING = "bytes";
@@ -179,10 +189,14 @@ export function summaryLines(input: SummaryInput): string[] {
   const excluded = catalog.excluded;
   if (excluded.length > 0) {
     lines.push("", `Not exposed (${excluded.length}):`);
+    // Only the operator can say that a SOAP operation is a read.
+    const write = description.operations.some(isSoapOperation)
+      ? "a write unless its entry says otherwise; add access: read if it only reads, or allowWrite: true to expose a write"
+      : "write operation; set allowWrite: true to expose it";
     for (const e of excluded) {
       lines.push(
         e.reason === "write-not-allowed"
-          ? `  ${e.operationId}: write operation; set allowWrite: true to expose it`
+          ? `  ${e.operationId}: ${write}`
           : `  ${e.operationId}: ${e.reason}`,
       );
     }

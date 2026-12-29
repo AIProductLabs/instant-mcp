@@ -21,6 +21,7 @@ import {
   type GraphqlOperation,
   type McpOperation,
   type Operation,
+  type SoapOperation,
 } from "../openapi/index.js";
 
 /** Tells a URL from a local path, as the CLI does. */
@@ -68,13 +69,14 @@ const loaded = new WeakSet<ApiDescription<Operation>>();
 
 /**
  * Throws unless `description` came from {@link loadApiDescription},
- * {@link loadToolSnapshot}, {@link loadGraphqlOperations} or
+ * {@link loadToolSnapshot}, {@link loadGraphqlOperations},
+ * {@link loadSoapOperations} or
  * {@link loadDescribedOperations}.
  */
 export function assertLoaded(description: ApiDescription<Operation>): void {
   if (!loaded.has(description))
     throw new TypeError(
-      "the description must be the object loadApiDescription, loadToolSnapshot, loadGraphqlOperations or loadDescribedOperations returned: " +
+      "the description must be the object loadApiDescription, loadToolSnapshot, loadGraphqlOperations, loadSoapOperations or loadDescribedOperations returned: " +
         "a description is validated when it is loaded, and a copy or a hand-made one was not",
     );
 }
@@ -162,6 +164,39 @@ export async function loadGraphqlOperations(
 }
 
 /**
+ * For a configuration with `api.soap`: read the snapshot of the service's
+ * WSDL and return the operations of its port, with the warnings about what
+ * is left out and what cannot be listed. Nothing is requested: the snapshot
+ * is a local file, and it must have the hash `api.soap.sha256` pins.
+ *
+ * An operation is a write unless its entry says `access: read`.
+ *
+ * Rejects with `OpenApiLoadError` when the file cannot be read, has another
+ * hash or is not a WSDL that can be used; with `CatalogError` when the
+ * configuration lists an operation that cannot be used; and with a
+ * `TypeError` for a configuration without `api.soap`.
+ */
+export async function loadSoapOperations(
+  config: RuntimeConfig,
+): Promise<ApiDescription<SoapOperation>> {
+  const { api } = config;
+  if (api.soap === undefined)
+    throw new TypeError(
+      "the configuration has no api.soap: another function reads its description",
+    );
+  // Loaded here, so that a program that never names a SOAP service does not
+  // load the XML parser.
+  const { SoapSource } = await import("../soap/source.js");
+  const description = await new SoapSource(api.soap, {
+    operations: config.operations,
+    ...(api.maxDocumentBytes !== undefined && {
+      maxBytes: api.maxDocumentBytes,
+    }),
+  }).load();
+  return markLoaded(description);
+}
+
+/**
  * For a configuration whose operations each have a `request`: return those
  * calls as operations. No file is read and nothing is requested: the calls
  * are in the configuration.
@@ -177,10 +212,11 @@ export async function loadDescribedOperations(
   if (
     api.mcp !== undefined ||
     api.graphql !== undefined ||
+    api.soap !== undefined ||
     api.openapi !== undefined
   )
     throw new TypeError(
-      "the operations of the configuration have no request: loadApiDescription, loadToolSnapshot or loadGraphqlOperations reads its description",
+      "the operations of the configuration have no request: loadApiDescription, loadToolSnapshot, loadGraphqlOperations or loadSoapOperations reads its description",
     );
   const { DescribedSource } = await import("../described/source.js");
   return markLoaded(await new DescribedSource({ ...config, api }).load());

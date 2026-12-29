@@ -267,6 +267,102 @@ const apiGraphql = z.strictObject(
   { error: "must be a mapping with url, schema, sha256 and documents" },
 );
 
+/** Most origins in `api.soap.importOrigins`. */
+export const MAX_IMPORT_ORIGINS = 50;
+
+/**
+ * The address of a SOAP service. Used exactly as written: some end in `/`,
+ * and some have a query, so neither is refused or removed.
+ */
+const soapUrl = z
+  .string({ error: "must be an https URL string" })
+  .superRefine((value, ctx) => {
+    const message = soapUrlProblem(value);
+    if (message !== undefined) ctx.addIssue({ code: "custom", message });
+  });
+
+/**
+ * What is wrong with the address of a SOAP service, but for plain `http`,
+ * which depends on `http.allowPrivateNetwork`.
+ */
+export function soapUrlProblem(value: string): string | undefined {
+  let url: URL;
+  try {
+    url = new URL(value);
+  } catch {
+    return "must be an absolute URL";
+  }
+  if (url.protocol !== "http:" && url.protocol !== "https:")
+    return "must use https";
+  if (url.username !== "" || url.password !== "")
+    return "must not contain credentials; use the credentials section instead";
+  if (value.includes("#")) return "must not contain a fragment";
+  return undefined;
+}
+
+/** An origin as `URL.origin` writes it; undefined when the text is not only that. */
+export function importOrigin(value: string): string | undefined {
+  let url: URL;
+  try {
+    url = new URL(value);
+  } catch {
+    return undefined;
+  }
+  return (url.protocol === "https:" || url.protocol === "http:") &&
+    url.href === `${url.origin}/` &&
+    !/[?#]/.test(value)
+    ? url.origin
+    : undefined;
+}
+
+const apiSoap = z.strictObject(
+  {
+    url: soapUrl.describe(
+      "The SOAP service's address: the only address calls go to, used exactly as written, with its final '/' and its query. https; no user info or fragment. Plain http only with http.allowPrivateNetwork: true. The address in the WSDL has no effect.",
+    ),
+    wsdl: snapshotPath.describe(
+      "Path to the snapshot: the WSDL and every file it loads, in one JSON file, written by init and 'refresh --write'. A relative path resolves from the directory of the configuration file. serve and validate read it and contact nothing.",
+    ),
+    sha256: sha256.describe(
+      "The pin: SHA-256 of the snapshot file, as 64 hexadecimal characters. Required. serve and validate stop if the file has a different hash.",
+    ),
+    source: sourceUrl
+      .optional()
+      .describe(
+        "The http or https URL the WSDL was downloaded from. Only 'instant-mcp refresh' contacts it, without a credential. Absent when the WSDL was a local file.",
+      ),
+    port: z
+      .string({ error: "must be a string" })
+      .min(1, { error: "must not be empty" })
+      .optional()
+      .describe(
+        "The port of the WSDL to use, by its name, or as <service>/<port> when two services have one of that name. Without it: the only SOAP port or, when two differ only in the version of SOAP, the SOAP 1.1 one. The version of SOAP follows from the port.",
+      ),
+    importOrigins: z
+      .array(
+        z.string({ error: "must be a string" }).transform((value, ctx) => {
+          const origin = importOrigin(value);
+          if (origin !== undefined) return origin;
+          ctx.addIssue({
+            code: "custom",
+            message:
+              "must be an origin: https, a host and an optional port, and nothing after them",
+          });
+          return z.NEVER;
+        }),
+        { error: "must be a list of origins" },
+      )
+      .max(MAX_IMPORT_ORIGINS, {
+        error: `must have at most ${MAX_IMPORT_ORIGINS} origins`,
+      })
+      .optional()
+      .describe(
+        "Origins, besides that of source, that refresh may download the files the WSDL loads from, such as https://schemas.example.com. A file at any other origin is not read, and the operations that need it cannot be used.",
+      ),
+  },
+  { error: "must be a mapping with url, wsdl and sha256" },
+);
+
 const positiveInt = (max: number, label: string) =>
   z
     .number({ error: "must be a number" })
@@ -751,7 +847,7 @@ const operationPolicy = z
       .enum(OPERATION_ACCESS, { error: "must be read or write" })
       .optional()
       .describe(
-        "With api.mcp: whether the tool of the MCP server is a read or a write. Without it the tool is a write, whatever the server says of it, and needs allowWrite: true. With api.graphql: write makes a query a write; a mutation is always one, and read is refused for it. With request: write makes a GET or HEAD a write, for an API where one changes something. With api.openapi the HTTP method decides, and access is refused.",
+        "With api.mcp: whether the tool of the MCP server is a read or a write. Without it the tool is a write, whatever the server says of it, and needs allowWrite: true. With api.graphql: write makes a query a write; a mutation is always one, and read is refused for it. With api.soap: an operation is a write unless this says read, because a WSDL cannot say it. With request: write makes a GET or HEAD a write, for an API where one changes something. With api.openapi the HTTP method decides, and access is refused.",
       ),
     name: z
       .string({ error: "must be a string" })
@@ -2503,7 +2599,7 @@ export const configDocumentSchema = z.strictObject({
         openapi: openapiPath
           .optional()
           .describe(
-            "Path to a local OpenAPI document. URLs are rejected. A relative path resolves from the directory of the configuration file. Required unless api.mcp or api.graphql is set, or the operations are described with request.",
+            "Path to a local OpenAPI document. URLs are rejected. A relative path resolves from the directory of the configuration file. Required unless api.mcp, api.graphql or api.soap is set, or the operations are described with request.",
           ),
         baseUrl: baseUrl
           .optional()
@@ -2536,16 +2632,21 @@ export const configDocumentSchema = z.strictObject({
           description:
             "A GraphQL endpoint as the upstream, in place of an API: its address, the snapshot of its schema and the hash it is pinned to, and your document of named queries and mutations. Written by 'instant-mcp init --graphql'; the snapshot and its hash are updated by 'instant-mcp refresh --write'. Not with openapi, baseUrl, headers, source or mcp.",
         }),
+        soap: apiSoap.optional().meta({
+          title: "api.soap",
+          description:
+            "A SOAP service as the upstream, in place of an API: its address, and the snapshot of its WSDL with the hash it is pinned to. Written by 'instant-mcp init --wsdl'; the snapshot and its hash are updated by 'instant-mcp refresh --write'. validate lists the tools; serve cannot call them yet. Not with openapi, baseUrl, headers, source, mcp or graphql.",
+        }),
       },
       {
         error:
-          "must be a mapping with openapi and baseUrl, with mcp, or with graphql",
+          "must be a mapping with openapi and baseUrl, with mcp, with graphql, or with soap",
       },
     )
     .meta({
       title: "api",
       description:
-        "What is exposed: an API (its OpenAPI document and the one address requests go to), an MCP server (api.mcp), or a GraphQL endpoint (api.graphql).",
+        "What is exposed: an API (its OpenAPI document and the one address requests go to), an MCP server (api.mcp), a GraphQL endpoint (api.graphql), or a SOAP service (api.soap).",
       // The rule the loader checks, in a form a strict validator takes: a
       // property a branch refuses is `false` there.
       allOf: [
@@ -2557,6 +2658,7 @@ export const configDocumentSchema = z.strictObject({
                 baseUrl: {},
                 mcp: false,
                 graphql: false,
+                soap: false,
               },
               required: ["openapi", "baseUrl"],
             },
@@ -2569,6 +2671,7 @@ export const configDocumentSchema = z.strictObject({
                 source: false,
                 mcp: false,
                 graphql: false,
+                soap: false,
               },
               required: ["baseUrl"],
             },
@@ -2580,12 +2683,14 @@ export const configDocumentSchema = z.strictObject({
                 headers: false,
                 source: false,
                 graphql: false,
+                soap: false,
               },
               required: ["mcp"],
             },
             {
               properties: {
                 graphql: {},
+                soap: false,
                 openapi: false,
                 baseUrl: false,
                 headers: false,
@@ -2594,6 +2699,18 @@ export const configDocumentSchema = z.strictObject({
               },
               required: ["graphql"],
             },
+            {
+              properties: {
+                soap: {},
+                openapi: false,
+                baseUrl: false,
+                headers: false,
+                source: false,
+                mcp: false,
+                graphql: false,
+              },
+              required: ["soap"],
+            },
           ],
         },
       ],
@@ -2601,7 +2718,7 @@ export const configDocumentSchema = z.strictObject({
   operations: operations.meta({
     title: "operations",
     description:
-      "Allowlist keyed by operationId, exactly as the OpenAPI document writes it; at least one entry. Operations not listed here are never exposed. With api.mcp the keys are the names of the MCP server's tools; with api.graphql, the names of the operations in api.graphql.documents. With request, the key is the name you give the operation.",
+      "Allowlist keyed by operationId, exactly as the OpenAPI document writes it; at least one entry. Operations not listed here are never exposed. With api.mcp the keys are the names of the MCP server's tools; with api.graphql, the names of the operations in api.graphql.documents; with api.soap, the names of the WSDL's operations. With request, the key is the name you give the operation.",
   }),
   credentials: credentials.optional().meta({
     title: "credentials",
@@ -2636,7 +2753,8 @@ export interface OperationPolicy {
    * With `api.mcp`: what the operator says the tool is. Absent means a
    * write: nothing the MCP server says of its own tool makes it a read.
    * With `api.graphql`: `write` makes a query a write; `read` is refused
-   * for a mutation. With `request`: `write` makes a `GET` a write.
+   * for a mutation. With `api.soap`: a write unless it is `read`. With
+   * `request`: `write` makes a `GET` a write.
    */
   readonly access?: (typeof OPERATION_ACCESS)[number];
   /**
@@ -3088,6 +3206,7 @@ export interface OpenApiSettings {
   readonly source?: ApiSourcePin;
   readonly mcp?: undefined;
   readonly graphql?: undefined;
+  readonly soap?: undefined;
 }
 
 /** `api.mcp`: an MCP server as the upstream. */
@@ -3112,6 +3231,7 @@ export interface McpApiSettings {
   readonly headers?: undefined;
   readonly source?: undefined;
   readonly graphql?: undefined;
+  readonly soap?: undefined;
 }
 
 /** `api.graphql`: a GraphQL endpoint as the upstream. */
@@ -3138,6 +3258,36 @@ export interface GraphqlApiSettings {
   readonly headers?: undefined;
   readonly source?: undefined;
   readonly mcp?: undefined;
+  readonly soap?: undefined;
+}
+
+/** `api.soap`: a SOAP service as the upstream. */
+export interface SoapUpstreamSettings {
+  /** The only address calls go to, as it was written. */
+  readonly url: string;
+  /** Absolute path of the snapshot of the WSDL. */
+  readonly wsdl: string;
+  /** The pin: lower-case hex SHA-256 the snapshot file must have. */
+  readonly sha256: string;
+  /** Where refresh downloads the WSDL from; absent for a local one. */
+  readonly source?: string;
+  /** The port to use, when it was named. */
+  readonly port?: string;
+  /** Origins besides that of `source` that files may come from. */
+  readonly importOrigins?: readonly string[];
+}
+
+/** `api` for a SOAP service. It has no OpenAPI document and no base URL. */
+export interface SoapApiSettings {
+  readonly soap: SoapUpstreamSettings;
+  /** Largest WSDL accepted, with its files, in bytes. Defaults to 5 MiB. */
+  readonly maxDocumentBytes?: number;
+  readonly openapi?: undefined;
+  readonly baseUrl?: undefined;
+  readonly headers?: undefined;
+  readonly source?: undefined;
+  readonly mcp?: undefined;
+  readonly graphql?: undefined;
 }
 
 /**
@@ -3155,11 +3305,16 @@ export interface DescribedApiSettings {
   readonly source?: undefined;
   readonly mcp?: undefined;
   readonly graphql?: undefined;
+  readonly soap?: undefined;
 }
 
 /** What a configuration's `api` can name. */
 export type ApiSettings =
-  OpenApiSettings | DescribedApiSettings | McpApiSettings | GraphqlApiSettings;
+  | OpenApiSettings
+  | DescribedApiSettings
+  | McpApiSettings
+  | GraphqlApiSettings
+  | SoapApiSettings;
 
 /**
  * The `api` of a configuration that names an API description. Throws for any
@@ -3177,6 +3332,10 @@ export function openApiSettings(config: {
     throw new TypeError(
       "this configuration names a GraphQL endpoint (api.graphql), not an API",
     );
+  if (config.api.soap !== undefined)
+    throw new TypeError(
+      "this configuration names a SOAP service (api.soap), not an API",
+    );
   if (config.api.openapi === undefined)
     throw new TypeError(
       "this configuration describes its operations by hand (request), and has no API description",
@@ -3191,8 +3350,8 @@ export interface RuntimeConfig {
   readonly source: string;
   /**
    * An API (`openapi` with `baseUrl`, or `baseUrl` alone when the operations
-   * have a `request`), an MCP server (`mcp`), or a GraphQL endpoint
-   * (`graphql`): one of them.
+   * have a `request`), an MCP server (`mcp`), a GraphQL endpoint
+   * (`graphql`), or a SOAP service (`soap`): one of them.
    */
   readonly api: ApiSettings;
   /** Allowlist keyed by operationId. Operations not present are not exposed. */

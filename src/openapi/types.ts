@@ -179,16 +179,18 @@ export interface DescribedCall {
 
 /**
  * What an operation is run as: `http` is one request to an API, `mcp` is one
- * `tools/call` to an MCP server, and `graphql` is one operation the operator
- * wrote, sent to a GraphQL endpoint.
+ * `tools/call` to an MCP server, `graphql` is one operation the operator
+ * wrote, sent to a GraphQL endpoint, and `soap` is one operation of a SOAP
+ * service.
  */
-export type OperationKind = "http" | "mcp" | "graphql";
+export type OperationKind = "http" | "mcp" | "graphql" | "soap";
 
 /** Every kind this code knows. An operation of any other kind is refused. */
 export const OPERATION_KINDS: readonly OperationKind[] = Object.freeze([
   "http",
   "mcp",
   "graphql",
+  "soap",
 ]);
 
 /**
@@ -339,11 +341,50 @@ export interface GraphqlOperation {
   readonly isWrite: boolean;
 }
 
+/** The versions of SOAP a service can be called with. */
+export type SoapVersion = "1.1" | "1.2";
+
+/**
+ * The input schema of a SOAP operation, made from the element its request
+ * has: an object schema with that element's fields, and no other property.
+ */
+export interface SoapInputSchema {
+  readonly type: "object";
+  readonly description?: string;
+  readonly properties: { readonly [field: string]: JsonSchema };
+  readonly required?: readonly string[];
+  readonly additionalProperties: false;
+  /** Types used more than once, or recursively. */
+  readonly $defs?: { readonly [type: string]: JsonSchema };
+}
+
+/**
+ * An operation of a SOAP service, from the snapshot of its WSDL. It is the
+ * `soap` kind of {@link Operation}. Calls are not built yet: such an
+ * operation is refused and nothing is sent.
+ */
+export interface SoapOperation {
+  readonly kind: "soap";
+  /** The operation's name, as the WSDL writes it. */
+  readonly operationId: string;
+  /** The WSDL's own text. Not yet sanitized. */
+  readonly description?: string;
+  readonly soapVersion: SoapVersion;
+  /** The SOAP action; empty when the WSDL gives none. */
+  readonly action: string;
+  /** The element the body of the request has. */
+  readonly element: { readonly namespace: string; readonly name: string };
+  readonly inputSchema: SoapInputSchema;
+  /** True unless the operation's entry says `access: read`. */
+  readonly isWrite: boolean;
+}
+
 /**
  * One thing the upstream can do: an API operation, a tool of an MCP server,
- * or a GraphQL operation.
+ * a GraphQL operation, or an operation of a SOAP service.
  */
-export type Operation = NormalizedOperation | McpOperation | GraphqlOperation;
+export type Operation =
+  NormalizedOperation | McpOperation | GraphqlOperation | SoapOperation;
 
 /**
  * The kind of an operation; one without a `kind` is `http`. Undefined for a
@@ -382,6 +423,13 @@ export function isGraphqlOperation(
   return operationKind(operation) === "graphql";
 }
 
+/** True for the `soap` kind only. */
+export function isSoapOperation(
+  operation: Operation,
+): operation is SoapOperation {
+  return operationKind(operation) === "soap";
+}
+
 export type LoadWarningCode =
   /** No longer given: an operation without an operationId gets a made one. */
   | "missing-operation-id"
@@ -397,7 +445,23 @@ export type LoadWarningCode =
   /** `access: read` for a tool whose own definition says it may destroy. */
   | "read-marked-destructive"
   /** An operation of the GraphQL document that cannot be listed, and is not. */
-  | "invalid-graphql-operation";
+  | "invalid-graphql-operation"
+  /** An operation of the WSDL that cannot be listed, and is not. */
+  | "unusable-soap-operation"
+  /** A listed SOAP operation is offered without some optional parts. */
+  | "soap-part-left-out"
+  /** The schema allows nil where `null` is not accepted. */
+  | "soap-null-not-offered"
+  /** A type that others are made from is offered as itself. */
+  | "soap-derived-types"
+  /** The text about the fields made the input schema too large. */
+  | "soap-documentation-left-out"
+  /** The binding asks for a SOAP header, which is not sent. */
+  | "soap-header-not-sent"
+  /** A policy of the WSDL asks for what is not supported. */
+  | "soap-policy"
+  /** The WSDL's address is not `api.soap.url`. */
+  | "soap-address-differs";
 
 export interface LoadWarning {
   readonly code: LoadWarningCode;
@@ -420,6 +484,8 @@ export type DescriptionFormat =
   | "MCP tool list"
   /** A GraphQL schema snapshot and the operator's documents (`api.graphql`). */
   | "GraphQL"
+  /** The snapshot of a SOAP service's WSDL and its schemas (`api.soap`). */
+  | "WSDL 1.1"
   /** Calls described by hand, in the `request` sections of the configuration. */
   | "Configuration";
 

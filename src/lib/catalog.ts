@@ -22,6 +22,7 @@ import {
   type McpInputSchema,
   type Operation,
   type OperationKind,
+  type SoapInputSchema,
 } from "../openapi/index.js";
 import { exposeTools } from "../search/index.js";
 import { assertLoaded } from "./description.js";
@@ -35,9 +36,10 @@ export interface ExposedTool {
    * The JSON Schema of the tool's arguments. For an operation of the `mcp`
    * kind it is that operation's own object schema, with whatever keywords
    * it has. For the `graphql` kind it is made from the operation's
-   * variables.
+   * variables, and for the `soap` kind from the WSDL.
    */
-  readonly inputSchema: ToolInputSchema | McpInputSchema | GraphqlInputSchema;
+  readonly inputSchema:
+    ToolInputSchema | McpInputSchema | GraphqlInputSchema | SoapInputSchema;
   /** MCP annotations. Hints for a client; nothing is enforced with them. */
   readonly annotations: ToolAnnotations;
   /**
@@ -49,13 +51,14 @@ export interface ExposedTool {
     /**
      * `http`: a request to an API. `mcp`: a call to a tool of an MCP server.
      * `graphql`: an operation of the configuration's GraphQL document.
+     * `soap`: an operation of a SOAP service.
      */
     readonly kind: OperationKind;
-    /** Absent for the `mcp` and `graphql` kinds, which have no method. */
+    /** Present for the `http` kind only. */
     readonly method?: HttpMethod;
     /**
-     * The path template, as the description writes it. Absent for the `mcp`
-     * and `graphql` kinds, which have no path.
+     * The path template, as the description writes it. Present for the
+     * `http` kind only.
      */
     readonly path?: string;
     readonly isWrite: boolean;
@@ -115,7 +118,8 @@ function isOperation(value: unknown): value is Operation {
  *
  * `description` must be the object `loadApiDescription` returned or, for a
  * configuration with `api.mcp`, the one `loadToolSnapshot` returned (with
- * `api.graphql`, `loadGraphqlOperations`; with operations that have a
+ * `api.graphql`, `loadGraphqlOperations`; with `api.soap`,
+ * `loadSoapOperations`; with operations that have a
  * `request`, `loadDescribedOperations`). Throws
  * `CatalogError` (code `invalid-catalog`, one line per problem in `issues`)
  * when the configuration cannot be applied to the description: an operationId

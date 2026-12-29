@@ -1,0 +1,1041 @@
+// From XSD to the tool's input (#302, specs/271-soap-wsdl): one schema for
+// each row of its table and for each refusal, the names, and the limits.
+import { Ajv2020 } from "ajv/dist/2020.js";
+import { describe, expect, it } from "vitest";
+import {
+  builtinType,
+  limitProblem,
+  type SimpleType,
+} from "../src/soap/simple.js";
+import { Schemas } from "../src/soap/schemas.js";
+import type { UsableSoapOperation } from "../src/soap/wsdl.js";
+import { filesOf, schema, serviceOf, wsdl } from "./helpers/wsdl.js";
+
+/** `t:Op` with this content, and other definitions beside it. */
+const op = (content: string, beside = "") =>
+  serviceOf(
+    `<xs:element name="Op"><xs:complexType>${content}</xs:complexType></xs:element>${beside}`,
+  );
+const seq = (items: string, beside = "") =>
+  op(`<xs:sequence>${items}</xs:sequence>`, beside);
+
+function usable(service: ReturnType<typeof serviceOf>): UsableSoapOperation {
+  const [operation] = service.operations;
+  if (operation === undefined)
+    throw new Error(service.unusable[0]?.rule ?? "no operation");
+  return operation;
+}
+const input = (service: ReturnType<typeof serviceOf>) =>
+  usable(service).inputSchema;
+const rule = (service: ReturnType<typeof serviceOf>) => {
+  expect(service.operations).toEqual([]);
+  return service.unusable[0]?.rule ?? "";
+};
+const accepts = (service: ReturnType<typeof serviceOf>) => {
+  const check = new Ajv2020({ strict: false }).compile(input(service));
+  return (value: unknown) => check(value);
+};
+const el = (name: string, type = "xs:string", more = "") =>
+  `<xs:element name="${name}" type="${type}" ${more}/>`;
+
+describe("each row of the XSD table", () => {
+  it("sequence and all: a closed object, required by minOccurs", () => {
+    for (const order of ["sequence", "all"]) {
+      const made = input(
+        op(
+          `<xs:${order}>${el("a")}${el("b", "xs:int", 'minOccurs="0"')}</xs:${order}>`,
+        ),
+      );
+      expect(made).toMatchObject({
+        type: "object",
+        required: ["a"],
+        additionalProperties: false,
+      });
+      expect(Object.keys(made.properties)).toEqual(["a", "b"]);
+    }
+  });
+
+  it("maxOccurs: an array with its limits; 0 is no field", () => {
+    const { properties, required } = input(
+      seq(
+        el("a", "xs:string", 'minOccurs="2" maxOccurs="5"') +
+          el("b", "xs:string", 'minOccurs="0" maxOccurs="unbounded"') +
+          el("c", "xs:string", 'minOccurs="0" maxOccurs="0"'),
+      ),
+    );
+    expect(properties).toEqual({
+      a: {
+        type: "array",
+        items: { type: "string" },
+        minItems: 2,
+        maxItems: 5,
+      },
+      b: { type: "array", items: { type: "string" } },
+    });
+    expect(required).toEqual(["a"]);
+  });
+
+  it("choice: every branch optional, and the description says how many", () => {
+    const one = input(
+      op(
+        `<xs:choice>${el("a")}<xs:sequence>${el("b")}${el("c")}</xs:sequence></xs:choice>`,
+      ),
+    );
+    expect(one.required).toBeUndefined();
+    expect(one.description).toContain("Give exactly one of: a; b with c.");
+    expect(one.description).toContain(
+      "When any of b, c is given, b, c must be given.",
+    );
+    expect(
+      input(op(`<xs:choice minOccurs="0">${el("a")}${el("b")}</xs:choice>`))
+        .description,
+    ).toContain("Give at most one of: a; b.");
+  });
+
+  it("an optional group of several: what comes together is said", () => {
+    const made = input(
+      op(
+        `<xs:sequence minOccurs="0">${el("a")}${el("b", "xs:string", 'minOccurs="0"')}</xs:sequence>`,
+      ),
+    );
+    expect(made.required).toBeUndefined();
+    expect(made.description).toBe(
+      "When any of a, b is given, a must be given.",
+    );
+  });
+
+  it("a repeated group of one element is that element, more often", () => {
+    expect(
+      input(op(`<xs:sequence maxOccurs="unbounded">${el("a")}</xs:sequence>`))
+        .properties["a"],
+    ).toEqual({ type: "array", items: { type: "string" }, minItems: 1 });
+  });
+
+  it("extension: the fields of the base, then its own", () => {
+    const made = input(
+      seq(
+        el("x", "t:Derived"),
+        `<xs:complexType name="Base"><xs:sequence>${el("a")}</xs:sequence><xs:attribute name="p"/></xs:complexType>
+         <xs:complexType name="Derived"><xs:complexContent><xs:extension base="t:Base"><xs:sequence>${el("b")}</xs:sequence><xs:attribute name="q" use="required"/></xs:extension></xs:complexContent></xs:complexType>`,
+      ),
+    );
+    const x = made.properties["x"] as Record<string, object>;
+    expect(Object.keys(x["properties"] ?? {})).toEqual(["a", "b", "p", "q"]);
+    expect(x["required"]).toEqual(["a", "b", "q"]);
+  });
+
+  it("restriction: its own elements in place of the base's", () => {
+    // `dropped` goes, `kept` stays, `narrowed` gets another type; of the
+    // attributes one is inherited, one restated, one prohibited.
+    const made = input(
+      seq(
+        el("x", "t:Less"),
+        `<xs:complexType name="Base"><xs:sequence>
+           ${el("dropped", "xs:string", 'minOccurs="0"')}${el("kept")}${el("narrowed", "xs:string", 'minOccurs="0"')}</xs:sequence>
+           <xs:attribute name="inherited"/><xs:attribute name="restated"/><xs:attribute name="prohibited"/></xs:complexType>
+         <xs:complexType name="Less"><xs:complexContent><xs:restriction base="t:Base"><xs:sequence>
+           ${el("kept")}${el("narrowed", "xs:token")}</xs:sequence>
+           <xs:attribute name="restated" use="required"/><xs:attribute name="prohibited" use="prohibited"/>
+         </xs:restriction></xs:complexContent></xs:complexType>`,
+      ),
+    );
+    const x = made.properties["x"] as Record<string, object>;
+    expect(Object.keys(x["properties"] ?? {})).toEqual([
+      "kept",
+      "narrowed",
+      "inherited",
+      "restated",
+    ]);
+    expect(x["required"]).toEqual(["kept", "narrowed", "restated"]);
+  });
+
+  it("group and attributeGroup: their content", () => {
+    const made = input(
+      op(
+        `<xs:sequence><xs:group ref="t:G"/></xs:sequence><xs:attributeGroup ref="t:A"/>`,
+        `<xs:group name="G"><xs:sequence>${el("a")}${el("b")}</xs:sequence></xs:group>
+         <xs:attributeGroup name="A"><xs:attribute name="c"/></xs:attributeGroup>`,
+      ),
+    );
+    expect(Object.keys(made.properties)).toEqual(["a", "b", "c"]);
+    expect(made.required).toEqual(["a", "b"]);
+  });
+
+  it("text beside attributes: the field value, with the limits of both", () => {
+    const made = input(
+      seq(
+        el("amount", "t:Price"),
+        `<xs:complexType name="Amount"><xs:simpleContent><xs:extension base="xs:int"><xs:attribute name="currency" type="xs:string" use="required"/></xs:extension></xs:simpleContent></xs:complexType>
+         <xs:complexType name="Price"><xs:simpleContent><xs:restriction base="t:Amount"><xs:minInclusive value="0"/></xs:restriction></xs:simpleContent></xs:complexType>`,
+      ),
+    );
+    expect(made.properties["amount"]).toEqual({
+      type: "object",
+      properties: {
+        value: { type: "integer", minimum: 0, maximum: 2147483647 },
+        currency: { type: "string" },
+      },
+      required: ["value", "currency"],
+      additionalProperties: false,
+    });
+  });
+
+  it("list: an array", () => {
+    expect(
+      input(
+        seq(
+          el("x", "t:L"),
+          `<xs:simpleType name="L"><xs:restriction><xs:simpleType><xs:list itemType="xs:int"/></xs:simpleType><xs:maxLength value="3"/></xs:restriction></xs:simpleType>`,
+        ),
+      ).properties["x"],
+    ).toMatchObject({
+      type: "array",
+      items: { type: "integer" },
+      maxItems: 3,
+    });
+  });
+
+  it("long, integer and decimal are text; int is an integer", () => {
+    const { properties } = input(
+      seq(
+        ["long", "integer", "decimal", "unsignedLong", "int", "double"]
+          .map((t) => el(t, `xs:${t}`))
+          .join(""),
+      ),
+    );
+    for (const text of ["long", "integer", "decimal", "unsignedLong"])
+      expect(properties[text]).toMatchObject({ type: "string" });
+    expect(properties["int"]).toMatchObject({ type: "integer" });
+    expect(properties["double"]).toMatchObject({ type: "number" });
+    expect(properties["long"]).toMatchObject({
+      description: expect.stringContaining(
+        "At most 9223372036854775807.",
+      ) as string,
+    });
+  });
+
+  it("recursion and a type used twice: $defs, with numbers for one name", () => {
+    const made = input(
+      seq(
+        `${el("a", "t:N")}${el("b", "t:N", 'minOccurs="0"')}
+         <xs:element name="c" type="u:N" xmlns:u="urn:u"/><xs:element name="d" type="u:N" xmlns:u="urn:u"/>`,
+        `<xs:complexType name="N"><xs:sequence>${el("next", "t:N", 'minOccurs="0"')}</xs:sequence></xs:complexType></xs:schema>
+         <xs:schema targetNamespace="urn:u"><xs:complexType name="N"><xs:sequence>${el("other")}</xs:sequence></xs:complexType>`,
+      ),
+    );
+    expect(Object.keys(made.$defs ?? {})).toEqual(["N", "N2"]);
+    expect(made.properties["a"]).toEqual({ $ref: "#/$defs/N" });
+    expect(made.properties["d"]).toEqual({ $ref: "#/$defs/N2" });
+    expect(made.$defs?.["N"]).toMatchObject({
+      properties: { next: { $ref: "#/$defs/N" } },
+    });
+  });
+
+  it("documentation: the description, cleaned and shortened", () => {
+    const made = input(
+      seq(
+        `<xs:element name="a" type="xs:date"><xs:annotation><xs:documentation>When\u200b. ${"long ".repeat(200)}</xs:documentation></xs:annotation></xs:element>`,
+      ),
+    );
+    const { description } = made.properties["a"] as { description: string };
+    expect(description).toMatch(/^When\. long/);
+    expect(description).not.toContain("\u200b");
+    expect(description.length).toBeLessThan(400);
+    // What the value must be is not what is cut.
+    expect(description).toContain("A date, such as 2026-12-28.");
+  });
+});
+
+describe("the root", () => {
+  const root = (attributes: string, body = "", beside = "") =>
+    serviceOf(
+      `<xs:element name="Op" ${attributes}>${body}</xs:element>${beside}`,
+    );
+
+  it("a plain value or a list is the field value, and null when nillable", () => {
+    expect(input(root('type="xs:int"'))).toMatchObject({
+      type: "object",
+      properties: { value: { type: "integer" } },
+      required: ["value"],
+    });
+    expect(input(root('type="xs:NMTOKENS"')).properties["value"]).toMatchObject(
+      { type: "array", minItems: 1 },
+    );
+    const check = accepts(root('type="xs:int" nillable="true"'));
+    expect(check({ value: null })).toBe(true);
+    expect(check({ value: 1 })).toBe(true);
+    expect(check({})).toBe(false);
+  });
+
+  it("nillable with fields offers the fields, and says so", () => {
+    const service = root(
+      'nillable="true"',
+      `<xs:complexType><xs:sequence>${el("a")}</xs:sequence></xs:complexType>`,
+    );
+    expect(input(service)).toMatchObject({ type: "object", required: ["a"] });
+    expect(usable(service).notes.noNull).toEqual(["Op"]);
+  });
+
+  it("without content is an object with no fields", () => {
+    expect(input(root("", "<xs:complexType/>"))).toEqual({
+      type: "object",
+      properties: {},
+      additionalProperties: false,
+    });
+  });
+
+  it("is written out when it is recursive", () => {
+    const made = input(
+      root(
+        'type="t:R"',
+        "",
+        `<xs:complexType name="R"><xs:sequence>${el("again", "t:R", 'minOccurs="0"')}</xs:sequence></xs:complexType>`,
+      ),
+    );
+    expect(made).toMatchObject({
+      type: "object",
+      properties: { again: { $ref: "#/$defs/R" } },
+    });
+  });
+});
+
+describe("what has no safe form", () => {
+  const abstractType = `<xs:complexType name="Abs" abstract="true"><xs:sequence/></xs:complexType>`;
+  const cases: readonly [string, string, string, RegExp][] = [
+    ["xs:any", "<xs:any OCCURS/>", "", /xs:any/],
+    [
+      "anyType",
+      '<xs:element name="x" type="xs:anyType" OCCURS/>',
+      "",
+      /xs:anyType/,
+    ],
+    ["no type", '<xs:element name="x" OCCURS/>', "", /xs:anyType/],
+    [
+      "an abstract type",
+      '<xs:element name="x" type="t:Abs" OCCURS/>',
+      abstractType,
+      /abstract/,
+    ],
+    [
+      "an abstract element",
+      '<xs:element ref="t:e" OCCURS/>',
+      '<xs:element name="e" abstract="true" type="xs:string"/>',
+      /abstract element/,
+    ],
+    [
+      "mixed content",
+      '<xs:element name="x" OCCURS><xs:complexType mixed="true"/></xs:element>',
+      "",
+      /mixed content/,
+    ],
+    [
+      "a union",
+      '<xs:element name="x" OCCURS><xs:simpleType><xs:union memberTypes="xs:int xs:string"/></xs:simpleType></xs:element>',
+      "",
+      /xs:union/,
+    ],
+    ["QName", '<xs:element name="x" type="xs:QName" OCCURS/>', "", /xs:QName/],
+    [
+      "NOTATION",
+      '<xs:element name="x" type="xs:NOTATION" OCCURS/>',
+      "",
+      /xs:NOTATION/,
+    ],
+    [
+      "a type that is not there",
+      '<xs:element name="x" type="t:Gone" OCCURS/>',
+      "",
+      /"Gone" of "urn:t" is not in the files/,
+    ],
+    [
+      "a prefix that is not declared",
+      '<xs:element name="x" type="zz:T" OCCURS/>',
+      "",
+      /prefix/,
+    ],
+    [
+      "an unknown facet",
+      '<xs:element name="x" OCCURS><xs:simpleType><xs:restriction base="xs:string"><xs:assertion test="1"/></xs:restriction></xs:simpleType></xs:element>',
+      "",
+      /xs:assertion/,
+    ],
+    [
+      "XSD 1.1 alternatives",
+      '<xs:element name="x" type="xs:string" OCCURS><xs:alternative type="xs:int"/></xs:element>',
+      "",
+      /xs:alternative/,
+    ],
+    [
+      "an assertion",
+      '<xs:element name="x" OCCURS><xs:complexType><xs:sequence/><xs:assert test="1"/></xs:complexType></xs:element>',
+      "",
+      /xs:assert/,
+    ],
+    [
+      "a type defined twice",
+      '<xs:element name="x" type="t:D" OCCURS/>',
+      '<xs:simpleType name="D"><xs:restriction base="xs:int"/></xs:simpleType><xs:simpleType name="D"><xs:restriction base="xs:string"/></xs:simpleType>',
+      /defined twice/,
+    ],
+    [
+      "a type made from itself",
+      '<xs:element name="x" type="t:D" OCCURS/>',
+      '<xs:complexType name="D"><xs:complexContent><xs:extension base="t:D"/></xs:complexContent></xs:complexType>',
+      /made from itself/,
+    ],
+    [
+      "a group made from itself",
+      '<xs:group ref="t:G" OCCURS/>',
+      '<xs:group name="G"><xs:sequence><xs:element name="q" type="xs:string"/><xs:group ref="t:G"/></xs:sequence></xs:group>',
+      /made from itself/,
+    ],
+  ];
+  it.each(cases)(
+    "%s: optional is left out, required refuses",
+    (_, part, beside, why) => {
+      const optional = seq(
+        el("ok") + part.replace("OCCURS", 'minOccurs="0"'),
+        beside,
+      );
+      expect(Object.keys(input(optional).properties)).toEqual(["ok"]);
+      expect(usable(optional).notes.leftOut.join()).toMatch(why);
+      expect(rule(seq(el("ok") + part.replace("OCCURS", ""), beside))).toMatch(
+        why,
+      );
+    },
+  );
+
+  it.each([
+    [
+      "an attribute group made from itself",
+      '<xs:attributeGroup ref="t:A"/>',
+      '<xs:attributeGroup name="A"><xs:attributeGroup ref="t:A"/></xs:attributeGroup>',
+      /made from itself/,
+    ],
+    [
+      "an attribute group that is not there",
+      '<xs:attributeGroup ref="t:A"/>',
+      "",
+      /attributeGroup "A"/,
+    ],
+    [
+      "a required attribute with no form",
+      '<xs:attribute name="q" type="xs:QName" use="required"/>',
+      "",
+      /required attribute q: it is xs:QName/,
+    ],
+    [
+      "a required attribute that is not there",
+      '<xs:attribute ref="t:q" use="required"/>',
+      "",
+      /attribute "q" of "urn:t"/,
+    ],
+    [
+      "elements added to plain text",
+      '<xs:complexContent><xs:extension base="xs:string"><xs:sequence/></xs:extension></xs:complexContent>',
+      "",
+      /has plain text/,
+    ],
+    [
+      "text of a type that has none",
+      '<xs:simpleContent><xs:extension base="t:C"/></xs:simpleContent>',
+      '<xs:complexType name="C"/>',
+      /no plain text/,
+    ],
+    [
+      "mixed complexContent",
+      '<xs:complexContent mixed="true"><xs:extension base="t:C"/></xs:complexContent>',
+      '<xs:complexType name="C"/>',
+      /mixed/,
+    ],
+    ["content that names no base", "<xs:complexContent/>", "", /made from/],
+    [
+      "occurrences that are not numbers",
+      '<xs:sequence minOccurs="x"/>',
+      "",
+      /minOccurs/,
+    ],
+    [
+      "a type that is no type",
+      '<xs:sequence><xs:element name="a"><xs:simpleType/></xs:element></xs:sequence>',
+      "",
+      /xs:nothing/,
+    ],
+    [
+      "a list of lists",
+      '<xs:sequence><xs:element name="a"><xs:simpleType><xs:list itemType="xs:NMTOKENS"/></xs:simpleType></xs:element></xs:sequence>',
+      "",
+      /not a plain value/,
+    ],
+    [
+      "a limit that is no number",
+      '<xs:sequence><xs:element name="a"><xs:simpleType><xs:restriction base="xs:int"><xs:minInclusive value="x"/></xs:restriction></xs:simpleType></xs:element></xs:sequence>',
+      "",
+      /not a number/,
+    ],
+    [
+      "a length that is no number",
+      '<xs:sequence><xs:element name="a"><xs:simpleType><xs:restriction base="xs:string"><xs:length value="x"/></xs:restriction></xs:simpleType></xs:element></xs:sequence>',
+      "",
+      /not a number/,
+    ],
+    [
+      "a value its type does not have",
+      '<xs:sequence><xs:element name="a"><xs:simpleType><xs:restriction base="xs:int"><xs:enumeration value="x"/></xs:restriction></xs:simpleType></xs:element></xs:sequence>',
+      "",
+      /xs:enumeration/,
+    ],
+  ])("%s", (_, content, beside, why) => {
+    expect(rule(op(content, beside))).toMatch(why);
+  });
+
+  it("a repeated choice or sequence of several elements", () => {
+    for (const order of ["choice", "sequence"]) {
+      const group = (occurs: string) =>
+        seq(
+          `${el("ok")}<xs:${order} ${occurs}>${el("a")}${el("b")}</xs:${order}>`,
+        );
+      const optional = group('minOccurs="0" maxOccurs="unbounded"');
+      expect(Object.keys(input(optional).properties)).toEqual(["ok"]);
+      expect(rule(group('maxOccurs="2"'))).toContain(
+        `a, b: it is a repeated xs:${order} of several elements`,
+      );
+    }
+  });
+
+  it("a type that requires itself never ends", () => {
+    expect(
+      rule(
+        seq(
+          el("x", "t:R"),
+          `<xs:complexType name="R"><xs:sequence>${el("again", "t:R")}</xs:sequence></xs:complexType>`,
+        ),
+      ),
+    ).toContain("requires itself");
+  });
+
+  it("a choice loses a branch that cannot be given and keeps the others", () => {
+    const service = op(
+      `<xs:choice>${el("a")}<xs:element name="b" type="xs:anyType"/></xs:choice>`,
+    );
+    // The one that is left acts as an element.
+    expect(input(service).required).toEqual(["a"]);
+    expect(usable(service).notes.leftOut).toEqual([
+      "b: it is xs:anyType, which has no known content",
+    ]);
+  });
+
+  it("anyAttribute is left out, with a note", () => {
+    const service = op(
+      `<xs:sequence>${el("a")}</xs:sequence><xs:anyAttribute/>`,
+    );
+    expect(Object.keys(input(service).properties)).toEqual(["a"]);
+    expect(usable(service).notes.leftOut.join()).toContain("xs:anyAttribute");
+  });
+
+  it("the way to the part is in the message", () => {
+    expect(
+      rule(
+        seq(
+          el("outer", "t:Outer"),
+          `<xs:complexType name="Outer"><xs:sequence><xs:element name="inner"><xs:complexType><xs:sequence><xs:any/></xs:sequence></xs:complexType></xs:element></xs:sequence></xs:complexType>`,
+        ),
+      ),
+    ).toMatch(/^outer\.inner: .*xs:any/);
+  });
+
+  it("redefine: what it redefines is refused, the rest is read", () => {
+    const main = wsdl({
+      schemas: schema(
+        `<xs:redefine schemaLocation="b.xsd"><xs:complexType name="R"><xs:complexContent><xs:extension base="t:R"/></xs:complexContent></xs:complexType></xs:redefine>
+         <xs:element name="Op"><xs:complexType><xs:sequence>${el("a", "t:R", 'minOccurs="0"')}${el("b", "t:K")}</xs:sequence></xs:complexType></xs:element>`,
+      ),
+    });
+    const other = `<xs:schema xmlns:xs="http://www.w3.org/2001/XMLSchema" targetNamespace="urn:t"><xs:complexType name="R"/><xs:simpleType name="K"><xs:restriction base="xs:string"/></xs:simpleType></xs:schema>`;
+    const schemas = new Schemas(filesOf(main, { "b.xsd": other }));
+    expect(schemas.find("type", { ns: "urn:t", local: "R" })).toMatchObject({
+      why: expect.stringContaining("xs:redefine") as string,
+    });
+    expect(
+      schemas.find("type", { ns: "urn:t", local: "K" }),
+    ).not.toHaveProperty("why");
+  });
+
+  it("a derived type is not offered in place of its base, and it is said", () => {
+    const service = seq(
+      el("x", "t:Base"),
+      `<xs:complexType name="Base"><xs:sequence>${el("a")}</xs:sequence></xs:complexType>
+       <xs:complexType name="More"><xs:complexContent><xs:extension base="t:Base"/></xs:complexContent></xs:complexType>`,
+    );
+    expect(usable(service).notes.asThemselves).toEqual(["Base"]);
+  });
+
+  it("a substitution group is its head", () => {
+    const service = seq(
+      '<xs:element ref="t:head"/>',
+      `${el("head")}<xs:element name="other" substitutionGroup="t:head"/>`,
+    );
+    expect(Object.keys(input(service).properties)).toEqual(["head"]);
+    expect(usable(service).notes.asThemselves).toEqual(["head"]);
+  });
+});
+
+describe("sizes that would take too long", () => {
+  // Each names the next one twice: 2^40 parts, if they were all made.
+  const doubling = (element: string, wrap: (inner: string) => string) =>
+    Array.from({ length: 40 }, (_, i) => {
+      const ref = `<xs:${element} ref="t:G${i + 1}"/>`;
+      return `<xs:${element} name="G${i}">${wrap(ref + ref)}</xs:${element}>`;
+    }).join("");
+
+  it("groups and attribute groups that double are refused at once", () => {
+    const started = Date.now();
+    const groups = op(
+      '<xs:group ref="t:G0"/>',
+      doubling("group", (inner) => `<xs:sequence>${inner}</xs:sequence>`) +
+        `<xs:group name="G40"><xs:sequence>${el("a")}</xs:sequence></xs:group>`,
+    );
+    expect(rule(groups)).toContain("more than 10000 parts");
+    const attributes = op(
+      '<xs:attributeGroup ref="t:G0"/>',
+      doubling("attributeGroup", (inner) => inner) +
+        '<xs:attributeGroup name="G40"><xs:attribute name="a"/></xs:attributeGroup>',
+    );
+    expect(rule(attributes)).toContain("more than 10000 parts");
+    // Also when they hold nothing.
+    const empty = op(
+      '<xs:attributeGroup ref="t:G0"/>',
+      `${doubling("attributeGroup", (inner) => inner)}<xs:attributeGroup name="G40"/>`,
+    );
+    expect(input(empty).properties).toEqual({});
+    expect(Date.now() - started).toBeLessThan(5000);
+  });
+
+  it("a chain of types, and an input that is too deep", () => {
+    const chain = (length: number) =>
+      seq(
+        el("x", "t:T0"),
+        Array.from(
+          { length },
+          (_, i) =>
+            `<xs:simpleType name="T${i}"><xs:restriction base="${i + 1 === length ? "xs:string" : `t:T${i + 1}`}"/></xs:simpleType>`,
+        ).join(""),
+      );
+    expect(chain(60).operations).toHaveLength(1);
+    expect(rule(chain(70))).toContain("made from one another");
+    const deep = (length: number) =>
+      seq(
+        el("x", "t:D0"),
+        Array.from(
+          { length },
+          (_, i) =>
+            `<xs:complexType name="D${i}"><xs:sequence>${el("x", i + 1 === length ? "xs:string" : `t:D${i + 1}`)}</xs:sequence></xs:complexType>`,
+        ).join(""),
+      );
+    expect(deep(20).operations).toHaveLength(1);
+    for (const levels of [40, 80])
+      expect(rule(deep(levels))).toContain("more than 64 levels");
+  });
+
+  it("documentation gives way before an operation is refused", () => {
+    const fields = (count: number, name: string) =>
+      seq(
+        Array.from(
+          { length: count },
+          (_, i) =>
+            `<xs:element name="${name}${i}" type="xs:string"><xs:annotation><xs:documentation>${"word ".repeat(80)}</xs:documentation></xs:annotation></xs:element>`,
+        ).join(""),
+      );
+    const shortened = usable(fields(1000, "f"));
+    expect(shortened.notes.withoutDocumentation).toBe(true);
+    expect(shortened.inputSchema.properties["f0"]).toEqual({ type: "string" });
+    expect(usable(fields(10, "f")).notes.withoutDocumentation).toBe(false);
+    expect(rule(fields(3000, "f".repeat(100)))).toContain("more than 262144");
+  });
+});
+
+describe("less common forms", () => {
+  it("an attribute by reference, xml:lang, and one with a default", () => {
+    const { properties } = input(
+      op(
+        '<xs:attribute ref="t:q"/><xs:attribute ref="xml:lang"/><xs:attribute name="n" type="xs:boolean" default="1"/>',
+        '<xs:attribute name="q" type="xs:int"/>',
+      ),
+    );
+    expect(properties["q"]).toMatchObject({ type: "integer" });
+    expect(properties["lang"]).toEqual({ type: "string" });
+    expect(properties["n"]).toEqual({ type: "boolean", default: true });
+  });
+
+  it("an element without a type has that of its substitution head", () => {
+    const service = seq(
+      '<xs:element ref="t:member"/>',
+      `${el("head", "xs:int")}<xs:element name="member" substitutionGroup="t:head"/>`,
+    );
+    expect(input(service).properties["member"]).toMatchObject({
+      type: "integer",
+    });
+    expect(
+      rule(
+        seq(
+          '<xs:element ref="t:a"/>',
+          '<xs:element name="a" substitutionGroup="t:b"/><xs:element name="b" substitutionGroup="t:a"/>',
+        ),
+      ),
+    ).toContain("that of itself");
+  });
+
+  it("a rule such as xs:key is said, since it is not checked", () => {
+    const { properties } = input(
+      seq(
+        `<xs:element name="a"><xs:complexType/><xs:unique name="U"><xs:selector xpath="b"/><xs:field xpath="c"/></xs:unique></xs:element>`,
+      ),
+    );
+    expect(properties["a"]).toMatchObject({
+      description: expect.stringContaining('xs:unique "U"') as string,
+    });
+  });
+
+  it("a type that states anyType as its base", () => {
+    expect(
+      Object.keys(
+        input(
+          op(
+            `<xs:complexContent><xs:restriction base="xs:anyType"><xs:sequence>${el("a")}</xs:sequence></xs:restriction></xs:complexContent>`,
+          ),
+        ).properties,
+      ),
+    ).toEqual(["a"]);
+  });
+
+  it("a simpleContent restriction with a type written in place", () => {
+    expect(
+      input(
+        op(
+          `<xs:simpleContent><xs:restriction base="t:A"><xs:simpleType><xs:restriction base="xs:string"><xs:maxLength value="5"/></xs:restriction></xs:simpleType><xs:minLength value="2"/></xs:restriction></xs:simpleContent>`,
+          '<xs:complexType name="A"><xs:simpleContent><xs:extension base="xs:string"/></xs:simpleContent></xs:complexType>',
+        ),
+      ).properties["value"],
+    ).toEqual({ type: "string", minLength: 2, maxLength: 5 });
+  });
+
+  it("groups that repeat, around one element", () => {
+    const group = `<xs:group name="G"><xs:sequence>${el("a")}</xs:sequence></xs:group>`;
+    const a = (content: string) => input(op(content, group)).properties["a"];
+    expect(a('<xs:group ref="t:G" maxOccurs="4"/>')).toMatchObject({
+      type: "array",
+      maxItems: 4,
+    });
+    expect(
+      a(
+        `<xs:sequence maxOccurs="3"><xs:choice minOccurs="0">${el("a")}</xs:choice></xs:sequence>`,
+      ),
+    ).toEqual({ type: "array", items: { type: "string" }, maxItems: 3 });
+    // Used twice, it gives two elements of one name.
+    expect(
+      rule(
+        op(
+          '<xs:sequence><xs:group ref="t:G"/><xs:group ref="t:G"/></xs:sequence>',
+          group,
+        ),
+      ),
+    ).toContain("two elements of this name");
+  });
+});
+
+describe("names", () => {
+  it("elements first, then value, then attributes with _attribute", () => {
+    const made = input(
+      op(
+        `<xs:sequence>${el("id")}</xs:sequence><xs:attribute name="id" use="required"/><xs:attribute name="other"/>`,
+      ),
+    );
+    expect(Object.keys(made.properties)).toEqual([
+      "id",
+      "id_attribute",
+      "other",
+    ]);
+    expect(
+      Object.keys(
+        input(
+          op(
+            '<xs:simpleContent><xs:extension base="xs:string"><xs:attribute name="value"/></xs:extension></xs:simpleContent>',
+          ),
+        ).properties,
+      ),
+    ).toEqual(["value", "value_attribute"]);
+  });
+
+  it("two elements of one name are refused, required when either is", () => {
+    const two = (occurs: string) =>
+      seq(
+        el("ok") +
+          el("a", "xs:string", 'minOccurs="0"') +
+          el("a", "xs:int", occurs),
+      );
+    expect(Object.keys(input(two('minOccurs="0"')).properties)).toEqual(["ok"]);
+    expect(rule(two(""))).toContain("two elements of this name");
+  });
+
+  it("an attribute whose second name is taken is refused, not renamed again", () => {
+    const service = op(
+      `<xs:sequence>${el("a")}${el("a_attribute")}</xs:sequence><xs:attribute name="a"/>`,
+    );
+    expect(Object.keys(input(service).properties)).toEqual([
+      "a",
+      "a_attribute",
+    ]);
+    expect(usable(service).notes.leftOut.join()).toContain("has its name");
+  });
+
+  it("__proto__ stays a field", () => {
+    const made = input(seq(el("__proto__")));
+    expect(Object.keys(made.properties)).toEqual(["__proto__"]);
+    expect(made.required).toEqual(["__proto__"]);
+  });
+
+  it("a name with a hidden character is refused", () => {
+    expect(rule(seq(el("a\u200db")))).toContain("name is not one");
+  });
+});
+
+describe("fixed", () => {
+  it("is not shown when there is nothing to decide", () => {
+    const made = input(
+      op(
+        `<xs:sequence>${el("v", "xs:string", 'fixed="1.0"')}${el("a")}</xs:sequence><xs:attribute name="s" fixed="x" use="required"/>`,
+      ),
+    );
+    expect(Object.keys(made.properties)).toEqual(["a"]);
+  });
+
+  it("is a field with one value when it can be left out or chosen, never null", () => {
+    const check = {
+      optional: seq(
+        el("v", "xs:int", 'fixed="7" minOccurs="0" nillable="true"'),
+      ),
+      chosen: op(
+        `<xs:choice>${el("v", "xs:int", 'fixed="7"')}${el("a")}</xs:choice>`,
+      ),
+    };
+    for (const service of Object.values(check))
+      expect(input(service).properties["v"]).toEqual({
+        type: "integer",
+        enum: [7],
+      });
+    expect(
+      input(op('<xs:attribute name="s" fixed="x"/>')).properties["s"],
+    ).toEqual({ type: "string", enum: ["x"] });
+  });
+});
+
+describe("nillable", () => {
+  const typed = (use: string) =>
+    seq(
+      el("x", "t:T", 'nillable="true"'),
+      `<xs:complexType name="T"><xs:sequence>${el("a")}</xs:sequence><xs:attribute name="k" ${use}/></xs:complexType>`,
+    );
+
+  it("accepts null, also for an enumeration", () => {
+    const check = accepts(
+      seq(
+        `<xs:element name="x" nillable="true"><xs:simpleType><xs:restriction base="xs:string"><xs:enumeration value="A"/></xs:restriction></xs:simpleType></xs:element>`,
+      ),
+    );
+    expect(check({ x: null })).toBe(true);
+    expect(check({ x: "A" })).toBe(true);
+    expect(check({ x: "B" })).toBe(false);
+    expect(accepts(typed(""))({ x: null })).toBe(true);
+    expect(accepts(typed('use="required" fixed="1"'))({ x: null })).toBe(true);
+  });
+
+  it("does not when a required attribute has no place, and says so", () => {
+    const service = typed('use="required"');
+    expect(accepts(service)({ x: null })).toBe(false);
+    expect(usable(service).notes.noNull).toEqual(["x"]);
+  });
+
+  it("keeps the name of a type in $defs", () => {
+    const service = seq(
+      el("x", "t:T", 'nillable="true"') + el("y", "t:T"),
+      `<xs:complexType name="T"><xs:sequence>${el("a")}</xs:sequence></xs:complexType>`,
+    );
+    const check = accepts(service);
+    expect(check({ x: null, y: { a: "1" } })).toBe(true);
+    expect(check({ x: null, y: null })).toBe(false);
+  });
+});
+
+/** The type `t:T`, restricted by these facets. */
+function limited(base: string, facets: string): SimpleType {
+  const schemas = new Schemas(
+    filesOf(
+      wsdl({
+        schemas: schema(
+          `<xs:element name="Op" type="t:T"/><xs:simpleType name="T"><xs:restriction base="xs:${base}">${facets}</xs:restriction></xs:simpleType>`,
+        ),
+      }),
+    ),
+  );
+  const element = schemas.element({ ns: "urn:t", local: "Op" });
+  if (element.kind === "refused") throw new Error(element.reason);
+  const type = element.type();
+  if (type.kind !== "simple") throw new Error("not a simple type");
+  return type;
+}
+
+describe("limits on a value", () => {
+  const rows: readonly [string, string, string, string[], string[]][] = [
+    [
+      "a decimal at or above 0",
+      "decimal",
+      '<xs:minInclusive value="0"/>',
+      ["0", "-0", "-0.0", "0.01"],
+      ["-1", "-0.0001"],
+    ],
+    [
+      "exclusive bounds",
+      "decimal",
+      '<xs:minExclusive value="1.5"/><xs:maxExclusive value="2"/>',
+      ["1.51", "1.999999999999999999999"],
+      ["1.5", "1.50", "2", "2.0"],
+    ],
+    [
+      "a long above 2^53",
+      "long",
+      '<xs:maxInclusive value="9007199254740993"/>',
+      ["9007199254740993", "9007199254740992"],
+      ["9007199254740994"],
+    ],
+    [
+      "the range of long",
+      "long",
+      "",
+      ["9223372036854775807", "-9223372036854775808"],
+      ["9223372036854775808", "-9223372036854775809", "1.5", "1.0", "abc", ""],
+    ],
+    [
+      "unsignedLong",
+      "unsignedLong",
+      "",
+      ["18446744073709551615", "0"],
+      ["18446744073709551616", "-1"],
+    ],
+    [
+      "nonNegativeInteger",
+      "nonNegativeInteger",
+      "",
+      ["0", "9".repeat(60)],
+      ["-1"],
+    ],
+    ["negativeInteger", "negativeInteger", "", ["-1"], ["0"]],
+    [
+      "totalDigits",
+      "decimal",
+      '<xs:totalDigits value="4"/>',
+      ["12.34", "0012.3400", "-1234"],
+      ["123.45", "12345"],
+    ],
+    [
+      "fractionDigits",
+      "decimal",
+      '<xs:fractionDigits value="2"/>',
+      ["1.25", "1.2500"],
+      ["1.255"],
+    ],
+    // 3 bytes are 4 characters, and 6 characters of hexadecimal.
+    [
+      "bytes of base64",
+      "base64Binary",
+      '<xs:maxLength value="3"/>',
+      ["AAAA", "AA==", "", "AA AA"],
+      ["AAAAAA==", "AAA", "????"],
+    ],
+    [
+      "bytes of hex",
+      "hexBinary",
+      '<xs:length value="2"/>',
+      ["00ff"],
+      ["00", "00ffff", "0", "zz"],
+    ],
+  ];
+  it.each(rows)("%s", (_, base, facets, good, bad) => {
+    const type = limited(base, facets);
+    for (const value of good)
+      expect(limitProblem(type, value), value).toBeUndefined();
+    for (const value of bad)
+      expect(limitProblem(type, value), value).toEqual(expect.any(String));
+  });
+
+  it("uses keywords where they mean the same", () => {
+    const made = (base: string, facets: string) =>
+      input(
+        serviceOf(
+          `<xs:element name="Op" type="t:T"/><xs:simpleType name="T"><xs:restriction base="xs:${base}">${facets}</xs:restriction></xs:simpleType>`,
+        ),
+      ).properties["value"];
+    expect(
+      made("string", '<xs:minLength value="1"/><xs:maxLength value="5"/>'),
+    ).toEqual({ type: "string", minLength: 1, maxLength: 5 });
+    expect(
+      made("int", '<xs:minExclusive value="0"/><xs:maxInclusive value="9"/>'),
+    ).toMatchObject({ exclusiveMinimum: 0, maximum: 9 });
+    expect(
+      made("long", '<xs:enumeration value="1"/><xs:enumeration value="2"/>'),
+    ).toMatchObject({ type: "string", enum: ["1", "2"] });
+    // A length in bytes is not one in characters, and a pattern is XSD's.
+    const bytes = made("base64Binary", '<xs:maxLength value="3"/>');
+    expect(bytes).not.toHaveProperty("maxLength");
+    expect(bytes).toMatchObject({
+      description: "Bytes, as Base64.\nAt most 3 bytes.",
+    });
+    const pattern = made("string", '<xs:pattern value="[A-Z]\\d"/>');
+    expect(pattern).not.toHaveProperty("pattern");
+    expect(pattern).toMatchObject({
+      description:
+        "Must match the XSD pattern [A-Z]\\d (not checked before the call).",
+    });
+  });
+
+  it("checks the members of a list, and the digits of an int", () => {
+    const longs = input(
+      serviceOf(
+        '<xs:element name="Op"><xs:simpleType><xs:list itemType="xs:long"/></xs:simpleType></xs:element>',
+      ),
+    );
+    expect(longs.properties["value"]).toMatchObject({
+      description: expect.stringContaining("Each: ") as string,
+    });
+    const long = builtinType("long");
+    if (long === undefined) throw new Error("no type");
+    const list: SimpleType = { ...long, item: long, facets: {} };
+    expect(limitProblem(list, ["1", "2"])).toBeUndefined();
+    expect(limitProblem(list, ["1", "9".repeat(30)])).toContain("at most");
+    const int = limited("int", '<xs:totalDigits value="2"/>');
+    expect(limitProblem(int, 99)).toBeUndefined();
+    expect(limitProblem(int, -100)).toBe("has more than 2 digits");
+    expect(limitProblem(limited("string", ""), "x")).toBeUndefined();
+    expect(limitProblem(long, 5)).toContain("written as text");
+    expect(limitProblem(limited("hexBinary", ""), 5)).toContain("as text");
+  });
+
+  it("compares any two numbers as BigInt does", () => {
+    // A fixed generator: the same numbers in every run.
+    let state = 302n;
+    const next = (bits: number) => {
+      state = (state * 6364136223846793005n + 1442695040888963407n) % 2n ** 64n;
+      return (state >> 3n) % 2n ** BigInt(bits);
+    };
+    const long = builtinType("long");
+    if (long === undefined) throw new Error("no type");
+    for (let i = 0; i < 3000; i++) {
+      const bits = 1 + (i % 60);
+      const [a, b] = [next(bits) - next(bits), next(bits) - next(bits)];
+      const bounded: SimpleType = {
+        ...long,
+        facets: { fractionDigits: 0, maxInclusive: String(b) },
+      };
+      expect(limitProblem(bounded, String(a)) === undefined).toBe(a <= b);
+    }
+  });
+});
