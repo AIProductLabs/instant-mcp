@@ -950,17 +950,18 @@ describe("a renewal that was on its way while the store changed", () => {
     const f = await fixture();
     const first = await f.signIn(ALICE);
     f.now = START + HOUR;
-    let release: (() => void) | undefined;
+    let release = () => {};
+    const released = new Promise<void>((resolve) => (release = resolve));
     let reads = 0;
     const store = failing(f.people, () => true);
     const credentials = new PersonCredentialProvider({
       store: {
         ...store,
         grant: async (subject) => {
+          const second = ++reads === 2;
           const grant = await store.grant(subject);
           // The second call has read the old token, and goes no further yet.
-          if (++reads === 2)
-            await new Promise<void>((resolve) => (release = resolve));
+          if (second) await released;
           return grant;
         },
       },
@@ -971,7 +972,7 @@ describe("a renewal that was on its way while the store changed", () => {
     const one = resolve();
     const two = resolve();
     const second = tokenOf(await one);
-    release?.();
+    release();
     expect(tokenOf(await two)).toBe(second);
     expect(second).not.toBe(first.accessToken);
     expect(f.renewals()).toBe(1);
