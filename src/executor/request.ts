@@ -407,6 +407,28 @@ export function isWithinBase(url: URL, base: URL): boolean {
   );
 }
 
+/** Whether the keys of the value are sent as names of their own. */
+function sendsKeys(param: NormalizedParameter, value: unknown): boolean {
+  return (
+    param.explode &&
+    param.content === undefined &&
+    typeof value === "object" &&
+    value !== null &&
+    !Array.isArray(value)
+  );
+}
+
+/** The error for a name that two object arguments would both send. */
+function sentTwice(
+  param: NormalizedParameter,
+  name: string,
+  earlier: NormalizedParameter,
+): ArgumentError {
+  return new ArgumentError(
+    `${label(param)} must not set ${quote(name)}, which ${label(earlier)} sets too`,
+  );
+}
+
 /** The names of the variables in each segment of a path template. */
 function variablesBySegment(pathTemplate: string): Set<string>[] {
   const segments = [new Set<string>()];
@@ -448,6 +470,8 @@ export function buildRequest(
   const pathValues = new Map<string, string>();
   const inPath = byLocation("path");
   const segments = variablesBySegment(operation.pathTemplate);
+  // The matrix objects before this one, whose keys are names in the path.
+  const matrixKeys: [NormalizedParameter, string[]][] = [];
   for (const p of inPath) {
     const value = valueOf(p);
     if (value === undefined) throw new ArgumentError(`${label(p)} is required`);
@@ -462,6 +486,14 @@ export function buildRequest(
         : [],
     );
     pathValues.set(p.name, serializePath(p, value, others));
+    if (p.style !== "matrix" || !sendsKeys(p, value)) continue;
+    const keys = Object.keys(value as object);
+    for (const [earlier, set] of matrixKeys) {
+      if (!beside.some((names) => names.has(earlier.name))) continue;
+      const twice = keys.find((k) => set.some((o) => sameQueryName(k, o)));
+      if (twice !== undefined) throw sentTwice(p, twice, earlier);
+    }
+    matrixKeys.push([p, keys]);
   }
   const expanded = operation.pathTemplate.replace(
     TEMPLATE_PARAM,
@@ -480,6 +512,8 @@ export function buildRequest(
   const inQuery = byLocation("query");
   const names =
     described?.query.map(({ name }) => name) ?? inQuery.map((p) => p.name);
+  // The names that the objects before this one sent.
+  const queryKeys: [NormalizedParameter, string[]][] = [];
   const addArgument = (p: NormalizedParameter): void => {
     const value = valueOf(p);
     if (value === undefined) return;
@@ -497,11 +531,7 @@ export function buildRequest(
     // are compared with their brackets: "filter[a]" is not "filter[b]". An
     // object that holds this one ("filter" beside "filter[a]") is not set by it.
     // The parameter's own name is the description's, except as a key.
-    const keys =
-      p.explode &&
-      p.content === undefined &&
-      typeof value === "object" &&
-      !Array.isArray(value);
+    const keys = sendsKeys(p, value);
     const own = keys ? undefined : encode(p, p.name);
     const deep = p.style === "deepObject";
     const taken = names.find((name) => {
@@ -518,6 +548,16 @@ export function buildRequest(
       throw new ArgumentError(
         `${label(p)} must not set ${quote(taken)}, which is another parameter`,
       );
+    if (keys) {
+      const sent = added.map(([k]) => queryPairName(k));
+      for (const [earlier, set] of queryKeys) {
+        const twice = sent.find((k) =>
+          set.some((o) => overlappingQueryNames(k, o)),
+        );
+        if (twice !== undefined) throw sentTwice(p, twice, earlier);
+      }
+      queryKeys.push([p, sent]);
+    }
     pairs.push(...added);
   };
   if (described === undefined) inQuery.forEach(addArgument);

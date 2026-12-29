@@ -170,6 +170,51 @@ describe("no argument adds or sets another parameter", () => {
       expect(() => send(template)).toThrow('must not set "version"');
   });
 
+  it("two matrix objects in one segment do not send the same key", () => {
+    const parameters = ["filter", "version"].map((name) =>
+      param(name, "path", { style: "matrix", explode: true }),
+    );
+    const send = (version: unknown, template = "/items{filter}{version}") =>
+      build(
+        parameters,
+        { path: { filter: { id: "first" }, version } },
+        template,
+      ).url.pathname;
+    for (const key of ["id", "ID"])
+      expect(() => send({ [key]: "second" })).toThrow(
+        `must not set "${key}", which path parameter "filter" sets too`,
+      );
+    expect(send({ other: "second" })).toBe("/items;id=first;other=second");
+    // Another segment has names of its own.
+    expect(send({ id: "second" }, "/items{filter}/v{version}")).toBe(
+      "/items;id=first/v;id=second",
+    );
+  });
+
+  it("two objects in a query do not send the same key", () => {
+    const parameters = [
+      param("a", "query", { schema: {} }),
+      param("b", "query", { schema: {} }),
+      param("deep", "query", { style: "deepObject", schema: {} }),
+    ];
+    const send = (query: Record<string, unknown>) =>
+      build(parameters, { query }).url.search;
+    // PHP reads "x.id" as "x_id".
+    for (const [one, two] of [
+      ["id", "id"],
+      ["x_id", "x.id"],
+      ["x", "x[id]"],
+    ] as const)
+      expect(() => send({ a: { [one]: 1 }, b: { [two]: 2 } })).toThrow(
+        `must not set "${two}", which query parameter "a" sets too`,
+      );
+    expect(send({ a: { id: 1 }, b: { other: 2 }, deep: { id: 3 } })).toBe(
+      "?id=1&other=2&deep%5Bid%5D=3",
+    );
+    // Not sent as names: a list, and text.
+    expect(send({ a: ["id"], b: "id" })).toBe("?a=id&b=id");
+  });
+
   it("in a query", () => {
     const parameters = [
       param("page", "query"),
