@@ -108,11 +108,12 @@ store:
 | `operations.<id>.request.query.<id>` | no | `<id>` is here the parameter's name. The value is an input, as `"{name}"`, or fixed text. A number is written in quotes. Not the parameter `credentials.parameter` names. |
 | `operations.<id>.request.headers` | no | Map of headers sent with the call. A header here wins over the same one in `api.headers`. |
 | `operations.<id>.request.headers.<id>` | no | `<id>` is here the header's name. The value is an input, as `"{name}"`, or fixed text. The names and texts that `api.headers` refuses are refused. Not secret. |
-| `operations.<id>.request.body.json` | one of `json`, `form` and `xml`, with `body` | A JSON body: any value, in which the text `"{name}"` is replaced by that input. Not with `GET` or `HEAD`. |
-| `operations.<id>.request.body.form` | one of `json`, `form` and `xml`, with `body` | A form body: a map of at least one field. Not with `GET` or `HEAD`. |
+| `operations.<id>.request.body.json` | one of `json`, `form`, `xml` and `raw`, with `body` | A JSON body: any value, in which the text `"{name}"` is replaced by that input. Not with `GET` or `HEAD`. |
+| `operations.<id>.request.body.form` | one of `json`, `form`, `xml` and `raw`, with `body` | A form body: a map of at least one field. Not with `GET` or `HEAD`. |
 | `operations.<id>.request.body.form.<id>` | no | `<id>` is here the field's name. The value is an input, as `"{name}"`, fixed text, or a list of these, which repeats the field. |
-| `operations.<id>.request.body.xml` | one of `json`, `form` and `xml`, with `body` | An XML body: a map with one key, the root element. See [XML bodies](#xml-bodies). Not with `GET` or `HEAD`. |
-| `operations.<id>.request.body.contentType` | no | With `json`: `application/json` (the default) or an `application/...+json` type. With `form` only `application/x-www-form-urlencoded`. With `xml`: `application/xml` (the default), `text/xml` or a type that ends in `+xml`. |
+| `operations.<id>.request.body.xml` | one of `json`, `form`, `xml` and `raw`, with `body` | An XML body: a map with one key, the root element. See [XML bodies](#xml-bodies). Not with `GET` or `HEAD`. |
+| `operations.<id>.request.body.raw` | one of `json`, `form`, `xml` and `raw`, with `body` | `true` for a body that is one text or one file, which the agent gives whole. See [A text or binary body](#a-text-or-binary-body). Not with `GET` or `HEAD`. |
+| `operations.<id>.request.body.contentType` | no | With `json`: `application/json` (the default) or an `application/...+json` type. With `form` only `application/x-www-form-urlencoded`. With `xml`: `application/xml` (the default), `text/xml` or a type that ends in `+xml`. With `raw`: any other type, `application/octet-stream` by default, or a range such as `image/*`. |
 | `operations.<id>.request.inputs` | when there is one | Map of everything the agent gives. Each input is used exactly once, in `path`, `query`, `headers` or `body`. |
 | `operations.<id>.request.inputs.<id>.type` | unless `schema` | `string`, `integer`, `number`, `boolean`, `array` or `object`. `<id>` is here the input's name: 1 to 64 characters of `A-Z a-z 0-9 _ - .`, not starting with `-` or `.`. |
 | `operations.<id>.request.inputs.<id>.description` | no | What the input is, for the agent. |
@@ -143,7 +144,7 @@ store:
 | `credentials.header`       | with `type: header` | Header name, for example `X-API-Key`. Headers the HTTP client manages (`Host`, `Content-Length`, `Connection`, `Cookie`, and similar) are rejected.                                                       |
 | `http.timeoutMs`           | no       | Integer from 1 to 300000. Default 30000.                                                                                                                                                                                    |
 | `http.maxResponseBytes`    | no       | Integer from 1 to 104857600 (100 MiB). Default 5242880 (5 MiB).                                                                                                                                                             |
-| `http.maxUploadBytes` | no | Integer from 1 to 104857600 (100 MiB). Default 1048576 (1 MiB). The largest `multipart/form-data` body a tool sends: files, fields and part headers together. A call above it is refused and nothing is sent. See [Multipart forms and files](#multipart-forms-and-files). |
+| `http.maxUploadBytes` | no | Integer from 1 to 104857600 (100 MiB). Default 1048576 (1 MiB). The largest upload a tool sends: a `multipart/form-data` body with its files, fields and part headers together, or [one text or binary body](#one-text-or-binary-body). A call above it is refused and nothing is sent. See [Multipart forms and files](#multipart-forms-and-files). |
 | `http.maxCallsPerMinute` | no | Integer from 1 to 10000. The most calls sent to the API, or to the MCP server of `api.mcp`, in any 60 seconds, for all callers of this process together. Default: no limit. See [A limit of calls per minute](#a-limit-of-calls-per-minute). |
 | `http.allowPrivateNetwork` | no       | Default `false`. Set `true` only for a legitimate private API. It allows upstream addresses that are private, loopback, or link-local.                                                                                      |
 | `server.name` | no | The name the server gives itself when a client connects (`serverInfo.name` in MCP). 1 to 64 letters, digits, `-` or `_`, starting with a letter or digit. Default `instant-mcp`. The `INSTANT_MCP_NAME` environment variable overrides it. See [The server's name](#the-servers-name). |
@@ -329,7 +330,7 @@ The rules in the table are published as a JSON Schema,
 
 ### Request bodies
 
-A body is sent in one of four forms. When the description offers several, the first in this order is used:
+A body is sent in one of five forms. When the description offers several, the first in this order is used:
 
 | Media type | Sent as |
 | --- | --- |
@@ -337,6 +338,7 @@ A body is sent in one of four forms. When the description offers several, the fi
 | `application/...+json` (`application/merge-patch+json`, `application/vnd.api+json`) | JSON, with the media type the description names. |
 | `application/x-www-form-urlencoded` | A form: the body's properties are its fields. |
 | `multipart/form-data` | A form whose fields can be [files](#multipart-forms-and-files). It is used before a URL-encoded form when it takes a file. |
+| One text or binary type, such as `text/csv`, `application/octet-stream` or `image/*` | [The content the agent gives](#one-text-or-binary-body), as it is. |
 
 How a list or an object becomes fields of a URL-encoded form is what the description's `encoding` says:
 
@@ -351,7 +353,7 @@ How a list or an object becomes fields of a URL-encoded form is what the descrip
 - **What cannot be sent is not guessed.** These have no defined form: an object without a `style` or `explode`; a list or an object inside a list or an object; `deepObject` for a list, for a plain value, or with `explode: false`; any other style; an `encoding` with only a `contentType` other than `text/plain`. An optional field is left out of the tool, with a warning that names it (`ignored-request-body`); an operation that requires one is skipped (`unsupported-construct`). Where a field takes several kinds of value, the ones that can be written stay. Where a body has alternatives (`anyOf`, `oneOf`), one that requires such a field is removed and the others stay.
 - **Only the fields the description declares are sent**, also when its schema allows others.
 - **Some values are refused in a call** (`invalid-arguments`, nothing is sent), because the API would read something else: null, an empty list, an empty object, a comma inside a comma-separated value, and an object key that is empty, contains `[` or `]`, or is the name of another field, also one that was left out.
-- **Not supported**: XML, a single binary body (`application/octet-stream`) and other types. An optional body is left out and an operation that requires one is skipped, each with a warning.
+- **Not supported**: XML, and `multipart/*` types other than `multipart/form-data`. An optional body is left out and an operation that requires one is skipped, each with a warning.
 
 ### Multipart forms and files
 
@@ -376,6 +378,20 @@ In the tool's input a file is an object:
 - **The size limit** is `http.maxUploadBytes`, 1 MiB by default. It counts the whole body: files, fields and part headers. A larger call is refused (`invalid-arguments`, nothing is sent). The content passes through the model's context, and base64 is a third longer than the file. The connection to the client has a limit too, so a higher `maxUploadBytes` does not always help: a request over HTTP is at most 4 MiB, and a message over stdio 10 MiB, base64 included.
 - **`style` and `explode`** in a field's `encoding` work as in the table above for OpenAPI 3.1, and `collectionFormat` does for Swagger 2.0. OpenAPI 3.0 ignores them in a multipart body. A file ignores them always.
 - **What is left out**, with a warning, or skips the operation when it is required: a list inside a list; a `contains` beside a `prefixItems` with files; an `encoding` with another `contentType` than the table allows, with a `charset` other than UTF-8 for text or JSON, or with a part header that is required; a string with a `contentEncoding`; a file with a `contentMediaType` that is not valid, or is `multipart/*` or `message/*`; a field whose name has a quote or a backslash. A field that takes a file or an object takes only the one declared first. What `enum`, `const`, `not`, `if`, `dependentSchemas` or `patternProperties` say of a file is not checked before the call, with a warning; an `if` that depends on a file is dropped with its `then` and `else`.
+
+### One text or binary body
+
+A body that is one text or one file has no fields: `text/plain`, `text/csv`, `application/x-ndjson`, `application/octet-stream`, `image/png`, `image/*` and any other type that is not JSON, a form or XML. It is used when the description offers none of those that can be sent. The tool's `body` is an object:
+
+| Property | Value |
+| --- | --- |
+| `content` | The content itself. **Never a path or a URL**: the server reads neither. |
+| `encoding` | `text`, or `base64` for a binary body (standard alphabet, with padding, no line breaks). `text` is sent as UTF-8, so a type that names another `charset` needs `base64`. |
+| `contentType` | Only when the description names several types or a range such as `image/*`. It is then required, and must be one type that the description allows. |
+
+- **The size limit** is `http.maxUploadBytes`, counted after base64 is decoded. A larger body is refused (`invalid-arguments`, nothing is sent). What is said of size [for files](#multipart-forms-and-files) applies here too.
+- **The schema of the body is not checked** before the call. When it says more than that the body is text or a file, such as a `maxLength` or the shape of each line, there is a warning (`ignored-request-body`).
+- **Base64 text on the wire is not supported**: a media type whose schema has a `contentEncoding`, or `format: byte` or `base64`, is left out. With no other type, an optional body is left out and an operation that requires it is skipped.
 
 ### A call described by hand
 
@@ -431,6 +447,27 @@ The agent gets two tools. `listInvoices` takes `customer` and `limit`; `addNote`
 - **Not with** `api.openapi`, `api.mcp`, `api.graphql` or `api.soap`: then every entry needs a `request`. `api.source` and `api.maxDocumentBytes` are refused.
 - **An XML answer** is text, or JSON with [`response.xmlToJson`](#an-xml-answer-as-json).
 - **Not supported**: multipart bodies, `serve --manage`, and `serve` from the environment (`env` refuses the file). `refresh` says that there is nothing to download.
+
+#### A text or binary body
+
+`raw: true` is for a call whose whole body is one text or one file:
+
+```yaml
+operations:
+  uploadPhoto:
+    description: Replaces the photo of a product.
+    allowWrite: true
+    request:
+      method: PUT
+      path: /products/{id}/photo
+      body:
+        raw: true
+        contentType: image/*
+      inputs:
+        id: { type: string }
+```
+
+The agent gives `body` as described in [One text or binary body](#one-text-or-binary-body). `contentType` is one type, or a range for which the agent states the type; the default is `application/octet-stream`. JSON, form, multipart and XML types are refused. No input goes in the body, and it is always required.
 
 #### XML bodies
 
@@ -755,7 +792,7 @@ credentials:
 | Path, query and header parameters (`type`, `format`, `items`, `enum`, ...) | The same parameter with those keywords as its schema. |
 | `collectionFormat: csv` (the default) | Values joined with commas. |
 | `collectionFormat: multi` (query only) | The name repeated once per value. |
-| An `in: body` parameter | The JSON request body, with its `schema`, sent as `application/json` or the `+json` type in `consumes`. With no `consumes`, the body is JSON. |
+| An `in: body` parameter | The JSON request body, with its `schema`, sent as `application/json` or the `+json` type in `consumes`. With no `consumes`, the body is JSON. With other types only, [one text or binary body](#one-text-or-binary-body) of those types. |
 | `in: formData` parameters | A [form body](#request-bodies) with one field each, when `consumes` has `application/x-www-form-urlencoded` or is absent. A [multipart form](#multipart-forms-and-files) when there is a `type: file` parameter, or when `consumes` has `multipart/form-data` and not the other. `collectionFormat` `csv` joins values with commas and `multi` repeats the name. |
 | `definitions` and `#/definitions/...` references | Schemas, inlined as for OpenAPI 3. |
 | `securityDefinitions` (`apiKey`, `basic`, `oauth2`) | What `init` and `serve --api` read to propose a credential. `flow: application` is the client credentials flow. |
@@ -766,7 +803,7 @@ What cannot be sent is not guessed. Each case is reported by `validate` as a war
 - **`collectionFormat` `ssv`, `tsv` or `pipes`**: an optional parameter is left out of the tool; an operation that requires it is skipped (`unsupported-parameter-style`).
 - **A form field with one of those formats, or a list of lists**: left out when it is optional (`ignored-request-body`); an operation that requires it is skipped (`unsupported-construct`).
 - **A file (`type: file`) when `consumes` has no `multipart/form-data`**: left out when it is optional; an operation that requires it is skipped.
-- **XML and other non-JSON bodies** (an `in: body` parameter, and `consumes` without a JSON type): an optional body is left out; an operation that requires it is skipped.
+- **XML bodies** (an `in: body` parameter, and `consumes` with XML types only): an optional body is left out; an operation that requires it is skipped.
 - **Operations without an `operationId`**, which many Swagger 2.0 documents have, get [an id made from the method and path](#operations-without-an-operationid), as for OpenAPI 3.
 
 ## Google Discovery documents

@@ -5,14 +5,16 @@
 // caller passed; nothing here reads a path.
 import { randomBytes } from "node:crypto";
 import type { FormField } from "../openapi/index.js";
-import {
-  isPartName,
-  isPartType,
-  isUtf8Type,
-  typeMatches,
-} from "../openapi/media-type.js";
+import { isPartName } from "../openapi/media-type.js";
 import { quote } from "../openapi/sanitize.js";
 import { ArgumentError } from "./argument-error.js";
+import {
+  asContent,
+  chosenType,
+  contentBytes,
+  utf8,
+  type Content,
+} from "./content.js";
 import { scalarText, writeFields } from "./form.js";
 
 export interface MultipartBody {
@@ -29,11 +31,8 @@ const END_BYTES = 2 + 60 + 2 + 2;
 const randomBoundary = (): string =>
   `instant-mcp-${randomBytes(24).toString("hex")}`;
 
-interface File {
+interface File extends Content {
   readonly filename: string;
-  readonly content: string;
-  readonly encoding: "text" | "base64";
-  readonly contentType?: string;
 }
 
 /** Collects the parts, and stops as soon as the body would be over the limit. */
@@ -75,38 +74,15 @@ class Parts {
   file(name: string, value: unknown, allowed: readonly string[]): void {
     const field = `form field ${quote(name)}`;
     const file = asFile(value, field);
-    const type = fileType(file, allowed, field);
-    let data: Buffer;
-    if (file.encoding === "text") {
-      if (!isUtf8Type(type))
-        throw new ArgumentError(
-          `${field}: text is sent as UTF-8, and the file's type is ${quote(type)}; give the content as base64, in that charset`,
-        );
-      this.check(Buffer.byteLength(file.content));
-      data = utf8(file.content, `${field}: the file's content`);
-    } else {
-      this.check(Math.floor((file.content.length * 3) / 4) - 2);
-      data = Buffer.from(file.content, "base64");
-      // The decoder skips what is not base64; the file would not be the one
-      // that was given.
-      if (data.toString("base64") !== file.content)
-        throw new ArgumentError(
-          `${field}: content is not valid base64; use the standard alphabet with padding, without line breaks or a "data:" prefix`,
-        );
-    }
+    const place = { label: field, noun: "file" } as const;
+    const type = chosenType(file, allowed, place);
+    const data = contentBytes(file, type, place, (bytes) => this.check(bytes));
     this.add(
       `name="${partName(name)}"; filename="${fileName(file.filename, field)}"`,
       type,
       data,
     );
   }
-}
-
-function utf8(text: string, what: string): Buffer {
-  // Encoding would replace a lone surrogate without saying so.
-  if (/\p{Cs}/u.test(text))
-    throw new ArgumentError(`${what} is not valid Unicode text`);
-  return Buffer.from(text, "utf8");
 }
 
 function partName(name: string): string {
@@ -132,49 +108,13 @@ function fileName(name: string, field: string): string {
 }
 
 function asFile(value: unknown, field: string): File {
-  const file = (
-    typeof value === "object" && value !== null ? value : {}
-  ) as Record<string, unknown>;
-  const { filename, content, encoding, contentType } = file;
-  if (
-    typeof filename !== "string" ||
-    typeof content !== "string" ||
-    (encoding !== "text" && encoding !== "base64") ||
-    (contentType !== undefined && typeof contentType !== "string")
-  )
+  const content = asContent(value);
+  const filename = (value as { readonly filename?: unknown } | null)?.filename;
+  if (content === undefined || typeof filename !== "string")
     throw new ArgumentError(
       `${field} must be a file: an object with filename, content and encoding ("text" or "base64")`,
     );
-  return {
-    filename,
-    content,
-    encoding,
-    ...(contentType !== undefined && { contentType }),
-  };
-}
-
-function fileType(
-  { contentType }: File,
-  allowed: readonly string[],
-  field: string,
-): string {
-  const only = allowed.length === 1 ? allowed[0] : undefined;
-  if (contentType === undefined) {
-    if (allowed.length === 0) return "application/octet-stream";
-    if (only !== undefined && isPartType(only)) return only;
-  } else if (
-    isPartType(contentType) &&
-    (allowed.length === 0 ||
-      allowed.some((range) => typeMatches(contentType, range)))
-  )
-    return contentType;
-  throw new ArgumentError(
-    `${field}: contentType must be one media type, such as image/png${
-      allowed.length === 0
-        ? ""
-        : `, that the API accepts: ${allowed.join(", ")}`
-    }`,
-  );
+  return { ...content, filename };
 }
 
 /**

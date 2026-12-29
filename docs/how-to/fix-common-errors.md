@@ -62,6 +62,7 @@ These follow `Invalid configuration in <file>:`, one per line, each starting wit
 | `operations.<id>.request...: must be written in quotes, as "{name}": ...` | Put quotes around the braces. Without them YAML reads a mapping. |
 | `operations.<id>.request...: the input {name} must be the whole value, ...` | An input cannot be part of a longer text, except in `path`. Let the agent give the whole text, or send the fixed part on its own. |
 | `operations.<id>.request...: the input {name} is not declared under inputs`, `...inputs.<name>: is not used: ...`, `is used N times; ...` | Each input is declared once under `inputs` and used once. See [A call described by hand](../configuration.md#a-call-described-by-hand). |
+| `operations.<id>.request.body.contentType: must be one media type, such as text/csv, or a range, ...` | With `raw`, `contentType` is one type or one range. For JSON, a form or XML use `json`, `form` or `xml` in place of `raw`. |
 | `operations.<id>.request.body.xml...: is not a valid XML name`, `has a prefix that is not declared: ...` | A key under `xml` is an element, `"@name"` or `"#text"`. Declare a prefix with `"@xmlns:prefix"` on the element or around it. See [XML bodies](../configuration.md#xml-bodies). |
 | `operations.<id>.request.body.xml...: must be a string; ...`, `must have a value; write "" for an empty one` | In XML every value is text. Write a number in quotes, and an empty element as `""`. |
 | `operations.<id>.request: is not used with api.openapi: ...` (also `api.mcp`, `api.graphql`, `api.soap`) | One configuration has one source. Remove the `request`, or `api.openapi` and give every operation a `request`. |
@@ -374,6 +375,14 @@ Error (invalid-arguments): invalid arguments: /body/file must be object
 
 For the first, send a smaller file or raise `http.maxUploadBytes`. The last means the agent gave a
 path or a URL in place of the file; a tool takes neither.
+
+A [body that is one text or one file](../configuration.md#one-text-or-binary-body) has the same rules:
+
+```text
+Error (invalid-arguments): the body is larger than the limit of 1048576 bytes (http.maxUploadBytes); nothing was sent
+Error (invalid-arguments): body: content is not valid base64; use the standard alphabet with padding, without line breaks or a "data:" prefix
+Error (invalid-arguments): body: contentType must be one media type, such as image/png, that the API accepts: image/*
+```
 
 ### An HTTP status that is not 2xx
 

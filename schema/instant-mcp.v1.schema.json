@@ -447,8 +447,13 @@
                         "minProperties": 1,
                         "maxProperties": 1
                       },
+                      "raw": {
+                        "description": "true for a body that is one text or one file. The agent gives all of it, as text or base64, and http.maxUploadBytes applies.",
+                        "type": "boolean",
+                        "const": true
+                      },
                       "contentType": {
-                        "description": "The media type sent. With json: application/json (the default) or an application/...+json type. With form it can only be application/x-www-form-urlencoded. With xml: application/xml (the default), text/xml or a type that ends in +xml.",
+                        "description": "The media type sent. With json: application/json (the default) or an application/...+json type. With form it can only be application/x-www-form-urlencoded. With xml: application/xml (the default), text/xml or a type that ends in +xml. With raw: any other type, application/octet-stream by default, or a range such as image/*, for which the agent states the type.",
                         "type": "string"
                       }
                     },
@@ -460,7 +465,8 @@
                             "properties": {
                               "json": {},
                               "form": false,
-                              "xml": false
+                              "xml": false,
+                              "raw": false
                             },
                             "required": [
                               "json"
@@ -468,9 +474,10 @@
                           },
                           {
                             "properties": {
-                              "form": {},
                               "json": false,
-                              "xml": false
+                              "form": {},
+                              "xml": false,
+                              "raw": false
                             },
                             "required": [
                               "form"
@@ -478,12 +485,24 @@
                           },
                           {
                             "properties": {
-                              "xml": {},
                               "json": false,
-                              "form": false
+                              "form": false,
+                              "xml": {},
+                              "raw": false
                             },
                             "required": [
                               "xml"
+                            ]
+                          },
+                          {
+                            "properties": {
+                              "json": false,
+                              "form": false,
+                              "xml": false,
+                              "raw": {}
+                            },
+                            "required": [
+                              "raw"
                             ]
                           }
                         ]
@@ -1159,7 +1178,7 @@
           "maximum": 104857600
         },
         "maxUploadBytes": {
-          "description": "Largest multipart/form-data body a tool sends, in bytes: files, fields and part headers together. A call above it is refused and nothing is sent. Default: 1048576 (1 MiB).",
+          "description": "Largest upload a tool sends, in bytes: a multipart/form-data body with its files, fields and part headers together, or a body that is one text or one file. A call above it is refused and nothing is sent. Default: 1048576 (1 MiB).",
           "type": "integer",
           "exclusiveMinimum": 0,
           "maximum": 104857600

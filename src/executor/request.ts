@@ -12,6 +12,7 @@ import { queryPairName, sameQueryName } from "../openapi/query-name.js";
 import { quote } from "../openapi/sanitize.js";
 import { ArgumentError } from "./argument-error.js";
 import type { ToolArguments } from "./arguments.js";
+import { encodeContent } from "./content.js";
 import { encodeForm } from "./form.js";
 import { encodeMultipart } from "./multipart.js";
 import { emptyRecord, setOwn } from "./own.js";
@@ -327,7 +328,8 @@ export function buildRequest(
       body: describedBody(described.body, args.body),
       contentType: described.body.contentType,
     }),
-    ...(described === undefined &&
+    // A call described by hand has a template, or a body the agent gives whole.
+    ...(described?.body === undefined &&
       operation.requestBody !== undefined &&
       args.body !== undefined &&
       encodeBody(
@@ -339,10 +341,12 @@ export function buildRequest(
 }
 
 function encodeBody(
-  { form, omittedFormFields = [], contentType }: NormalizedRequestBody,
+  { form, omittedFormFields = [], raw, contentType }: NormalizedRequestBody,
   value: unknown,
   maxUploadBytes: number,
 ): { body: Uint8Array; contentType: string } {
+  if (raw !== undefined)
+    return encodeContent(value, raw.contentTypes, maxUploadBytes);
   if (form !== undefined && contentType === "multipart/form-data")
     return encodeMultipart(value, form, omittedFormFields, maxUploadBytes);
   return {
