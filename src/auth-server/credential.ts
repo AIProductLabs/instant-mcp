@@ -4,11 +4,16 @@
  * it expires. See specs/184-upstream-client and specs/136-per-person-upstream
  * ("Stored upstream tokens", FR-002, FR-010).
  *
- * Nothing is held here that the store does not hold: each call reads the
- * person's tokens from the store, which looks at its change counter, so a
- * person removed by `instant-mcp auth remove` has no credential at the next
- * call, and tokens another sign-in stored are the ones sent.
+ * Each call reads the person's tokens from the store, which looks at its
+ * change counter, so a person removed by `instant-mcp auth remove` has no
+ * credential at the next call, and tokens another sign-in stored are the
+ * ones sent. One thing is held here that the store does not hold: an answer
+ * of the provider that could not be stored, until it can be.
+ *
+ * With `account` the same code serves one account in place of each person
+ * (specs/316-account-refresh-token).
  */
+import { setTimeout as sleep } from "node:timers/promises";
 import {
   MAX_RENEW_MARGIN_MS,
   sameCredential,
@@ -23,8 +28,13 @@ import type {
   CredentialUnavailable,
   RefusedCredentialRequest,
 } from "../executor/types.js";
-import type { PersonStore, UpstreamGrant } from "./store.js";
-import type { UpstreamClient, UpstreamProblem } from "./upstream.js";
+import { LEASE_MS, sameTokens, type RenewalStart } from "./lease.js";
+import type { EndOutcome, RenewOutcome, UpstreamGrant } from "./store.js";
+import type {
+  UpstreamClient,
+  UpstreamProblem,
+  UpstreamTokens,
+} from "./upstream.js";
 
 /**
  * The error codes with which a provider says that a refresh token no longer
@@ -46,21 +56,77 @@ export const GRANT_ENDED_ERRORS: ReadonlySet<string> = new Set([
  */
 export const MIN_RENEWAL_INTERVAL_MS = 5_000;
 
+/** How long a renewal waits before it looks again whether another process has finished. */
+const POLL_MS = 200;
+
+/**
+ * How long whoever takes a lease over waits before it sends anything. Its
+ * own write has just shown that the store can be written, so a process that
+ * holds newer tokens stores them in this time: it tries every
+ * {@link RETRY_MS}.
+ */
+export const TAKEOVER_WAIT_MS = 5_000;
+
+/** How often storing an answer that could not be stored is tried again. */
+export const RETRY_MS = 1_000;
+
 /** People whose last tokens are remembered for redaction. */
 const MAX_REMEMBERED = 2_000;
 
 const NOT_OBTAINED: CredentialUnavailable = { unavailable: "not-obtained" };
 
+/**
+ * What a renewal needs of the store. `PersonStore` keeps one grant for each
+ * person, `AccountStore` one for the account. A method is only ever given a
+ * `previous` that the same store returned.
+ */
+export interface GrantStore {
+  /** The tokens kept for the subject. Undefined: a person must sign in. */
+  grant(subject: string): Promise<UpstreamGrant | undefined>;
+  /** Takes the lease: nothing is sent to the provider without it. */
+  startRenewal(previous: UpstreamGrant, own?: string): Promise<RenewalStart>;
+  /** Ends the lease of a renewal that failed. */
+  stopRenewal(subject: string, lease: string): Promise<void>;
+  /** Stores new tokens and ends the lease, in one change. */
+  renewGrant(
+    previous: UpstreamGrant,
+    next: UpstreamGrant,
+    lease?: string,
+  ): Promise<RenewOutcome>;
+  /** Records that the grant ended and ends the lease, in one change. */
+  endGrant(previous: UpstreamGrant, lease?: string): Promise<EndOutcome>;
+}
+
 export interface PersonCredentialOptions {
-  /** What per-person sign-in keeps, opened as a shared store. */
-  readonly store: Pick<PersonStore, "grant" | "renewGrant" | "endGrant">;
+  /** What is kept, in a store opened as a shared store. */
+  readonly store: GrantStore;
   /** The OAuth client of the upstream provider. */
   readonly upstream: Pick<
     UpstreamClient,
     "refresh" | "revoke" | "canRevoke" | "secrets"
   >;
+  /** Set: every request is for this subject, whoever the caller is. */
+  readonly account?: string;
+  /** One line for the operator. Never a token, and no person's name. */
+  readonly notify?: (line: string) => void;
   /** Default: the clock. */
   readonly now?: () => number;
+  /** How long a renewal waits for a lease that is never free. For tests. */
+  readonly leaseWaitMs?: number;
+  /** For tests: {@link TAKEOVER_WAIT_MS} and {@link RETRY_MS}. */
+  readonly takeoverWaitMs?: number;
+  readonly retryMs?: number;
+}
+
+/** An answer of the provider, which is stored before anything else is done with it. */
+interface Answer {
+  /** What was stored when the renewal began. */
+  readonly previous: UpstreamGrant;
+  readonly lease: string;
+  /** The new tokens. Absent: the provider said that the grant ended. */
+  readonly next?: UpstreamGrant;
+  /** What to revoke when nobody wants the new tokens any more. */
+  readonly issued?: readonly [string, "refresh_token" | "access_token"];
 }
 
 type Renewal =
@@ -143,6 +209,11 @@ function unavailableFor(problem: UpstreamProblem): CredentialUnavailable {
  *   token in hand is sent until it expires.
  * - A renewal that finds the person removed meanwhile stores nothing and
  *   revokes what it was given, where the provider has a revocation endpoint.
+ * - Across processes too, one renewal runs at a time: a lease in the store
+ *   is taken before the request, so a store that cannot be written stops a
+ *   renewal while the old refresh token still works.
+ * - An answer that cannot be stored is kept in memory and used, and storing
+ *   it is tried again every second and by {@link close}.
  *
  * Without a subject (stdio, a shared bearer token) there is no person and
  * no credential.
@@ -159,25 +230,60 @@ export class PersonCredentialProvider implements CredentialProvider {
     {
       readonly at: number;
       readonly accessToken: string;
+      readonly refreshToken: string;
       readonly result: Renewal;
     }
   >();
+  /** An answer for a subject that could not be stored yet. */
+  readonly #held = new Map<string, Answer>();
+  /** The attempt to store a held answer that is running. */
+  readonly #storing = new Map<string, Promise<void>>();
+  /** A lease this process has not given back. */
+  readonly #leases = new Map<string, string>();
+  readonly #account: string | undefined;
+  readonly #notify: (line: string) => void;
+  readonly #leaseWaitMs: number;
+  readonly #takeoverWaitMs: number;
+  readonly #retryMs: number;
+  readonly #closing = new AbortController();
+  #retry: NodeJS.Timeout | undefined;
   /** The access tokens last sent for a subject: the current one, and the one before. */
   readonly #sent = new Map<string, readonly string[]>();
 
   constructor(options: PersonCredentialOptions) {
     this.#store = options.store;
     this.#upstream = options.upstream;
+    this.#account = options.account;
+    this.#notify = options.notify ?? (() => {});
     this.#now = options.now ?? (() => Date.now());
+    this.#leaseWaitMs = options.leaseWaitMs ?? 2 * LEASE_MS;
+    this.#takeoverWaitMs = options.takeoverWaitMs ?? TAKEOVER_WAIT_MS;
+    this.#retryMs = options.retryMs ?? RETRY_MS;
+  }
+
+  /**
+   * Waits for the renewals that run, and tries once more to store what
+   * could not be stored. Before the store is closed.
+   */
+  async close(): Promise<void> {
+    this.#closing.abort();
+    clearTimeout(this.#retry);
+    await Promise.all(this.#renewing.values());
+    clearTimeout(this.#retry);
+    await Promise.all([...this.#held.keys()].map((s) => this.#storeHeld(s)));
+    if (this.#held.size > 0)
+      this.#notify(
+        `${this.#held.size} answer(s) of the provider could not be stored before the server stopped. Whoever they were for may have to sign in again`,
+      );
   }
 
   async resolve(
     context: CredentialRequest,
   ): Promise<AppliedCredential | CredentialUnavailable> {
-    const { subject } = context;
+    const subject = this.#account ?? context.subject;
     if (subject === undefined) return NOT_OBTAINED;
     try {
-      const grant = await this.#store.grant(subject);
+      const grant = await this.#current(subject);
       if (grant === undefined) {
         this.#forget(subject);
         return NOT_OBTAINED;
@@ -200,7 +306,7 @@ export class PersonCredentialProvider implements CredentialProvider {
       // still the person's: the store is asked again, because the renewal
       // took time, and a person removed meanwhile has no token, and one who
       // signed in again has another.
-      const current = await this.#store.grant(subject);
+      const current = await this.#current(subject);
       if (current === undefined) {
         this.#forget(subject);
         return NOT_OBTAINED;
@@ -216,10 +322,11 @@ export class PersonCredentialProvider implements CredentialProvider {
   }
 
   async invalidate(context: RefusedCredentialRequest): Promise<boolean> {
-    const { subject, refused } = context;
+    const { refused } = context;
+    const subject = this.#account ?? context.subject;
     if (subject === undefined) return false;
     try {
-      const grant = await this.#store.grant(subject);
+      const grant = await this.#current(subject);
       if (grant === undefined) return false;
       // Renewed since the refused request was sent, by a call that was
       // refused first or because it was about to expire.
@@ -259,11 +366,27 @@ export class PersonCredentialProvider implements CredentialProvider {
    * cover a token that was replaced while a request carried it.
    */
   secrets(context: CredentialContext): readonly string[] {
-    const sent =
-      context.subject === undefined
-        ? undefined
-        : this.#sent.get(context.subject);
+    const subject = this.#account ?? context.subject;
+    const sent = subject === undefined ? undefined : this.#sent.get(subject);
     return [...(sent ?? []), ...this.#upstream.secrets()];
+  }
+
+  /**
+   * The tokens to use for a subject: what is stored, or, while the store
+   * still has what a held answer replaces, that answer.
+   */
+  async #current(subject: string): Promise<UpstreamGrant | undefined> {
+    const held = this.#held.get(subject);
+    const stored = await this.#store.grant(subject);
+    // Stored, or first held, while the store was read.
+    if (this.#held.get(subject) !== held) return this.#current(subject);
+    if (held === undefined) return stored;
+    if (stored !== undefined && sameTokens(stored, held.previous))
+      return held.next;
+    // Something else is stored, or nothing. The store decides whether the
+    // answer is still wanted.
+    await this.#storeHeld(subject);
+    return this.#store.grant(subject);
   }
 
   #forget(subject: string): void {
@@ -304,6 +427,7 @@ export class PersonCredentialProvider implements CredentialProvider {
     if (
       failed !== undefined &&
       failed.accessToken === grant.accessToken &&
+      failed.refreshToken === refreshToken &&
       this.#now() - failed.at < MIN_RENEWAL_INTERVAL_MS
     )
       return Promise.resolve(failed.result);
@@ -316,6 +440,7 @@ export class PersonCredentialProvider implements CredentialProvider {
           this.#failed.set(subject, {
             at: this.#now(),
             accessToken: grant.accessToken,
+            refreshToken,
             result,
           });
           if (this.#failed.size > MAX_REMEMBERED)
@@ -335,44 +460,183 @@ export class PersonCredentialProvider implements CredentialProvider {
     refreshToken: string,
   ): Promise<Renewal> {
     const { subject } = grant;
-    const tokens = await this.#upstream.refresh(refreshToken);
+    // A store that still cannot be written stops this renewal too.
+    await this.#storeHeld(subject);
+    if (this.#held.has(subject)) return { failed: NOT_OBTAINED, ended: false };
+    const started = await this.#lease(grant);
+    if (started === undefined) return this.#stored(subject);
+    const { lease, previous } = started;
+    let tokens: UpstreamTokens | UpstreamProblem;
+    try {
+      tokens = await this.#upstream.refresh(refreshToken);
+    } catch (error) {
+      await this.#giveBack(subject, lease);
+      throw error;
+    }
     if ("problem" in tokens) {
       if (
         tokens.problem === "refused" &&
         tokens.error !== undefined &&
         GRANT_ENDED_ERRORS.has(tokens.error)
-      ) {
-        // Only if these are still the tokens kept: someone who signed in
-        // again meanwhile keeps the tokens of that sign-in.
-        if ((await this.#store.endGrant(grant)) === "superseded")
-          return this.#stored(subject);
-        this.#forget(subject);
-        return { failed: NOT_OBTAINED, ended: true };
-      }
+      )
+        return this.#keep({ previous, lease });
+      await this.#giveBack(subject, lease);
       return { failed: unavailableFor(tokens), ended: false };
     }
-    const next: UpstreamGrant = {
-      subject,
-      accessToken: tokens.accessToken,
-      // A provider that does not rotate sends none: the one in use stays.
-      refreshToken: tokens.refreshToken ?? refreshToken,
-      obtainedAt: tokens.obtainedAt,
-      ...(tokens.expiresAt !== undefined && { expiresAt: tokens.expiresAt }),
-      scopes: tokens.scopes ?? grant.scopes,
-      claims: grant.claims,
-    };
-    const outcome = await this.#store.renewGrant(grant, next);
-    if (outcome === "stored") return { grant: next };
+    return this.#keep({
+      previous,
+      lease,
+      next: {
+        subject,
+        accessToken: tokens.accessToken,
+        // A provider that does not rotate sends none: the one in use stays.
+        refreshToken: tokens.refreshToken ?? refreshToken,
+        obtainedAt: tokens.obtainedAt,
+        ...(tokens.expiresAt !== undefined && { expiresAt: tokens.expiresAt }),
+        scopes: tokens.scopes ?? previous.scopes,
+        claims: previous.claims,
+      },
+      issued:
+        tokens.refreshToken !== undefined
+          ? [tokens.refreshToken, "refresh_token"]
+          : [tokens.accessToken, "access_token"],
+    });
+  }
+
+  /**
+   * Takes the lease, and waits while another process has it. Undefined when
+   * the tokens are no longer the ones stored: then nothing is sent. Rejects
+   * when the store cannot be written.
+   */
+  async #lease(
+    grant: UpstreamGrant,
+  ): Promise<
+    { readonly lease: string; readonly previous: UpstreamGrant } | undefined
+  > {
+    const { subject } = grant;
+    for (let waited = 0; ;) {
+      const own = this.#leases.get(subject);
+      const start = await this.#store.startRenewal(grant, own);
+      if (start.state === "changed") {
+        this.#leases.delete(subject);
+        return undefined;
+      }
+      let pause = POLL_MS;
+      if (start.state !== "busy") {
+        this.#leases.set(subject, start.lease);
+        if (start.state === "taken")
+          return { lease: start.lease, previous: start.grant };
+        pause = this.#takeoverWaitMs;
+      } else if (waited >= this.#leaseWaitMs) {
+        // Others take turns and none succeeds.
+        throw new Error("the lease was not free");
+      }
+      waited += pause;
+      try {
+        await sleep(pause, undefined, { signal: this.#closing.signal });
+      } catch (error) {
+        const taken = this.#leases.get(subject);
+        if (taken !== undefined) await this.#giveBack(subject, taken);
+        throw error;
+      }
+    }
+  }
+
+  /** Ends the lease of a renewal that failed. One that stays is taken up again here. */
+  async #giveBack(subject: string, lease: string): Promise<void> {
+    try {
+      await this.#store.stopRenewal(subject, lease);
+      this.#leases.delete(subject);
+    } catch {
+      // The store cannot be written. The next renewal of this process
+      // confirms the lease, and another process takes it over in time.
+    }
+  }
+
+  /** Stores an answer, or holds it in memory when it cannot be stored. */
+  async #keep(answer: Answer): Promise<Renewal> {
+    let outcome: RenewOutcome | EndOutcome;
+    try {
+      outcome = await this.#apply(answer);
+    } catch {
+      if (this.#held.size === 0)
+        this.#notify(
+          "an answer of the provider could not be stored. It is used from memory, and storing it is tried again every second. Stopping the server before that would lose the sign-in",
+        );
+      this.#held.set(answer.previous.subject, answer);
+      this.#schedule();
+      return answer.next === undefined
+        ? { failed: NOT_OBTAINED, ended: true }
+        : { grant: answer.next };
+    }
+    return this.#settle(answer, outcome);
+  }
+
+  #apply({
+    previous,
+    next,
+    lease,
+  }: Answer): Promise<RenewOutcome | EndOutcome> {
+    return next === undefined
+      ? this.#store.endGrant(previous, lease)
+      : this.#store.renewGrant(previous, next, lease);
+  }
+
+  /** What follows from what the store did with an answer. */
+  async #settle(
+    { previous, next, issued }: Answer,
+    outcome: RenewOutcome | EndOutcome,
+  ): Promise<Renewal> {
+    const { subject } = previous;
+    this.#leases.delete(subject);
+    if (outcome === "stored" && next !== undefined) return { grant: next };
+    // Someone who signed in again meanwhile keeps the tokens of that
+    // sign-in. The new ones are dropped and not revoked: at some providers
+    // that would end the other sign-in too.
     if (outcome === "superseded") return this.#stored(subject);
     // The person was removed while the renewal was on its way. Nothing was
     // stored, and what the provider just issued is ended there too. Where
     // it cannot be, or the request fails, the tokens are dropped unused.
-    if (this.#upstream.canRevoke)
-      await (tokens.refreshToken !== undefined
-        ? this.#upstream.revoke(tokens.refreshToken, "refresh_token")
-        : this.#upstream.revoke(tokens.accessToken, "access_token"));
+    if (issued !== undefined && this.#upstream.canRevoke)
+      await this.#upstream.revoke(...issued);
     this.#forget(subject);
     return { failed: NOT_OBTAINED, ended: true };
+  }
+
+  /** Tries to store the answer held for a subject, if there is one. Never rejects. */
+  #storeHeld(subject: string): Promise<void> {
+    const running = this.#storing.get(subject);
+    if (running !== undefined) return running;
+    const answer = this.#held.get(subject);
+    if (answer === undefined) return Promise.resolve();
+    const attempt = this.#apply(answer)
+      .then(async (outcome) => {
+        this.#held.delete(subject);
+        if (this.#held.size === 0)
+          this.#notify(
+            "the store can be written again. No answer of the provider is waiting",
+          );
+        await this.#settle(answer, outcome);
+      })
+      .catch(() => undefined)
+      .finally(() => this.#storing.delete(subject));
+    this.#storing.set(subject, attempt);
+    return attempt;
+  }
+
+  /** Tries again after a while, whether or not anyone calls. */
+  #schedule(): void {
+    if (this.#closing.signal.aborted) return;
+    clearTimeout(this.#retry);
+    this.#retry = setTimeout(() => {
+      void Promise.all(
+        [...this.#held.keys()].map((s) => this.#storeHeld(s)),
+      ).then(() => {
+        if (this.#held.size > 0) this.#schedule();
+      });
+    }, this.#retryMs);
+    // Not a reason to keep the process: `close` tries once more.
+    this.#retry.unref();
   }
 
   /** What is stored for the person now, after someone else stored it. */

@@ -532,12 +532,16 @@ that lists the tools. Such a caller has no account at the API, so every call it 
 ### One instance
 
 Run one server on a store. A sign-in in progress is held in the memory of the instance that
-started it, so a second instance behind the same address refuses it; and two instances could
-renew one person's GitHub token at the same moment, which ends that person's grant. Nothing
-detects a second instance. On a host that scales by itself, set the maximum to one.
+started it, so a second instance behind the same address refuses it. Nothing detects a second
+instance. On a host that scales by itself, set the maximum to one.
 
 A restart keeps everyone signed in. A sign-in that was in progress when the server stopped is
 started again by the client. The `auth` commands are not a second instance.
+
+If the store cannot be written when a person's token was just renewed (a full disk, for example),
+the new token is used from memory, and the server tries every second to store it. A line on stderr
+says so. Make the store writable before you stop the server: until then, stopping it can end that
+person's sign-in.
 
 ### If the store may have been copied
 

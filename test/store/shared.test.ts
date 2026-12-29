@@ -569,3 +569,46 @@ describe("one change", () => {
     expect(existsSync(lockPath(path))).toBe(false);
   }, 60_000);
 });
+
+describe("a record kept however long it is not used", () => {
+  it("outlives the others, a rewrite, a new key and a sweep, and is listed as such", async () => {
+    const { path, key, keys } = fresh();
+    let now = 1_000;
+    const options = { path, unusedMs: 100, now: () => now };
+    const store = await open({ ...options, keys });
+    await store.put(ALICE, "a-1", { keepUnused: true });
+    await store.put(BOB, "b-1");
+    now += 1_000_000;
+    const later = generateStoreKey();
+    const rotated = await open({
+      ...options,
+      keys: readStoreKeys(["NEW", "OLD"], { NEW: later, OLD: key }),
+    });
+    expect(await rotated.rotate()).toEqual({
+      reencrypted: 1,
+      unchanged: 0,
+      removed: 1,
+    });
+    now += 1_000_000;
+    expect(await rotated.sweep()).toBe(0);
+    expect(await rotated.get(BOB)).toBeUndefined();
+    expect(await rotated.list()).toMatchObject([
+      { owner: "alice", keepUnused: true },
+    ]);
+    expect(await rotated.get(ALICE)).toBe("a-1");
+    // Written again without it, the record is like any other.
+    await rotated.put(ALICE, "a-2");
+    now += 100;
+    expect(await rotated.get(ALICE)).toBeUndefined();
+
+    await rotated.put(COUNT, "1", { keepUnused: true });
+    writeFileSync(
+      path,
+      readFileSync(path, "utf8").replace(
+        '"keepUnused": true',
+        '"keepUnused": 1',
+      ),
+    );
+    await expect(open({ ...options, keys })).rejects.toThrow(/damaged/);
+  });
+});

@@ -2218,15 +2218,19 @@ async function runCommand(
       io,
     );
     if (started === undefined) return 1;
-    return serveHttp(
-      loaded,
-      listen,
-      started.auth,
-      io,
-      deps,
-      fromEnv,
-      started.routes,
-    );
+    try {
+      return await serveHttp(
+        loaded,
+        listen,
+        started.auth,
+        io,
+        deps,
+        fromEnv,
+        started.routes,
+      );
+    } finally {
+      await started.close();
+    }
   });
 }
 
@@ -2246,7 +2250,13 @@ async function startSignIn(
   env: Readonly<Record<string, string | undefined>>,
   io: CliIo,
 ): Promise<
-  { readonly auth: InboundAuth; readonly routes: HttpRoutes } | undefined
+  | {
+      readonly auth: InboundAuth;
+      readonly routes: HttpRoutes;
+      /** Before the store is closed. */
+      readonly close: () => Promise<void>;
+    }
+  | undefined
 > {
   const { AuthorizationServer } = await import("../auth-server/server.js");
   let server;
@@ -2296,6 +2306,7 @@ async function startSignIn(
       }),
     },
     routes: server,
+    close: () => server.close(),
   };
 }
 

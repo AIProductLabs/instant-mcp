@@ -118,12 +118,16 @@ The first row that fits decides.
 | --- | --- | --- |
 | Records of another provider or client | Either | As if there were nothing |
 | An ended mark for this given token | Set | No request. The call says that a new token is needed. |
+| A given token that a later sign-in took the place of (see below), and a sign-in | Set | The stored one is used |
 | A sign-in that started from this given token | Set | **The stored one is used.** It is newer. |
 | Any other sign-in, or none | Set | The operator gave a new token. It is used. What comes back replaces a sign-in that is there. |
 | A sign-in | Not named | The stored one is used |
 | No sign-in | Not named | The call says to run `instant-mcp auth login` |
 
 `auth login` is refused while `refreshTokenEnv` is named, so there is never a question of which one counts.
+A server that was started before the variable was taken out of the configuration still has it. So a mark is also left
+for a given token when a new sign-in replaces the one that started from it, and when its renewal finds a sign-in that
+was stored since. With such a mark the stored sign-in is used, and the given token is not sent.
 
 ## Renewal
 
@@ -189,6 +193,8 @@ since. The first row that fits decides.
   nothing and fails.
 - **A given token can be refused before anything from it was stored.** It gets its mark all the same.
 - **A new given token that is refused does not cost the old sign-in.** With the variable set back, the old one is used.
+- **`auth logout` turns every mark of a refusal into its own.** Otherwise a process that still holds newer tokens of a
+  refused sign-in would store them after the logout, by the third row.
 - **A mark left by a refusal also has the digest of the token that was refused**, which the third row compares.
   Without a given token such a mark is left too, for that row only.
 

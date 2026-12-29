@@ -21,6 +21,7 @@ import {
   type RecordKey,
   type StoreTransaction,
 } from "../store/index.js";
+import { endLease, sameTokens, takeLease, type RenewalStart } from "./lease.js";
 
 /** The kinds of record this mode keeps in the store. */
 export const PERSON_KINDS = {
@@ -28,6 +29,8 @@ export const PERSON_KINDS = {
   index: "auth.index-key",
   /** One person's upstream tokens. */
   grant: "auth.grant",
+  /** One person's running renewal. */
+  renewal: "auth.renewal",
   /** One sign-in of one person at one client. */
   signIn: "auth.sign-in",
   /** A key that signs access tokens. */
@@ -210,7 +213,8 @@ function checkSubject(subject: string): string {
   return subject;
 }
 
-function checkGrant(grant: UpstreamGrant): UpstreamGrant {
+/** The grant, copied, or a {@link StoreError} when it is not one. */
+export function checkGrant(grant: UpstreamGrant): UpstreamGrant {
   const { accessToken, refreshToken, expiresAt, obtainedAt, scopes, claims } =
     grant;
   const subject = checkSubject(grant.subject);
@@ -233,7 +237,7 @@ function checkGrant(grant: UpstreamGrant): UpstreamGrant {
   if (!ok)
     throw new StoreError(
       "invalid-record",
-      "a person's tokens must have an access token, and scopes, claims, a refresh token and an expiry of the right types",
+      "stored tokens must have an access token, and scopes, claims, a refresh token and an expiry of the right types",
     );
   return {
     subject,
@@ -368,6 +372,43 @@ export class PersonStore {
     await this.#store.transact((tx) => {
       const index = indexIn(tx, true);
       tx.put(grantKey(index, checked.subject), renderGrant(checked));
+      // It was for the tokens these replace.
+      tx.delete(leaseKey(index, checked.subject));
+    });
+  }
+
+  /**
+   * Takes the lease for a renewal of `previous`, or says why not: another
+   * process is renewing, or `previous` is not what is kept any more. `own`
+   * is the id of a lease this process took before.
+   */
+  async startRenewal(
+    previous: UpstreamGrant,
+    own?: string,
+  ): Promise<RenewalStart> {
+    const subject = checkSubject(previous.subject);
+    return this.#store.transact((tx): RenewalStart => {
+      const index = indexIn(tx, false);
+      if (index === undefined) return { state: "changed" };
+      const key = leaseKey(index, subject);
+      const value = tx.get(grantKey(index, subject));
+      const grant =
+        value === undefined ? undefined : this.#parseGrant(value, subject);
+      if (grant === undefined || !sameTokens(grant, previous)) {
+        endLease(tx, key, own);
+        return { state: "changed" };
+      }
+      const lease = takeLease(tx, key, this.#now(), own);
+      return lease.state === "busy" ? lease : { ...lease, grant };
+    });
+  }
+
+  /** Ends the lease of a renewal that failed. */
+  async stopRenewal(subject: string, lease: string): Promise<void> {
+    checkSubject(subject);
+    await this.#store.transact((tx) => {
+      const index = indexIn(tx, false);
+      if (index !== undefined) endLease(tx, leaseKey(index, subject), lease);
     });
   }
 
@@ -375,11 +416,13 @@ export class PersonStore {
    * Stores renewed tokens, if `previous` is still what is kept. A renewal
    * that was in flight while the person was removed finds no record and
    * stores nothing: the caller discards `next`. One that finds other tokens
-   * (a second renewal, or a new sign-in) stores nothing either.
+   * (a second renewal, or a new sign-in) stores nothing either. The same
+   * change ends the renewal's `lease`.
    */
   async renewGrant(
     previous: UpstreamGrant,
     next: UpstreamGrant,
+    lease?: string,
   ): Promise<RenewOutcome> {
     const checked = checkGrant(next);
     if (checked.subject !== previous.subject)
@@ -390,15 +433,12 @@ export class PersonStore {
     return this.#store.transact((tx): RenewOutcome => {
       const index = indexIn(tx, false);
       if (index === undefined) return "removed";
+      endLease(tx, leaseKey(index, checked.subject), lease);
       const key = grantKey(index, checked.subject);
       const value = tx.get(key);
       if (value === undefined) return "removed";
       const kept = this.#parseGrant(value, checked.subject);
-      if (
-        kept.accessToken !== previous.accessToken ||
-        kept.refreshToken !== previous.refreshToken
-      )
-        return "superseded";
+      if (!sameTokens(kept, previous)) return "superseded";
       tx.put(key, renderGrant(checked));
       return "stored";
     });
@@ -409,20 +449,17 @@ export class PersonStore {
    * and ends their sign-ins, if `previous` is still what is kept. Someone
    * who signed in again meanwhile keeps the tokens of that sign-in.
    */
-  async endGrant(previous: UpstreamGrant): Promise<EndOutcome> {
+  async endGrant(previous: UpstreamGrant, lease?: string): Promise<EndOutcome> {
     const subject = checkSubject(previous.subject);
     return this.#store.transact((tx): EndOutcome => {
       const index = indexIn(tx, false);
       if (index === undefined) return "removed";
+      endLease(tx, leaseKey(index, subject), lease);
       const key = grantKey(index, subject);
       const value = tx.get(key);
       if (value === undefined) return "removed";
       const kept = this.#parseGrant(value, subject);
-      if (
-        kept.accessToken !== previous.accessToken ||
-        kept.refreshToken !== previous.refreshToken
-      )
-        return "superseded";
+      if (!sameTokens(kept, previous)) return "superseded";
       tx.delete(key);
       for (const record of tx.list({
         kind: PERSON_KINDS.signIn,
@@ -453,6 +490,7 @@ export class PersonStore {
         if (!(error instanceof StoreError)) throw error;
       }
       const had = tx.delete(key);
+      tx.delete(leaseKey(index, subject));
       let signIns = 0;
       for (const record of tx.list({ kind: PERSON_KINDS.signIn, owner })) {
         if (tx.delete(record)) signIns += 1;
@@ -905,6 +943,10 @@ function grantKey(index: Buffer, subject: string): RecordKey {
     owner: ownerOf(index, subject),
     name: GRANT_NAME,
   };
+}
+
+function leaseKey(index: Buffer, subject: string): RecordKey {
+  return { ...grantKey(index, subject), kind: PERSON_KINDS.renewal };
 }
 
 function signInKey(index: Buffer, subject: string, id: string): RecordKey {
