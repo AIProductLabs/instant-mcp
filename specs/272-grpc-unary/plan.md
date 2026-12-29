@@ -42,7 +42,7 @@ From the Buf Schema Registry. Schema sizes are without descriptions.
 | P5 | And of a wrong field? | Instant MCP refused it before sending. Envoy alone ignored it and answered 200. |
 | P6 | Is every message accepted by the OpenAPI reader? | No. One that contains itself is skipped (#310). |
 | P7 | Do the network rules fit `node:http2`? | Yes for the address check, by name and as a literal, the time limit, cancelling and the size limit. The server saw the cancel. |
-| P8 | Is the client simple? | About 35 lines worked. Three faults were in them, listed below. |
+| P8 | Is the client simple? | About 20 dense lines worked. Three faults were in them: the first, second and third finding after Connect below. |
 | P9 | Does reflection give the same bytes twice? | Yes from one server, asked twice. Without comments. |
 | P10 | Does ProtoJSON need checks of its own? | The library refuses two fields of a `oneof`, a 64-bit number out of range and an unknown enum name. It accepts an unknown enum number. |
 
