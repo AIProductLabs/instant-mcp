@@ -455,12 +455,20 @@ function compareDigits(a: Digits, b: Digits): number {
   return a.negative ? -size : size;
 }
 
-function digitProblem(facets: Facets, value: string): string | undefined {
+function digitProblem(
+  facets: Facets,
+  value: string,
+  /** `1.0` is not a way to write an `xs:integer`; it is one of an `xs:decimal`. */
+  noPoint = false,
+): string | undefined {
   const digits = digitsOf(value);
   if (digits === undefined) return `is not a number: ${quote(value)}`;
-  if (facets.fractionDigits === 0 && value.includes("."))
-    return "must be a whole number";
   const { fractionDigits, totalDigits } = facets;
+  if (
+    fractionDigits === 0 &&
+    (digits.fraction !== "" || (noPoint && value.includes(".")))
+  )
+    return "must be a whole number";
   if (fractionDigits !== undefined && digits.fraction.length > fractionDigits)
     return `has more than ${fractionDigits} digits after the decimal point`;
   if (
@@ -518,7 +526,7 @@ export function limitProblem(
   type: SimpleType,
   value: unknown,
 ): string | undefined {
-  const { item, family, facets } = type;
+  const { item, family, facets, builtin } = type;
   if (item !== undefined) {
     for (const member of Array.isArray(value) ? value : []) {
       const problem = limitProblem(item, member);
@@ -528,7 +536,7 @@ export function limitProblem(
   }
   if (family === "digits")
     return typeof value === "string"
-      ? digitProblem(facets, value.trim())
+      ? digitProblem(facets, value.trim(), builtin !== "decimal")
       : "must be a number written as text";
   if (family === "integer" && facets.totalDigits !== undefined)
     return digitProblem({ totalDigits: facets.totalDigits }, String(value));

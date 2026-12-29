@@ -104,6 +104,43 @@ describe("each row of the XSD table", () => {
     );
   });
 
+  it("a choice stays one where the fields around it are named", () => {
+    const described = (content: string) => input(op(content)).description;
+    const choice = (items: string, more = "") =>
+      `<xs:choice ${more}>${items}</xs:choice>`;
+    const ab = el("a") + el("b");
+    expect(
+      described(
+        `<xs:sequence minOccurs="0">${choice(ab)}${el("c")}</xs:sequence>`,
+      ),
+    ).toBe(
+      "When any of a, b, c is given, one of (a; b), c must be given.\nGive at most one of: a; b.",
+    );
+    // Alone in its group, it says all there is to say.
+    expect(
+      described(`<xs:sequence minOccurs="0">${choice(ab)}</xs:sequence>`),
+    ).toBe("Give at most one of: a; b.");
+    // As a branch, and in one.
+    expect(described(choice(choice(ab) + el("c")))).toBe(
+      "Give exactly one of: one of (a; b); c.\nGive at most one of: a; b.",
+    );
+    expect(
+      described(
+        choice(
+          `<xs:sequence>${choice(ab, 'minOccurs="0"')}${el("c")}</xs:sequence>${el("d")}`,
+        ),
+      ),
+    ).toBe(
+      "Give exactly one of: at most one of (a; b) with c; d.\nWhen any of a, b, c is given, c must be given.\nGive at most one of: a; b.",
+    );
+    // What a group inside may leave out is not needed either.
+    expect(
+      described(
+        `<xs:sequence minOccurs="0"><xs:sequence>${el("a")}${el("b", "xs:string", 'minOccurs="0"')}</xs:sequence>${el("c")}</xs:sequence>`,
+      ),
+    ).toContain("When any of a, b, c is given, a, c must be given.");
+  });
+
   it("a repeated group of one element is that element, more often", () => {
     expect(
       input(op(`<xs:sequence maxOccurs="unbounded">${el("a")}</xs:sequence>`))
@@ -229,6 +266,64 @@ describe("each row of the XSD table", () => {
     expect(made.$defs?.["N"]).toMatchObject({
       properties: { next: { $ref: "#/$defs/N" } },
     });
+  });
+
+  it("an enumeration used twice is written once, wherever it is used", () => {
+    const value = "x".repeat(140_000);
+    const E = `<xs:simpleType name="E"><xs:annotation><xs:documentation>Of E.</xs:documentation></xs:annotation><xs:restriction base="xs:string"><xs:enumeration value="${value}"/><xs:enumeration value="y"/></xs:restriction></xs:simpleType>`;
+    const list = (name: string) =>
+      `<xs:simpleType name="${name}"><xs:list itemType="t:E"/></xs:simpleType>`;
+    const text = (name: string) =>
+      `<xs:complexType name="${name}"><xs:simpleContent><xs:extension base="t:E"><xs:attribute name="k"/></xs:extension></xs:simpleContent></xs:complexType>`;
+    const attributes =
+      '<xs:attribute name="p" type="t:E" default="y"><xs:annotation><xs:documentation>Of p.</xs:documentation></xs:annotation></xs:attribute><xs:attribute name="q" type="t:E" use="required"/>';
+    const ref = { $ref: "#/$defs/E" };
+
+    const both = op(attributes, E);
+    expect(input(both).properties).toEqual({
+      p: { ...ref, default: "y", description: "Of p." },
+      q: ref,
+    });
+    expect(input(both).$defs?.["E"]).toMatchObject({
+      enum: [value, "y"],
+      description: "Of E.",
+    });
+    expect(accepts(both)({ p: "y", q: value })).toBe(true);
+    expect(accepts(both)({ q: "z" })).toBe(false);
+
+    for (const [content, beside] of [
+      // An element and an attribute.
+      [
+        `<xs:sequence>${el("a", "t:E")}</xs:sequence><xs:attribute name="p" type="t:E"/>`,
+        "",
+      ],
+      // The text of two types.
+      [
+        `<xs:sequence>${el("a", "t:A")}${el("b", "t:B")}</xs:sequence>`,
+        text("A") + text("B"),
+      ],
+      // The items of two lists, and of one list used twice.
+      [
+        `<xs:sequence>${el("a", "t:A")}${el("b", "t:B")}</xs:sequence>`,
+        list("A") + list("B"),
+      ],
+      [
+        `<xs:sequence>${el("a", "t:A")}${el("b", "t:A")}</xs:sequence>`,
+        list("A"),
+      ],
+      // The attributes of an element whose text is fixed.
+      [
+        `<xs:sequence>${el("a", "t:F", 'fixed="1"')}${el("b", "t:F", 'fixed="2"')}</xs:sequence>`,
+        '<xs:complexType name="F"><xs:simpleContent><xs:extension base="xs:string"><xs:attribute name="k" type="t:E"/></xs:extension></xs:simpleContent></xs:complexType>',
+      ],
+    ] as const) {
+      const made = JSON.stringify(input(op(content, E + beside)));
+      expect(made.split(value)).toHaveLength(2);
+    }
+    // Used once, it stays where it is.
+    expect(
+      input(op('<xs:attribute name="p" type="t:E"/>', E)),
+    ).not.toHaveProperty("$defs");
   });
 
   it("documentation: the description, cleaned and shortened", () => {
@@ -1219,6 +1314,14 @@ describe("limits on a value", () => {
       '<xs:fractionDigits value="2"/>',
       ["1.25", "1.2500"],
       ["1.255"],
+    ],
+    // Its value has no fraction, however it is written.
+    [
+      "fractionDigits of 0",
+      "decimal",
+      '<xs:fractionDigits value="0"/><xs:maxInclusive value="10"/>',
+      ["1", "1.0", "-1.000", "1.", "10.0"],
+      ["1.5", "0.01", "11.0"],
     ],
     // 3 bytes are 4 characters, and 6 characters of hexadecimal.
     [

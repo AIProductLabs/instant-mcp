@@ -217,6 +217,30 @@ export function acceptsNil({ nillable, fixed, type }: ElementPart): boolean {
   );
 }
 
+const isNeeded = (part: Particle): boolean => !mayBeEmpty(part);
+const hasFields = (part: Particle): boolean => fieldNames(part).length > 0;
+
+/**
+ * The fields of a particle in words, for each of its parts that `which` takes.
+ * A choice stays one: its branches are never named as if all were given.
+ */
+function inWords(
+  part: Particle,
+  which: (item: Particle) => boolean = hasFields,
+): string[] {
+  if (part.kind !== "group") return fieldNames(part);
+  if (part.order !== "choice" || part.items.length === 1)
+    return part.items.filter(which).flatMap((i) => inWords(i, which));
+  const branches = part.items.filter(hasFields).map(branchInWords);
+  return branches.length === 0
+    ? []
+    : [
+        `${mayBeEmpty(part) ? "at most one" : "one"} of (${branches.join("; ")})`,
+      ];
+}
+
+const branchInWords = (part: Particle) => inWords(part).join(" with ");
+
 class Writer {
   readonly leftOut: string[] = [];
   readonly noNull: string[] = [];
@@ -236,18 +260,36 @@ class Writer {
     // The root is written out, so a type that refers to it is a second use.
     const uses = new Map<TypeModel, number>([[root, 1]]);
     const pending: TypeModel[] = [root];
+    const use = (type: TypeModel, name: string) => {
+      const count = (uses.get(type) ?? 0) + 1;
+      uses.set(type, count);
+      if (count === 1) pending.push(type);
+      if (!this.#names.has(type)) this.#names.set(type, name);
+    };
+    const useAttributes = ({ attributes }: ComplexType) => {
+      for (const { type, name, field, fixed, refused } of attributes)
+        if (
+          type !== undefined &&
+          field !== undefined &&
+          fixed === undefined &&
+          refused === undefined
+        )
+          use(type, name);
+    };
     for (let type = pending.pop(); type !== undefined; type = pending.pop()) {
+      if (type.kind === "simple" && type.item !== undefined)
+        use(type.item, "item");
       if (type.kind !== "complex") continue;
+      useAttributes(type);
+      if (type.text !== undefined) use(type.text, "value");
       for (const part of elementsOf(this.offered(type.content))) {
         if (part.kind !== "element" || part.field === undefined) continue;
         const inner = part.type();
         // Written in place, without its text; or only as null.
-        if (part.fixed !== undefined && inner.kind === "complex") continue;
         if (!this.usability.usable(inner)) continue;
-        const count = (uses.get(inner) ?? 0) + 1;
-        uses.set(inner, count);
-        if (count === 1) pending.push(inner);
-        if (!this.#names.has(inner)) this.#names.set(inner, part.name);
+        if (part.fixed !== undefined && inner.kind === "complex")
+          useAttributes(inner);
+        else use(inner, part.name);
       }
     }
     this.#shared = new Set(
@@ -256,7 +298,8 @@ class Writer {
           ([type, count]) =>
             count > 1 &&
             (type.kind === "complex" ||
-              (type.kind === "simple" && type.values !== undefined)),
+              (type.kind === "simple" &&
+                (type.values ?? type.item?.values) !== undefined)),
         )
         .map(([type]) => type),
     );
@@ -322,10 +365,18 @@ class Writer {
     return reference;
   }
 
+  /** The keywords of a plain value, with the type of a list's items shared. */
+  keywords(type: SimpleType): Schema {
+    const schema = simpleSchema(type);
+    if (type.item !== undefined && this.#shared.has(type.item))
+      schema["items"] = this.type(type.item);
+    return schema;
+  }
+
   /** `textFixed`: the element fixes the text, so only attributes are given. */
   written(type: TypeModel, textFixed = false): Schema {
     if (type.kind === "simple")
-      return described(simpleSchema(type), [
+      return described(this.keywords(type), [
         this.doc(type.doc),
         ...limitText(type),
       ]);
@@ -358,17 +409,14 @@ class Writer {
         if (needed && part.min > 0) required.push(part.field);
         return;
       }
-      const items = part.items.filter((i) => fieldNames(i).length > 0);
+      const items = part.items.filter(hasFields);
       const inside = needed && part.min > 0;
       if (part.order === "choice" && part.items.length > 1) {
-        const branches = items.map((i) => fieldNames(i).join(" with "));
+        const branches = items.map(branchInWords);
         rules.push(
           `Give ${inside && !mayBeEmpty(part) ? "exactly" : "at most"} one of: ${branches.join("; ")}.`,
         );
-        for (const item of items) {
-          together(item);
-          visit(item, false);
-        }
+        for (const item of items) visit(item, false);
         return;
       }
       if (!inside) together(part);
@@ -377,10 +425,10 @@ class Writer {
     /** Fields that come together, where the group may be left out. */
     const together = (part: Particle) => {
       if (part.kind !== "group" || part.order === "choice") return;
-      const needed = part.items
-        .filter((i) => !mayBeEmpty(i))
-        .flatMap(fieldNames);
-      if (needed.length > 0 && fieldNames(part).length > 1)
+      // With one part, what is said of that part is all there is to say.
+      if (part.items.filter(hasFields).length < 2) return;
+      const needed = inWords(part, isNeeded);
+      if (needed.length > 0)
         rules.push(
           `When any of ${fieldNames(part).join(", ")} is given, ${needed.join(", ")} must be given.`,
         );
@@ -395,7 +443,7 @@ class Writer {
     }
     if (content !== undefined) visit(content, true);
     if (type.text !== undefined && !textFixed) {
-      define(properties, "value", this.written(type.text));
+      define(properties, "value", this.type(type.text));
       required.push("value");
     }
     for (const attribute of type.attributes) {
@@ -420,12 +468,15 @@ class Writer {
       attribute.default === undefined
         ? undefined
         : jsonValue(type, attribute.default);
+    // A reference is completed in place: its name is written into it last.
+    const isShared = this.#shared.has(type);
+    const schema = isShared ? this.type(type) : this.keywords(type);
+    if (byDefault !== undefined) define(schema, "default", byDefault);
     return described(
-      {
-        ...simpleSchema(type),
-        ...(byDefault !== undefined && { default: byDefault }),
-      },
-      [this.doc(attribute.doc ?? type.doc), ...limitText(type)],
+      schema,
+      isShared
+        ? [this.doc(attribute.doc)]
+        : [this.doc(attribute.doc ?? type.doc), ...limitText(type)],
     );
   }
 
