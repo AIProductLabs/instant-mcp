@@ -225,12 +225,12 @@ A runtime has `description`, `tools` (what `tools/list` returns), `callTool(name
 
 | Field | Meaning |
 | --- | --- |
-| `ok` | `true` for a 2xx response. `false` for any other response and for a call that was refused or failed. For a tool of an MCP server: `false` when the tool marked its result as an error. |
+| `ok` | `true` for a 2xx response. `false` for any other response, for a [stream](configuration.md#an-answer-that-arrives-as-a-stream) that broke, and for a call that was refused or failed. For a tool of an MCP server: `false` when the tool marked its result as an error. |
 | `status`, `statusText`, `contentType` | The upstream response's, when there was one. |
 | `headers` | The response headers that [`response.headers`](configuration.md#response-headers) lists, by the name as listed. Absent when the response has none of them. |
 | `body` | The response body as text, with a note when it was truncated or shaped; a binary body is summarized. For a call without a response, the error message. For a tool of an MCP server, the text of its result; there is then no `status`. |
 | `file` | The file the API answered with, when [`response.files`](configuration.md#a-file-as-the-answer) allows it: `mimeType`, and the bytes in `data` (a `Uint8Array`). `body` is then a line that says so. |
-| `truncated` | Whether the body was cut at `http.maxResponseBytes`. |
+| `truncated` | Whether the body was cut at `http.maxResponseBytes`. For a stream: whether it was left, or broke, before its end. |
 | `errorCode` | Why a call ended without a response: `invalid-arguments`, `credential-unavailable`, `call-limit`, `request-rejected`, `redirect-refused`, `too-many-redirects`, `blocked-destination`, `timeout`, `network`, `cancelled` or `invalid-response`. With `api.mcp` also `definition-changed`, `upstream-refused`, `upstream-http`, `upstream-error`, `response-too-large`, `upstream-session-ended`, `upstream-protocol` and `upstream-unsupported`. With `api.graphql` also `graphql-error` (the endpoint answered with `errors`; `body` has them, and the `data`) and `response-too-large`. |
 
 In search mode, `search_operations` and `describe_operation` answer from the catalog: `ok` is `true`, `body` is JSON, and there is no `status`.

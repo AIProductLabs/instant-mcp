@@ -232,7 +232,7 @@
               },
               "response": {
                 "title": "operations.<id>.response",
-                "description": "What is returned of this operation's successful responses: part of a JSON one, an XML one as JSON (xmlToJson), a file (files). Error responses and other text are returned as they are. headers adds response headers, for errors too.",
+                "description": "What is returned of this operation's successful responses: part of a JSON one, an XML one as JSON (xmlToJson), a file (files). Error responses and other text are returned as they are. headers adds response headers, for errors too. stream reads a response that arrives in pieces.",
                 "type": "object",
                 "properties": {
                   "select": {
@@ -294,6 +294,37 @@
                       "maxLength": 128,
                       "pattern": "^[!#$%&'*+.^_`|~0-9A-Za-z-]+$"
                     }
+                  },
+                  "stream": {
+                    "description": "Read a successful response that arrives as a stream, server-sent events (text/event-stream) or one JSON value per line (application/x-ndjson), and return its items as a JSON list, to which select, omit and maxBytes apply. {} takes the defaults. At a limit, http.timeoutMs and http.maxResponseBytes too, the items so far are returned with a note. Not with api.mcp or api.graphql.",
+                    "type": "object",
+                    "properties": {
+                      "maxItems": {
+                        "description": "Stop after this many items. Default: 1000.",
+                        "type": "integer",
+                        "exclusiveMinimum": 0,
+                        "maximum": 100000
+                      },
+                      "maxMs": {
+                        "description": "Stop this many milliseconds after the response began. http.timeoutMs, which covers the whole call, applies as well. Default: http.timeoutMs alone.",
+                        "type": "integer",
+                        "exclusiveMinimum": 0,
+                        "maximum": 300000
+                      },
+                      "endEvent": {
+                        "description": "The name of the server-sent event that is the last one. Its data is returned as the last item.",
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 200
+                      },
+                      "endData": {
+                        "description": "The text of the item that marks the end, such as [DONE]. It is not returned.",
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 200
+                      }
+                    },
+                    "additionalProperties": false
                   }
                 },
                 "additionalProperties": false

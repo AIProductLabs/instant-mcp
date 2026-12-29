@@ -10,7 +10,7 @@ export {
   type UpstreamPosterOptions,
 } from "./post.js";
 export { redactJson, redactText } from "./redact.js";
-export { EventStreamReader } from "./sse.js";
+export { EventStreamReader } from "../executor/event-stream.js";
 export {
   ANSWER_ALLOWANCE_BYTES,
   DEFAULT_MAX_LIST_BYTES,

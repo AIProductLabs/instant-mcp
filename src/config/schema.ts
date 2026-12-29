@@ -358,6 +358,48 @@ const responseHeaders = z
     });
   });
 
+/** Most items `response.stream.maxItems` can ask for. */
+export const MAX_STREAM_ITEMS = 100_000;
+
+/** Longest name or text of the end of a stream, in characters. */
+export const MAX_STREAM_END_LENGTH = 200;
+
+// An item is compared without the space around it, so such a text would
+// never be found.
+const streamEnd = z
+  .string({ error: "must be a string" })
+  .min(1, { error: "must not be empty" })
+  .max(MAX_STREAM_END_LENGTH, {
+    error: `must be at most ${MAX_STREAM_END_LENGTH} characters`,
+  })
+  .refine((value) => value === value.trim() && !/[\r\n]/.test(value), {
+    error: "must be one line, without space at its start or end",
+  });
+
+const responseStream = z.strictObject(
+  {
+    maxItems: positiveInt(MAX_STREAM_ITEMS, "items")
+      .optional()
+      .describe("Stop after this many items. Default: 1000."),
+    maxMs: positiveInt(MAX_TIMEOUT_MS, "milliseconds")
+      .optional()
+      .describe(
+        "Stop this many milliseconds after the response began. http.timeoutMs, which covers the whole call, applies as well. Default: http.timeoutMs alone.",
+      ),
+    endEvent: streamEnd
+      .optional()
+      .describe(
+        "The name of the server-sent event that is the last one. Its data is returned as the last item.",
+      ),
+    endData: streamEnd
+      .optional()
+      .describe(
+        "The text of the item that marks the end, such as [DONE]. It is not returned.",
+      ),
+  },
+  { error: "must be a mapping with maxItems, maxMs, endEvent, or endData" },
+);
+
 /** What is returned of one operation's results. */
 const operationResponse = z
   .strictObject(
@@ -403,10 +445,15 @@ const operationResponse = z
         .describe(
           "Return these headers of a response to the agent, of an error response too: Link, Location, Retry-After, or the header an API puts its cursor in. By default only Content-Type is returned. Nothing in a header is followed. Set-Cookie and headers that carry a credential are refused. Not with api.mcp or api.graphql.",
         ),
+      stream: responseStream
+        .optional()
+        .describe(
+          "Read a successful response that arrives as a stream, server-sent events (text/event-stream) or one JSON value per line (application/x-ndjson), and return its items as a JSON list, to which select, omit and maxBytes apply. {} takes the defaults. At a limit, http.timeoutMs and http.maxResponseBytes too, the items so far are returned with a note. Not with api.mcp or api.graphql.",
+        ),
     },
     {
       error:
-        "must be a mapping with select, omit, maxBytes, xmlToJson, files, maxFileBytes, or headers",
+        "must be a mapping with select, omit, maxBytes, xmlToJson, files, maxFileBytes, headers, or stream",
     },
   )
   .superRefine((value, ctx) => {
@@ -839,7 +886,7 @@ const operationPolicy = z
     response: operationResponse.meta({
       title: "operations.<id>.response",
       description:
-        "What is returned of this operation's successful responses: part of a JSON one, an XML one as JSON (xmlToJson), a file (files). Error responses and other text are returned as they are. headers adds response headers, for errors too.",
+        "What is returned of this operation's successful responses: part of a JSON one, an XML one as JSON (xmlToJson), a file (files). Error responses and other text are returned as they are. headers adds response headers, for errors too. stream reads a response that arrives in pieces.",
     }),
     access: z
       .enum(OPERATION_ACCESS, { error: "must be read or write" })
@@ -886,7 +933,8 @@ const operationPolicy = z
         response.maxBytes !== undefined ||
         response.xmlToJson === true ||
         response.files !== undefined ||
-        response.headers !== undefined);
+        response.headers !== undefined ||
+        response.stream !== undefined);
     return {
       allowWrite: v?.allowWrite ?? false,
       ...(v?.access !== undefined && { access: v.access }),
@@ -906,6 +954,7 @@ const operationPolicy = z
             maxFileBytes: response.maxFileBytes,
           }),
           ...(response.headers !== undefined && { headers: response.headers }),
+          ...(response.stream !== undefined && { stream: response.stream }),
         },
       }),
     };

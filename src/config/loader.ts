@@ -511,6 +511,11 @@ function mcpUpstreamIssues(
           path: `${formatPath(["operations", id])}.response.headers`,
           message: `is not used with ${graphql !== undefined ? "api.graphql" : "api.mcp"}: only the headers of an HTTP API are returned`,
         });
+      if (policy.response?.stream !== undefined)
+        issues.push({
+          path: `${formatPath(["operations", id])}.response.stream`,
+          message: `is not used with ${graphql !== undefined ? "api.graphql" : "api.mcp"}: only an HTTP API's answer is read as a stream`,
+        });
     }
   if (graphql !== undefined) {
     // Whether `access: read` names a mutation is known once the document is

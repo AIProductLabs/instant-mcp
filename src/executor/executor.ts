@@ -33,6 +33,7 @@ import type {
 import { emptyRecord, setOwn } from "./own.js";
 import { acceptFiles, fileRule, type FileRule } from "./file.js";
 import { DEFAULT_MAX_REDIRECTS, exchange } from "./exchange.js";
+import { ACCEPT_STREAM, streamReading, type StreamRule } from "./stream.js";
 
 export { DEFAULT_MAX_REDIRECTS, unavailableMessage } from "./exchange.js";
 
@@ -55,7 +56,8 @@ export interface ApiExecutorOptions {
   /**
    * The `response` section of each operation that has one, by operationId.
    * It shapes that operation's successful JSON results, and its XML ones
-   * with `xmlToJson`, and says which files and headers are returned.
+   * with `xmlToJson`, and says which files and headers are returned and
+   * how far a stream is read.
    */
   readonly responses?: ReadonlyMap<string, ResponseOptions>;
   /**
@@ -93,6 +95,7 @@ export class ApiExecutor {
   private readonly shapers = new Map<string, ResponseShaper>();
   private readonly files = new Map<string, FileRule>();
   private readonly headers = new Map<string, readonly string[]>();
+  private readonly streams = new Map<string, StreamRule>();
 
   constructor(private readonly options: ApiExecutorOptions) {
     this.base = new URL(options.baseUrl);
@@ -111,6 +114,8 @@ export class ApiExecutor {
       if (files !== undefined) this.files.set(operationId, files);
       if (response.headers !== undefined)
         this.headers.set(operationId, response.headers);
+      if (response.stream !== undefined)
+        this.streams.set(operationId, response.stream);
     }
   }
 
@@ -191,13 +196,13 @@ export class ApiExecutor {
     }
 
     const files = this.files.get(operation.operationId);
+    const stream = this.streams.get(operation.operationId);
+    const accept =
+      files === undefined ? "application/json, */*;q=0.5" : acceptFiles(files);
     // No prototype, so no header name can shadow an Object.prototype member.
     const headers = Object.assign(emptyRecord<string>(), prepared.headers, {
       "user-agent": this.userAgent,
-      accept:
-        files === undefined
-          ? "application/json, */*;q=0.5"
-          : acceptFiles(files),
+      accept: stream === undefined ? accept : `${ACCEPT_STREAM}, ${accept}`,
     });
     if (prepared.contentType !== undefined)
       headers["content-type"] = prepared.contentType;
@@ -221,7 +226,10 @@ export class ApiExecutor {
         ...(prepared.body !== undefined && { body: prepared.body }),
       },
       http: this.options.http,
-      httpClient: this.httpClient,
+      httpClient:
+        stream === undefined
+          ? this.httpClient
+          : streamReading(this.httpClient, stream),
       credentialProvider: this.credentialProvider,
       callLimiter: this.options.callLimiter,
       maxRedirects: this.maxRedirects,
@@ -275,8 +283,10 @@ export class ApiExecutor {
       method,
       path: url.pathname,
       status: response.status,
-      outcome: ok ? "ok" : "http-error",
-      responseBytes: response.body.byteLength,
+      ...(response.stream?.end === "broken"
+        ? { outcome: "failed", errorCode: "network" }
+        : { outcome: ok ? "ok" : "http-error" }),
+      responseBytes: response.stream?.bytes ?? response.body.byteLength,
       truncated: response.truncated,
       ...(rendered.returnedBytes !== undefined && {
         returnedBytes: rendered.returnedBytes,
