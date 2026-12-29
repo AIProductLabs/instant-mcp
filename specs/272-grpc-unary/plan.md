@@ -37,7 +37,7 @@ From the Buf Schema Registry. Schema sizes are without descriptions.
 | --- | --- | --- |
 | P1 | Can the input of a unary method be a JSON Schema? | A schema was made for all 579. Those of the first 150 methods of each set were compiled by Ajv, with no failure. |
 | P2 | Does a Connect service work with Instant MCP today? | Yes. Eliza was called over stdio with a `request` written by hand. Buf's registry answered the same form of call from `curl`. |
-| P3 | Does a plain gRPC server work through a gateway? | Yes, with Envoy 1.36 and `auto_mapping`, and the OpenAPI file of `protoc-gen-connect-openapi` 0.31.0 as it was generated. A 64-bit id came back unchanged, and the token was redacted. |
+| P3 | Does a plain gRPC server work through a gateway? | Yes, with Envoy 1.36 and `auto_mapping`, and the OpenAPI file of `protoc-gen-connect-openapi` 0.31.0 as it was generated. A 64-bit id came back unchanged, and the token was redacted. A method with a `get:` annotation worked at its annotated path, as a read, and Envoy answered 404 at the RPC path. |
 | P4 | What becomes of an error? | `NOT_FOUND` became 404 with `{"code":5,"message":…}`, reported as an error. |
 | P5 | And of a wrong field? | Instant MCP refused it before sending. Envoy alone ignored it and answered 200. |
 | P6 | Is every message accepted by the OpenAPI reader? | No. One that contains itself is skipped (#310). |
@@ -55,6 +55,9 @@ From the Buf Schema Registry. Schema sizes are without descriptions.
 - **`application/grpc+proto` is refused by Google's Pub/Sub** with 404; `application/grpc` is answered.
 - **`allow-get` turns `NO_SIDE_EFFECTS` into a read.** `operations` listed the added `GET` as `read`. The
   guide does not use it.
+- **Connect and the gateway need different files** when methods have HTTP annotations. By default the generator
+  writes the annotated paths, which Envoy serves and a Connect server does not. `features=connectrpc` writes the
+  RPC paths.
 - **Envoy stops at 1 MiB by default**: an answer of 3 MiB became a 500 with a clear text.
 
 ### Not verified
@@ -63,6 +66,7 @@ From the Buf Schema Registry. Schema sizes are without descriptions.
 - No successful call over TLS with the HTTP/2 client. Pub/Sub was asked without a credential and answered
   `PERMISSION_DENIED`, which shows that the connection and the status work. `grpcb.in`, a public test
   server, did not answer.
+- A Connect service with HTTP annotations was not called. Its generated file was only listed.
 - grpc-gateway, gRPC-Web and Connect's own errors were not run.
 - That few plain gRPC servers answer gRPC-Web or Connect was read, not measured.
 - Reflection was tried with grpc-go only.

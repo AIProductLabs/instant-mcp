@@ -39,7 +39,8 @@ into an HTTP error.
 
 1. **A request message that contains itself is skipped** when it comes from an OpenAPI file. #310 is open
    for this. It affects 18 of the 579 unary methods surveyed.
-2. **A method that only reads needs `allowWrite: true`**, since it is a `POST`, and the client is told that
+2. **A method that only reads needs `allowWrite: true`** when it is called with `POST`, which is always so
+   without a `get:` annotation, and the client is told that
    it is a write. `access: read` on a `POST` was left to an issue of its own in #209 (decision 4), and none
    exists yet. JSON-RPC (#274) needs the same.
 
@@ -56,7 +57,8 @@ into an HTTP error.
 
 - **gRPC-Web is not worth building.** A plain gRPC server does not answer it, so it usually needs a proxy,
   and the same proxy can speak JSON.
-- **Connect needs no kind.** `protoc-gen-connect-openapi` writes an OpenAPI file from the `.proto` files, and
+- **Connect needs no kind.** `protoc-gen-connect-openapi` writes an OpenAPI file from the `.proto` files, with
+  `features=connectrpc` so that HTTP annotations, which Connect does not serve, are ignored, and
   one call can be written by hand with `request`. A public Connect service was called by hand
   with an unchanged 0.18.0.
 
@@ -64,7 +66,8 @@ into an HTTP error.
 
 Envoy with its gRPC-JSON transcoder reads a compiled descriptor set. With `auto_mapping` it needs no HTTP
 annotations: `POST /shop.v1.OrderService/GetOrder` takes the request as JSON. The same path is in the
-generated OpenAPI file, so the two fit without editing. grpc-gateway, which is generated Go code, publishes
+generated OpenAPI file, so the two fit without editing. A method that has an annotation is served only at the
+annotated path, by both, as long as the generator keeps its default `features`. grpc-gateway, which is generated Go code, publishes
 an OpenAPI 2 file of its own and works too in principle; it was not run.
 
 What holds, and what the guide says:
@@ -79,6 +82,8 @@ What holds, and what the guide says:
   Envoy itself ignored one and answered 200.
 - **`allow-get` is not used.** That option adds a `GET` for each method marked `NO_SIDE_EFFECTS`, and a
   `GET` is a read, so the `.proto` file would decide what the operator must.
+- **A `get:` annotation does make a read**, as a `GET` in any OpenAPI file does. The guide tells the operator to
+  check the method first.
 
 ## The design, if it is built
 

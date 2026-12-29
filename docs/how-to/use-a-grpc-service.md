@@ -35,7 +35,17 @@ A JSON answer means that the service speaks Connect: skip step 3, and use the se
 go install connectrpc.com/protoc-gen-connect-openapi@v0.31.0
 ```
 
-Save this as `buf.gen.yaml`:
+Save this as `buf.gen.yaml`. **For a service that speaks Connect:**
+
+```yaml
+version: v2
+plugins:
+  - local: protoc-gen-connect-openapi
+    out: openapi
+    opt: [format=json, features=connectrpc]
+```
+
+**For the gateway**, leave `features` out:
 
 ```yaml
 version: v2
@@ -44,6 +54,10 @@ plugins:
     out: openapi
     opt: [format=json]
 ```
+
+The two differ when a method has a `google.api.http` annotation, such as `get: "/v1/orders/{id}"`. The gateway
+serves that method only at the annotated path. A Connect service serves it only at the path of step 1, and
+`features=connectrpc` ignores the annotation.
 
 ```sh
 buf generate
@@ -119,7 +133,7 @@ docker run --rm --network host \
   envoyproxy/envoy:v1.36-latest
 ```
 
-`auto_mapping` gives each method the path of step 1, and `convert_grpc_status` turns a gRPC error into an
+`auto_mapping` gives each method without a `google.api.http` annotation the path of step 1, and `convert_grpc_status` turns a gRPC error into an
 HTTP one with a message. This connects to the service without TLS.
 
 **The gateway has no list of allowed methods.** Whoever reaches it can call every method of the services under
@@ -148,8 +162,10 @@ operations:
     allowWrite: true
 ```
 
-- **Every method needs `allowWrite: true`**, also one that only reads, because every call is a `POST`. Your
-  client shows it as a write.
+- **A method called with `POST` needs `allowWrite: true`**, also when it only reads. That is every method,
+  except behind the gateway one with a `get:` annotation. Your client shows it as a write.
+- **A method with a `get:` annotation is a read** and needs no `allowWrite`. Check that it changes nothing
+  before you list it.
 - **The credential reaches the service** as the gRPC metadata `authorization`. Leave `credentials` out if
   the service needs none.
 - Leave `http` out when `baseUrl` is a public address.
@@ -218,7 +234,9 @@ Check the names of the fields: this service ignored one it does not know and ans
 ## What has been run
 
 On 2026-12-29, on Linux, with a build of this repository at 0.18.0: steps 2 to 5 against a small gRPC server
-in Go, and the Connect configuration against the public service. The gateway was not run with a service that
+in Go, and the Connect configuration against the public service. A method with a `get:` annotation was called
+through the gateway too. The file made with `features=connectrpc` was listed with `operations`, and not
+called. The gateway was not run with a service that
 uses TLS, nor on macOS or Windows, where `--network host` works differently.
 
 ## Related
