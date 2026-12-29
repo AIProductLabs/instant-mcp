@@ -858,7 +858,7 @@ A document that declares `openapi: 3.2.x` is read by the rules of 3.1, and gives
 | --- | --- |
 | `query` (the `QUERY` method) | A read, with its request body. HTTP defines `QUERY` as safe, like `GET`. |
 | `additionalOperations` | An operation with the method that is the key, such as `COPY`. It is a write, whatever the method, and needs `allowWrite: true`. When you know that it changes nothing, write `access: read` in its entry instead: it is then a read, which may be sent again after a 401. |
-| `in: querystring` | One argument that is the whole query, sent as a form: an object of plain values, whose keys are the names. The key that carries the credential is not offered, also when the description requires it, and a call that sets it is refused. |
+| `in: querystring` | One argument that is the whole query, sent as a form: an object of plain values, whose keys are the names. The key that carries the credential is not offered, also when the description requires it, and a call that sets it is refused. With such a key, the agent's argument is checked less strictly: rules that count keys, compare the whole object or use `not` or `if` are left to the API, and `oneOf` is read as `anyOf`. |
 | `$self` | The document's own address. A `$ref` that starts with it is followed inside the document. Nothing is requested, and a reference to any other document is still refused. |
 | A `security` requirement that names a scheme by its address (`#/components/securitySchemes/<key>`) | The same as one that names it by its key. |
 

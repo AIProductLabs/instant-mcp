@@ -288,8 +288,6 @@ describe("in: querystring", () => {
     expect(filter).toMatchObject({
       properties: { q: text },
       required: ["q"],
-      minProperties: 1,
-      then: { required: ["q"] },
     });
     // The operation the executor checks the arguments with says the same.
     const check = (query: Record<string, unknown>) =>
@@ -307,58 +305,68 @@ describe("in: querystring", () => {
     ).toBe("?q=x");
   });
 
-  it("applies what depends on the credential's key, which is always sent", () => {
-    const argument = (rules: Record<string, Json>) =>
+  const accepts = (rules: Record<string, Json>, filter: object) =>
+    new ArgumentValidator().check(
       whole({
         type: "object",
-        properties: { api_key: { type: "string" }, q: { type: "string" } },
+        properties: { q: { type: "string" } },
         ...rules,
-      }).operation;
-    const accepts = (rules: Record<string, Json>, filter: object) =>
-      new ArgumentValidator().check(argument(rules), { query: { filter } }).ok;
+      }).operation,
+      { query: { filter } },
+    ).ok;
+
+  it("applies what depends on the credential's key, which is always sent", () => {
     for (const rules of [
       { dependentRequired: { api_key: ["q"] } },
       { dependentSchemas: { api_key: { required: ["q"] } } },
       { allOf: [{ dependentRequired: { api_key: ["q"] } }] },
-      { if: { required: ["api_key"] }, then: { required: ["q"] } },
-      { allOf: [{ minProperties: 2 }] },
     ]) {
       expect(accepts(rules, {}), JSON.stringify(rules)).toBe(false);
       expect(accepts(rules, { q: "x" }), JSON.stringify(rules)).toBe(true);
     }
-    const alone = { not: { required: ["api_key", "q"] } };
-    expect(accepts(alone, {})).toBe(true);
-    expect(accepts(alone, { q: "x" })).toBe(false);
   });
 
-  it("leaves to the API what it cannot decide about the credential's key", () => {
+  it("does not refuse alternatives that differ only in the credential's value", () => {
+    const branch = (value: string): Json => ({
+      properties: { api_key: { const: value } },
+      required: ["api_key", "q"],
+    });
+    const rules = { oneOf: [branch("x"), branch("y")] };
+    expect(accepts(rules, { q: "x" })).toBe(true);
+    expect(accepts(rules, {})).toBe(false);
+    const both = { ...rules, anyOf: [{ required: ["q"] }] };
+    expect(accepts(both, { q: "x" })).toBe(true);
+    expect(accepts(both, {})).toBe(false);
+  });
+
+  it("does not count keys, also when no rule names the credential", () => {
+    expect(accepts({ minProperties: 2 }, { q: "x" })).toBe(true);
+    expect(accepts({ maxProperties: 1 }, { q: "x" })).toBe(true);
+  });
+
+  it("leaves to the API what it cannot decide without the credential", () => {
     const key = { properties: { api_key: { const: "x" } } };
     for (const rules of [
       { not: { required: ["api_key"] } },
-      { not: { anyOf: [{ required: ["api_key"] }] } },
       { not: key },
-      { if: key, then: { required: ["q"] } },
-    ] as Record<string, Json>[]) {
-      const { operation } = whole({
-        type: "object",
-        properties: { q: { type: "string" } },
-        ...rules,
-      });
-      expect(
-        new ArgumentValidator().check(operation, { query: { filter: {} } }).ok,
-        JSON.stringify(rules),
-      ).toBe(true);
-    }
+      { if: key, then: { required: ["other"] } },
+      { enum: [{ api_key: "x", q: "x" }] },
+      { if: { required: ["api_key"] }, unevaluatedProperties: false },
+    ] as Record<string, Json>[])
+      expect(accepts(rules, { q: "x" }), JSON.stringify(rules)).toBe(true);
   });
 
-  it("keeps a schema that does not name the credential", () => {
-    const schema = {
-      type: "object",
-      properties: { q: { type: "string" } },
-      required: ["q"],
-      anyOf: [{ minProperties: 1 }],
-    };
-    expect(whole(schema).operation.parameters[0]?.schema).toEqual(schema);
+  it("still checks each key that is given", () => {
+    expect(accepts({ additionalProperties: false }, { other: "x" })).toBe(
+      false,
+    );
+    expect(accepts({}, { q: 1 })).toBe(false);
+  });
+
+  it("keeps the whole schema when no credential is in the query", () => {
+    const filter = find(description, "form").parameters[0]?.schema;
+    const [tool] = catalog(description, { form: {} }).tools;
+    expect(tool?.operation.parameters[0]?.schema).toEqual(filter);
   });
 
   it("accepts only an object when the description gives no schema", () => {

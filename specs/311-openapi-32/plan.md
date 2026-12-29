@@ -16,6 +16,9 @@ Read from the published specification, `versions/3.2.0.md` in OAI/OpenAPI-Specif
 - **A whole query is an exploded `form` object.** The request builder already sends the keys of such an
   object as names of their own and refuses the credential's. The parameter is marked, since its name is
   never sent. A space is `%20`, which a reader of forms takes like `+`.
+- **With a credential in the query, the check of a whole query is loosened.** The agent does not give that key,
+  so the description's schema cannot be applied as it is. Only the rules that stay safe without the key are
+  kept: a call the API would accept is never refused here, and the API checks the rest.
 - **`$self` is only compared.** The address is resolved as text. No file is read and nothing is requested.
 - **Sequences are not modelled.** A body such as `application/jsonl` is one text, as in 3.1. The warning says
   that its items are not described or checked.
