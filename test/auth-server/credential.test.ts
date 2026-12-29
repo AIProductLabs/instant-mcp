@@ -978,6 +978,58 @@ describe("a renewal that was on its way while the store changed", () => {
     expect(f.renewals()).toBe(1);
   });
 
+  it("sends the newest token when a waiting answer gives way to a sign-in that is renewed meanwhile", async () => {
+    const f = await fixture();
+    await f.signIn(ALICE);
+    f.now = START + HOUR;
+    let broken = true;
+    let arrived = () => {};
+    let release = () => {};
+    const reading = new Promise<void>((resolve) => (arrived = resolve));
+    const released = new Promise<void>((resolve) => (release = resolve));
+    let gated = -1;
+    const store = failing(f.people, () => broken);
+    const credentials = new PersonCredentialProvider({
+      store: {
+        ...store,
+        grant: async (subject) => {
+          const gate = gated-- === 0;
+          const grant = await store.grant(subject);
+          if (gate) {
+            arrived();
+            await released;
+          }
+          return grant;
+        },
+      },
+      upstream: f.client,
+      now: () => f.now,
+    });
+    const resolve = () => credentials.resolve({ subject: "583231", signal });
+    await resolve();
+    const again = await f.signIn(ALICE);
+    f.now += MIN_RENEWAL_INTERVAL_MS;
+    // The waiting answer can be decided on now: it is dropped. The read
+    // after that has the token of the new sign-in, and is held up.
+    broken = false;
+    gated = 1;
+    const call = resolve();
+    await reading;
+    broken = true;
+    expect(
+      await credentials.invalidate({
+        subject: "583231",
+        refused: bearer(again.accessToken),
+        signal,
+      }),
+    ).toBe(true);
+    release();
+    const sent = tokenOf(await call);
+    expect(sent).not.toBe(again.accessToken);
+    expect(f.provider.accepts(sent)).toBe(true);
+    expect(tokenOf(await resolve())).toBe(sent);
+  });
+
   it("starts no renewal while an answer waits to be stored, and tries once more when it stops", async () => {
     const f = await fixture();
     await f.signIn(ALICE);
@@ -1214,7 +1266,7 @@ describe("one renewal at a time across processes (#316)", () => {
     expect(await f.people.grant("583231")).toEqual(first);
   });
 
-  it("stops waiting for a lease when the server stops, and leaves none", async () => {
+  it("stops waiting for a lease when the server stops, and leaves the wait to whoever is next", async () => {
     const f = await fixture();
     const first = await f.signIn(ALICE);
     f.now = START + HOUR;
@@ -1230,10 +1282,44 @@ describe("one renewal at a time across processes (#316)", () => {
     await new Promise((resolve) => setTimeout(resolve, 150));
     await second.close();
     expect(await taking).toEqual(NOT_OBTAINED);
-    expect(f.renewals()).toBe(0);
+    // The first process may still hold newer tokens: nobody renews at once.
+    expect(await f.people.startRenewal(first)).toEqual({ state: "busy" });
+    f.now += LEASE_MS;
     expect(await f.people.startRenewal(first)).toMatchObject({
-      state: "taken",
+      state: "taken-over",
     });
+    expect(f.renewals()).toBe(0);
+  });
+
+  it("waits again when the store failed after the wait of a take-over", async () => {
+    const f = await fixture();
+    const first = await f.signIn(ALICE);
+    f.now = START + HOUR;
+    await (await f.command()).startRenewal(first);
+    f.now += LEASE_MS;
+    let calls = 0;
+    const store = failing(f.people, () => false);
+    const credentials = new PersonCredentialProvider({
+      store: {
+        ...store,
+        startRenewal: (grant, own) =>
+          ++calls === 2
+            ? Promise.reject(new StoreError("io", "no"))
+            : store.startRenewal(grant, own),
+      },
+      upstream: f.client,
+      now: () => f.now,
+      takeoverWaitMs: 1,
+      leaseWaitMs: 100,
+    });
+    const resolve = () => credentials.resolve({ subject: "583231", signal });
+    expect(await resolve()).toEqual(NOT_OBTAINED);
+    f.now += MIN_RENEWAL_INTERVAL_MS;
+    expect(await resolve()).toEqual(NOT_OBTAINED);
+    expect(f.renewals()).toBe(0);
+    f.now += LEASE_MS;
+    tokenOf(await resolve());
+    expect(f.renewals()).toBe(1);
   });
 });
 

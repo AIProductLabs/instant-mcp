@@ -151,7 +151,8 @@ Claude Code each start their own copy of a stdio server, with one configuration 
 - **A lease older than 30 seconds may be taken over.** Reading a discovery document and the token request are each
   given up after 10, so no request is still running. The process that takes over writes its own lease, **waits five
   seconds, and reads the store again** before it sends anything. Its own write has shown that the store can be
-  written, so a process that holds newer tokens writes them in that time (see below), and they are used.
+  written, so a process that holds newer tokens writes them in that time (see below), and they are used. When that wait is cut short,
+  the lease stays, so the next process waits as well.
 
 ### The new refresh token is kept first
 

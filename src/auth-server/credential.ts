@@ -376,17 +376,22 @@ export class PersonCredentialProvider implements CredentialProvider {
    * still has what a held answer replaces, that answer.
    */
   async #current(subject: string): Promise<UpstreamGrant | undefined> {
-    const held = this.#held.get(subject);
-    const stored = await this.#store.grant(subject);
-    // Stored, or first held, while the store was read.
-    if (this.#held.get(subject) !== held) return this.#current(subject);
-    if (held === undefined) return stored;
-    if (stored !== undefined && sameTokens(stored, held.previous))
-      return held.next;
-    // Something else is stored, or nothing. The store decides whether the
-    // answer is still wanted.
-    await this.#storeHeld(subject);
-    return this.#store.grant(subject);
+    let tried: Answer | undefined;
+    for (;;) {
+      const held = this.#held.get(subject);
+      const stored = await this.#store.grant(subject);
+      // Stored, or first held, while the store was read: what was read may
+      // be what that answer replaces.
+      if (this.#held.get(subject) !== held) continue;
+      if (held === undefined) return stored;
+      if (stored !== undefined && sameTokens(stored, held.previous))
+        return held.next;
+      // Something else is stored, or nothing, and the answer still cannot be.
+      if (held === tried) return stored;
+      // The store decides whether the answer is still wanted.
+      tried = held;
+      await this.#storeHeld(subject);
+    }
   }
 
   #forget(subject: string): void {
@@ -514,31 +519,31 @@ export class PersonCredentialProvider implements CredentialProvider {
     { readonly lease: string; readonly previous: UpstreamGrant } | undefined
   > {
     const { subject } = grant;
+    let own = this.#leases.get(subject);
     for (let waited = 0; ;) {
-      const own = this.#leases.get(subject);
       const start = await this.#store.startRenewal(grant, own);
       if (start.state === "changed") {
         this.#leases.delete(subject);
         return undefined;
       }
-      let pause = POLL_MS;
-      if (start.state !== "busy") {
+      if (start.state === "taken") {
         this.#leases.set(subject, start.lease);
-        if (start.state === "taken")
-          return { lease: start.lease, previous: start.grant };
+        return { lease: start.lease, previous: start.grant };
+      }
+      let pause = POLL_MS;
+      if (start.state === "taken-over") {
+        // Remembered here only, until it is confirmed after the wait. When
+        // the wait is interrupted, or the store fails after it, the lease
+        // stays and is nobody's: it still says that another process may
+        // hold newer tokens, and whoever is next waits in its turn.
+        own = start.lease;
         pause = this.#takeoverWaitMs;
       } else if (waited >= this.#leaseWaitMs) {
         // Others take turns and none succeeds.
         throw new Error("the lease was not free");
       }
       waited += pause;
-      try {
-        await sleep(pause, undefined, { signal: this.#closing.signal });
-      } catch (error) {
-        const taken = this.#leases.get(subject);
-        if (taken !== undefined) await this.#giveBack(subject, taken);
-        throw error;
-      }
+      await sleep(pause, undefined, { signal: this.#closing.signal });
     }
   }
 
@@ -569,7 +574,15 @@ export class PersonCredentialProvider implements CredentialProvider {
         ? { failed: NOT_OBTAINED, ended: true }
         : { grant: answer.next };
     }
-    return this.#settle(answer, outcome);
+    const { previous, next } = answer;
+    this.#leases.delete(previous.subject);
+    if (outcome === "stored" && next !== undefined) return { grant: next };
+    // Someone who signed in again meanwhile keeps the tokens of that
+    // sign-in. The new ones are dropped and not revoked: at some providers
+    // that would end the other sign-in too.
+    if (outcome === "superseded") return this.#stored(previous.subject);
+    await this.#discard(answer);
+    return { failed: NOT_OBTAINED, ended: true };
   }
 
   #apply({
@@ -582,25 +595,16 @@ export class PersonCredentialProvider implements CredentialProvider {
       : this.#store.renewGrant(previous, next, lease);
   }
 
-  /** What follows from what the store did with an answer. */
-  async #settle(
-    { previous, next, issued }: Answer,
-    outcome: RenewOutcome | EndOutcome,
-  ): Promise<Renewal> {
-    const { subject } = previous;
-    this.#leases.delete(subject);
-    if (outcome === "stored" && next !== undefined) return { grant: next };
-    // Someone who signed in again meanwhile keeps the tokens of that
-    // sign-in. The new ones are dropped and not revoked: at some providers
-    // that would end the other sign-in too.
-    if (outcome === "superseded") return this.#stored(subject);
-    // The person was removed while the renewal was on its way. Nothing was
-    // stored, and what the provider just issued is ended there too. Where
-    // it cannot be, or the request fails, the tokens are dropped unused.
+  /**
+   * After the person was removed while the renewal was on its way. Nothing
+   * was stored, and what the provider just issued is ended there too. Where
+   * it cannot be, or the request fails, the tokens are dropped unused.
+   */
+  async #discard({ previous, issued }: Answer): Promise<void> {
+    // First: someone may sign in again while the provider is asked.
+    this.#forget(previous.subject);
     if (issued !== undefined && this.#upstream.canRevoke)
       await this.#upstream.revoke(...issued);
-    this.#forget(subject);
-    return { failed: NOT_OBTAINED, ended: true };
   }
 
   /** Tries to store the answer held for a subject, if there is one. Never rejects. */
@@ -612,11 +616,13 @@ export class PersonCredentialProvider implements CredentialProvider {
     const attempt = this.#apply(answer)
       .then(async (outcome) => {
         this.#held.delete(subject);
+        this.#leases.delete(subject);
         if (this.#held.size === 0)
           this.#notify(
             "the store can be written again. No answer of the provider is waiting",
           );
-        await this.#settle(answer, outcome);
+        if (outcome === "removed" || outcome === "ended")
+          await this.#discard(answer);
       })
       .catch(() => undefined)
       .finally(() => this.#storing.delete(subject));
@@ -641,7 +647,7 @@ export class PersonCredentialProvider implements CredentialProvider {
 
   /** What is stored for the person now, after someone else stored it. */
   async #stored(subject: string): Promise<Renewal> {
-    const current = await this.#store.grant(subject);
+    const current = await this.#current(subject);
     if (current !== undefined) return { grant: current };
     this.#forget(subject);
     return { failed: NOT_OBTAINED, ended: true };
