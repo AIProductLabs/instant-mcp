@@ -78,6 +78,8 @@ These follow `Invalid configuration in <file>:`, one per line, each starting wit
 | `operations.<id>.response.headers[0]: must not be a header that carries a credential or a cookie`, `must not be the header named by credentials.header, ...` | Remove the header. It is never given to an agent. |
 | `operations.<id>.response.headers[0]: is always returned, so it is not listed` | Remove `Content-Type`. |
 | `operations.<id>.response.headers: is not used with api.mcp: ...` (also `api.graphql`, `api.soap`) | Remove `headers`. Only an HTTP API's headers are returned. |
+| `operations.<id>.response.stream: is not used with api.mcp: ...` (also `api.graphql`, `api.soap`) | Remove `stream`. Only an HTTP API's answer is read as a stream. |
+| `operations.<id>.response.stream: must be a mapping with maxItems, ...` | Write `stream: {}` for the defaults, not `stream: true`. |
 | `the SOAP operation "NAME" cannot be used: ...` | The configuration lists an operation of a WSDL that has no safe form, such as one that is rpc/encoded or needs an abstract type. The message names the part. Remove the entry. When it says that a file was not read, allow the file's origin with `init --wsdl <url> --import-origin <origin>`. |
 | `cannot load the snapshot of the WSDL: ... does not match api.soap.sha256: ...` | The snapshot changed since it was pinned. Restore it, or see what the service's WSDL is now with `instant-mcp refresh`, and pin it with `--write`. |
 | `it has several SOAP ports; name one with api.soap.port (--soap-port): ...` | Write one of the names in the message as `api.soap.port`, or give it to `init --wsdl` as `--soap-port`. |
@@ -466,6 +468,19 @@ A result ending in `[XML answer not converted to JSON: ...]` is not an error eit
 [`response.xmlToJson`](../configuration.md#an-xml-answer-as-json) is on, and the answer could not be
 converted, so it is the API's text. The line says why. For an answer that was cut, raise
 `http.maxResponseBytes`; the other reasons are in what the API sends.
+
+### A stream that stopped
+
+A result ending in `[stream stopped at ...; N complete items read, and there may be more]` is not an
+error: [`response.stream`](read-a-stream.md) is on, and the line names the limit that was reached.
+Raise that one if the agent needs more, or have it ask the API for less.
+
+`[stream broke: ...]` is marked as an error: the connection failed before the end. The items above the
+line did arrive. The request was not sent again. If it was a write, look at what it did before you
+repeat it.
+
+`Error (timeout)` or `(binary body of N bytes omitted)` from an API that streams means that the
+operation has no `response.stream`.
 
 ### A file that is not returned
 

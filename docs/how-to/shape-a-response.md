@@ -172,7 +172,7 @@ a `DOCTYPE`, is returned as text with a line that says why. All the rules are in
 - **Responses that are not JSON.** Text, HTML and the rest pass through unchanged, and so does XML
   without `xmlToJson`. A response counts as JSON when its `Content-Type` is `application/json` or
   ends in `+json`. An image or another file is left out, unless you
-  [return it](return-a-file.md).
+  [return it](return-a-file.md). An answer in pieces can be [read as a list](read-a-stream.md).
 - **Values.** Fields are kept or left out. Nothing is renamed, converted, or summarized.
 
 ## Related

@@ -14,7 +14,8 @@ import { parsePath } from "../response/index.js";
 /**
  * One warning for each `select` or `omit` path that cannot match the
  * successful JSON response the description documents for its operation. An
- * operation with `xmlToJson` gives none: its paths are those of the XML. An
+ * operation with `xmlToJson` or `stream` gives none: its paths are those of
+ * the XML, or of the list of items. An
  * operation whose response is not described, or not described far enough to
  * tell, gives no warning. For an operation of the `mcp` kind the description
  * of a result is the output schema of the pinned definition, when it has
@@ -61,6 +62,8 @@ export function responsePathWarnings(
     // The paths are those of the converted XML, which starts at the root
     // element. What the description says of the JSON is not that.
     if (policy.response.xmlToJson === true) continue;
+    // Nor of a stream: its paths are those of the list of items.
+    if (policy.response.stream !== undefined) continue;
     for (const list of ["select", "omit"] as const) {
       (policy.response[list] ?? []).forEach((path, index) => {
         const parsed = parsePath(path);

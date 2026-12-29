@@ -70,7 +70,7 @@ Then follow it with `tail -f /path/to/instant-mcp.log`.
 | `errorCode`     | With `rejected` and `failed`: the same code the agent sees in `Error (<code>)`.                                     |
 | `durationMs`    | Time for the whole call, in milliseconds.                                                                           |
 | `responseBytes` | Size of the response body that was read.                                                                            |
-| `truncated`     | `true` when the body was longer than `http.maxResponseBytes` and was cut off.                                       |
+| `truncated`     | `true` when the body was longer than `http.maxResponseBytes` and was cut off, or a stream was left before its end.                                       |
 | `returnedBytes` | Only when the operation has a [`response` section](shape-a-response.md) that applied to this result: the size of the body the agent was given. `responseBytes` is the size before. |
 | `requestId`     | Over HTTP only: the id of the HTTP request, also sent to the client in the `X-Request-Id` response header.          |
 | `subject`       | With OAuth only: the `sub` claim of the caller's access token, which says who called. Nothing else of the token is logged. |

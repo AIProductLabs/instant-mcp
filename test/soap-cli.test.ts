@@ -671,6 +671,11 @@ describe("the configuration", () => {
       "only the headers of an HTTP API",
     ],
     [
+      { operations: { Op: { response: { stream: {} } } } },
+      {},
+      "only an HTTP API's answer is read as a stream",
+    ],
+    [
       { operations: { Op: { request: { method: "GET", path: "/a" } } } },
       {},
       "request",

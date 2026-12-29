@@ -98,7 +98,9 @@ describe("operations.<id>.response", () => {
             },
           },
           operations: {
-            a: { response: { xmlToJson: true, files: ["image/png"] } },
+            a: {
+              response: { xmlToJson: true, files: ["image/png"], stream: {} },
+            },
           },
         },
         { source: SOURCE, env: {} },
@@ -115,6 +117,10 @@ describe("operations.<id>.response", () => {
         path: "operations.a.response.files",
         message: `is not used with ${name}: only the files of an HTTP API are returned`,
       },
+      {
+        path: "operations.a.response.stream",
+        message: `is not used with ${name}: only an HTTP API's answer is read as a stream`,
+      },
     ]);
   });
 
@@ -126,6 +132,17 @@ describe("operations.<id>.response", () => {
 
   it("reads files and maxFileBytes", () => {
     const response = { files: ["image/*", "application/pdf"], maxFileBytes: 9 };
+    expect(load({ a: { response } }).operations.get("a")).toEqual({
+      allowWrite: false,
+      response,
+    });
+  });
+
+  it.each([
+    [{}],
+    [{ maxItems: 5, maxMs: 1000, endEvent: "done", endData: "[DONE]" }],
+  ])("reads stream: %j", (stream) => {
+    const response = { stream };
     expect(load({ a: { response } }).operations.get("a")).toEqual({
       allowWrite: false,
       response,
@@ -232,6 +249,26 @@ describe("operations.<id>.response", () => {
     ],
     [{ maxFileBytes: 10 }, "response.maxFileBytes", "is used only with files"],
     [{ headers: [] }, "response.headers", "must list at least one header"],
+    [
+      { stream: true },
+      "response.stream",
+      "must be a mapping with maxItems, maxMs, endEvent, or endData",
+    ],
+    [
+      { stream: { maxItems: 0 } },
+      "response.stream.maxItems",
+      "must be greater than 0",
+    ],
+    [
+      { stream: { endData: "" } },
+      "response.stream.endData",
+      "must not be empty",
+    ],
+    [
+      { stream: { endEvent: " done" } },
+      "response.stream.endEvent",
+      "must be one line, without space at its start or end",
+    ],
     [{ headers: "Link" }, "response.headers", "must be a list of header names"],
     [
       { headers: ["a b"] },
@@ -259,7 +296,7 @@ describe("operations.<id>.response", () => {
       {
         path: "operations.a.response",
         message:
-          "must be a mapping with select, omit, maxBytes, xmlToJson, files, maxFileBytes, or headers",
+          "must be a mapping with select, omit, maxBytes, xmlToJson, files, maxFileBytes, headers, or stream",
       },
     ]);
   });

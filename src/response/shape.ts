@@ -19,6 +19,21 @@ export interface ResponseOptions {
   readonly maxFileBytes?: number;
   /** Response headers to return, by name. For operations of kind `http`. */
   readonly headers?: readonly string[];
+  /**
+   * Read an answer that arrives as a stream, server-sent events or one JSON
+   * value per line, and return its items as a JSON list. Every limit is one
+   * at which the items so far are returned. For operations of kind `http`.
+   */
+  readonly stream?: {
+    /** Stop after this many items. Default 1000. */
+    readonly maxItems?: number | undefined;
+    /** Stop this long after the answer began. `http.timeoutMs` still holds. */
+    readonly maxMs?: number | undefined;
+    /** The name of the event that is the last one. Its data is an item. */
+    readonly endEvent?: string | undefined;
+    /** The text of the item that marks the end. It is not returned. */
+    readonly endData?: string | undefined;
+  };
 }
 
 /** What {@link ResponseShaper.shape} did to one JSON body. */

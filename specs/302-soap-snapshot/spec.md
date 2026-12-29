@@ -20,6 +20,7 @@ says what this step decides where the design was open, and what it leaves to the
 - `api.soap` has `url`, `wsdl` and `sha256`, and may have `source`, `port` and `importOrigins`.
 - `port` may be `<service>/<port>`, for a WSDL where two services have a port of one name.
 - Refused beside it: the other upstreams, `api.headers`, a `request`, `response.xmlToJson`,
+  `response.files`, `response.headers`, `response.stream`,
   `credentials.type` `person` and `query`, `server.auth.type: upstream`, and `INSTANT_MCP_BASE_URL`, which
   would move the calls.
 
