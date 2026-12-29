@@ -27,6 +27,7 @@ import {
 import {
   ConfigError,
   configSchemaUrl,
+  credentialCookies,
   credentialParameters,
   DEFAULT_MAX_DOCUMENT_BYTES,
   DEFAULT_TIMEOUT_MS,
@@ -826,6 +827,7 @@ export function buildConfiguration(
         description,
         operations: config.operations,
         credentialParameters: credentialParameters(config.credentials),
+        credentialCookies: credentialCookies(config.credentials),
       });
       const size = toolListSize(catalog.tools);
       sizeWarning = toolListWarning(size, DEFAULT_MAX_TOOL_TOKENS);
@@ -1095,7 +1097,9 @@ function credentialFields(plan: CredentialPlan): Record<string, unknown> {
       ? { type: p.type, header: p.header }
       : p.type === "query"
         ? { type: p.type, parameter: p.parameter }
-        : { type: p.type };
+        : p.type === "cookie"
+          ? { type: p.type, cookie: p.cookie }
+          : { type: p.type };
   const named = (schemes: readonly SecurityScheme[]) =>
     schemes.map((s) => ({ name: s.name, kind: s.kind }));
   const unmet = (need: UnmetNeed | undefined) =>

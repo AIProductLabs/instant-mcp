@@ -249,6 +249,7 @@ Until 1.0 the configuration schema may still change, in a minor version and with
 | `import postman`: write an OpenAPI file from a Postman collection, to review | Available after 0.14.1; see [Import a Postman collection](docs/how-to/import-a-postman-collection.md) |
 | Bearer, header and username-and-password (HTTP Basic) credentials        | Available                                                               |
 | An API key in the query, for APIs that accept it nowhere else            | Available after 0.14.1; see [A key in the query](docs/configuration.md#a-key-in-the-query) |
+| Cookie parameters, every OpenAPI parameter style, and an API key in a cookie | Available after 0.17.0; see [Parameters](docs/configuration.md#parameters) |
 | `fetch` and `refresh`: download a description and pin it by hash         | Available                                                               |
 | `init`: create a configuration from an API URL                           | Available                                                               |
 | Presets: `init github`, `init nws` and `presets`, ready-made configurations for common APIs | Available after 0.6.0; see [Start from a preset](docs/how-to/start-from-a-preset.md) |

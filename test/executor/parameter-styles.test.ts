@@ -1,0 +1,176 @@
+// What each parameter style puts on the wire, and what is refused
+// (specs/309-parameter-styles). That values read back is in
+// test/property/parameters.property.test.ts.
+import { describe, expect, it } from "vitest";
+import { ArgumentError, buildRequest } from "../../src/executor/index.js";
+import type { NormalizedParameter } from "../../src/openapi/index.js";
+import { operation, param } from "./helpers.js";
+
+type How = Partial<NormalizedParameter>;
+
+function build(
+  parameters: NormalizedParameter[],
+  args: Record<string, unknown>,
+  pathTemplate = "/items",
+) {
+  return buildRequest(
+    "https://api.example.com",
+    operation({ parameters, pathTemplate }),
+    args,
+  );
+}
+const inPath = (how: How, value: unknown) =>
+  build([param("color", "path", how)], { path: { color: value } }, "/{color}")
+    .url.pathname;
+const inQuery = (how: How, value: unknown) =>
+  build([param("color", "query", how)], { query: { color: value } }).url.search;
+const inCookie = (how: How, value: unknown) =>
+  build([param("color", "cookie", { style: "form", explode: true, ...how })], {
+    cookie: { color: value },
+  }).headers["cookie"];
+
+const LIST = ["blue", "black"];
+const OBJECT = { R: 100, G: 200 };
+
+describe("the forms in the table of the specification", () => {
+  it.each<[NormalizedParameter["style"], boolean, unknown, string]>([
+    ["label", false, "blue", "/.blue"],
+    ["label", false, LIST, "/.blue,black"],
+    ["label", false, OBJECT, "/.R,100,G,200"],
+    ["label", true, LIST, "/.blue.black"],
+    ["label", true, OBJECT, "/.R=100.G=200"],
+    ["label", true, 1.5, "/.1.5"],
+    ["matrix", false, "blue", "/;color=blue"],
+    ["matrix", false, "", "/;color"],
+    ["matrix", false, LIST, "/;color=blue,black"],
+    ["matrix", false, OBJECT, "/;color=R,100,G,200"],
+    ["matrix", true, LIST, "/;color=blue;color=black"],
+    ["matrix", true, OBJECT, "/;R=100;G=200"],
+  ])("path, %s, explode %s, %j", (style, explode, value, expected) => {
+    expect(inPath({ style, explode }, value)).toBe(expected);
+  });
+
+  it.each<[NormalizedParameter["style"], unknown, string]>([
+    ["spaceDelimited", LIST, "?color=blue%20black"],
+    ["spaceDelimited", OBJECT, "?color=R%20100%20G%20200"],
+    ["pipeDelimited", LIST, "?color=blue%7Cblack"],
+    ["tabDelimited", LIST, "?color=blue%09black"],
+    ["deepObject", OBJECT, "?color%5BR%5D=100&color%5BG%5D=200"],
+  ])("query, %s, %j", (style, value, expected) => {
+    const explode = style === "deepObject";
+    expect(inQuery({ style, explode }, value)).toBe(expected);
+  });
+
+  it("cookie", () => {
+    expect(inCookie({}, "a b;c=d")).toBe("color=a%20b%3Bc%3Dd");
+    expect(inCookie({ explode: false }, LIST)).toBe("color=blue,black");
+    expect(inCookie({ explode: false }, OBJECT)).toBe("color=R,100,G,200");
+  });
+
+  it("content is JSON, also for text and null", () => {
+    const content = "application/json";
+    expect(inQuery({ content }, { a: ["é"] })).toBe(
+      `?color=${encodeURIComponent('{"a":["é"]}')}`,
+    );
+    expect(inQuery({ content }, "a")).toBe("?color=%22a%22");
+    expect(inQuery({ content }, null)).toBe("?color=null");
+    expect(inPath({ content }, [1, 2])).toBe("/%5B1%2C2%5D");
+    expect(inCookie({ content }, { a: 1 })).toBe("color=%7B%22a%22%3A1%7D");
+    const { headers } = build([param("X-F", "header", { content })], {
+      header: { "X-F": { a: "é\n" } },
+    });
+    expect(headers["x-f"]).toBe('{"a":"\\u00e9\\n"}');
+  });
+});
+
+describe("what has no form is refused", () => {
+  const label: How = { style: "label", explode: false };
+  const matrix: How = { style: "matrix", explode: true };
+  it.each<[How, unknown]>([
+    [label, ""],
+    [label, "."],
+    [label, ".a"],
+    [label, "%2e"],
+    [label, "%252E"],
+    [label, "a/b"],
+    [label, []],
+    [label, [""]],
+    [label, {}],
+    [{ ...label, explode: true }, ["1.5"]],
+    [{ ...label, explode: true }, ["", ""]],
+    [{ ...label, explode: true }, { "a.b": 1 }],
+    [{ ...label, explode: true }, { "": 1 }],
+    [matrix, []],
+    [matrix, {}],
+    [matrix, { "": 1 }],
+    [matrix, { "../a": 1 }],
+    [matrix, ["a", ["b"]]],
+    [{ content: "application/json" }, "a/b"],
+  ])("path %j, %j", (how, value) => {
+    expect(() => inPath(how, value)).toThrow(ArgumentError);
+  });
+
+  const deep: How = { style: "deepObject" };
+  const pipes: How = { style: "pipeDelimited", explode: false };
+  it.each<[How, unknown]>([
+    [deep, "a"],
+    [deep, ["a"]],
+    [deep, {}],
+    [deep, { "": 1 }],
+    [deep, { "a][b": 1 }],
+    [deep, { a: { b: 1 } }],
+    [pipes, "a"],
+    [pipes, []],
+    [pipes, ["a|b"]],
+    [pipes, { "a|b": 1 }],
+    [{ ...pipes, style: "spaceDelimited" }, ["a b"]],
+    [{ ...pipes, style: "tabDelimited" }, ["a\tb"]],
+  ])("query %j, %j", (how, value) => {
+    expect(() => inQuery(how, value)).toThrow(ArgumentError);
+  });
+
+  it("cookie", () => {
+    expect(() => inCookie({}, LIST)).toThrow("no defined form");
+    expect(() => inCookie({}, OBJECT)).toThrow("no defined form");
+    expect(() => inCookie({ explode: false }, [])).toThrow("empty");
+  });
+});
+
+describe("no argument adds or sets another parameter", () => {
+  it("in a path", () => {
+    const parameters = ["a", "b"].map((name) =>
+      param(name, "path", { style: "matrix", explode: true }),
+    );
+    const send = (a: unknown) =>
+      build(parameters, { path: { a, b: "1" } }, "/{a}{b}").url.pathname;
+    expect(send({ c: 1 })).toBe("/;c=1;b=1");
+    expect(send("1;b=2")).toBe("/;a=1%3Bb%3D2;b=1");
+    expect(() => send({ B: 2 })).toThrow('must not set "b"');
+  });
+
+  it("in a query", () => {
+    const parameters = [
+      param("page", "query"),
+      param("filter", "query", { schema: {} }),
+      param("deep", "query", { style: "deepObject", schema: {} }),
+      param("deep[id]", "query"),
+    ];
+    const send = (query: Record<string, unknown>) =>
+      build(parameters, { query }).url.search;
+    expect(send({ filter: { other: 1 } })).toBe("?other=1");
+    expect(() => send({ filter: { page: 1 } })).toThrow('must not set "page"');
+    expect(() => send({ filter: { "PAGE[]": 1 } })).toThrow("another");
+    expect(send({ deep: { page: 1 } })).toBe("?deep%5Bpage%5D=1");
+    expect(() => send({ deep: { id: 1 } })).toThrow('must not set "deep[id]"');
+  });
+
+  it("in a cookie", () => {
+    const { headers } = build(
+      ["a", "b"].map((name) => param(name, "cookie", { style: "form" })),
+      { cookie: { a: "1; b=2\r\nX: y", b: "3" } },
+    );
+    expect(headers).toEqual({
+      cookie: "a=1%3B%20b%3D2%0D%0AX%3A%20y; b=3",
+    });
+  });
+});

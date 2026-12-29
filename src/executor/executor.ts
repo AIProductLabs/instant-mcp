@@ -49,6 +49,8 @@ export interface ApiExecutorOptions {
    * would set one is refused.
    */
   readonly credentialParameters?: readonly string[];
+  /** The cookies credentials are sent as, under the same rule. */
+  readonly credentialCookies?: readonly string[];
   /**
    * The `response` section of each operation that has one, by operationId.
    * It shapes that operation's successful JSON results, and its XML ones
@@ -171,6 +173,7 @@ export class ApiExecutor {
         checked.args,
         this.options.http,
         this.options.credentialParameters,
+        this.options.credentialCookies,
       );
     } catch (error) {
       if (error instanceof ArgumentError)

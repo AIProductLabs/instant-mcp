@@ -17,6 +17,7 @@ import {
   DEFAULT_MAX_OPERATIONS,
   type DescriptionFormat,
   type LoadWarningCode,
+  type ParameterStyle,
 } from "./types.js";
 
 /** True for a document that declares `swagger: "2.0"` and no `openapi` version. */
@@ -88,17 +89,28 @@ function inlineParameterSchema(source: JsonObject, depth = 0): JsonObject {
 }
 
 /**
- * How a 2.0 `collectionFormat` is written in OpenAPI 3.0, per location.
- * `ssv`, `tsv` and `pipes` have no entry: the executor cannot serialize them.
+ * How a 2.0 `collectionFormat` is written in OpenAPI 3.0, per location. For
+ * `tsv` there is no style in 3.0, so it has a name of its own. A path and a
+ * header take `csv` only.
  */
 function collectionStyle(
   location: string,
   collectionFormat: string,
-): { explode: boolean } | undefined {
+): { style?: ParameterStyle; explode: boolean } | undefined {
   if (collectionFormat === "csv") return { explode: false };
-  if (collectionFormat === "multi" && location === "query")
-    return { explode: true };
-  return undefined;
+  if (location !== "query") return undefined;
+  switch (collectionFormat) {
+    case "multi":
+      return { explode: true };
+    case "ssv":
+      return { style: "spaceDelimited", explode: false };
+    case "tsv":
+      return { style: "tabDelimited", explode: false };
+    case "pipes":
+      return { style: "pipeDelimited", explode: false };
+    default:
+      return undefined;
+  }
 }
 
 /**
@@ -141,10 +153,11 @@ export function convertParameter(param: JsonObject): Converted<JsonObject> {
       return {
         ok: false,
         code: "unsupported-parameter-style",
-        message: `${location} parameter ${quote(name)} uses collectionFormat ${quote(collectionFormat)}; only "csv"${location === "query" ? ' and "multi" are' : " is"} supported`,
+        message: `${location} parameter ${quote(name)} uses collectionFormat ${quote(collectionFormat)}; only "csv"${location === "query" ? ', "multi", "ssv", "tsv" and "pipes" are' : " is"} supported`,
       };
     }
     out["explode"] = style.explode;
+    if (style.style !== undefined) out["style"] = style.style;
   }
   out["schema"] = inlineParameterSchema(param);
   return { ok: true, value: out };

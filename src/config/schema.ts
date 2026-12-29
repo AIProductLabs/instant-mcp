@@ -7,7 +7,7 @@ import {
   DEFAULT_MAX_DOCUMENT_BYTES,
   MAX_DOCUMENT_BYTES_LIMIT,
 } from "../openapi/parse.js";
-import { sameQueryName } from "../openapi/query-name.js";
+import { sameCookieName, sameQueryName } from "../openapi/query-name.js";
 import { MAX_DESCRIPTION_LENGTH, sanitizeText } from "../openapi/sanitize.js";
 import { SECRET_NAME_PATTERN } from "../keychain/types.js";
 import {
@@ -879,6 +879,25 @@ function queryValueProblem(value: string): string | undefined {
     : undefined;
 }
 
+/** The `credentials.type` that sends the secret as a cookie. */
+export const COOKIE_CREDENTIALS = "cookie";
+
+/** True when `credentials.cookie` accepts this name (RFC 6265, 4.1.1). */
+export function isCredentialCookieName(value: string): boolean {
+  return value.length <= MAX_HEADER_NAME_LENGTH && HEADER_NAME.test(value);
+}
+
+/**
+ * Why a cookie cannot carry a value, or undefined when it can. The value is
+ * sent as it is, so a ";" in it would start another cookie. It is never in
+ * the message.
+ */
+export function cookieValueProblem(value: string): string | undefined {
+  return /^[\x21-\x3a\x3c-\x7e]*$/.test(value)
+    ? undefined
+    : "must be printable ASCII without a space or ';', which a cookie cannot carry";
+}
+
 /** The `credentials.type` that obtains its token from a token endpoint. */
 export const OAUTH_CLIENT_CREDENTIALS = "oauth2-client-credentials";
 
@@ -1084,7 +1103,7 @@ function basicSourceIssues(
   return issues;
 }
 
-// The three types whose secret is one value, sent as it is: alone, or
+// The four types whose secret is one value, sent as it is: alone, or
 // several together in a list.
 const valueSections = [
   z
@@ -1127,6 +1146,25 @@ const valueSections = [
         ),
     })
     .meta(ONE_SOURCE),
+  z
+    .strictObject({
+      type: z
+        .literal(COOKIE_CREDENTIALS)
+        .describe(
+          "Sends the secret as the cookie named by credentials.cookie.",
+        ),
+      ...credentialSource,
+      cookie: z
+        .string({ error: "must be a cookie name" })
+        .regex(HEADER_NAME, {
+          error: "must be the name of a cookie alone, without '=' or a value",
+        })
+        .max(MAX_HEADER_NAME_LENGTH, { error: "is too long" })
+        .describe(
+          "Cookie name, for example session_id. A cookie parameter of this name in the API description is not offered to the agent.",
+        ),
+    })
+    .meta(ONE_SOURCE),
 ] as const;
 
 /** What is wrong with where a single value comes from, if anything. */
@@ -1149,7 +1187,9 @@ function valueRef(
       ? { type: value.type }
       : value.type === "header"
         ? { type: value.type, header: value.header }
-        : { type: value.type, parameter: value.parameter };
+        : value.type === COOKIE_CREDENTIALS
+          ? { type: value.type, cookie: value.cookie }
+          : { type: value.type, parameter: value.parameter };
   return value.keychain !== undefined
     ? { ...how, keychain: value.keychain }
     : { ...how, env: value.env ?? "" };
@@ -1208,7 +1248,7 @@ const oneCredential = z
       }),
     ],
     {
-      error: `type must be 'bearer', 'header', '${QUERY_CREDENTIALS}', '${BASIC_CREDENTIALS}', '${OAUTH_CLIENT_CREDENTIALS}' or '${PERSON_CREDENTIALS}'`,
+      error: `type must be 'bearer', 'header', '${QUERY_CREDENTIALS}', '${COOKIE_CREDENTIALS}', '${BASIC_CREDENTIALS}', '${OAUTH_CLIENT_CREDENTIALS}' or '${PERSON_CREDENTIALS}'`,
     },
   )
   .superRefine((value, ctx) => {
@@ -1259,6 +1299,7 @@ export const TOGETHER_CREDENTIALS = "together";
 
 /** Where on a request a credential goes, for an error message. */
 function placeOf(ref: ValueCredentialsRef): string {
+  if (ref.type === COOKIE_CREDENTIALS) return `the cookie ${ref.cookie}`;
   return ref.type === QUERY_CREDENTIALS
     ? `the query parameter ${ref.parameter}`
     : `the ${ref.type === "bearer" ? "Authorization" : ref.header} header`;
@@ -1275,6 +1316,12 @@ export function samePlace(
       b.type === QUERY_CREDENTIALS &&
       sameQueryName(a.parameter, b.parameter)
     );
+  if (a.type === COOKIE_CREDENTIALS || b.type === COOKIE_CREDENTIALS)
+    return (
+      a.type === COOKIE_CREDENTIALS &&
+      b.type === COOKIE_CREDENTIALS &&
+      sameCookieName(a.cookie, b.cookie)
+    );
   const header = (ref: typeof a | typeof b) =>
     ref.type === "bearer" ? "authorization" : ref.header.toLowerCase();
   return header(a) === header(b);
@@ -1284,7 +1331,7 @@ const credentialList = z
   .array(
     z
       .discriminatedUnion("type", valueSections, {
-        error: `type must be 'bearer', 'header' or '${QUERY_CREDENTIALS}' in a list of credentials`,
+        error: `type must be 'bearer', 'header', '${QUERY_CREDENTIALS}' or '${COOKIE_CREDENTIALS}' in a list of credentials`,
       })
       .superRefine((value, ctx) => {
         const issue = valueSourceIssue(value);
@@ -1315,7 +1362,7 @@ const credentialList = z
     all,
   }))
   .describe(
-    "Several credentials that are all sent with every request, for an API that asks for two together. Each is 'bearer', 'header' or 'query', with its own env or keychain, and no two go in the same header or query parameter.",
+    "Several credentials that are all sent with every request, for an API that asks for two together. Each is 'bearer', 'header', 'query' or 'cookie', with its own env or keychain, and no two go in the same header, query parameter or cookie.",
   );
 
 const credentials = z.union([oneCredential, credentialList]);
@@ -2684,14 +2731,15 @@ export type CredentialSource =
 export type CredentialDestination =
   | { readonly type: "bearer" }
   | { readonly type: "header"; readonly header: string }
-  | { readonly type: typeof QUERY_CREDENTIALS; readonly parameter: string };
+  | { readonly type: typeof QUERY_CREDENTIALS; readonly parameter: string }
+  | { readonly type: typeof COOKIE_CREDENTIALS; readonly cookie: string };
 
 /** A credential that is one value, sent as it is. */
 export type ValueCredentialsRef = CredentialDestination & CredentialSource;
 
 /**
  * Several credentials, all sent with every request: a `credentials` section
- * that is a list. No two go in the same header or query parameter.
+ * that is a list. No two go in the same header, query parameter or cookie.
  */
 export interface TogetherCredentialsRef {
   readonly type: typeof TOGETHER_CREDENTIALS;
@@ -2797,6 +2845,15 @@ export function credentialParameters(
   );
 }
 
+/** The cookies credentials are sent as. Usually none. */
+export function credentialCookies(
+  ref: CredentialsRef | undefined,
+): readonly string[] {
+  return credentialEntries(ref).flatMap((entry) =>
+    entry.ref.type === COOKIE_CREDENTIALS ? [entry.ref.cookie] : [],
+  );
+}
+
 /** One place a `credentials` section reads a value from. */
 export interface CredentialPlace {
   /** The field that names it, such as `credentials.env` or `credentials[1].env`. */
@@ -2850,6 +2907,9 @@ function places(
             name,
             ...(ref.type === QUERY_CREDENTIALS && {
               problem: queryValueProblem,
+            }),
+            ...(ref.type === COOKIE_CREDENTIALS && {
+              problem: cookieValueProblem,
             }),
           },
         ];

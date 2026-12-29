@@ -120,11 +120,12 @@ store:
 | `operations.<id>.request.inputs.<id>.maximum` | no | With `type: integer` or `number`: the largest value. |
 | `operations.<id>.request.inputs.<id>.items` | no | With `type: array`: the JSON Schema of each entry. |
 | `operations.<id>.request.inputs.<id>.schema` | in place of `type` | A whole JSON Schema, in place of `type` and the limits above. `$ref` is refused. |
-| `credentials` | no | One credential, with the fields below, or a list of 2 to 8 that are all sent with every request. In a list each has `type: bearer`, `header` or `query` and its own `env` or `keychain`. See [Several credentials together](#several-credentials-together). |
-| `credentials.type`         | no       | `bearer` (sends `Authorization: Bearer <value>`), `header` (sends the value in `credentials.header`), `query` (sends the value in the URL, as the query parameter `credentials.parameter`, where it can end up in logs; see [A key in the query](#a-key-in-the-query)), `basic` (sends a username and a password as `Authorization: Basic`; see [Username and password](#username-and-password)), `oauth2-client-credentials` (obtains a short-lived access token from `credentials.tokenUrl` and sends it as a bearer token; see [OAuth client credentials](#oauth-client-credentials)), or `person` (the token of the person who signed in, with `server.auth.type: upstream` only, and with no other field; see [Per-person sign-in](#per-person-sign-in)). |
-| `credentials.env`          | with `type: bearer`, `header`, `query` or `basic`, unless `keychain` (or, for `basic`, `emptyPassword`) is given | Name of the environment variable holding the secret; for `basic`, the password. The variable must be set and non-empty when the configuration loads. Its value is read again when a request is made and never stored in the loaded configuration. |
+| `credentials` | no | One credential, with the fields below, or a list of 2 to 8 that are all sent with every request. In a list each has `type: bearer`, `header`, `query` or `cookie` and its own `env` or `keychain`. See [Several credentials together](#several-credentials-together). |
+| `credentials.type`         | no       | `bearer` (sends `Authorization: Bearer <value>`), `header` (sends the value in `credentials.header`), `query` (sends the value in the URL, as the query parameter `credentials.parameter`, where it can end up in logs; see [A key in the query](#a-key-in-the-query)), `cookie` (sends the value as the cookie `credentials.cookie`; see [A secret in a cookie](#a-secret-in-a-cookie)), `basic` (sends a username and a password as `Authorization: Basic`; see [Username and password](#username-and-password)), `oauth2-client-credentials` (obtains a short-lived access token from `credentials.tokenUrl` and sends it as a bearer token; see [OAuth client credentials](#oauth-client-credentials)), or `person` (the token of the person who signed in, with `server.auth.type: upstream` only, and with no other field; see [Per-person sign-in](#per-person-sign-in)). |
+| `credentials.env`          | with `type: bearer`, `header`, `query`, `cookie` or `basic`, unless `keychain` (or, for `basic`, `emptyPassword`) is given | Name of the environment variable holding the secret; for `basic`, the password. The variable must be set and non-empty when the configuration loads. Its value is read again when a request is made and never stored in the loaded configuration. |
 | `credentials.keychain`     | in place of `env` | Name of an entry in the operating system's keychain, as `<service>/<account>`, for example `instant-mcp/github`. `instant-mcp secret set` stores it. For a server on your own machine; see [The operating system's keychain](#the-operating-systems-keychain). Exactly one of `env` and `keychain` is given. Not with `type: oauth2-client-credentials`. |
 | `credentials.parameter`    | with `type: query` | Name of the query parameter the secret is sent in, for example `api_key`: 1 to 128 letters, digits or `_ . ~ $ : @ [ ] -`, without `?` or `=`. |
+| `credentials.cookie`       | with `type: cookie` | Name of the cookie the secret is sent as, for example `session_id`: 1 to 128 characters a header's name can have, without `=`. |
 | `credentials.username`     | with `type: basic`, or one of the next two | The username as it is, when it is not a secret, such as an account id. At most 2048 characters. It may be empty (`""`), and must not contain `:` or a control character. |
 | `credentials.usernameEnv`  | in place of `username` | Name of the environment variable holding the username, for an API that takes its key there. The value is redacted like a password, and is refused at startup when it contains `:`. |
 | `credentials.usernameKeychain` | in place of `username` | Name of an entry in the operating system's keychain holding the username, as `<service>/<account>`. The rules are those of `usernameEnv`. |
@@ -250,6 +251,25 @@ credentials:
 - **From a description.** `init` and `serve --api` propose this type only when the operations offer no bearer token, OAuth, API key in a header, or HTTP Basic. When they do, that is proposed, and the output says why it is better. If only some operations take nothing but the query parameter, the others decide, and the API refuses the calls of those.
 - **Not with** `api.mcp` or `api.graphql`.
 
+### A secret in a cookie
+
+For an API that reads its key or session from a cookie (`apiKey` with `in: cookie` in a description):
+
+```yaml
+credentials:
+  type: cookie
+  cookie: session_id
+  env: EXAMPLE_SESSION
+```
+
+- **What is sent.** `Cookie: <cookie>=<value>`, after the cookies of the call. The value is sent as it is, not percent-encoded: store what stands after `<cookie>=`, without the name. It goes to `api.baseUrl` only, under the same rules as the other credentials.
+- **What the agent can do with it.** Nothing. A cookie parameter of the same name in the description is not offered, also when it is required. Names count as the same when a server could read them as the same, as for [a key in the query](#a-key-in-the-query).
+- **What is refused.** A value with a space, `;`, or a character outside printable ASCII, which would end the cookie or start another one: at startup, and again when a request is made, since the value is read again then.
+- **What is never shown.** A result that repeats the value, as it is or percent-decoded, has `[REDACTED]` in its place.
+- **Cookies that the API sets are not kept.** A `Set-Cookie` in an answer is ignored. When a session ends, or the API replaces its cookie, set the variable or the keychain entry again.
+- **From a description.** `init` and `serve --api` propose this type only when the operations take nothing else: a cookie is most often the session of a person's browser, which ends.
+- **Not with** `api.mcp` or `api.graphql`.
+
 ### Several credentials together
 
 For an API that asks for two secrets in one request, such as an application id and a key, `credentials` is a list:
@@ -264,14 +284,14 @@ credentials:
     env: EXAMPLE_APP_KEY
 ```
 
-- **What can be in it.** 2 to 8 entries of type `bearer`, `header` or `query`, in any combination, also two query parameters. Each has the fields and the rules it has alone, and its own `env` or `keychain`. `basic`, `oauth2-client-credentials` and `person` are used alone.
+- **What can be in it.** 2 to 8 entries of type `bearer`, `header`, `query` or `cookie`, in any combination, also two query parameters or two cookies. Each has the fields and the rules it has alone, and its own `env` or `keychain`. `basic`, `oauth2-client-credentials` and `person` are used alone.
 - **What is sent.** All of them, with every request to `api.baseUrl`. When one has no value, nothing is sent and the error names it.
-- **What is refused at startup.** Two in the same place: the same header in any case, `bearer` beside a header named `Authorization`, or query parameters a server could read as the same name. Also a variable that is not set or a keychain entry that does not exist, named by its place in the list (`credentials[1].env`).
+- **What is refused at startup.** Two in the same place: the same header in any case, `bearer` beside a header named `Authorization`, or query parameters or cookies a server could read as the same name. Also a variable that is not set or a keychain entry that does not exist, named by its place in the list (`credentials[1].env`).
 - **What is never shown.** Each secret is redacted from results, errors and the log, and none goes to another origin after a redirect. [A key in the query](#a-key-in-the-query) can still end up in the logs of the API, and `validate` warns of each.
 - **After a `401` from the API.** Every entry kept in the keychain is read again. If one changed, a read is sent once more.
 - **From a description.** When an operation's `security` names schemes that apply together, `init` writes the list as a comment, with a variable name to fill in for each; `--token-env` or `--keychain` names one secret and does not say which it is, so it is not used. `--username-env` still asks for HTTP Basic: that section is written, with a comment that names what else the operation needs. When one of the schemes cannot be sent beside the others, `init` names it and writes no section. When only some operations need several and they cannot all be sent, the credential of the others is written, with a comment that says what is missing.
 - **Not from arguments or variables.** `serve --api`, `serve` from the environment and `serve --manage` send one credential, and say when an operation needs more. `env` refuses a file that has a list.
-- **With `api.mcp` and `api.graphql`** a list can have `bearer` and `header`, not `query`.
+- **With `api.mcp` and `api.graphql`** a list can have `bearer` and `header`, not `query` or `cookie`.
 
 A value that is not a secret, such as the name of the client, goes under [`api.headers`](#fixed-headers) instead.
 
@@ -316,10 +336,38 @@ The rules in the table are published as a JSON Schema,
 ### How the allowlist becomes tools
 
 - Each allowlisted operationId must exist in the OpenAPI document. An operationId that is missing (or that was skipped while loading the document) stops startup with an error that names it.
-- An allowlisted operation becomes one MCP tool named after its operationId. Allowlist entries use the operationId exactly as the document writes it. The tool name is the operationId with every character outside `A-Z a-z 0-9 _ - .` replaced by `_`, cut to 128 characters: `repos/list-for-org` becomes the tool `repos_list-for-org`. If two allowlisted operationIds give the same tool name, startup fails with an error naming both; allowlist only one of them, or [give one another name](#choosing-a-tools-name). Its arguments are the operation's path, query, and header parameters, plus `body` for a [request body](#request-bodies). When two parameters in different locations share a name, both are renamed `<in>.<name>` (for example `path.id` and `query.id`). There is never an argument for the upstream URL or host.
+- An allowlisted operation becomes one MCP tool named after its operationId. Allowlist entries use the operationId exactly as the document writes it. The tool name is the operationId with every character outside `A-Z a-z 0-9 _ - .` replaced by `_`, cut to 128 characters: `repos/list-for-org` becomes the tool `repos_list-for-org`. If two allowlisted operationIds give the same tool name, startup fails with an error naming both; allowlist only one of them, or [give one another name](#choosing-a-tools-name). Its arguments are the operation's path, query, header, and cookie [parameters](#parameters), plus `body` for a [request body](#request-bodies). When two parameters in different locations share a name, both are renamed `<in>.<name>` (for example `path.id` and `query.id`). There is never an argument for the upstream URL or host.
 - Write operations (any method other than GET, HEAD, or OPTIONS) are left out unless their entry sets `allowWrite: true`. The same check runs again on every call, so a write cannot be invoked by naming it directly.
 - Tool annotations such as `readOnlyHint` and `destructiveHint` come from the HTTP method. They are hints for clients and do not grant or deny anything.
 - Hidden characters are removed from titles and descriptions, also those inside an input schema: control, bidi and zero-width characters, and Unicode's tag characters (U+E0000 to U+E007F), which can carry text that a model reads and you do not see. The flag of a region, such as Scotland's, is written with tag characters and becomes a plain black flag. An operation is skipped with a warning when its operationId, or the name of a parameter or schema property, has such a character. Data in a schema (`enum`, `default`, `example`) is left as it is.
+
+### Parameters
+
+A parameter is sent as its `style` and `explode` say. For a value `blue`, a list `blue`, `black`, and an object `R: 100`, `G: 200`:
+
+| In | `style` | `explode` | Text | A list | An object |
+| --- | --- | --- | --- | --- | --- |
+| path, header | `simple` (the default) | `false` (the default) | `blue` | `blue,black` | `R,100,G,200` |
+| path, header | `simple` | `true` | `blue` | `blue,black` | `R=100,G=200` |
+| path | `label` | `false` (the default) | `.blue` | `.blue,black` | `.R,100,G,200` |
+| path | `label` | `true` | `.blue` | `.blue.black` | `.R=100.G=200` |
+| path | `matrix` | `false` (the default) | `;c=blue` | `;c=blue,black` | `;c=R,100,G,200` |
+| path | `matrix` | `true` | `;c=blue` | `;c=blue;c=black` | `;R=100;G=200` |
+| query | `form` (the default) | `true` (the default) | `c=blue` | `c=blue&c=black` | `R=100&G=200` |
+| query | `form` | `false` | `c=blue` | `c=blue,black` | `c=R,100,G,200` |
+| query | `spaceDelimited` | `false` (the default) | | `c=blue%20black` | `c=R%20100%20G%20200` |
+| query | `pipeDelimited` | `false` (the default) | | `c=blue%7Cblack` | `c=R%7C100%7CG%7C200` |
+| query | `deepObject` | `true` (the default) | | | `c%5BR%5D=100&c%5BG%5D=200` |
+| cookie | `form` (the default) | `true` (the default) | `c=blue` | | |
+| cookie | `form` | `false` | `c=blue` | `c=blue,black` | `c=R,100,G,200` |
+
+A parameter described with `content` in place of `schema`, with the one media type `application/json` or `application/...+json`, is sent as JSON text. The agent gives the value itself, not the text. In a header, characters outside ASCII are written as JSON escapes.
+
+- **What cannot be sent is not guessed.** An empty cell above has no defined form. Neither has a list or an object inside a list or an object, `deepObject` with `explode: false`, `spaceDelimited` or `pipeDelimited` with `explode: true`, another style, or `content` of another type. An optional parameter is left out of the tool, and an operation that requires one is skipped, each with a warning (`unsupported-parameter-style`). A parameter that takes several kinds of value is offered with those that have a form in one of the styles after `form`, and the same warning says so.
+- **`label` and a list in it.** Versions of the specification before 3.0.4 and 3.1.1 print `.blue.black` for a list also without `explode`. That was corrected to the form above, which is the one of RFC 6570 that all of them refer to.
+- **Some values are refused in a call** (`invalid-arguments`, nothing is sent), because the API would read something else: a space, a `|` or a tab inside a value that is separated by it; a `.` inside a value of an exploded `label`; an empty list or object in every style but `simple` and the `form` of a query; and an object key that is empty, or has `[` or `]` with `deepObject`. In a path, `/`, `\`, `..` and their encoded forms are always refused.
+- **No argument adds another parameter.** Every value is percent-encoded, in a cookie too. The keys of an exploded object are names of their own, and one that is the name of another parameter of the operation is refused.
+- **Cookies** go in one `Cookie` header. A header parameter named `Cookie` is ignored, as before, and the cookie that [carries the credential](#a-secret-in-a-cookie) is not offered.
 
 ### Request bodies
 
@@ -713,6 +761,7 @@ mutation CreateIssue($input: IssueCreateInput!) {
 | Path, query and header parameters (`type`, `format`, `items`, `enum`, ...) | The same parameter with those keywords as its schema. |
 | `collectionFormat: csv` (the default) | Values joined with commas. |
 | `collectionFormat: multi` (query only) | The name repeated once per value. |
+| `collectionFormat: ssv`, `tsv` or `pipes` (query only) | Values joined with a space, a tab or a `\|`, percent-encoded. A value that contains the separator is refused in a call. |
 | An `in: body` parameter | The JSON request body, with its `schema`, sent as `application/json` or the `+json` type in `consumes`. With no `consumes`, the body is JSON. |
 | `in: formData` parameters | A [form body](#request-bodies) with one field each, when `consumes` has `application/x-www-form-urlencoded` or is absent. A [multipart form](#multipart-forms-and-files) when there is a `type: file` parameter, or when `consumes` has `multipart/form-data` and not the other. `collectionFormat` `csv` joins values with commas and `multi` repeats the name. |
 | `definitions` and `#/definitions/...` references | Schemas, inlined as for OpenAPI 3. |
@@ -721,7 +770,7 @@ mutation CreateIssue($input: IssueCreateInput!) {
 
 What cannot be sent is not guessed. Each case is reported by `validate` as a warning:
 
-- **`collectionFormat` `ssv`, `tsv` or `pipes`**: an optional parameter is left out of the tool; an operation that requires it is skipped (`unsupported-parameter-style`).
+- **`collectionFormat` `ssv`, `tsv` or `pipes` in a path or a header**: an optional parameter is left out of the tool; an operation that requires it is skipped (`unsupported-parameter-style`).
 - **A form field with one of those formats, or a list of lists**: left out when it is optional (`ignored-request-body`); an operation that requires it is skipped (`unsupported-construct`).
 - **A file (`type: file`) when `consumes` has no `multipart/form-data`**: left out when it is optional; an operation that requires it is skipped.
 - **XML and other non-JSON bodies** (an `in: body` parameter, and `consumes` without a JSON type): an optional body is left out; an operation that requires it is skipped.
@@ -1283,8 +1332,8 @@ Rules:
 
 - **Read operations only.** GET, HEAD and OPTIONS. No flag enables a write; that needs a configuration file with `allowWrite: true`.
 - **The cache.** One directory per URL under `$XDG_CACHE_HOME/instant-mcp` or `~/.cache/instant-mcp` (Linux), `~/Library/Caches/instant-mcp` (macOS), or `%LOCALAPPDATA%\instant-mcp\Cache` (Windows); `INSTANT_MCP_CACHE_DIR` overrides it. An entry holds the description, a record of its URL and SHA-256, and the last generated `instant-mcp.yaml`. After the first start no network request is made at startup. A cached description whose hash no longer matches the record stops startup. Cached descriptions are never rewritten: `--refresh` saves the new one under a name that carries its hash, a configuration from `--print-config` refers to its own copy outside the cache, and `refresh --write` refuses a configuration whose `api.openapi` is a cached description. No credential value is written there.
-- **Which scheme.** The credential is sent with the scheme the exposed operations take, by their own `security` or the document's, not the first one the document declares. Two schemes that put the same thing on the wire (a bearer token and OAuth) count as one. HTTP Basic is used only when the operations share no other credential, and a key in the query only when none of them takes anything else. If the exposed operations need different credentials, the server does not start.
-- **The credential.** When the description declares a bearer token, OAuth, or an API key in a header or the query, the value is read from the variable above. A key in the query is sent in the URL, and the log says so at startup. For HTTP Basic that value is the password, and the username is read from `INSTANT_MCP_USERNAME` or the variable `--username-env` names; both have to be set. An API that takes no password needs a configuration file, with `emptyPassword: true`. If the exposed operations require it (their `security`, or the document's, has no alternative that needs no credential) and the variable is not set, the server does not start. If it is only offered, it is sent when the variable is set. `--token-env` given explicitly always sends the variable, as a bearer token when the description has no usable scheme.
+- **Which scheme.** The credential is sent with the scheme the exposed operations take, by their own `security` or the document's, not the first one the document declares. Two schemes that put the same thing on the wire (a bearer token and OAuth) count as one. HTTP Basic is used only when the operations share no other credential, a key in the query only when none of them takes one in a header, and a cookie only when none of them takes anything else. If the exposed operations need different credentials, the server does not start.
+- **The credential.** When the description declares a bearer token, OAuth, or an API key in a header, the query or a cookie, the value is read from the variable above. A key in the query is sent in the URL, and the log says so at startup. For HTTP Basic that value is the password, and the username is read from `INSTANT_MCP_USERNAME` or the variable `--username-env` names; both have to be set. An API that takes no password needs a configuration file, with `emptyPassword: true`. If the exposed operations require it (their `security`, or the document's, has no alternative that needs no credential) and the variable is not set, the server does not start. If it is only offered, it is sent when the variable is set. `--token-env` given explicitly always sends the variable, as a bearer token when the description has no usable scheme.
 - **The base URL.** If it comes from the description's `servers` and is on another origin than the URL given, and a credential would be sent, the server does not start until `--base-url` names it. `--print-config` still prints the configuration, and says on stderr where the credential would go.
 - **stdio only.** `--transport http`, `--host` and `--port` are refused; `server.auth` exists only in a configuration file.
 - The [environment-variable overrides](#environment-variable-overrides) apply as they do to a file. The base-URL rule above is applied to the URL after `INSTANT_MCP_BASE_URL`: an override is yours, like `--base-url`, so it is accepted, and the log says so when it points to another origin.

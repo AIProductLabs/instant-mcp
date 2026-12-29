@@ -18,14 +18,24 @@ export const READ_METHODS: ReadonlySet<HttpMethod> = new Set<HttpMethod>([
   "OPTIONS",
 ]);
 
-export type ParameterLocation = "path" | "query" | "header";
+export type ParameterLocation = "path" | "query" | "header" | "cookie";
 
 /**
- * Serialization styles the executor supports. Path and header parameters use
- * `simple`; query parameters use `form`. Other OpenAPI styles are dropped
+ * Serialization styles the executor supports: `simple`, `label` and `matrix`
+ * in a path, `simple` in a header, `form` in a cookie, and the others in a
+ * query. `tabDelimited` is not an OpenAPI style: it is `collectionFormat: tsv`
+ * of Swagger 2.0. A combination the specification gives no form to is dropped
  * during normalization with an `unsupported-parameter-style` warning.
  */
-export type ParameterStyle = "simple" | "form";
+export type ParameterStyle =
+  | "simple"
+  | "label"
+  | "matrix"
+  | "form"
+  | "spaceDelimited"
+  | "pipeDelimited"
+  | "tabDelimited"
+  | "deepObject";
 
 export interface NormalizedParameter {
   readonly name: string;
@@ -33,10 +43,15 @@ export interface NormalizedParameter {
   readonly required: boolean;
   readonly description?: string;
   readonly deprecated?: boolean;
-  /** Defaults per OpenAPI: `form` for query, `simple` for path and header. */
+  /** Defaults per OpenAPI: `form` for query and cookie, `simple` for path and header. */
   readonly style: ParameterStyle;
-  /** Defaults per OpenAPI: true for `form`, false otherwise. */
+  /** Defaults per OpenAPI: true for `form`, false otherwise. Always true for `deepObject`. */
   readonly explode: boolean;
+  /**
+   * The JSON media type of a parameter described with `content`: the value is
+   * sent as JSON text. When present, `style` and `explode` are not used.
+   */
+  readonly content?: string;
   /** Self-contained JSON Schema: every local `$ref` is inlined. */
   readonly schema: JsonSchema;
 }

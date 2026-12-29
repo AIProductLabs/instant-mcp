@@ -1,5 +1,5 @@
-// When two query parameter names are the same one to a server. Used to keep
-// an agent from naming the parameter that carries a credential.
+// When two names of a query parameter, or of a cookie, are the same one to a
+// server. Used to keep an agent from naming the one that carries a credential.
 
 /**
  * A name as the loosest server reads it. Some frameworks ignore case; PHP
@@ -15,6 +15,14 @@ function loosest(name: string): string {
 /** Whether a server could read the two (decoded) names as one parameter. */
 export function sameQueryName(a: string, b: string): boolean {
   return loosest(a) === loosest(b);
+}
+
+/**
+ * Whether a server could read the two as one cookie. PHP reads a cookie's name
+ * as it reads a query parameter's, percent-decoding included.
+ */
+export function sameCookieName(a: string, b: string): boolean {
+  return sameQueryName(queryPairName(a), queryPairName(b));
 }
 
 /** The name in one `name=value` of a query string, decoded. */

@@ -261,28 +261,33 @@ describe("normalizeOpenApiDocument: operations", () => {
       "invalid-operation",
     ],
     [
-      "cookie param",
+      "invalid cookie name",
       {
         "/a": {
           get: op("a", {
-            parameters: [{ name: "c", in: "cookie", schema: {} }],
+            parameters: [{ name: "c;d", in: "cookie", schema: {} }],
           }),
         },
       },
-      "unsupported-construct",
+      "invalid-operation",
     ],
     [
-      "content param",
+      "param with both schema and content",
       {
         "/a": {
           get: op("a", {
             parameters: [
-              { name: "c", in: "query", content: { "application/json": {} } },
+              {
+                name: "c",
+                in: "query",
+                schema: {},
+                content: { "application/json": {} },
+              },
             ],
           }),
         },
       },
-      "unsupported-construct",
+      "invalid-operation",
     ],
     [
       "param without schema",
@@ -1140,7 +1145,7 @@ describe("normalizeOpenApiDocument: review fixes", () => {
         "/a": {
           get: op("same"),
           post: op("same", {
-            parameters: [{ name: "c", in: "cookie", schema: {} }],
+            parameters: [{ name: "c", in: "nowhere", schema: {} }],
           }),
         },
       }),
@@ -1148,7 +1153,7 @@ describe("normalizeOpenApiDocument: review fixes", () => {
     expect(api.operations).toEqual([]);
     expect(api.warnings.map((w) => w.code).sort()).toEqual([
       "duplicate-operation-id",
-      "unsupported-construct",
+      "invalid-operation",
     ]);
   });
 
@@ -1239,34 +1244,193 @@ describe("normalizeOpenApiDocument: parameter style and explode", () => {
     ]);
   });
 
-  it.each(["deepObject", "spaceDelimited", "pipeDelimited", "made-up"])(
-    "drops an optional query parameter with style %s and warns",
-    (style) => {
+  const list: Json = { type: "array", items: { type: "string" } };
+  const object: Json = {
+    type: "object",
+    properties: { a: { type: "string" } },
+  };
+  const text: Json = { type: "string" };
+
+  it.each<[string, string, Json, Json, boolean]>([
+    ["query", "deepObject", {}, object, true],
+    ["query", "deepObject", { explode: true }, object, true],
+    ["query", "spaceDelimited", {}, list, false],
+    ["query", "pipeDelimited", { explode: false }, list, false],
+    ["query", "pipeDelimited", {}, object, false],
+    ["query", "pipeDelimited", {}, {}, false],
+    ["cookie", "form", {}, text, true],
+    ["cookie", "form", { explode: false }, list, false],
+  ])(
+    "reads a %s parameter with style %s, %j",
+    (where, style, more, schema, explode) => {
       const api = normalizeOpenApiDocument(
         withParams([
           idParam,
-          { name: "filter", in: "query", style, schema: { type: "object" } },
+          { name: "p", in: where, style, schema, ...(more as object) },
         ]),
       );
-      expect(api.operations[0]?.parameters.map((p) => p.name)).toEqual(["id"]);
-      expect(api.warnings).toEqual([
-        expect.objectContaining({
-          code: "unsupported-parameter-style",
-          operation: "GET /items/{id}",
-        }),
-      ]);
+      expect(api.warnings).toEqual([]);
+      expect(api.operations[0]?.parameters[1]).toEqual({
+        name: "p",
+        in: where,
+        required: false,
+        style,
+        explode,
+        schema,
+      });
     },
   );
 
-  it("skips the operation when a required parameter has an unsupported style", () => {
+  it.each(["label", "matrix"])(
+    "reads a path parameter with style %s",
+    (style) => {
+      const api = normalizeOpenApiDocument(
+        withParams([{ ...(idParam as object), style }]),
+      );
+      expect(api.warnings).toEqual([]);
+      expect(api.operations[0]?.parameters[0]).toMatchObject({
+        style,
+        explode: false,
+      });
+    },
+  );
+
+  it.each<[string, string, Json]>([
+    [
+      "query",
+      'only "form", "spaceDelimited"',
+      { style: "made-up", schema: list },
+    ],
+    ["query", "uses style", { style: "matrix", schema: list }],
+    // The name the conversion from Swagger 2.0 uses is not one of OpenAPI's.
+    ["query", "uses style", { style: "tabDelimited", schema: list }],
+    ["header", 'only "simple" is', { style: "form", schema: list }],
+    ["cookie", 'only "form" is', { style: "simple", schema: text }],
+    [
+      "query",
+      "not defined",
+      { style: "deepObject", explode: false, schema: object },
+    ],
+    ["query", "an object of plain", { style: "deepObject", schema: list }],
+    ["query", "an object of plain", { style: "deepObject", schema: text }],
+    [
+      "query",
+      "an object of plain",
+      {
+        style: "deepObject",
+        schema: { type: "object", properties: { a: list } },
+      },
+    ],
+    [
+      "query",
+      "not defined",
+      { style: "pipeDelimited", explode: true, schema: list },
+    ],
+    ["query", "a list or an object", { style: "spaceDelimited", schema: text }],
+    [
+      "query",
+      "a list or an object",
+      { style: "spaceDelimited", schema: { type: "array", items: list } },
+    ],
+    ["cookie", "no defined form in a cookie", { schema: list }],
+    ["cookie", "no defined form in a cookie", { schema: object }],
+    [
+      "cookie",
+      "no defined form",
+      { explode: false, schema: { type: "array", items: object } },
+    ],
+    ["query", "only JSON", { content: { "text/plain": { schema: text } } }],
+    ["query", "exactly one media type", { content: {} }],
+    [
+      "query",
+      "exactly one media type",
+      { content: { "application/json": {}, "text/plain": {} } },
+    ],
+  ])(
+    "leaves out an optional %s parameter: %s, and skips an operation that requires it",
+    (where, reason, more) => {
+      const read = (required: boolean) =>
+        normalizeOpenApiDocument(
+          withParams([
+            idParam,
+            { name: "p", in: where, required, ...(more as object) },
+          ]),
+        );
+      const left = read(false);
+      expect(left.operations[0]?.parameters.map((p) => p.name)).toEqual(["id"]);
+      const skipped = read(true);
+      expect(skipped.operations).toEqual([]);
+      for (const { warnings } of [left, skipped]) {
+        expect(warnings).toEqual([
+          expect.objectContaining({
+            code: "unsupported-parameter-style",
+            operation: "GET /items/{id}",
+          }),
+        ]);
+        expect(warnings[0]?.message).toContain(reason);
+      }
+    },
+  );
+
+  it("offers only the kinds of value a style defines, and says so", () => {
     const api = normalizeOpenApiDocument(
-      withParams([{ ...(idParam as object), style: "matrix" }]),
+      withParams([
+        idParam,
+        {
+          name: "created",
+          in: "query",
+          style: "deepObject",
+          schema: { anyOf: [object, { type: "integer" }] },
+        },
+      ]),
     );
-    expect(api.operations).toEqual([]);
+    expect(api.operations[0]?.parameters[1]?.schema).toEqual({
+      anyOf: [object],
+    });
     expect(api.warnings).toEqual([
       expect.objectContaining({ code: "unsupported-parameter-style" }),
     ]);
+    expect(api.warnings[0]?.message).toContain("offered without");
   });
+
+  it.each([
+    "application/json",
+    "application/json; charset=utf-8",
+    "application/vnd.api+json",
+  ])("reads a parameter described with content %s", (type) => {
+    const api = normalizeOpenApiDocument(
+      withParams([
+        idParam,
+        {
+          name: "filter",
+          in: "query",
+          content: { [type]: { schema: object } },
+        },
+        { name: "any", in: "query", content: { [type]: {} } },
+      ]),
+    );
+    expect(api.warnings).toEqual([]);
+    expect(api.operations[0]?.parameters.slice(1)).toMatchObject([
+      { name: "filter", content: type, schema: object },
+      { name: "any", content: type, schema: {} },
+    ]);
+  });
+
+  it.each(["a/b", "a..b", "a b"])(
+    "skips an operation whose matrix parameter is named %s",
+    (name) => {
+      const api = normalizeOpenApiDocument(
+        doc({
+          [`/items/{${name}}`]: {
+            get: op("a", {
+              parameters: [{ ...(pathParam(name) as object), style: "matrix" }],
+            }),
+          },
+        }),
+      );
+      expect(api.operations).toEqual([]);
+    },
+  );
 
   it.each([
     ["style", 5],

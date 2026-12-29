@@ -1,5 +1,7 @@
 import {
   BASIC_CREDENTIALS,
+  COOKIE_CREDENTIALS,
+  cookieValueProblem,
   DEFAULT_TIMEOUT_MS,
   OAUTH_CLIENT_CREDENTIALS,
   PERSON_CREDENTIALS,
@@ -43,12 +45,25 @@ function appliedFor(
       return { headers: { [ref.header.toLowerCase()]: value } };
     case QUERY_CREDENTIALS:
       return { headers: {}, query: { [ref.parameter]: value } };
+    case COOKIE_CREDENTIALS:
+      return { headers: {}, cookies: { [ref.cookie]: value } };
   }
 }
 
 /**
- * A `bearer`, `header` or `query` credential: one value, read from an environment
- * variable on every call and sent the same way for every caller. It has no
+ * True for a value that would be sent as something else. It is read again
+ * for every call, so the check at startup is not enough: a ";" in a cookie
+ * starts another one.
+ */
+function cannotBeSent(ref: ValueCredentialsRef, value: string): boolean {
+  return (
+    ref.type === COOKIE_CREDENTIALS && cookieValueProblem(value) !== undefined
+  );
+}
+
+/**
+ * A `bearer`, `header`, `query` or `cookie` credential: one value, read from
+ * an environment variable on every call and sent the same way for every caller. It has no
  * `invalidate`: a value the upstream refuses stays refused until the
  * operator changes it.
  */
@@ -71,6 +86,12 @@ export class EnvCredentialProvider implements CredentialProvider {
     const value = this.#value();
     if (value === undefined)
       return Promise.resolve({ unavailable: "env-unset", env: this.ref.env });
+    if (cannotBeSent(this.ref, value))
+      return Promise.resolve({
+        unavailable: "env-invalid",
+        env: this.ref.env,
+        place: "cookie",
+      });
     return Promise.resolve(appliedFor(this.ref, value));
   }
 
@@ -94,7 +115,7 @@ export interface KeychainCredentialOptions {
 }
 
 /**
- * A `bearer`, `header` or `query` credential whose value is an entry in the
+ * A `bearer`, `header`, `query` or `cookie` credential whose value is an entry in the
  * operating system's keychain. It is read when a call needs it and kept in
  * memory for a short time, since a read starts the keychain's own tool. A
  * 401 from the upstream reads it again at once: when the entry was changed,
@@ -159,8 +180,11 @@ export class KeychainCredentialProvider implements CredentialProvider {
         return { unavailable: "not-obtained" };
       }
     }
-    return value === undefined
-      ? { unavailable: "keychain-missing", keychain: this.ref.keychain }
+    const { keychain } = this.ref;
+    if (value === undefined)
+      return { unavailable: "keychain-missing", keychain };
+    return cannotBeSent(this.ref, value)
+      ? { unavailable: "keychain-invalid", keychain, place: "cookie" }
       : appliedFor(this.ref, value);
   }
 

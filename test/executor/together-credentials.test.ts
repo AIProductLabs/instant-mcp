@@ -23,11 +23,15 @@ import {
 
 const FIRST = "first-275/a+b=c";
 const SECOND = "second-275 'd'&e";
-const ENV = { A: FIRST, B: SECOND };
+/** The second one where it is a cookie, which cannot carry a space. */
+const TASTY = "second-275-'d'&e%3Df";
+const ENV = { A: FIRST, B: SECOND, C: TASTY };
 
 const bearer = { type: "bearer", env: "A" } as const;
 const header = (name: string, env: string) =>
   ({ type: "header", header: name, env }) as const;
+const cookie = (name: string, env: string) =>
+  ({ type: "cookie", cookie: name, env }) as const;
 const query = (parameter: string, env: string) =>
   ({ type: "query", parameter, env }) as const;
 
@@ -37,6 +41,9 @@ const PAIRS: [string, ValueCredentialsRef[]][] = [
   ["a bearer token and a query parameter", [bearer, query("key", "B")]],
   ["a header and a query parameter", [header("X-Id", "A"), query("key", "B")]],
   ["two query parameters", [query("app_id", "A"), query("app_key", "B")]],
+  ["a bearer token and a cookie", [bearer, cookie("sid", "C")]],
+  ["two cookies", [cookie("app_id", "A"), cookie("sid", "C")]],
+  ["a query parameter and a cookie", [query("key", "A"), cookie("sid", "C")]],
 ];
 
 const servers: TestServer[] = [];
@@ -85,11 +92,16 @@ function carried(
     return new URL(request?.url ?? "", "http://x").searchParams.getAll(
       ref.parameter,
     );
+  if (ref.type === "cookie")
+    return request?.headers.cookie
+      ?.split("; ")
+      .find((pair) => pair.startsWith(`${ref.cookie}=`));
   const name = ref.type === "bearer" ? "authorization" : ref.header;
   return request?.headers[name.toLowerCase()];
 }
 function expected(ref: ValueCredentialsRef): unknown {
-  const value = ref.env === "A" ? FIRST : SECOND;
+  const value = ENV[ref.env as keyof typeof ENV];
+  if (ref.type === "cookie") return `${ref.cookie}=${value}`;
   return ref.type === "query"
     ? [value]
     : ref.type === "bearer"
@@ -98,7 +110,7 @@ function expected(ref: ValueCredentialsRef): unknown {
 }
 
 function expectNoSecret(seen: string) {
-  for (const value of [FIRST, SECOND])
+  for (const value of [FIRST, SECOND, TASTY])
     for (const form of [value, encodeURIComponent(value), value.slice(0, 9)])
       expect(seen).not.toContain(form);
 }
@@ -111,7 +123,10 @@ describe.each(PAIRS)("%s", (_name, all) => {
         JSON.stringify({
           url: req.url,
           headers: req.headers,
-          plain: [FIRST, SECOND],
+          plain: all.map((ref) => ENV[ref.env as keyof typeof ENV]),
+          decoded: all.map((ref) =>
+            decodeURIComponent(ENV[ref.env as keyof typeof ENV]),
+          ),
         }),
       );
     });
@@ -152,7 +167,9 @@ describe.each(PAIRS)("%s", (_name, all) => {
     const s = await server((_req, res) => res.end("ok"));
     const { result, seen } = await setup(s.origin, all, { A: FIRST })();
     expect(result.errorCode).toBe("credential-unavailable");
-    expect(result.body).toContain("environment variable B is unset");
+    expect(result.body).toContain(
+      `environment variable ${all[1]?.env ?? ""} is unset`,
+    );
     expect(s.requests).toHaveLength(0);
     expectNoSecret(seen);
   });

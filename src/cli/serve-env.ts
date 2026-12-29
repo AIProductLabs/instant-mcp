@@ -24,6 +24,7 @@ import {
   type ServerSettings,
   OAUTH_CLIENT_CREDENTIALS,
   PERSON_CREDENTIALS,
+  COOKIE_CREDENTIALS,
   QUERY_CREDENTIALS,
   TOGETHER_CREDENTIALS,
   UPSTREAM_AUTH,
@@ -594,12 +595,15 @@ function how(
     | { readonly type: "bearer" }
     | { readonly type: "header"; readonly header: string }
     | { readonly type: typeof BASIC_CREDENTIALS }
-    | { readonly type: typeof QUERY_CREDENTIALS; readonly parameter: string },
+    | { readonly type: typeof QUERY_CREDENTIALS; readonly parameter: string }
+    | { readonly type: typeof COOKIE_CREDENTIALS; readonly cookie: string },
 ): string {
   if (credential.type === BASIC_CREDENTIALS)
     return "a username and password (HTTP Basic)";
   if (credential.type === QUERY_CREDENTIALS)
     return `the ${credential.parameter} query parameter`;
+  if (credential.type === COOKIE_CREDENTIALS)
+    return `the ${credential.cookie} cookie`;
   return credential.type === "bearer"
     ? "a bearer token"
     : `the ${credential.header.toLowerCase()} header`;

@@ -8,7 +8,11 @@ import type {
   NormalizedParameter,
   NormalizedRequestBody,
 } from "../openapi/index.js";
-import { queryPairName, sameQueryName } from "../openapi/query-name.js";
+import {
+  queryPairName,
+  sameCookieName,
+  sameQueryName,
+} from "../openapi/query-name.js";
 import { quote } from "../openapi/sanitize.js";
 import { ArgumentError } from "./argument-error.js";
 import type { ToolArguments } from "./arguments.js";
@@ -27,7 +31,7 @@ export class OriginPinError extends Error {
 export interface PreparedRequest {
   readonly method: HttpMethod;
   readonly url: URL;
-  /** Lower-case header names from header parameters. */
+  /** Lower-case header names from header parameters, and `cookie`. */
   readonly headers: Record<string, string>;
   readonly body?: Uint8Array;
   /** The media type of `body`; present when there is one. */
@@ -126,6 +130,11 @@ function decodedPathForm(raw: string): string {
  * their percent-encoded forms.
  */
 function checkPathPiece(param: NormalizedParameter, raw: string): string {
+  checkPathText(param, raw);
+  return encode(param, raw);
+}
+
+function checkPathText(param: NormalizedParameter, raw: string): void {
   const decoded = decodedPathForm(raw);
   if (
     decoded.includes("/") ||
@@ -138,11 +147,135 @@ function checkPathPiece(param: NormalizedParameter, raw: string): string {
       `${label(param)} must not contain "/", "\\", "..", their percent-encoded forms, or control characters`,
     );
   }
-  return encode(param, raw);
 }
 
-function serializePath(param: NormalizedParameter, value: unknown): string {
+type Parts = ReturnType<typeof parts>;
+
+/** Refuses an empty list or object, for a style that has no form for one. */
+function checkNotEmpty(param: NormalizedParameter, p: Parts): void {
+  if (
+    (p.kind === "array" && p.items.length === 0) ||
+    (p.kind === "object" && p.entries.length === 0)
+  )
+    throw new ArgumentError(
+      `${label(param)} must not be an empty list or object`,
+    );
+}
+
+/** Refuses a separator inside a value, where the API would read two values. */
+function checkSeparator(
+  param: NormalizedParameter,
+  pieces: readonly string[],
+  separator: string,
+): void {
+  if (pieces.some((piece) => piece.includes(separator)))
+    throw new ArgumentError(
+      `${label(param)} is sent as values separated by ${JSON.stringify(separator)}, so none of them may contain it`,
+    );
+}
+
+/** Refuses an object key that a server would not read as a name. */
+function checkKeys(
+  param: NormalizedParameter,
+  keys: readonly string[],
+  unsafe?: RegExp,
+): void {
+  const bad = keys.find((key) => key === "" || unsafe?.test(key) === true);
+  if (bad !== undefined)
+    throw new ArgumentError(
+      `${label(param)} has the key ${quote(bad)}, which is empty or has a character that cannot be sent in a key`,
+    );
+}
+
+/** The value of a parameter described with `content`: JSON text. */
+function jsonText(param: NormalizedParameter, value: unknown): string {
+  const text = JSON.stringify(value) as string | undefined;
+  if (text === undefined)
+    throw new ArgumentError(`${label(param)} has no JSON form`);
+  return text;
+}
+
+/**
+ * The `label` style (RFC 6570, `{.name}`): `.a,b`, or `.a.b` exploded. "." is
+ * not percent-encoded, so an exploded value must not contain one.
+ */
+function serializeLabel(param: NormalizedParameter, p: Parts): string {
+  checkNotEmpty(param, p);
+  let pieces: string[];
+  if (p.kind === "scalar") pieces = [p.value];
+  else {
+    pieces = p.kind === "array" ? p.items : p.entries.flat();
+    if (param.explode) checkSeparator(param, pieces, ".");
+  }
+  if (p.kind === "object" && param.explode) {
+    checkKeys(
+      param,
+      p.entries.map(([k]) => k),
+    );
+    pieces = p.entries.map(([k, v]) => `${k}=${v}`);
+  }
+  // The "." in front counts: with it, "." or "" makes a dot segment.
+  checkPathText(
+    param,
+    `.${pieces.join(p.kind !== "scalar" && param.explode ? "." : ",")}`,
+  );
+  const enc = (raw: string) => checkPathPiece(param, raw);
+  if (p.kind === "scalar") return `.${enc(p.value)}`;
+  if (p.kind === "array")
+    return `.${p.items.map(enc).join(param.explode ? "." : ",")}`;
+  return param.explode
+    ? `.${p.entries.map(([k, v]) => `${enc(k)}=${enc(v)}`).join(".")}`
+    : `.${p.entries.map(([k, v]) => `${enc(k)},${enc(v)}`).join(",")}`;
+}
+
+/**
+ * The `matrix` style (RFC 6570, `{;name}`): `;name=a,b`, or `;name=a;name=b`
+ * exploded, or `;key=value` for each key of an exploded object. Those keys
+ * are names, so none may be that of another parameter of the path.
+ */
+function serializeMatrix(
+  param: NormalizedParameter,
+  p: Parts,
+  others: readonly string[],
+): string {
+  checkNotEmpty(param, p);
+  const enc = (raw: string) => checkPathPiece(param, raw);
+  // RFC 6570: a name without "=" when its value is empty.
+  const pair = (name: string, value: string) =>
+    value === "" ? `;${name}` : `;${name}=${value}`;
+  const name = enc(param.name);
+  if (p.kind === "scalar") return pair(name, enc(p.value));
+  if (p.kind === "array")
+    return param.explode
+      ? p.items.map((item) => pair(name, enc(item))).join("")
+      : pair(name, p.items.map(enc).join(","));
+  if (!param.explode)
+    return pair(
+      name,
+      p.entries.map(([k, v]) => `${enc(k)},${enc(v)}`).join(","),
+    );
+  const keys = p.entries.map(([k]) => k);
+  checkKeys(param, keys);
+  const taken = others.find((other) =>
+    keys.some((key) => sameQueryName(key, other)),
+  );
+  if (taken !== undefined)
+    throw new ArgumentError(
+      `${label(param)} must not set ${quote(taken)}, which is another parameter`,
+    );
+  return p.entries.map(([k, v]) => pair(enc(k), enc(v))).join("");
+}
+
+function serializePath(
+  param: NormalizedParameter,
+  value: unknown,
+  others: readonly string[],
+): string {
+  if (param.content !== undefined)
+    return checkPathPiece(param, jsonText(param, value));
   const p = parts(param, value);
+  if (param.style === "label") return serializeLabel(param, p);
+  if (param.style === "matrix") return serializeMatrix(param, p, others);
   const enc = (raw: string) => checkPathPiece(param, raw);
   let out: string;
   if (p.kind === "scalar") out = enc(p.value);
@@ -157,13 +290,42 @@ function serializePath(param: NormalizedParameter, value: unknown): string {
   return out;
 }
 
+/** What stands between two values in the styles that join them. */
+const SEPARATORS: Partial<Record<NormalizedParameter["style"], string>> = {
+  spaceDelimited: " ",
+  pipeDelimited: "|",
+  tabDelimited: "\t",
+};
+
 function serializeQuery(
   param: NormalizedParameter,
   value: unknown,
 ): [string, string][] {
-  const p = parts(param, value);
   const name = encode(param, param.name);
   const enc = (raw: string) => encode(param, raw);
+  if (param.content !== undefined) return [[name, enc(jsonText(param, value))]];
+  const p = parts(param, value);
+  const separator = SEPARATORS[param.style];
+  if (separator !== undefined) {
+    if (p.kind === "scalar")
+      throw new ArgumentError(`${label(param)} must be a list or an object`);
+    checkNotEmpty(param, p);
+    // Sent encoded, the separator looks the same as one inside a value.
+    const pieces = p.kind === "array" ? p.items : p.entries.flat();
+    checkSeparator(param, pieces, separator);
+    return [[name, enc(pieces.join(separator))]];
+  }
+  if (param.style === "deepObject") {
+    if (p.kind !== "object")
+      throw new ArgumentError(`${label(param)} must be an object`);
+    checkNotEmpty(param, p);
+    checkKeys(
+      param,
+      p.entries.map(([k]) => k),
+      /[[\]]/,
+    );
+    return p.entries.map(([k, v]) => [enc(`${param.name}[${k}]`), enc(v)]);
+  }
   if (p.kind === "scalar") return [[name, enc(p.value)]];
   if (p.kind === "array") {
     return param.explode
@@ -178,7 +340,30 @@ function serializeQuery(
 // Visible ASCII plus space and tab; no CR/LF or other control characters.
 const HEADER_VALUE = /^[\t\x20-\x7e]*$/;
 
+/** One `name=value` of the `Cookie` header, the value percent-encoded. */
+function serializeCookie(param: NormalizedParameter, value: unknown): string {
+  const enc = (raw: string) => encode(param, raw);
+  const pair = (text: string) => `${param.name}=${text}`;
+  if (param.content !== undefined) return pair(enc(jsonText(param, value)));
+  const p = parts(param, value);
+  if (p.kind === "scalar") return pair(enc(p.value));
+  // Exploded, each value would be a cookie of its own.
+  if (param.explode)
+    throw new ArgumentError(
+      `${label(param)} must not be a list or an object, which has no defined form in it`,
+    );
+  checkNotEmpty(param, p);
+  const pieces = p.kind === "array" ? p.items : p.entries.flat();
+  return pair(pieces.map(enc).join(","));
+}
+
 function serializeHeader(param: NormalizedParameter, value: unknown): string {
+  // JSON can write every character outside ASCII as an escape.
+  if (param.content !== undefined)
+    return jsonText(param, value).replace(
+      /[\u007f-\uffff]/g,
+      (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, "0")}`,
+    );
   const p = parts(param, value);
   const out =
     p.kind === "scalar"
@@ -222,11 +407,12 @@ export function isWithinBase(url: URL, base: URL): boolean {
 /**
  * Build the upstream request from the configured base URL and the operation's
  * path template. Arguments only fill template variables, query pairs, header
- * values, and the body; the result is checked to still be on the
+ * and cookie values, and the body; the result is checked to still be on the
  * configured origin and base path.
  *
  * `credentialParameters` are the query parameters that carry credentials.
  * No argument may set one, also not through the keys of an object parameter.
+ * `credentialCookies` are the cookies that do; no argument may set one either.
  */
 export function buildRequest(
   baseUrl: string,
@@ -234,19 +420,26 @@ export function buildRequest(
   args: ToolArguments,
   limits: Pick<HttpSettings, "maxUploadBytes"> = {},
   credentialParameters: readonly string[] = [],
+  credentialCookies: readonly string[] = [],
 ): PreparedRequest {
   const base = new URL(baseUrl);
   const byLocation = (loc: NormalizedParameter["in"]) =>
     operation.parameters.filter((p) => p.in === loc);
-  const valueOf = (p: NormalizedParameter): unknown => args[p.in]?.[p.name];
+  // Undefined when there is nothing to send. Null is a value only in JSON.
+  const valueOf = (p: NormalizedParameter): unknown => {
+    const value = args[p.in]?.[p.name];
+    return value === null && p.content === undefined ? undefined : value;
+  };
 
   const pathValues = new Map<string, string>();
-  for (const p of byLocation("path")) {
+  const inPath = byLocation("path");
+  for (const p of inPath) {
     const value = valueOf(p);
-    if (value === undefined || value === null) {
-      throw new ArgumentError(`${label(p)} is required`);
-    }
-    pathValues.set(p.name, serializePath(p, value));
+    if (value === undefined) throw new ArgumentError(`${label(p)} is required`);
+    const others = inPath.flatMap((o) =>
+      o !== p && o.style === "matrix" ? [o.name] : [],
+    );
+    pathValues.set(p.name, serializePath(p, value, others));
   }
   const expanded = operation.pathTemplate.replace(
     TEMPLATE_PARAM,
@@ -262,9 +455,12 @@ export function buildRequest(
 
   const { described } = operation;
   const pairs: [string, string][] = [];
+  const inQuery = byLocation("query");
+  const names =
+    described?.query.map(({ name }) => name) ?? inQuery.map((p) => p.name);
   const addArgument = (p: NormalizedParameter): void => {
     const value = valueOf(p);
-    if (value === undefined || value === null) return;
+    if (value === undefined) return;
     const added = serializeQuery(p, value);
     const secret = credentialParameters.find((name) =>
       added.some(([k]) => sameQueryName(queryPairName(k), name)),
@@ -273,21 +469,29 @@ export function buildRequest(
       throw new ArgumentError(
         `${label(p)} must not set ${quote(secret)}, which carries the credential`,
       );
-    // The keys of an object are sent as names of their own. In a call
-    // described by hand one of them must not set what the operator wrote.
+    // The keys of an object are sent as names of their own. None of them may
+    // set another parameter, or what the operator wrote in a call described
+    // by hand. Those of deepObject start with the parameter's own name, so
+    // only the whole name can be another's, such as one named "filter[id]".
     const own = encode(p, p.name);
-    const taken = described?.query.find(({ name }) =>
-      added.some(([k]) => k !== own && sameQueryName(queryPairName(k), name)),
+    const same =
+      p.style === "deepObject"
+        ? (a: string, b: string) => a.toLowerCase() === b.toLowerCase()
+        : sameQueryName;
+    const taken = names.find(
+      (name) =>
+        name !== p.name &&
+        added.some(([k]) => k !== own && same(queryPairName(k), name)),
     );
     if (taken !== undefined)
       throw new ArgumentError(
-        `${label(p)} must not set ${quote(taken.name)}, which is another parameter`,
+        `${label(p)} must not set ${quote(taken)}, which is another parameter`,
       );
     pairs.push(...added);
   };
-  if (described === undefined) byLocation("query").forEach(addArgument);
+  if (described === undefined) inQuery.forEach(addArgument);
   else {
-    const byName = new Map(byLocation("query").map((p) => [p.name, p]));
+    const byName = new Map(inQuery.map((p) => [p.name, p]));
     for (const { name, value } of described.query) {
       const p = byName.get(name);
       if (value !== undefined)
@@ -300,9 +504,20 @@ export function buildRequest(
   const headers = emptyRecord<string>();
   for (const p of byLocation("header")) {
     const value = valueOf(p);
-    if (value === undefined || value === null) continue;
+    if (value === undefined) continue;
     setOwn(headers, p.name.toLowerCase(), serializeHeader(p, value));
   }
+  const cookies: string[] = [];
+  for (const p of byLocation("cookie")) {
+    const value = valueOf(p);
+    if (value === undefined) continue;
+    if (credentialCookies.some((name) => sameCookieName(name, p.name)))
+      throw new ArgumentError(
+        `${label(p)} must not be set: it is the cookie that carries the credential`,
+      );
+    cookies.push(serializeCookie(p, value));
+  }
+  if (cookies.length > 0) setOwn(headers, "cookie", cookies.join("; "));
   for (const [name, value] of described?.headers ?? [])
     setOwn(headers, name, value);
 
