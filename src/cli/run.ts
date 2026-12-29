@@ -91,7 +91,8 @@ import { exists, fetchCommand, refreshCommand } from "./fetch.js";
 import {
   DEFAULT_IMPORT_FILE,
   IMPORT_FORMATS,
-  importPostmanCommand,
+  importCommand,
+  isImportFormat,
 } from "./import.js";
 import { MANAGER_TOOL_NAMES } from "../manage/index.js";
 import { DEFAULT_USERNAME_ENV, initCommand } from "./init.js";
@@ -204,6 +205,8 @@ export interface CliDeps {
    * Default: a hidden prompt on a terminal, otherwise all of standard input.
    */
   readonly readSecret?: (prompt: string) => Promise<string | undefined>;
+  /** What `import <format> -` reads. Default: standard input. */
+  readonly stdin?: AsyncIterable<Uint8Array | string>;
 }
 
 const defaultIo: CliIo = {
@@ -232,8 +235,9 @@ Commands:
   refresh          Download api.source.url again, or read an MCP server's
                    tool list, a GraphQL schema or a WSDL again, and show
                    what changed
-  import           Write an OpenAPI document from a Postman collection, with
-                   schemas guessed from its examples, for you to review
+  import           Write an OpenAPI document from a Postman collection or a
+                   curl command, with schemas guessed from its examples, for
+                   you to review
   token            Print a new random token for server.auth
   install          Add a configuration to an MCP client (Claude Desktop,
                    Claude Code, Cursor, VS Code)
@@ -719,26 +723,33 @@ Options:
 const IMPORT_HELP = `Usage: instant-mcp import postman <file> [--out <file>] [--force]
                          [--host <host>[,<host>...]] [--max-document-bytes <n>]
                          [--json]
+       instant-mcp import curl <file> [--out <file>] [--force]
+                         [--max-document-bytes <n>] [--json]
 
-Write an OpenAPI document from a Postman collection (format 2.1), once. A
-collection has no types and does not say what is required, so the schemas are
-guessed from its examples and marked x-inferred: review the file before use.
+Write an OpenAPI document from a Postman collection (format 2.1) or from one
+curl command, once. Neither has types or says what is required, so the schemas
+are guessed from the examples and marked x-inferred: review the file before
+use.
 
-Scripts are never run. auth blocks, saved variables, example values and
-example responses are not copied. A {{variable}} in a path becomes a
-parameter. The document does not say where the API is: give init the base URL.
-Prints what was left out and what to check.
+Nothing is run: no script, and not the curl command. Credentials, saved
+variables, example values and example responses are not copied. A {{variable}}
+in a path, or a $VARIABLE of a curl command, becomes a parameter. The document
+does not say where the API is: give init the base URL. Prints what was left
+out and what to check.
+
+A <file> of - is standard input. A curl command is read as bash would read it,
+and no file that it names is opened.
 
 Options:
   -o, --out <file>                Where to write it. Default: ${DEFAULT_IMPORT_FILE}.
                                   A .json file is written as JSON, anything
                                   else as YAML
       --force                     Replace the file if it exists
-      --host <host>[,<host>...]   Import only the requests to these hosts, as
-                                  the collection writes them, such as
-                                  api.example.com or {{baseUrl}}. Needed when
-                                  the requests go to more than one
-      --max-document-bytes <n>    Largest collection to read, in bytes
+      --host <host>[,<host>...]   Postman only: import only the requests to
+                                  these hosts, as the collection writes them,
+                                  such as api.example.com or {{baseUrl}}.
+                                  Needed when they go to more than one
+      --max-document-bytes <n>    Largest file to read, in bytes
                                   (default ${DEFAULT_MAX_DOCUMENT_BYTES}; at most
                                   ${MAX_DOCUMENT_BYTES_LIMIT})
       --json                      Print the result as one JSON document
@@ -1646,14 +1657,17 @@ async function runCommand(
   }
 
   if (command === "import") {
-    if (positional !== "postman")
+    if (!isImportFormat(positional))
       return usage(`<format> is required: one of ${IMPORT_FORMATS.join(", ")}`);
     const file = rest[1];
     if (file === undefined || file === "") return usage("<file> is required");
     if (values.out === "") return usage("--out must not be empty");
+    if (positional === "curl" && values.host !== undefined)
+      return usage("--host is not used with curl: a command has one host");
     const hosts = values.host?.split(",").map((host) => host.trim());
-    return importPostmanCommand(
+    return importCommand(
       {
+        format: positional,
         file,
         ...(values.out !== undefined && { out: values.out }),
         force: values.force ?? false,

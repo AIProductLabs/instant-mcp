@@ -251,6 +251,7 @@ Until 1.0 the configuration schema may still change, in a minor version and with
 | An answer that arrives as a stream (server-sent events, lines of JSON), read up to a limit | Available after 0.18.0; see [Read an answer that arrives as a stream](docs/how-to/read-a-stream.md) |
 | Google Discovery documents, for Google APIs that publish no OpenAPI description | Available after 0.10.0; see [Google Discovery documents](docs/configuration.md#google-discovery-documents) |
 | `import postman`: write an OpenAPI file from a Postman collection, to review | Available after 0.14.1; see [Import a Postman collection](docs/how-to/import-a-postman-collection.md). `--json` on it: available after 0.19.0 |
+| `import curl`: write an OpenAPI file from one curl command, to review    | Available after 0.19.0; see [Import a curl command](docs/how-to/import-a-curl-command.md) |
 | Bearer, header and username-and-password (HTTP Basic) credentials        | Available                                                               |
 | An API key in the query, for APIs that accept it nowhere else            | Available after 0.14.1; see [A key in the query](docs/configuration.md#a-key-in-the-query) |
 | Cookie parameters, every OpenAPI parameter style, and an API key in a cookie | Available after 0.17.0; see [Parameters](docs/configuration.md#parameters) |

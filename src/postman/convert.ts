@@ -741,7 +741,13 @@ function sharePaths<T extends Placed>(
  */
 export function convertCollection(
   root: JsonObject,
-  options: { readonly hosts?: readonly string[] } = {},
+  options: {
+    readonly hosts?: readonly string[];
+    /** What another format was read from, when this is not Postman's own. */
+    readonly source?: string;
+    /** What a request without a name is called in the lists. */
+    readonly unnamed?: string;
+  } = {},
 ): ConvertedCollection {
   const secrets = new Secrets(root);
   const tally: Tally = { scripts: 0, authBlocks: 0 };
@@ -808,7 +814,8 @@ export function convertCollection(
     id: string | undefined;
   }[] = [];
   for (const entry of addressed) {
-    const request = label(entry.name);
+    const request =
+      secrets.line(entry.name, 120) ?? options.unnamed ?? "(no name)";
     const skip = (code: ReasonCode, reason: string) =>
       leftOut.push({ request, code, reason });
     const { address } = entry;
@@ -901,7 +908,7 @@ export function convertCollection(
     info["description"],
   );
   const note =
-    "Imported from a Postman collection by instant-mcp. The schemas marked " +
+    `Imported from ${options.source ?? "a Postman collection"} by instant-mcp. The schemas marked ` +
     `${INFERRED} were guessed from example values: review them.`;
   return {
     document: {

@@ -1536,12 +1536,12 @@
         "scripts": {
           "type": "integer",
           "minimum": 0,
-          "description": "Scripts in the collection. None was run or copied."
+          "description": "Scripts in the collection. None was run or copied. 0 for a curl command."
         },
         "authBlocks": {
           "type": "integer",
           "minimum": 0,
-          "description": "auth blocks in the collection. None was copied."
+          "description": "auth blocks in the collection, or options of the curl command that sign in. None was copied."
         }
       }
     }

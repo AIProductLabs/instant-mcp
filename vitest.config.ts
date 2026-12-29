@@ -71,6 +71,14 @@ export default defineConfig({
           functions: 99,
           lines: 99,
         },
+        // The curl import: which words of a command are values, so that none
+        // is taken for a URL or a name.
+        "src/curl/**": {
+          statements: 99,
+          branches: 94,
+          functions: 99,
+          lines: 99,
+        },
         // The connection to an MCP upstream: the one place a request to it
         // is made, and the client that keeps its session.
         "src/mcp-upstream/**": {
