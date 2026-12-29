@@ -22,6 +22,8 @@ export interface XmlNode {
   readonly foreign: ReadonlyMap<string, string>;
   readonly children: XmlNode[];
   readonly scope: Scope;
+  /** Each `xml:base` in force here, the outermost first. */
+  readonly bases: readonly string[];
   text: string;
 }
 
@@ -44,6 +46,8 @@ function lookup(scope: Scope | undefined, prefix: string): string | undefined {
 }
 
 const XML_NAMESPACE = "http://www.w3.org/XML/1998/namespace";
+const XML_BASE = keyOf({ ns: XML_NAMESPACE, local: "base" });
+const NO_BASES: readonly string[] = [];
 
 /** The name a QName in an attribute's value stands for; undefined for a prefix nothing declares. */
 export function resolveQName(node: XmlNode, value: string): QName | undefined {
@@ -91,6 +95,8 @@ export function parseTree(text: string): XmlNode {
           attribute.value,
         );
     }
+    const base = foreign.get(XML_BASE);
+    const outer = parent?.bases ?? NO_BASES;
     const node: XmlNode = {
       ns: tag.uri,
       local: tag.local,
@@ -101,6 +107,7 @@ export function parseTree(text: string): XmlNode {
         parent !== undefined && Object.keys(tag.ns).length === 0
           ? parent.scope
           : { own: { ...tag.ns }, outer: parent?.scope },
+      bases: base === undefined ? outer : [...outer, base],
       text: "",
     };
     if (parent === undefined) root = node;

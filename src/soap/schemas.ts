@@ -283,8 +283,9 @@ export class Schemas {
   #file(
     base: string,
     location: string,
+    bases: readonly string[],
   ): { address: string; root: XmlNode; base: string } | { why: string } {
-    const resolved = resolveLocation(base, location);
+    const resolved = resolveLocation(base, location, bases);
     const { address } = resolved;
     const found = this.#trees.get(address);
     if (found !== undefined) return { address, ...found };
@@ -304,7 +305,7 @@ export class Schemas {
       if (child.local !== "import") continue;
       const location = child.attributes.get("location");
       if (location === undefined) continue;
-      const file = this.#file(base, location);
+      const file = this.#file(base, location, child.bases);
       if ("why" in file) {
         this.#gaps.set(child.attributes.get("namespace") ?? "", file.why);
         continue;
@@ -333,7 +334,7 @@ export class Schemas {
       const reference = schemaReference(node);
       if (reference !== undefined) {
         const within = reference.kind === "import" ? undefined : ns;
-        const file = this.#file(base, reference.location);
+        const file = this.#file(base, reference.location, reference.bases);
         if ("why" in file) {
           this.#gaps.set(
             within ?? node.attributes.get("namespace") ?? "",

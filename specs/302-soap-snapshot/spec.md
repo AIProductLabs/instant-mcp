@@ -37,6 +37,8 @@ says what this step decides where the design was open, and what it leaves to the
 
 - JSON: `format`, `version`, `files` and `missing`. A file has its `address`, its `lines`, and its `base`
   when a redirect moved it, since its own references start from there.
+- An `xml:base` moves where a reference starts, by the same rules when the files are collected and when the
+  snapshot is read. What it leads to has the same limits as any other address: a listed origin, or the folder.
 - A file that was not read is in `missing`, with a reason in words that do not change between two runs, so
   that a refresh without a change gives the same bytes. An operation that needs it names the file and the
   reason.

@@ -15,7 +15,7 @@ import {
   readWsdlFolder,
   WsdlCollectError,
 } from "../src/soap/collect.js";
-import { MAX_WSDL_FILES } from "../src/soap/files.js";
+import { MAX_WSDL_FILES, resolveLocation } from "../src/soap/files.js";
 import { readWsdl } from "../src/soap/wsdl.js";
 import {
   startWsdlServer,
@@ -225,6 +225,125 @@ describe("downloading", () => {
     expect((await get(`${main.origin}/s`)).files[0]?.text).toContain(
       "caf\u00e9",
     );
+  });
+});
+
+describe("xml:base", () => {
+  /** `naming`, with a base on the schema and one on the include. */
+  const based = (outer: string, inner: string, location: string) =>
+    naming(location)
+      .replace("<xs:schema ", `<xs:schema xml:base="${outer}" `)
+      .replace("<xs:include ", `<xs:include xml:base="${inner}" `);
+
+  it("moves where a reference starts, when collected and when read", async () => {
+    const main = await server({
+      "/s": { body: based("xsd/", "v1/", "t.xsd") },
+      "/t.xsd": { body: xsd("") },
+      // Its own reference starts from where it is, not from the bases above.
+      "/xsd/v1/t.xsd": {
+        body: xsd('<xs:include schemaLocation="more.xsd"/>'),
+      },
+      "/xsd/v1/more.xsd": { body: TYPE },
+    });
+    const files = await get(`${main.origin}/s`);
+    expect(files.files.map((f) => f.address)).toEqual([
+      `${main.origin}/s`,
+      `${main.origin}/xsd/v1/t.xsd`,
+      `${main.origin}/xsd/v1/more.xsd`,
+    ]);
+    expect(files.missing).toEqual([]);
+    expect(readWsdl(files).operations).toHaveLength(1);
+  });
+
+  it("applies to the import of a WSDL, from the root element", async () => {
+    const main = await server({
+      "/s": {
+        body: wsdl({
+          schemas: "",
+          extra: '<wsdl:import namespace="urn:t" location="a.wsdl"/>',
+        }).replace("<wsdl:definitions ", '<wsdl:definitions xml:base="in/" '),
+      },
+      "/in/a.wsdl": { body: naming("t.xsd") },
+      "/in/t.xsd": { body: TYPE },
+    });
+    const files = await get(`${main.origin}/s`);
+    expect(files.missing).toEqual([]);
+    expect(readWsdl(files).operations).toHaveLength(1);
+  });
+
+  it("asks nothing of another origin unless it is listed", async () => {
+    const other = await server({ "/x/t.xsd": { body: TYPE } });
+    const main = await server({
+      "/s": { body: based(`${other.origin}/x/`, "", "t.xsd") },
+      "/t.xsd": { body: TYPE },
+    });
+    const without = await get(`${main.origin}/s`);
+    expect(other.requests).toEqual([]);
+    expect(main.requests).toHaveLength(1);
+    expect(without.missing[0]).toMatchObject({
+      address: `${other.origin}/x/t.xsd`,
+    });
+    expect(without.missing[0]?.reason).toContain("is not allowed");
+    expect(readWsdl(without).operations).toEqual([]);
+    const files = await get(`${main.origin}/s`, {
+      importOrigins: [other.origin],
+    });
+    expect(readWsdl(files).operations).toHaveLength(1);
+  });
+
+  it("does not leave the folder of a local WSDL", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "instant-mcp-soap-"));
+    dirs.push(dir);
+    mkdirSync(join(dir, "in", "xsd"), { recursive: true });
+    writeFileSync(join(dir, "t.xsd"), TYPE);
+    writeFileSync(join(dir, "in", "t.xsd"), TYPE);
+    writeFileSync(join(dir, "in", "xsd", "t.xsd"), TYPE);
+    const read = (outer: string, inner: string) => {
+      writeFileSync(join(dir, "in", "s.wsdl"), based(outer, inner, "t.xsd"));
+      return readWsdlFolder(join(dir, "in", "s.wsdl"), 1e5);
+    };
+    const files = await read("xsd/", "");
+    expect(files.files.map((f) => f.address)).toEqual(["s.wsdl", "xsd/t.xsd"]);
+    expect(readWsdl(files).operations).toHaveLength(1);
+    for (const [outer, inner, why] of [
+      ["xsd/", "../../", "leaves the folder"],
+      ["/etc/", "", "its xml:base is not a relative path"],
+      ["https://example.com/", "xsd/", "its xml:base is a URL"],
+      ["%zz/", "", "its xml:base is not a valid path"],
+    ] as const) {
+      const { files, missing } = await read(outer, inner);
+      expect(files).toHaveLength(1);
+      expect(missing[0]?.reason).toContain(why);
+      expect(readWsdl({ files, missing }).operations).toEqual([]);
+    }
+  });
+
+  it.each([
+    [["xsd/"], "t.xsd", "a/xsd/t.xsd"],
+    [["xsd"], "t.xsd", "a/t.xsd"],
+    [["xsd/x.xsd"], "t.xsd", "a/xsd/t.xsd"],
+    [[".."], "t.xsd", "t.xsd"],
+    [["b/c/", ".."], "t.xsd", "a/b/t.xsd"],
+    [["."], "t.xsd", "a/t.xsd"],
+    [["b/", ""], "../t.xsd", "a/t.xsd"],
+  ])("resolves %j then %s as a path as it does as a URL", (bases, to, path) => {
+    expect(resolveLocation("a/s.wsdl", to, bases)).toEqual({ address: path });
+    expect(resolveLocation("https://h.example/a/s.wsdl", to, bases)).toEqual({
+      address: `https://h.example/${path}`,
+    });
+  });
+
+  it("refuses a base that is no URL, never as the address of another file", () => {
+    const to = "https://h.example/t.xsd";
+    const refused = resolveLocation("https://h.example/s", to, ["http://["]);
+    expect(refused).toMatchObject({
+      refused: "its xml:base is not a valid URL",
+    });
+    expect(refused.address).not.toBe(to);
+    // The address of a file in a snapshot that something else wrote.
+    expect(resolveLocation("http://[", "t.xsd")).toMatchObject({
+      refused: "its address is not a valid URL",
+    });
   });
 });
 

@@ -102,8 +102,8 @@ async function collect(
             throw new Gap(error.message, "parse-error");
           }
           files.push({ address, ...(base !== undefined && { base }), text });
-          for (const { location } of referencesOf(root)) {
-            const resolved = resolveLocation(base ?? address, location);
+          for (const { location, bases } of referencesOf(root)) {
+            const resolved = resolveLocation(base ?? address, location, bases);
             if (seen.has(resolved.address)) continue;
             seen.add(resolved.address);
             if (seen.size > MAX_WSDL_FILES)
