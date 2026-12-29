@@ -421,6 +421,64 @@ describe("parameter styles: properties", () => {
     TIMEOUT_MS,
   );
 
+  // As PHP's parse_str does: a NUL ends the name, "." and " " become "_", and
+  // so does a "[" that is never closed. A later value replaces an earlier one.
+  function php(search: string): Map<string, string> {
+    const found = new Map<string, string>();
+    for (const part of search.slice(1).split("&")) {
+      const [encoded, value] = pair(part);
+      const [name = ""] = encoded.replace(/^ +/, "").split("\0");
+      const open = name.indexOf("[");
+      const nested = open > 0 && name.includes("]", open);
+      const base = nested ? name.slice(0, open) : name;
+      found.set(base.replace(/[. []/g, "_"), value);
+    }
+    return found;
+  }
+
+  it(
+    "no key of an object replaces another query parameter, as PHP reads names",
+    async () => {
+      let sent = 0;
+      const key = fc.oneof(
+        fc.string({
+          unit: fc.constantFrom(..."ab._ []\0"),
+          minLength: 1,
+          maxLength: 4,
+        }),
+        fc.constantFrom("a[b", "a.b", "a b", "a_b"),
+      );
+      await check(
+        fc.property(
+          fc.constantFrom("a", "a.b", "a_b", "a b", "c"),
+          fc.constantFrom("form", "deepObject"),
+          fc.dictionary(key, fc.constant("agent"), { minKeys: 1, maxKeys: 3 }),
+          (name, style, value) => {
+            const operation = load([
+              { name: "a_b", in: "query", schema: TEXT },
+              // The same name twice is not a description that loads.
+              {
+                name: name === "a_b" ? "d" : name,
+                in: "query",
+                style,
+                schema: OBJECT,
+              },
+            ]);
+            const request = send(operation, "query", {
+              a_b: "fixed",
+              [name === "a_b" ? "d" : name]: value,
+            });
+            if (request === undefined) return;
+            sent++;
+            expect(php(request.url.search).get("a_b")).toBe("fixed");
+          },
+        ),
+      );
+      expect(sent).toBeGreaterThan(RUNS / 10);
+    },
+    TIMEOUT_MS,
+  );
+
   it(
     "no cookie argument adds a cookie",
     async () => {

@@ -164,6 +164,72 @@ describe("no argument adds or sets another parameter", () => {
     expect(() => send({ deep: { id: 1 } })).toThrow('must not set "deep[id]"');
   });
 
+  // [the deepObject parameter, a key, another parameter, whether it is refused]
+  it.each<[string, string, string, boolean]>([
+    // PHP reads "." and " " as "_".
+    ["filter.id", "name", "filter_id", true],
+    ["filter id", "name", "Filter_ID", true],
+    ["filter.id", "name", "filter_id[name]", true],
+    ["filter.id", "name", "filter_id[other]", false],
+    // One value cannot be both text and an object.
+    ["filter", "id", "filter[id][x]", true],
+    ["filter[a]", "x", "filter", true],
+    // "[]" is the next number.
+    ["filter", "0", "filter[]", true],
+    ["filter", "name", "filter[]", false],
+    // A NUL ends the name for PHP, and leaves "[" open: "filter_id".
+    ["filter", "id\u0000", "filter_id", true],
+    ["filter", "id", "filter_id", false],
+    ["filter", "id", "filter[name]", false],
+    ["filter", "a.b", "filter[a_b]", false],
+  ])(
+    "deepObject %j with the key %j, beside %j",
+    (name, key, other, refused) => {
+      const send = () =>
+        build(
+          [
+            param(other, "query"),
+            param(name, "query", { style: "deepObject", schema: {} }),
+          ],
+          { query: { [other]: "fixed", [name]: { [key]: "x" } } },
+        );
+      if (refused) expect(send).toThrow("which is another parameter");
+      else expect(send).not.toThrow();
+    },
+  );
+
+  it("lets a deepObject stand beside one that holds it", () => {
+    const parameters = ["filter", "filter[a]"].map((name) =>
+      param(name, "query", { style: "deepObject", schema: {} }),
+    );
+    const send = (key: string) =>
+      build(parameters, {
+        query: { filter: { [key]: 1 }, "filter[a]": { x: 2 } },
+      }).url.search;
+    expect(send("b")).toBe("?filter%5Bb%5D=1&filter%5Ba%5D%5Bx%5D=2");
+    expect(() => send("a")).toThrow('must not set "filter[a]"');
+  });
+
+  it.each(["filter[id", "filter.id", "filter[id\u0000]"])(
+    "an exploded object with the key %j does not set filter_id, or a credential of that name",
+    (key) => {
+      const object = param("o", "query", { schema: {} });
+      const args = { query: { o: { [key]: 1 } } };
+      expect(() => build([object, param("filter_id", "query")], args)).toThrow(
+        "another parameter",
+      );
+      expect(() =>
+        buildRequest(
+          "https://api.example.com",
+          operation({ parameters: [object], pathTemplate: "/items" }),
+          args,
+          {},
+          ["filter_id"],
+        ),
+      ).toThrow("carries the credential");
+    },
+  );
+
   it("in a cookie", () => {
     const { headers } = build(
       ["a", "b"].map((name) => param(name, "cookie", { style: "form" })),

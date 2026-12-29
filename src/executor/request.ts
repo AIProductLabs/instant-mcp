@@ -9,6 +9,8 @@ import type {
   NormalizedRequestBody,
 } from "../openapi/index.js";
 import {
+  isInsideQueryName,
+  overlappingQueryNames,
   queryPairName,
   sameCookieName,
   sameQueryName,
@@ -472,18 +474,27 @@ export function buildRequest(
       );
     // The keys of an object are sent as names of their own. None of them may
     // set another parameter, or what the operator wrote in a call described
-    // by hand. Those of deepObject start with the parameter's own name, so
-    // only the whole name can be another's, such as one named "filter[id]".
-    const own = encode(p, p.name);
-    const same =
-      p.style === "deepObject"
-        ? (a: string, b: string) => a.toLowerCase() === b.toLowerCase()
-        : sameQueryName;
-    const taken = names.find(
-      (name) =>
-        name !== p.name &&
-        added.some(([k]) => k !== own && same(queryPairName(k), name)),
-    );
+    // by hand. Those of deepObject share the parameter's own name, so they
+    // are compared with their brackets: "filter[a]" is not "filter[b]". An
+    // object that holds this one ("filter" beside "filter[a]") is not set by it.
+    // The parameter's own name is the description's, except as a key.
+    const keys =
+      p.explode &&
+      p.content === undefined &&
+      typeof value === "object" &&
+      !Array.isArray(value);
+    const own = keys ? undefined : encode(p, p.name);
+    const deep = p.style === "deepObject";
+    const taken = names.find((name) => {
+      if (name === p.name) return false;
+      const holds =
+        deep &&
+        inQuery.some((o) => o.name === name && o.style === "deepObject") &&
+        isInsideQueryName(p.name, name);
+      if (holds) return false;
+      const same = deep ? overlappingQueryNames : sameQueryName;
+      return added.some(([k]) => k !== own && same(queryPairName(k), name));
+    });
     if (taken !== undefined)
       throw new ArgumentError(
         `${label(p)} must not set ${quote(taken)}, which is another parameter`,
