@@ -1615,13 +1615,21 @@ Writes an OpenAPI document from a Postman collection (format 2.1), once, for a p
 | `--max-document-bytes <n>`   | Largest collection to read. Default 5242880 (5 MiB), at most 67108864 (64 MiB).              |
 | `--json`                     | Print the result as one JSON document: the file, the hosts, and what was left out or is to be checked. See [JSON output for scripts and tools](json-output.md#import-postman-file---json). |
 
+### `instant-mcp import insomnia <file>`
+
+```sh
+npx instant-mcp import insomnia ./insomnia.yaml --out openapi.yaml
+```
+
+Writes an OpenAPI document from an Insomnia export (version 5, or version 4 in JSON or YAML), once, for a person to review. The guide is [Import an Insomnia export](how-to/import-an-insomnia-export.md). What is guessed, marked and left out is as with `import postman`, and so are the options. Environments, cookies, certificates and saved examples are not copied. `{{ _.name }}`, a template tag and `:name` in a path become path parameters; no tag or script is run. A header of a folder or of the collection is in each of its requests. gRPC, WebSocket and Socket.IO requests are left out.
+
 ### `instant-mcp import curl <file>`
 
 ```sh
 npx instant-mcp import curl ./request.sh --out openapi.yaml
 ```
 
-Writes an OpenAPI document with one operation from one curl command, for a person to review. The guide is [Import a curl command](how-to/import-a-curl-command.md). The command is read as bash would read it and never run; no file it names is opened. `$NAME` in the path becomes a path parameter. Schemas are guessed and marked, credentials and values are left out, and the document has no `servers`, as with `import postman`. The options are those of `import postman` without `--host`. With both, a `<file>` of `-` is standard input.
+Writes an OpenAPI document with one operation from one curl command, for a person to review. The guide is [Import a curl command](how-to/import-a-curl-command.md). The command is read as bash would read it and never run; no file it names is opened. `$NAME` in the path becomes a path parameter. Schemas are guessed and marked, credentials and values are left out, and the document has no `servers`, as with `import postman`. The options are those of `import postman` without `--host`. With every format, a `<file>` of `-` is standard input.
 
 ### The pin
 

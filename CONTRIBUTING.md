@@ -191,6 +191,7 @@ Locally the report is `coverage/index.html`. Coverage is measured by V8 over eve
 | `src/postman` | 98 | 95 | 99 | 99 |
 | `src/soap` | 94 | 87 | 98 | 96 |
 | `src/curl` | 99 | 94 | 99 | 99 |
+| `src/insomnia` | 98 | 95 | 99 | 98 |
 | `src/mcp-upstream` | 96 | 94 | 99 | 98 |
 | `src/transport/upstream` | 95 | 91 | 92 | 97 |
 | `src/auth-server` | 95 | 91 | 99 | 98 |
@@ -205,7 +206,8 @@ Locally the report is `coverage/index.html`. Coverage is measured by V8 over eve
   (sanitizing, reference resolution), `src/discovery` (what keeps a Google Discovery document's
   paths to one segment per variable and its credential parameters out of the arguments), `src/described`
   (what a call written in the configuration may be), `src/postman` (what keeps a collection's secrets
-  out of the document), `src/curl` (which words of a curl command are values), `src/soap` (which files a WSDL may make a command read, and what of its schema can
+  out of the document), `src/curl` (which words of a curl command are values), `src/insomnia` (where an export keeps
+  its values), `src/soap` (which files a WSDL may make a command read, and what of its schema can
   be a tool's input), and `src/mcp-upstream` with `src/transport/upstream` (the
   connection to an MCP server as the upstream: one destination, redirects, limits, redaction), and
   `src/store` with `src/auth-server` (the encryption of stored credentials, and what per-person

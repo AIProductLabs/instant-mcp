@@ -202,6 +202,17 @@ Printed after `instant-mcp import:`. See [Import a Postman collection](import-a-
 | `--out is the collection itself; name another file` | Give `--out` another name. |
 | `the converted document does not load, so nothing was written: ...` | The collection has something the converter let through and the loader refuses, most often its size. Remove that request from the collection, or [open an issue](https://github.com/AIProductLabs/instant-mcp/issues). |
 
+### Importing an Insomnia export
+
+Printed after `instant-mcp import:`. The messages about hosts, `--out` and the converted document are those [of a Postman collection](#importing-a-postman-collection). See [Import an Insomnia export](import-an-insomnia-export.md).
+
+| Message | What to change |
+| ------- | -------------- |
+| `the file is not valid YAML or JSON, ...` | Export the collection again. The file's text is not repeated: it may hold secrets. |
+| `the file is not an Insomnia export: ...`, `the file is an Insomnia export with no requests, ...` | Export the collection, in Insomnia's own format: not as HAR, and not an environment or a mock server. |
+| `only Insomnia exports of version 4 and 5 are supported: ...` | Open the file in a current Insomnia and export it from there. |
+| `folders are nested deeper than 64 levels`, `a folder has more than 200 headers`, `the export has more than 5000 requests` | Export a part of the collection. |
+
 ### Importing a curl command
 
 Printed after `instant-mcp import:`. The command is never quoted: it may hold secrets. See [Import a curl command](import-a-curl-command.md).

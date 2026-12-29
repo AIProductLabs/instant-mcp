@@ -81,6 +81,7 @@ export class PostmanImportError extends Error {
 export type ReasonCode =
   // A request that is left out.
   | "no-url"
+  | "not-http"
   | "other-host"
   | "unsupported-method"
   | "duplicate-request"
@@ -824,7 +825,10 @@ export function convertCollection(
       : "GET";
     const method = text(rawMethod).toUpperCase();
     if (address === undefined) {
-      skip("no-url", "it has no URL");
+      // Only a reader of another format writes this (src/insomnia).
+      if (isObject(entry.request) && entry.request["notHttp"] === true)
+        skip("not-http", "it is a gRPC, WebSocket or Socket.IO request");
+      else skip("no-url", "it has no URL");
       continue;
     }
     if (wanted !== undefined && !wanted.includes(hostKey(address.host))) {

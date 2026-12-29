@@ -1,0 +1,163 @@
+type: collection.insomnia.rest/5.0
+schema_version: "5.1"
+name: Pets
+meta:
+  id: wrk_1
+  description: Pets of a kennel. The key is env-secret-01.
+headers:
+  - name: X-Workspace-Key
+    value: ws-header-secret-02
+authentication:
+  type: bearer
+  token: ws-bearer-secret-03
+scripts:
+  preRequest: insomnia.environment.set("a", "script-secret-04");
+collection:
+  - name: Animals
+    meta:
+      id: fld_1
+      description: Folder
+    environment:
+      folder_token: folder-env-secret-05
+    headers:
+      - name: X-Trace
+        value: folder-trace-secret-06
+      - name: X-Off
+        value: folder-off-secret-07
+        disabled: true
+    authentication:
+      type: hawk
+      id: hawk-id-secret-08
+      key: hawk-key-secret-09
+      algorithm: sha256
+    children:
+      - name: List pets
+        meta:
+          id: req_1
+          description: Lists pets. Try example-secret-20 or cookie-secret-21 or hawk-key-secret-09.
+        url: "https://url-user:url-secret-10@{{ _.host }}/pets?token=url-query-secret-11#url-fragment"
+        method: GET
+        parameters:
+          - id: pair_1
+            name: limit
+            value: "10"
+            description: How many
+          - id: pair_2
+            name: access_token
+            value: query-secret-12
+          - id: pair_3
+            name: tag
+            value: "{% response 'body', 'req_9', 'argument-secret-13', 'never', 60 %}"
+        headers:
+          - id: pair_4
+            name: X-Api-Key
+            value: header-secret-14
+          - name: Cookie
+            value: session=header-cookie-secret-15
+        authentication:
+          type: apikey
+          key: key
+          value: apikey-secret-16
+          addTo: queryParams
+        examples:
+          - name: One pet
+            meta:
+              id: exp_1
+            request:
+              url: https://{{ _.host }}/pets?limit=example-query-secret-17
+              method: GET
+              headers:
+                - name: X-Other
+                  value: example-header-secret-18
+            response:
+              statusCode: 200
+              headers:
+                - name: X-Session
+                  value: example-response-secret-19
+              body: '{"name": "example-secret-20"}'
+      - name: Add pet hook-secret-22
+        meta:
+          id: req_2
+        url: "{{ _.host }}/pets/:petId/{{ _['part name'] }}/AbCd1234EfGh5678IjKl"
+        method: POST
+        pathParameters:
+          - name: petId
+            value: path-secret-23
+        headers:
+          - name: X-Trace
+            value: own-trace-secret-24
+        body:
+          mimeType: application/json
+          text: |-
+            {
+              // comment
+              "name": "body-secret-25",
+              "age": {{ _.age }},
+              "chip": "{% uuid 'v4' %}",
+              "password": "body-secret-26",
+              "env-secret-01": 1
+            }
+        scripts:
+          afterResponse: insomnia.test("script-secret-27");
+      - name: Log in
+        meta:
+          id: req_3
+        url: "{{ _.host }}/login"
+        method: POST
+        body:
+          mimeType: application/x-www-form-urlencoded
+          params:
+            - name: username
+              value: form-user-secret-28
+            - name: password
+              value: form-secret-29
+  - name: Upload
+    meta:
+      id: req_4
+    url: "{{ _.host }}/upload"
+    method: POST
+    body:
+      mimeType: multipart/form-data
+      params:
+        - name: file
+          type: file
+          fileName: /home/ana/file-secret-30.pdf
+  - name: Call
+    meta:
+      id: greq_1
+    url: grpcs://grpc.example.com
+    body:
+      text: '{"token": "grpc-secret-31"}'
+    metadata:
+      - name: authorization
+        value: grpc-meta-secret-32
+    protoMethodName: /pets.Pets/Get
+  - name: Socket ws-body-secret-33
+    meta:
+      id: ws-req_1
+    url: wss://ws.example.com?key=ws-url-secret-34
+    body:
+      name: ""
+      value: '{"token": "ws-body-secret-33"}'
+cookieJar:
+  name: Default Jar
+  cookies:
+    - key: session
+      value: cookie-secret-21
+      domain: example.com
+environments:
+  name: Base environment
+  data:
+    host: api.example.com
+    api_key: env-secret-01
+    nested:
+      deep: ["env-nested-secret-35"]
+  subEnvironments:
+    - name: Vault
+      data:
+        hook: hook-secret-22
+        word: confidential
+      confidentialKeys: ["word"]
+certificates:
+  - path: /home/ana/ca-secret-36.pem
+    passphrase: passphrase-secret-37
