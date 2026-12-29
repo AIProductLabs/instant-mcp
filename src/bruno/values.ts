@@ -1,0 +1,215 @@
+// Every value a Bruno collection holds, in the form in which the converter's
+// search for secrets (src/postman/secrets.ts) takes them. Environments, saved
+// examples, certificates, variables and requests that are not imported are
+// there too, and a name or a description can quote any of them.
+
+import { isObject, type Json, type JsonObject } from "../openapi/refs.js";
+import { isCredentialName } from "../postman/secrets.js";
+import type { BruBlock } from "./bru.js";
+
+/**
+ * Members of an `auth` that say how to sign in, not with what. In lower case
+ * without punctuation: Bruno writes `callback_url` in one format, and
+ * `callbackUrl` in the other.
+ */
+const AUTH_SETTINGS: ReadonlySet<string> = new Set([
+  "algorithm",
+  "autofetchtoken",
+  "autorefreshtoken",
+  "credentialsid",
+  "credentialsplacement",
+  "domain",
+  "flow",
+  "granttype",
+  "header",
+  "headerstosign",
+  "id",
+  "includebodyhash",
+  "maxbodysize",
+  "method",
+  "mode",
+  "placement",
+  "pkce",
+  "profilename",
+  "query",
+  "realm",
+  "region",
+  "scope",
+  "service",
+  "signatureencoding",
+  "signaturemethod",
+  "tokenheaderprefix",
+  "tokenplacement",
+  "tokenquerykey",
+  "tokensource",
+  "tokentype",
+  "type",
+  "version",
+]);
+
+/** `{{ name }}` as `{{name}}`; `{{?name}}`, which Bruno asks for, too. */
+export const plainVariables = (text: string): string =>
+  text.replace(
+    /\{\{([^{}]*)\}\}/g,
+    (_, name: string) => `{{${name.trim().replace(/^\?\s*/, "")}}}`,
+  );
+
+/** One attribute of a sign-in. The member says what it is, not its text. */
+function attribute(member: string, value: string, type: string): JsonObject {
+  const plain = member.toLowerCase().replace(/[^a-z0-9]/g, "");
+  const setting =
+    AUTH_SETTINGS.has(plain) ||
+    plain.endsWith("url") ||
+    // The name of the header.
+    (type === "apikey" && plain === "key");
+  const key = setting
+    ? "accessTokenUrl"
+    : plain === "username"
+      ? "username"
+      : "value";
+  return { key, value: plainVariables(value) };
+}
+
+const signIn = (attributes: readonly JsonObject[]): JsonObject => ({
+  auth: { type: "bruno", bruno: [...attributes] },
+});
+
+/** A field or a variable. As a body, it may be JSON. */
+const named = (key: string, value: string, secret = false): JsonObject => ({
+  key,
+  value: plainVariables(value),
+  ...(secret && { type: "secret" }),
+});
+const body = (raw: string): JsonObject => ({ raw: plainVariables(raw) });
+const address = (url: string): JsonObject => ({ url: plainVariables(url) });
+
+/** Members that are no value: text, or a word of the format such as `inherit`. */
+const NO_VALUE =
+  /^(?:auth|body|code|description|docs|method|mode|name|seq|title|type)$/i;
+
+/**
+ * The values in text that is not read further: a saved example, or a file
+ * with a mistake. Every line with a colon counts as a pair.
+ */
+export function looseValues(text: string): JsonObject[] {
+  const found: JsonObject[] = [];
+  // Between two ''' is a body.
+  text.split("'''").forEach((part, i) => {
+    if (i % 2 === 1) found.push(body(part));
+    for (const line of part.split(/\r\n|\r|\n/)) {
+      const colon = line.indexOf(":");
+      if (colon === -1) continue;
+      const key = line
+        .slice(0, colon)
+        .replace(/^[\s~"-]+/, "")
+        .replace(/["\s]+$/, "");
+      const value = line
+        .slice(colon + 1)
+        .trim()
+        .replace(/,$/, "")
+        .replace(/^(["'])(.*)\1$/, "$2");
+      if (value === "" || NO_VALUE.test(key)) continue;
+      found.push(/^url$/i.test(key) ? address(value) : named(key, value));
+    }
+  });
+  return found;
+}
+
+/** Blocks whose `body` and `auth` are words of the format. */
+const METHOD =
+  /^(?:get|post|put|delete|patch|options|head|connect|trace|http|grpc|ws|auth)$/;
+
+/** The values of a Bru file: of a request, a folder or an environment. */
+export function bruValues(blocks: readonly BruBlock[]): JsonObject[] {
+  const found: JsonObject[] = [];
+  for (const { name, pairs, text } of blocks) {
+    if (name.startsWith("body")) found.push(body(text));
+    if (name === "example")
+      for (const value of looseValues(text)) found.push(value);
+    if (name === "meta" || name === "settings") continue;
+    const type = /^auth:([^:]+)$/.exec(name)?.[1];
+    if (type !== undefined)
+      found.push(
+        signIn(pairs.map((pair) => attribute(pair.name, pair.value, type))),
+      );
+    else
+      for (const pair of pairs)
+        found.push(
+          ...(pair.name === "url"
+            ? [address(pair.value)]
+            : NO_VALUE.test(pair.name) && METHOD.test(name)
+              ? []
+              : [named(pair.name, pair.value)]),
+          // A message of gRPC or a WebSocket, a variable that is an object.
+          ...(/^\s*[[{]/.test(pair.value) ? [body(pair.value)] : []),
+        );
+  }
+  return found;
+}
+
+const scalar = (value: Json | undefined): string | undefined =>
+  typeof value === "string" || typeof value === "number"
+    ? String(value)
+    : undefined;
+
+/** The values of a file in YAML or JSON. Walks it without recursing. */
+export function treeValues(source: Json): JsonObject[] {
+  const found: JsonObject[] = [];
+  /** `auth` is the type of the sign-in that the node is a part of. */
+  const pending: { name: string; node: Json; auth?: string }[] = [
+    { name: "", node: source },
+  ];
+  for (let next = pending.pop(); next !== undefined; next = pending.pop()) {
+    const { name, node, auth } = next;
+    const value = scalar(node);
+    if (value !== undefined) {
+      if (auth !== undefined)
+        found.push(signIn([attribute(name, value, auth)]));
+      else if (name === "url") found.push(address(value));
+      else if (name === "data" || name === "variables" || name === "query")
+        found.push(body(value));
+      else found.push(...credential(name, value));
+    } else if (Array.isArray(node))
+      // Parameters that a sign-in adds are fields as any other.
+      for (const child of node) pending.push({ name, node: child });
+    else if (isObject(node)) {
+      const of = node["value"];
+      // `{ type: object, data: "..." }` is a value with its type.
+      const held = scalar(isObject(of) ? of["data"] : of);
+      if (held !== undefined && auth === undefined)
+        found.push(
+          named(scalar(node["name"]) ?? "", held, node["secret"] === true),
+        );
+      for (const [member, child] of Object.entries(node)) {
+        const type =
+          member === "auth" && isObject(child)
+            ? (scalar(child["type"]) ?? "")
+            : auth;
+        pending.push({
+          name: member,
+          node: child,
+          ...(type !== undefined && { auth: type }),
+        });
+      }
+    }
+  }
+  return found;
+}
+
+/** A member on its own is only a value when its name says so. */
+const credential = (name: string, value: string): JsonObject[] =>
+  /^passphrase$/i.test(name)
+    ? [named(name, value, true)]
+    : isCredentialName(name) && !NO_VALUE.test(name)
+      ? [named(name, value)]
+      : [];
+
+/** The values of a `.env` file, which `{{process.env.NAME}}` stands for. */
+export const dotenvValues = (text: string): JsonObject[] =>
+  [
+    ...text.matchAll(
+      /^[ \t]*(?:export[ \t]+)?([\w.-]+)[ \t]*=[ \t]*("(?:\\[^]|[^"\\])*"|'[^']*'|.*)/gm,
+    ),
+  ].map(([, key = "", value = ""]) =>
+    named(key, value.trim().replace(/^(["'])([^]*)\1$/, "$2")),
+  );

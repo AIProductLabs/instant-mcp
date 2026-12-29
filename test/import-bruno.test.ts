@@ -1,0 +1,516 @@
+// `instant-mcp import bruno` (specs/319-more-imports): what is written, what
+// is refused, and that no value of the collection gets out.
+import {
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { Ajv } from "ajv";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { stringify } from "yaml";
+import { BruSyntaxError, parseBru } from "../src/bruno/bru.js";
+import { run } from "../src/cli/run.js";
+import {
+  PETS_BRU,
+  PETS_EXPORT,
+  PETS_YAML,
+  writeFiles,
+  type Files,
+} from "./bruno-files.js";
+
+const read = (path: string) =>
+  readFileSync(new URL(path, import.meta.url), "utf8");
+const DOCS = read("../docs/json-output.md");
+const matchesSchema = new Ajv({
+  strict: true,
+  strictRequired: false,
+  allowUnionTypes: true,
+}).compile(JSON.parse(read("../schema/cli-output.v1.schema.json")) as object);
+
+let dir: string;
+beforeEach(() => {
+  dir = mkdtempSync(join(tmpdir(), "import-bruno-"));
+});
+afterEach(() => rmSync(dir, { recursive: true, force: true }));
+
+async function cli(...args: string[]) {
+  let out = "";
+  let err = "";
+  const status = await run(
+    ["import", "bruno", ...args],
+    { stdout: (t) => void (out += t), stderr: (t) => void (err += t) },
+    { cwd: dir, env: {} },
+  );
+  return { status, out, err };
+}
+
+interface Report {
+  operations?: number;
+  leftOut?: { request: string; code: string }[];
+  errors: { code: string; message: string }[];
+  scripts?: number;
+  authBlocks?: number;
+}
+interface Operation {
+  parameters?: { name: string; in: string; description?: string }[];
+  requestBody?: { content: Record<string, { schema: object }> };
+}
+/** Imports with `--json`, and reads what was written. */
+async function convert(source: string, ...more: string[]) {
+  const args = ["--json", "--force", "--out", "o.json", ...more];
+  const { status, out } = await cli(source, ...args);
+  const report = JSON.parse(out) as Report;
+  if (status !== 0) return { report, out, file: "", calls: [] };
+  const file = readFileSync(join(dir, "o.json"), "utf8");
+  const { paths } = JSON.parse(file) as {
+    paths: Record<string, Record<string, Operation>>;
+  };
+  const calls = Object.entries(paths).flatMap(([path, item]) =>
+    Object.entries(item).map(([method, { parameters = [], requestBody }]) => ({
+      call: `${method} ${path}`,
+      parameters: parameters.map((it) => `${it.in} ${it.name}`),
+      body: requestBody?.content,
+    })),
+  );
+  return { report, out, file, calls };
+}
+
+const collection = (items: object[], more: object = {}) =>
+  stringify({
+    opencollection: "1.0.0",
+    info: { name: "Test" },
+    ...more,
+    items,
+  });
+const request = (name: string, url: string, http: object = {}, more = {}) => ({
+  info: { name, type: "http" },
+  http: { method: "GET", url, ...http },
+  ...more,
+});
+const save = (text: string) => writeFileSync(join(dir, "in.yml"), text);
+const bru = (files: Files) =>
+  writeFiles(join(dir, "in"), { "bruno.json": '{"name": "Test"}', ...files });
+
+describe.each<[string, Files]>([
+  ["the exported file", { in: PETS_EXPORT }],
+  ["a folder of Bru files", PETS_BRU],
+  ["a folder of YAML files", PETS_YAML],
+])("the fixture with a secret in every place, %s", (kind, files) => {
+  const SECRET = /secret|ana|confidential|AbCd1234/;
+  const source = kind === "the exported file" ? "in/in" : "in";
+  beforeEach(() => writeFiles(join(dir, "in"), files));
+
+  it("puts none in the file, the text or the JSON", async () => {
+    const text = await cli(source);
+    expect(text.err).toBe("");
+    expect(text.status).toBe(0);
+    const file = readFileSync(join(dir, "openapi.yaml"), "utf8");
+    expect(file + text.out).not.toMatch(SECRET);
+    expect(file).toContain("Imported from a Bruno collection by instant-mcp.");
+    // A word that says how to sign in is no value.
+    expect(file).toContain(
+      "Pets of a kennel, with credentials: [removed], [removed], [removed].",
+    );
+    expect(text.out).toContain("The requests go to {{host}}.");
+
+    const { out, report } = await convert(source);
+    expect(out).not.toMatch(SECRET);
+    expect(matchesSchema(JSON.parse(out))).toBe(true);
+    expect(report).toMatchObject({
+      ok: true,
+      api: { title: "Pets" },
+      operations: 3,
+      hosts: [{ host: "{{host}}", requests: 3 }],
+      leftOut: [
+        { request: "Upload", code: "multipart-body" },
+        { request: "Call", code: "not-http" },
+        { request: "Socket [removed]", code: "not-http" },
+      ],
+      scripts: 2,
+      authBlocks: 3,
+    });
+  });
+
+  it("has the operations", async () => {
+    const { calls, file } = await convert(source);
+    const inherited = ["header X-Trace", "header X-Collection"].sort();
+    const sorted = calls.map((it) => ({
+      ...it,
+      parameters: it.parameters.sort(),
+    }));
+    expect(sorted).toEqual([
+      {
+        call: "get /pets",
+        parameters: [...inherited, "query limit", "query tag"],
+        body: undefined,
+      },
+      {
+        call: "post /pets/{petId}/{part_name}/{pets_value}",
+        parameters: [
+          ...inherited,
+          "path part_name",
+          "path petId",
+          "path pets_value",
+        ],
+        body: {
+          "application/json": {
+            schema: {
+              type: "object",
+              properties: {
+                name: { type: "string" },
+                age: {},
+                password: { type: "string" },
+              },
+            },
+          },
+        },
+      },
+      {
+        call: "post /login",
+        parameters: inherited,
+        body: {
+          "application/x-www-form-urlencoded": {
+            schema: {
+              type: "object",
+              properties: {
+                username: { type: "string" },
+                password: { type: "string" },
+              },
+            },
+          },
+        },
+      },
+    ]);
+    expect(JSON.parse(file)).toMatchObject({
+      paths: {
+        "/pets": {
+          get: {
+            operationId: "listPets",
+            tags: ["Animals"],
+            description: "Lists pets. Try [removed], [removed] or [removed].",
+          },
+        },
+      },
+    });
+    expect(file).toContain('"How many"');
+    expect(file).toContain('"The pet"');
+  });
+});
+
+describe("the file", () => {
+  it.each([
+    ["nope: [sk-secret", "parse-error"],
+    ["just text", "not-a-bruno-collection"],
+    ['{"name": "a", "items": []}', "not-a-bruno-collection"],
+    ["opencollection: 1.0.0", "not-a-bruno-collection"],
+    ["{opencollection: 2.0.0, items: []}", "unsupported-version"],
+    ["{opencollection: 1, items: []}", "no-operations"],
+  ])("%j is refused as %s", async (content, code) => {
+    save(content);
+    const { report, out } = await convert("in.yml");
+    expect(report.errors.map((it) => it.code)).toEqual([code]);
+    expect(DOCS).toContain(`\`${code}\``);
+    expect(out).not.toContain("sk-secret");
+    expect(readdirSync(dir)).toEqual(["in.yml"]);
+  });
+
+  it("is refused when it is too large in some way", async () => {
+    let deep: object = request("a", "h/a");
+    for (let i = 0; i < 70; i++)
+      deep = { info: { name: "f", type: "folder" }, items: [deep] };
+    const headers = Array.from({ length: 201 }, (_, i) => ({
+      name: `X-${i}`,
+      value: "",
+    }));
+    for (const [text, message] of [
+      [collection([deep]), "nested deeper"],
+      [collection([], { request: { headers } }), "more than 200 headers"],
+      [
+        collection(Array.from({ length: 5001 }, () => ({ info: {} }))),
+        "more than 5000 requests",
+      ],
+    ] as const) {
+      save(text);
+      const [error] = (await convert("in.yml")).report.errors;
+      expect(error).toMatchObject({ code: "limit-exceeded" });
+      expect(error?.message).toContain(message);
+    }
+  });
+});
+
+describe("the folder", () => {
+  const get = (url: string) => `get {\n  url: ${url}\n}\n`;
+
+  it("is refused when it is not a collection", async () => {
+    writeFiles(join(dir, "in"), { "a.bru": get("h/a") });
+    const { report } = await convert("in");
+    expect(report.errors[0]?.code).toBe("not-a-bruno-collection");
+    expect((await convert("gone")).report.errors[0]?.message).toMatch(
+      /^cannot read /,
+    );
+  });
+
+  it.each([
+    ["collection.bru", "headers {"],
+    ["sub/folder.bru", "sk-secret"],
+    ["bruno.json", "{sk-secret"],
+  ])("is refused when %s cannot be read", async (path, text) => {
+    bru({ "a.bru": get("h/a"), "sub/b.bru": get("h/b"), [path]: text });
+    const { report, out } = await convert("in");
+    expect(report.errors).toMatchObject([{ code: "parse-error" }]);
+    expect(report.errors[0]?.message).toContain(path);
+    expect(out).not.toContain("sk-secret");
+  });
+
+  it("lists a request that cannot be read, and looks for its values", async () => {
+    bru({
+      "a.bru": `${get("h/a")}docs {\n  Not broken-secret-1.\n}\n`,
+      "broken broken-secret-1.bru": "headers {\n  X-Key: broken-secret-1\n",
+      "empty.bru": "meta {\n  name: Empty\n}\n",
+    });
+    const { report, out, file } = await convert("in");
+    expect(report.operations).toBe(1);
+    expect(report.leftOut).toMatchObject([
+      { request: "broken [removed]", code: "unreadable" },
+      { request: "Empty", code: "unreadable" },
+    ]);
+    expect(DOCS).toContain("`unreadable`");
+    expect(out + file).not.toContain("broken-secret");
+  });
+
+  it("does not follow links out of the collection", async () => {
+    writeFiles(dir, {
+      "out/linked.bru": get("h/linked"),
+      "out/deep/b.bru": get("h/b"),
+    });
+    bru({ "a.bru": get("h/a") });
+    symlinkSync(join(dir, "out/linked.bru"), join(dir, "in/linked.bru"));
+    symlinkSync(join(dir, "out/deep"), join(dir, "in/deep"));
+    symlinkSync(join(dir, "out/linked.bru"), join(dir, "in/.env"));
+    const { report, calls } = await convert("in");
+    expect(calls.map((it) => it.call)).toEqual(["get /a"]);
+    expect(report.leftOut).toMatchObject([
+      { request: "linked", code: "unreadable" },
+    ]);
+  });
+
+  it("has one size limit for all its files", async () => {
+    const files = Object.fromEntries(
+      Array.from({ length: 9 }, (_, i) => [
+        `${i}.bru`,
+        `${get(`h/a${"b".repeat(i)}`)}docs {\n  ${"x".repeat(200)}\n}\n`,
+      ]),
+    );
+    bru(files);
+    const small = await convert("in", "--max-document-bytes", "1500");
+    expect(small.report.errors).toMatchObject([{ code: "too-large" }]);
+    expect((await convert("in")).report.operations).toBe(9);
+  });
+
+  it("is refused when folders are nested too deeply", async () => {
+    bru({ [`${"d/".repeat(66)}a.bru`]: get("h/a") });
+    expect((await convert("in")).report.errors).toMatchObject([
+      { code: "limit-exceeded" },
+    ]);
+  });
+});
+
+describe("a request", () => {
+  const converted = async (http: object, more: object = {}) => {
+    save(
+      collection([
+        request("Good", "h/good"),
+        request("Post", "h/a", { method: "POST", ...http }, more),
+      ]),
+    );
+    const { report, calls } = await convert("in.yml");
+    return { ...report, call: calls[1] };
+  };
+
+  it("sends the query of its URL, once", async () => {
+    const params = [
+      { name: "a b", value: "1", type: "query" },
+      { name: "off", value: "1", type: "query", disabled: true },
+    ];
+    const url = "h/a?a%20b=1&only=2&off=3#c";
+    const { call } = await converted({ url, params });
+    expect(call?.parameters).toEqual(["query a b", "query only", "query off"]);
+  });
+
+  it("has its body read by its type", async () => {
+    const of = async (body: unknown, more: object = {}) =>
+      (await converted({ body, ...more })).call?.body;
+    const json = { type: "json", data: '{"a": 1}' };
+    const schema = { type: "object", properties: { a: { type: "number" } } };
+    const expected = { "application/json": { schema } };
+    expect(await of(json)).toEqual(expected);
+    expect(
+      await of([
+        { title: "A", body: { type: "text", data: "a" } },
+        { title: "B", selected: true, body: json },
+      ]),
+    ).toEqual(expected);
+    const headers = [{ name: "content-type", value: "application/vnd.a+json" }];
+    expect(await of(json, { headers })).toEqual({
+      "application/vnd.a+json": { schema },
+    });
+    expect(await of({ type: "none" })).toBeUndefined();
+    expect(await of(undefined)).toBeUndefined();
+  });
+
+  it.each([
+    [{ body: { type: "xml", data: "<a/>" } }, "unsupported-body"],
+    [{ body: { type: "text", data: '{"a": 1}' } }, "unsupported-body"],
+    [{ body: { type: "new", data: "{}" } }, "unsupported-body"],
+    [{ body: { type: "file", data: [] } }, "file-body"],
+    [{ body: { type: "graphql", data: {} } }, "graphql-request"],
+    [{ url: "" }, "no-url"],
+  ])("is left out with %j", async (http, code) => {
+    const { leftOut } = await converted(http);
+    expect(leftOut?.map((it) => it.code)).toEqual([code]);
+  });
+
+  it("of GraphQL is left out, and a script file counted", async () => {
+    save(
+      collection([
+        request("Good", "h/good"),
+        { info: { name: "Q", type: "graphql" }, graphql: { url: "h/q" } },
+        { type: "script", script: "a()" },
+        { info: { name: "Page", type: "app" } },
+      ]),
+    );
+    const { report } = await convert("in.yml");
+    expect(report.leftOut?.map((it) => it.code)).toEqual(["graphql-request"]);
+    expect(report.scripts).toBe(1);
+  });
+
+  it("may have a method of its own, or an old query block", async () => {
+    bru({
+      "a.bru": "http {\n  method: patch\n  url: h/a\n}\nquery {\n  b: 1\n}\n",
+      "b.bru": "http {\n  method: PURGE\n  url: h/b\n}\n",
+    });
+    const { calls, report } = await convert("in");
+    expect(calls).toMatchObject([
+      { call: "patch /a", parameters: ["query b"] },
+    ]);
+    expect(report.leftOut?.map((it) => it.code)).toEqual([
+      "unsupported-method",
+    ]);
+  });
+
+  it.each([
+    ["bearer", "token"],
+    ["awsv4", "secretAccessKey"],
+    ["oauth1", "consumerKey"],
+    ["wsse", "password"],
+    ["apikey", "value"],
+    ["akamai-edgegrid", "clientToken"],
+    ["new", "key"],
+  ])("has a URL as its %s %s removed as a credential", async (type, name) => {
+    const value = "https://secret.example/customer";
+    const docs = `Use ${value} here`;
+    const auth = { type, [name]: value };
+    save(collection([request("A", "h/a", { auth }, { docs })]));
+    expect((await convert("in.yml")).file).not.toContain("secret.example");
+    bru({
+      "a.bru": `get {\n  url: h/a\n  auth: ${type}\n}\nauth:${type} {\n  ${name}: ${value}\n}\ndocs {\n  ${docs}\n}\n`,
+    });
+    expect((await convert("in")).file).not.toContain("secret.example");
+  });
+});
+
+it("--host takes a variable as Bruno writes it", async () => {
+  save(
+    collection([request("A", "{{ url }}/a"), request("B", "https://b.x/b")]),
+  );
+  expect((await convert("in.yml")).report.errors[0]?.code).toBe(
+    "several-hosts",
+  );
+  for (const host of ["{{ url }}", "{{url}}"])
+    expect((await convert("in.yml", "--host", host)).report.operations).toBe(1);
+});
+
+describe("the Bru language", () => {
+  const pairs = (text: string) => parseBru(`a {\n${text}\n}`)[0]?.pairs;
+
+  it.each([
+    ["  a: b", [["a", "b"]]],
+    [
+      "  a:b:c  \n\n  d:",
+      [
+        ["a", "b:c"],
+        ["d", ""],
+      ],
+    ],
+    ['  ~"a \\"b\\": c": d', [['a "b": c', "d", "off"]]],
+    [
+      "  a: '''\n    b\n    c\n  '''\n  d: '''",
+      [
+        ["a", "b\nc"],
+        ["d", "'''"],
+      ],
+    ],
+    ["  a: [\n    b\n    c-d\n  ]", [["a", "b c-d"]]],
+    ["  @x: b", [["@x", "b"]]],
+    ["  @number\n  @description(plain)\n  a: 1", [["a", "1", "plain"]]],
+    ['  @description("a\\n\\"b\\"")\n  a: 1', [["a", "1", 'a\n"b"']]],
+    ["  @description('''\n    a\n    b\n  ''')\n  a: 1", [["a", "1", "a\nb"]]],
+  ])("%j has the pairs %j", (text, expected) => {
+    for (const written of [text, text.replaceAll("\n", "\r\n")])
+      expect(
+        pairs(written)?.map((it) => [
+          it.name,
+          it.value,
+          ...(it.disabled ? ["off"] : []),
+          ...(it.description === undefined ? [] : [it.description]),
+        ]),
+      ).toEqual(expected);
+  });
+
+  it("keeps a brace that does not start a line in the text", () => {
+    expect(parseBru("body:json {\n  {\n    }\n  }\n}\ndocs {}\n")).toEqual([
+      { name: "body:json", pairs: [], text: "{\n  }\n}" },
+      { name: "docs", pairs: [], text: "" },
+    ]);
+  });
+
+  it.each([
+    "a",
+    "a {",
+    "a {\n  b\n}",
+    "docs {\n  b",
+    "a [b",
+    "a {\n  b: [\n    c d\n  ]\n}",
+    "a {\n  @b('c\n}",
+    "a {\n  @b('c' d)\n  e: f\n}",
+    "}",
+  ])("%j is not in it", (text) => {
+    expect(() => parseBru(text)).toThrow(BruSyntaxError);
+  });
+
+  it("is read in time in proportion to the length", () => {
+    const start = performance.now();
+    for (const piece of [
+      "'''",
+      "a: '''\n",
+      "a: [\n",
+      '"a',
+      "@b(",
+      "~",
+      " ",
+      "a: [\n]\n",
+    ])
+      for (const open of ["a {\n", "docs {\n", ""])
+        try {
+          parseBru(open + piece.repeat(200_000));
+        } catch (error) {
+          expect(error).toBeInstanceOf(BruSyntaxError);
+        }
+    expect(performance.now() - start).toBeLessThan(5_000);
+  });
+});

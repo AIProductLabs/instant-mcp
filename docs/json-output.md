@@ -10,7 +10,7 @@ A program that drives Instant MCP (a setup script, a CI job, a web page that let
 | `validate`   | The tools a configuration exposes and what they cost.                                   |
 | `fetch`      | The saved path, the URL, the SHA-256 and the size.                                      |
 | `refresh`    | Whether the document changed, the old and new SHA-256, and the operations added, removed and changed. |
-| `import postman`, `import insomnia`, `import curl` | The file written, the hosts, and what of the collection or command was left out or is to be checked, each with a code. |
+| `import postman`, `import insomnia`, `import bruno`, `import curl` | The file written, the hosts, and what of the collection or command was left out or is to be checked, each with a code. |
 
 `serve` is not one of them: it already logs one JSON line per tool call (see [Read the logs](how-to/read-the-logs.md)). `stats --json` prints its own report and is described in [See which tools are used](how-to/see-which-tools-are-used.md).
 
@@ -212,7 +212,8 @@ An entry of `leftOut`, `dropped` or `check` is `{ "request", "code", "reason" }`
 | List | `code` | Meaning |
 | ---- | ------ | ------- |
 | `leftOut` | `no-url`, `dot-segment` | The request has no URL; its path has a `.` or `..` segment. |
-| `leftOut` | `not-http` | From Insomnia: it is a gRPC, WebSocket or Socket.IO request. |
+| `leftOut` | `unreadable` | From Bruno: its file has a mistake, is a link, or holds no request. |
+| `leftOut` | `not-http` | From Insomnia or Bruno: it is a gRPC, WebSocket or Socket.IO request. |
 | `leftOut` | `other-host` | It goes to a host that `--host` does not name. |
 | `leftOut` | `unsupported-method` | OpenAPI does not describe its method. |
 | `leftOut` | `duplicate-request` | Another request with the same method and path was imported. |
@@ -233,6 +234,10 @@ On failure nothing was written. The errors `several-hosts` and `unknown-host` ha
 ## `import insomnia <file> --json`
 
 The fields and codes of `import postman`. `scripts` and `authBlocks` count the scripts and the `authentication` of requests, folders and the collection; one that is switched off or of type `none` is not counted. A variable is written `{{base_url}}` in `hosts`, for `{{ _.base_url }}` in Insomnia; `--host` takes both.
+
+## `import bruno <path> --json`
+
+The fields and codes of `import postman`. `scripts` counts the scripts and tests of requests, folders and the collection, and `authBlocks` their `auth`; one that is `none` or `inherit` is not counted.
 
 ## `import curl <file> --json`
 
@@ -320,12 +325,13 @@ The same commands, for a GraphQL endpoint ([configuration](configuration.md#a-gr
 | `description-not-found` | `init`, `operations` | No OpenAPI or Swagger 2.0 document was found at the URL or at the common paths under it. The message lists each path tried and why it failed, which covers a host that cannot be reached. |
 | `too-large` | all | The document is larger than `--max-document-bytes`. |
 | `file-not-found`, `not-a-file` | `init`, `operations`, `validate`, `import` | The local document is not there or cannot be read, or is not a file. |
-| `parse-error`, `invalid-document`, `unsupported-version`, `limit-exceeded` | all | The document is not JSON or YAML; is not a valid description; is not OpenAPI 3.0, 3.1, 3.2, Swagger 2.0 or a Google Discovery document with `protocol: rest`; or is beyond a limit of the loader. For `import`: the file is not JSON (or YAML, for Insomnia); is a Postman collection of another format than 2.1, or an Insomnia export of another version than 4 and 5; or has too many requests, nested folders or headers of a folder. |
+| `parse-error`, `invalid-document`, `unsupported-version`, `limit-exceeded` | all | The document is not JSON or YAML; is not a valid description; is not OpenAPI 3.0, 3.1, 3.2, Swagger 2.0 or a Google Discovery document with `protocol: rest`; or is beyond a limit of the loader. For `import`: the file is not JSON (or YAML, for Insomnia and Bruno); is a Postman collection of another format than 2.1, or an Insomnia export of another version than 4 and 5, or a Bruno export of another version than 1; is a file of a Bruno collection that its requests depend on, and has a mistake; or has too many requests, nested folders or headers of a folder. |
 | `not-a-collection`, `postman-environment` | `import` | The file is JSON and not a Postman collection; is an environment, or the globals, exported from Postman. |
 | `several-hosts`, `unknown-host` | `import` | The requests go to several hosts and `--host` was not given; or `--host` names one that no request goes to. `hosts` lists them. |
 | `no-operations` | `import` | No request of the collection can be imported. |
 | `converted-document-invalid` | `import` | The document made from the collection does not load. |
 | `not-an-insomnia-export` | `import insomnia` | The file is not an Insomnia export, or is one with no requests, such as an environment. |
+| `not-a-bruno-collection` | `import bruno` | The folder has no `bruno.json` or `opencollection.yml`; or the file is not the YAML file that Bruno exports. |
 | `not-a-curl-command`, `several-commands` | `import curl` | The file does not start with `curl`; has more than one command, URL or request. |
 | `unsupported-syntax`, `unknown-option`, `unsupported-url` | `import curl` | The command has something only a shell can work out, is not written for bash or is not complete; has an option curl does not have; has a URL that is not `http` or `https`. |
 | `unsupported-option` | `import curl` | The command has `--request-target`, which asks for another path than the URL has, or `--no-head`. |

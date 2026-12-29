@@ -23,6 +23,9 @@ No deviations.
 - `src/insomnia/parse.ts` turns an export of either version into such a collection.
 - `src/insomnia/values.ts` lists every value of the export for the search for secrets.
 - `src/insomnia/template.ts` writes Insomnia's templates as Postman's `{{name}}`.
+- `src/bruno/bru.ts` reads the Bru language, and `src/bruno/folder.ts` a collection's folder, into the
+  form of the file that Bruno exports.
+- `src/bruno/parse.ts` turns that into a Postman collection, and `src/bruno/values.ts` lists its values.
 - `src/cli/import.ts` has a table of formats: how one is read, and its words in the summary.
 
 ## Order

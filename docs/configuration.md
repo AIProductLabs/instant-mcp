@@ -1581,6 +1581,14 @@ npx instant-mcp import insomnia ./insomnia.yaml --out openapi.yaml
 
 Writes an OpenAPI document from an Insomnia export (version 5, or version 4 in JSON or YAML), once, for a person to review. The guide is [Import an Insomnia export](how-to/import-an-insomnia-export.md). What is guessed, marked and left out is as with `import postman`, and so are the options. Environments, cookies, certificates and saved examples are not copied. `{{ _.name }}`, a template tag and `:name` in a path become path parameters; no tag or script is run. A header of a folder or of the collection is in each of its requests. gRPC, WebSocket and Socket.IO requests are left out.
 
+### `instant-mcp import bruno <path>`
+
+```sh
+npx instant-mcp import bruno ./my-collection --out openapi.yaml
+```
+
+Writes an OpenAPI document from a Bruno collection, once, for a person to review. `<path>` is the collection's folder, with `.bru` or `.yml` files, or the YAML file that Bruno exports. The guide is [Import a Bruno collection](how-to/import-a-bruno-collection.md). What is guessed, marked and left out is as with `import postman`, and so are the options. `--max-document-bytes` is the limit for all files of a folder together. Environments, variables and saved examples are not copied; no script is run. A header of a folder or of the collection is in each of its requests. gRPC and WebSocket requests are left out. In a folder, what `ignore` names is not read, a link is not followed, and a request whose file has a mistake is listed as left out.
+
 ### `instant-mcp import curl <file>`
 
 ```sh

@@ -1,0 +1,208 @@
+opencollection: 1.0.0
+info:
+  name: Pets
+  version: "3"
+config:
+  proxy:
+    disabled: false
+    config:
+      hostname: proxy.example.com
+      auth:
+        username: proxy-user-secret-01
+        password: proxy-secret-02
+  clientCertificates:
+    - domain: example.com
+      type: pem
+      certificateFilePath: a.pem
+      privateKeyFilePath: b.pem
+      passphrase: passphrase-secret-03
+  environments:
+    - name: Local
+      variables:
+        - name: host
+          value: https://api.example.com
+        - name: hook
+          value: env-secret-04
+        - name: typed
+          value:
+            type: object
+            data: '{"pin": "env-typed-secret-05"}'
+        - name: word
+          value: confidential
+          secret: true
+request:
+  headers:
+    - name: X-Collection
+      value: collection-header-secret-06
+    - name: X-Trace
+      value: collection-trace-secret-07
+  auth:
+    type: oauth2
+    flow: client_credentials
+    accessTokenUrl: https://ana:token-url-secret-08@id.example.com/token
+    credentials:
+      clientId: client-id-secret-09
+      clientSecret: client-secret-10
+      placement: body
+    additionalParameters:
+      accessTokenRequest:
+        - name: tenant
+          value: tenant-secret-11
+          placement: body
+    tokenConfig:
+      id: credentials
+      placement:
+        header: Bearer
+  variables:
+    - name: shared
+      value: variable-secret-12
+  scripts:
+    - type: before-request
+      code: bru.setVar("a", "script-13")
+docs:
+  type: text/markdown
+  content: |-
+    Pets of a kennel, with credentials: env-secret-04, confidential, example-secret-31.
+items:
+  - info:
+      name: Animals
+      type: folder
+      seq: 1
+    request:
+      headers:
+        - name: X-Trace
+          value: folder-trace-secret-14
+        - name: X-Off
+          value: folder-off-secret-15
+          disabled: true
+      auth:
+        type: basic
+        username: basic-user-secret-16
+        password: basic-secret-17
+    items:
+      - info:
+          name: List pets
+          type: http
+          seq: 1
+        http:
+          method: GET
+          url: "{{ host }}/pets?limit=10&access_token=query-secret-18&tag=tag-secret-19"
+          params:
+            - name: limit
+              value: "10"
+              type: query
+              description: How many
+            - name: access_token
+              value: query-secret-18
+              type: query
+            - name: tag
+              value: tag-secret-19
+              type: query
+            - name: draft
+              value: param-off-secret-20
+              type: query
+              disabled: true
+          headers:
+            - name: X-Api-Key
+              value: header-secret-21
+            - name: Cookie
+              value: session=cookie-secret-22
+          auth:
+            type: apikey
+            key: X-Key
+            value: apikey-secret-23
+            placement: header
+        docs: |-
+          Lists pets. Try apikey-secret-23, param-off-secret-20 or passphrase-secret-03.
+        examples:
+          - name: One
+            request:
+              url: https://api.example.com/pets?q=example-query-secret-24
+              method: GET
+              headers:
+                - name: X-Other
+                  value: example-header-secret-25
+            response:
+              status: 200
+              body:
+                type: json
+                data: '{"name": "example-secret-31"}'
+      - info:
+          name: Add pet variable-secret-12
+          type: http
+          seq: 2
+        http:
+          method: POST
+          url: "{{host}}/pets/:petId/{{?part name}}/AbCd1234EfGh5678IjKl"
+          params:
+            - name: petId
+              value: path-secret-26
+              type: path
+              description: The pet
+          body:
+            type: json
+            data: |-
+              {
+                // comment
+                "name": "body-secret-27",
+                "age": {{age}},
+                "password": "body-secret-28",
+                "env-secret-04": 1
+              }
+          auth: inherit
+        runtime:
+          variables:
+            - name: local
+              value: local-secret-29
+          scripts:
+            - type: tests
+              code: test("a", () => {})
+      - info:
+          name: Log in
+          type: http
+          seq: 3
+        http:
+          method: POST
+          url: "{{host}}/login"
+          body:
+            type: form-urlencoded
+            data:
+              - name: username
+                value: form-user-secret-30
+              - name: password
+                value: form-secret-32
+              - name: otp
+                value: form-off-secret-33
+                disabled: true
+  - info:
+      name: Upload
+      type: http
+      seq: 2
+    http:
+      method: POST
+      url: "{{host}}/upload"
+      body:
+        type: multipart-form
+        data:
+          - name: file
+            type: file
+            value:
+              - /home/ana/file-secret-34.pdf
+  - info:
+      name: Call
+      type: grpc
+      seq: 3
+    grpc:
+      url: grpcs://grpc.example.com
+      metadata:
+        - name: authorization
+          value: grpc-secret-35
+  - info:
+      name: Socket ws-secret-36
+      type: websocket
+      seq: 4
+    websocket:
+      url: wss://ws.example.com?key=ws-url-secret-37
+      message:
+        type: json
+        data: '{"token": "ws-secret-36"}'
