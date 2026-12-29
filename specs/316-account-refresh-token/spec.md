@@ -90,7 +90,7 @@ One record of the server itself (kind `auth.account`), encrypted like the others
 | Refresh token, access token, when obtained, when it expires, scopes | As for a person in #183. With the access token there, a restart asks for nothing. |
 | The token endpoint or issuer, and the client id | **The refresh token is sent only to the provider and client it came from.** After either is changed in the configuration, the sign-in is not used. |
 | A SHA-256 digest of the given token it started from | To tell a new given token from the old one |
-| That it has ended, and when | So that a token the provider refused is not sent again at every restart |
+| That it has ended, when, and whether the provider refused it or `auth logout` ended it | So that a given token is not used again after either. This **ended mark** has the digests and no token. |
 | The account's id, with `identity` | To show it |
 
 - **`store` is required**, for both ways. Without it, a replaced refresh token would be lost at the next restart,
@@ -100,6 +100,8 @@ One record of the server itself (kind `auth.account`), encrypted like the others
   copied store, end each other's at a provider that replaces tokens. Each needs its own sign-in.
 - **A sign-in unused for `store.deleteUnusedAfterDays` (90 by default) is deleted**, like every record. Nothing
   is renewed without a tool call.
+- **An ended mark is not deleted for being unused.** Otherwise a given token would come back to life after 90
+  days. `instant-mcp store delete --owner ""` removes it, and is how to start again with the same given token.
 
 ### Which token is used
 
@@ -108,7 +110,8 @@ One record of the server itself (kind `auth.account`), encrypted like the others
 | Nothing | Set | The given token is used, and what comes back is stored |
 | A sign-in that started from this given token | Set | **The stored one is used.** It is newer. |
 | A sign-in from another given token | Set | The operator gave a new one. It is used, and replaces the stored one. |
-| A sign-in that ended, from this given token | Set | No request. The call says that a new token is needed. |
+| An ended mark with this given token, by a refusal or by `auth logout` | Set | No request. The call says that a new token is needed. |
+| An ended mark with another given token | Set | The operator gave a new one. It is used. |
 | A sign-in from `auth login` | Set | The given token is used, as if it were new |
 | A sign-in from `auth login` | Not named | The stored one is used |
 | Nothing, or one that ended | Not named | The call says to run `instant-mcp auth login` |
@@ -128,30 +131,42 @@ Per-person sign-in tells the operator to run one server on a store. That does no
 Claude Code each start their own copy of a stdio server, with one configuration and one store.
 
 - **The store is opened shared**, so a second server starts.
-- **A renewal first takes a lease**: a record in the store that says a renewal is running, and ends by itself after
-  30 seconds. Reading a discovery document and the token request are each given up after 10, so a lease outlives
-  them.
+- **A renewal first takes a lease**: a record in the store that says a renewal is running, and since when. It is
+  removed by the change that stores the answer, or when the renewal fails. It does not expire by itself, because a
+  lease that is left over means something: its process died, or holds tokens it could not write.
 - **A process that finds a lease waits**, within the call's own time limit, and reads the store again. It uses the
   tokens the other one stored.
 - **After taking the lease the store is read again.** If the refresh token there is no longer the one that was to
   be sent, nothing is sent.
+- **A lease older than 30 seconds may be taken over.** Reading a discovery document and the token request are each
+  given up after 10, so no request is still running. The process that takes over writes its own lease, **waits five
+  seconds, and reads the store again** before it sends anything. Its own write has shown that the store can be
+  written, so a process that holds newer tokens writes them in that time (see below), and they are used.
 
 ### The new refresh token is kept first
 
 1. The lease is written **before** the request. A store that cannot be written stops the renewal while the old
    refresh token still works.
 2. The answer is stored in one change, which also ends the lease. **Only then is the new access token used.**
-3. **If that write fails, the tokens stay in memory**, are used, and are written again at the next call. A warning
-   on stderr says that a restart now would lose the sign-in. It holds no token.
+3. **If that write fails, the tokens stay in memory** and are used, and the lease stays. **The process tries the write
+   again every second**, whether or not it is called, and once more when it stops. A warning on stderr says that
+   ending the server now would lose the sign-in. It holds no token.
+4. **The late write depends on the refresh token it replaces**, not on who has the lease. It is made while the store
+   still has that token, has nothing yet (the first use of a given token), or has an ended mark because the provider
+   refused that very token. After `auth logout` or
+   a new sign-in it is not made: the tokens are dropped, and revoked where there is an endpoint.
+5. **A command that renews or signs in has no later call.** `validate --check-credentials` tries the write until it
+   succeeds or 30 seconds have passed, and then fails and says that the sign-in is lost. `auth login` writes to the
+   store before it opens the browser, and does the same after it.
 
-What cannot be closed: a process that is killed, or an answer that is lost, after the provider replaced the
-token. The old one is then sent once more. Some providers accept that for a short time. Another refuses it, and
-the account signs in again.
+What cannot be closed: a process that is killed or suspended while it holds tokens it could not write, or an answer
+that is lost, after the provider replaced the token. The old one is then sent once more. Some
+providers accept that for a short time. Another refuses it, and the account signs in again.
 
 ### Access that was withdrawn
 
 - **Only `invalid_grant`, and GitHub's `bad_refresh_token`, end a sign-in**, and only while the refused token is
-  still the one stored. The tokens are deleted and the record says that it ended.
+  still the one stored. The tokens are deleted and an ended mark is left.
 - **Any other failure ends nothing**: a wrong client secret, a provider that is down, a timeout.
 - **The tool call says what to do.** `not-obtained` is too little here, since a person can repair it. A new
   reason gives fixed text: `the sign-in at Example has ended. Run "instant-mcp auth login" for this
@@ -169,7 +184,7 @@ on the other kind of configuration.
 | `auth login --config <file>` | Opens the sign-in page, waits, and stores the sign-in. Replaces one that is there. |
 | `auth login --no-browser` | Prints the address, and accepts the address the browser ended at, pasted into the terminal |
 | `auth status` | Whether there is a sign-in, since when, for which account and scopes, and when the access token expires. No network, no token shown. |
-| `auth logout` | Revokes the refresh token when there is a `revocationEndpoint`, and deletes the sign-in either way. Says which happened. |
+| `auth logout` | Revokes the refresh token when there is a `revocationEndpoint`, deletes the sign-in either way, and leaves an ended mark. Says which happened. |
 
 ### `auth login`
 
@@ -188,6 +203,17 @@ on the other kind of configuration.
 - **An answer without a refresh token is an error**, and nothing is stored. The message names the usual reasons: a
   missing scope such as `offline_access`, or Google's `access_type: offline`.
 - **The old sign-in is not revoked** when a new one replaces it. At some providers that would end the new one too.
+
+### `auth logout`
+
+- **It holds with `refreshTokenEnv` too.** The variable still has a token, which can be valid when there is no
+  revocation endpoint, the revocation failed, or the provider does not replace tokens. The ended mark has that token's
+  digest, so no server on the store uses it again, also after a restart.
+- **It reads the variable to do so.** When `refreshTokenEnv` is named, the variable is not set where the command
+  runs, and the stored sign-in did not start from a given token, the command changes nothing and asks for it.
+- **With nothing stored it does the same** for the given token: revoke, and mark.
+- **It says what is left to do**: remove the variable, and, when nothing was revoked, end the access at the provider.
+  Another store does not know of the mark.
 
 Not in the first version: a provider that demands `https` for the redirect (Slack), and the device flow. For both,
 `refreshTokenEnv` works.
@@ -233,6 +259,12 @@ All of it runs offline, against `test/helpers/upstream-provider.ts` of #184.
 6. **Given** a store that cannot be written after the provider replaced the token, **Then** the call succeeds, a
    warning is printed, and the new token is stored once writing works.
 7. **Given** a store that cannot be written before a renewal, **Then** no refresh request is sent.
+8. **Given** two processes, and a store that cannot be written after the first one's renewal, **When** writing works
+   again after the lease is 30 seconds old, only the second process is called, and the provider refuses replaced
+   tokens, **Then** the second uses the tokens of the first, the provider receives no second refresh request, and the
+   sign-in is kept.
+9. **Given** the same and a first process that was killed, **Then** the second takes the lease over and renews.
+10. **Given** tokens waiting to be written, **When** `auth logout` or `auth login` runs, **Then** they are dropped.
 
 ### User Story 2 - A person signs in from their own machine (Priority: P1)
 
@@ -251,6 +283,10 @@ All of it runs offline, against `test/helpers/upstream-provider.ts` of #184.
 2. **Given** a restart after that with the same given token, **Then** it is not sent.
 3. **Given** a new given token, or a new `auth login`, **Then** calls work again.
 4. **Given** `invalid_client`, a 500 or a timeout, **Then** the sign-in is kept.
+5. **Given** `refreshTokenEnv` with a token that still works, and no revocation endpoint or one that fails, **When**
+   `auth logout` has run, **Then** neither a running server nor a restarted one sends that token, also after
+   `store.deleteUnusedAfterDays`.
+6. **Given** a different given token after that, **Then** calls work again.
 
 ### User Story 4 - Others use the server (Priority: P1)
 
@@ -271,11 +307,13 @@ All of it runs offline, against `test/helpers/upstream-provider.ts` of #184.
 - **FR-002**: A stored refresh token MUST be sent only to the provider and for the client it was issued to.
 - **FR-003**: At most one renewal MUST run at a time for a sign-in, across every process on the store.
 - **FR-004**: A renewal MUST NOT start when the store cannot be written.
-- **FR-005**: New tokens MUST be stored before they are used. If storing fails they MUST be kept in memory and
-  stored at the next chance, with a warning.
+- **FR-005**: New tokens MUST be stored before they are used. If storing fails they MUST be kept in memory, with a
+  warning, and the write MUST be tried again without waiting for a call. Another process MUST NOT send the replaced
+  token before the one that holds newer tokens had time to write them.
 - **FR-006**: Only an answer that says the grant ended MUST end a sign-in, and only if the refused token is still
   the one stored.
-- **FR-007**: A given token that the provider refused MUST NOT be sent again. A different one MUST be used.
+- **FR-007**: A given token that the provider refused, or that `auth logout` ended, MUST NOT be sent again from that
+  store, however much time passes. A different one MUST be used.
 - **FR-008**: Every call MUST use the account, whoever the caller is. `validate`, `serve` and the documentation MUST
   say so for a server over HTTP.
 - **FR-009**: The listener of `auth login` MUST be on a loopback address, MUST accept one path, and MUST check the

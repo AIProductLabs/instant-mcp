@@ -13,10 +13,12 @@ Each phase after the first is one pull request. Phases 2 to 5 start after the sp
 
 ## Phase 2: Shared parts
 
-- [ ] T005 The lease, tested with two child processes and a slow provider
-- [ ] T006 Tokens kept in memory when the store cannot be written, for both modes
+- [ ] T005 The lease and taking it over, tested with two child processes: a slow provider, a holder that was killed, and a
+      holder whose write failed
+- [ ] T006 Tokens kept in memory and written again when the store cannot be written, for both modes
 - [ ] T007 `UpstreamClient`: no secret, `clientAuthentication`, a token endpoint alone, a given redirect URI, no identity
-- [ ] T008 The account's record: its binding, the digest of the given token, that it ended
+- [ ] T008 The account's record: its binding, the digest of the given token, the ended mark that is not deleted
+      when unused
 
 ## Phase 3: The type, with a given token
 
