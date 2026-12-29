@@ -17,7 +17,7 @@ and ChatGPT, see [What it does not do](#what-it-does-not-do).
 | ------------------------------------------------------------------ | -------------------------------------------------------------------------------------------------------- |
 | Load an API description from an `https` URL                        | Apply anything without your approval                                                                     |
 | Search its operations                                              | Propose a write operation. `allowWrite` stays [an edit you make by hand](allow-a-write.md)               |
-| Propose read operations (GET, HEAD, OPTIONS) and see the exact file | Pass a token. It can only name an environment variable that is already set where the server runs         |
+| Propose read operations (GET, HEAD, OPTIONS, QUERY) and see the exact file | Pass a token. It can only name an environment variable that is already set where the server runs         |
 | Apply a proposal you approved                                      | Choose the host calls go to, or allow private addresses. The host is in what you approve                 |
 
 ## Steps

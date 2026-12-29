@@ -544,10 +544,11 @@ function mcpUpstreamIssues(
   }
   const mcp = parsed.api.mcp;
   if (mcp === undefined) {
-    // An API operation is a read or a write by its method. An entry that
-    // called a POST a read would let it be sent twice.
+    // An API operation is a read or a write by its method. Only for one of
+    // `additionalOperations` can an entry say `read`; whether it is one is
+    // known once the description is read, and the catalog refuses the others.
     for (const [id, policy] of parsed.operations)
-      if (policy.access !== undefined && policy.request === undefined)
+      if (policy.access === "write" && policy.request === undefined)
         issues.push({
           path: `${formatPath(["operations", id])}.access`,
           message:

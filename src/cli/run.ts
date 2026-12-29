@@ -276,7 +276,7 @@ With --api, the argument is what init takes: an API base URL, the URL of an
 OpenAPI document, or a local file. The description is downloaded on the first
 start, pinned by its SHA-256 in a per-user cache, and read from there on later
 starts, which make no network request. Only read operations (GET, HEAD,
-OPTIONS) are exposed, over stdio. When the API has more read operations than
+OPTIONS, QUERY) are exposed, over stdio. When the API has more read operations than
 the limit and neither --operations nor --tag is given, the server does not
 start and the choices are printed. When the description declares a bearer
 token or an API key, its value is read from the variable
@@ -439,7 +439,7 @@ looked for at /openapi.json, /openapi.yaml, /swagger.json, /v3/api-docs and
 /api-docs. A downloaded document is saved next to the configuration and
 pinned by its SHA-256.
 
-Only read operations (GET, HEAD, OPTIONS) are selected. Every other operation
+Only read operations (GET, HEAD, OPTIONS, QUERY) are selected. Every other operation
 is written as a comment. When the API has more read operations than the limit
 and neither --operations nor --tag is given, none is selected and the choices
 are printed. No credential value is read or written; --token-env only names

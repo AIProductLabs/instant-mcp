@@ -65,7 +65,7 @@ configurations, never a token value. Deleting it is safe: the next start downloa
 
 ### 3. Choose the operations, if the API is large
 
-Only read operations (GET, HEAD, OPTIONS) are exposed. If the API has at most 20 of them
+Only read operations (GET, HEAD, OPTIONS, QUERY) are exposed. If the API has at most 20 of them
 (`--max-operations`), all are. If it has more, the server does not start and prints how to narrow
 it. It does not pick a subset for you:
 

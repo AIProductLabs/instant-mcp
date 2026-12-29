@@ -1,0 +1,45 @@
+openapi: 3.2.0
+$self: https://api.example.com/v1/openapi.yaml
+info: { title: Self, version: "1" }
+paths:
+  /absolute:
+    post:
+      operationId: absolute
+      requestBody:
+        content:
+          application/json:
+            schema:
+              {
+                $ref: "https://api.example.com/v1/openapi.yaml#/components/schemas/Pet",
+              }
+  /relative:
+    post:
+      operationId: relative
+      requestBody:
+        content:
+          application/json:
+            schema: { $ref: "openapi.yaml#/components/schemas/Pet" }
+  /tree:
+    post:
+      operationId: tree
+      requestBody:
+        content:
+          application/json:
+            schema: { $ref: "openapi.yaml#/components/schemas/Node" }
+  /other:
+    post:
+      operationId: other
+      requestBody:
+        content:
+          application/json:
+            schema: { $ref: "other.yaml#/components/schemas/Pet" }
+components:
+  schemas:
+    Pet: { type: object, properties: { name: { type: string } } }
+    Node:
+      type: object
+      properties:
+        child:
+          {
+            $ref: "https://api.example.com/v1/openapi.yaml#/components/schemas/Node",
+          }

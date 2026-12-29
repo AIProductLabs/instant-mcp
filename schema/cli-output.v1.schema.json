@@ -416,6 +416,7 @@
           "enum": [
             "OpenAPI 3.0",
             "OpenAPI 3.1",
+            "OpenAPI 3.2",
             "Swagger 2.0",
             "Google Discovery",
             "Configuration"

@@ -20,7 +20,7 @@ npx instant-mcp init https://api.example.com --token-env EXAMPLE_TOKEN --out my-
 
 1. **Finds the description.** For a base URL it tries the URL itself, then `/openapi.json`,
    `/openapi.yaml`, `/swagger.json`, `/v3/api-docs`, and `/api-docs`, first under the path you gave
-   and then at the root of the same host. If none is an OpenAPI 3.0 or 3.1 or a Swagger 2.0 document, it lists what
+   and then at the root of the same host. If none is an OpenAPI 3.0, 3.1 or 3.2 or a Swagger 2.0 document, it lists what
    it tried and stops; pass the document's URL or a file instead. Downloads follow the same rules
    as [`fetch`](../configuration.md#downloading-and-pinning-a-description): https only, no
    credentials sent, private addresses refused, a size limit. The saved file is pinned by its
@@ -36,7 +36,7 @@ npx instant-mcp init https://api.example.com --token-env EXAMPLE_TOKEN --out my-
    section is written as a comment. `init` never reads, asks for, or writes the token itself.
    On your own machine, `--keychain <service>/<account>` in its place names an entry of the
    operating system's keychain: see [Keep an API token in the keychain](keep-a-token-in-the-keychain.md).
-4. **Selects read operations.** Only `GET`, `HEAD`, and `OPTIONS`. Every other operation is in the
+4. **Selects read operations.** Only `GET`, `HEAD`, `OPTIONS`, and `QUERY`. Every other operation is in the
    file as a comment.
 5. **Prints the result:** what `validate` prints, then the entry for your MCP client with absolute
    paths, and the `claude mcp add` command.

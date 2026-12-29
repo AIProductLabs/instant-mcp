@@ -1,0 +1,23 @@
+openapi: 3.2.0
+info: { title: Sequences, version: "1" }
+paths:
+  /events:
+    get:
+      operationId: listEvents
+      responses:
+        "200":
+          description: Events
+          content:
+            text/event-stream: { $ref: "#/components/mediaTypes/Events" }
+    post:
+      operationId: sendEvents
+      requestBody:
+        required: true
+        content:
+          application/jsonl:
+            itemSchema: { type: object }
+      responses: { "204": { description: Accepted } }
+components:
+  mediaTypes:
+    Events:
+      itemSchema: { type: object, properties: { data: { type: string } } }

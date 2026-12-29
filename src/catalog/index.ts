@@ -19,6 +19,7 @@ import {
   type ParameterLocation,
 } from "../openapi/types.js";
 import { sameCookieName, sameQueryName } from "../openapi/query-name.js";
+import { withoutSuppliedKeys } from "../openapi/supplied-keys.js";
 import { hoistDefinitions } from "../openapi/definitions.js";
 import { requestSchema } from "../openapi/request-schema.js";
 import {
@@ -284,8 +285,9 @@ export function buildToolCatalog<O extends Operation = NormalizedOperation>(
   const tools: CatalogTool<O>[] = [];
   const excluded: ExcludedOperation[] = [];
   for (const id of [...operations.keys()].sort()) {
-    const operation = byId.get(id);
-    if (operation === undefined) continue;
+    const found = byId.get(id);
+    if (found === undefined) continue;
+    const operation = withAccess(found, operations.get(id), issues);
     const decision = policy.evaluate(operation);
     if (!decision.allowed) {
       excluded.push({ operationId: id, reason: decision.reason });
@@ -336,6 +338,32 @@ export function buildToolCatalog<O extends Operation = NormalizedOperation>(
 }
 
 /**
+ * An operation of an API description with the entry's `access` applied. Only
+ * one of `additionalOperations` can have it: nothing else says what its
+ * method does. Calling a POST a read would let it be sent twice, so `access`
+ * is an error there. The other kinds have applied theirs already.
+ */
+function withAccess<O extends Operation>(
+  operation: O,
+  entry: OperationPolicy | undefined,
+  issues: string[],
+): O {
+  const access = entry?.access;
+  if (
+    access === undefined ||
+    !isHttpOperation(operation) ||
+    operation.described !== undefined
+  )
+    return operation;
+  if (operation.additionalMethod === true)
+    return { ...operation, isWrite: access !== "read" };
+  issues.push(
+    `operations.${operation.operationId}.access is not used for ${operation.method}: the HTTP method decides what is a write, except for a method from additionalOperations`,
+  );
+  return operation;
+}
+
+/**
  * A Google method that can answer with a file's content, with the argument
  * that asks for it. Without `response.files` it is not offered: an operation
  * selected for a file's metadata must not begin to give its content.
@@ -373,7 +401,8 @@ function withoutOwnParameters(
   credentialCookies: readonly string[],
 ): Operation {
   if (!isHttpOperation(operation)) return operation;
-  const parameters = operation.parameters.filter((p) => {
+  let changed = false;
+  const kept = operation.parameters.filter((p) => {
     // An input of a call described by hand is the operator's own, and wins
     // over the same header in `api.headers`.
     if (p.in === "header")
@@ -384,10 +413,19 @@ function withoutOwnParameters(
       return !credentialCookies.some((name) => sameCookieName(p.name, name));
     return (
       p.in !== "query" ||
+      // Its name is not sent, and its keys are left out below.
+      p.wholeQuery === true ||
       !credentialParameters.some((name) => sameQueryName(p.name, name))
     );
   });
-  return parameters.length === operation.parameters.length
+  const parameters = kept.map((p) => {
+    if (p.wholeQuery !== true) return p;
+    const schema = withoutSuppliedKeys(p.schema, credentialParameters);
+    if (schema === p.schema) return p;
+    changed = true;
+    return { ...p, schema };
+  });
+  return !changed && kept.length === operation.parameters.length
     ? operation
     : { ...operation, parameters };
 }
@@ -649,14 +687,15 @@ function toolDescription(
   );
 }
 
-const DESTRUCTIVE_METHODS: ReadonlySet<HttpMethod> = new Set<HttpMethod>([
-  "PUT",
-  "PATCH",
-  "DELETE",
-  // A read by its method, unless the operator said that it is a write
-  // (`access: write`), such as `GET /delete?id=1`.
-  "GET",
-  "HEAD",
+/**
+ * Every other method may destroy something: also a read that the operator said
+ * is a write (`access: write`), such as `GET /delete?id=1`, and one from
+ * `additionalOperations`, of which nothing is known.
+ */
+const NOT_DESTRUCTIVE_METHODS: ReadonlySet<HttpMethod> = new Set<HttpMethod>([
+  "POST",
+  "OPTIONS",
+  "TRACE",
 ]);
 const IDEMPOTENT_WRITE_METHODS: ReadonlySet<HttpMethod> = new Set<HttpMethod>([
   "PUT",
@@ -672,7 +711,7 @@ function annotations(
   return Object.freeze({
     ...(title === undefined ? {} : { title }),
     readOnlyHint: !isWrite,
-    destructiveHint: isWrite && DESTRUCTIVE_METHODS.has(method),
+    destructiveHint: isWrite && !NOT_DESTRUCTIVE_METHODS.has(method),
     idempotentHint: !isWrite || IDEMPOTENT_WRITE_METHODS.has(method),
     openWorldHint: true,
   });

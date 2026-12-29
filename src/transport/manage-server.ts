@@ -83,7 +83,7 @@ export const MANAGER_TOOLS: readonly Tool[] = [
     name: PROPOSE_TOOL,
     title: "Propose tools",
     description:
-      "Propose that this server expose the given read operations (GET, HEAD, OPTIONS) of an API as tools. Returns the exact configuration that would be written. " +
+      "Propose that this server expose the given read operations (GET, HEAD, OPTIONS, QUERY) of an API as tools. Returns the exact configuration that would be written. " +
       "Nothing changes until a person approves the proposal. A write operation cannot be proposed, private network addresses cannot be allowed, and no secret is ever passed: " +
       "when the API needs a credential, tokenEnv is the NAME of an environment variable that is already set where the server runs. " +
       "The proposal replaces the server's whole configuration, so list every operation that should stay exposed.",
