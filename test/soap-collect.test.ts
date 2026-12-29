@@ -267,6 +267,15 @@ describe("a local WSDL", () => {
     expect(readWsdl(files).operations).toHaveLength(1);
   });
 
+  it("does not read what is not a regular file", async () => {
+    const dir = join(folder({ "in/s.wsdl": naming("xsd") }), "in");
+    const { missing } = await readWsdlFolder(join(dir, "s.wsdl"), 100_000);
+    expect(missing).toEqual([{ address: "xsd", reason: "it is not a file" }]);
+    expect((await refusal(readWsdlFolder(join(dir, "xsd"), 100))).code).toBe(
+      "not-a-file",
+    );
+  });
+
   it("does not leave the folder, by its path or by a link", async () => {
     const dir = folder({
       "secret.xsd": TYPE,

@@ -3,7 +3,7 @@
 // the origins the operator listed, or from the folder of a local WSDL. No
 // credential is sent. A file that cannot be read is a gap, which the snapshot
 // records; the WSDL itself must be read.
-import { readFile, realpath, stat } from "node:fs/promises";
+import { realpath } from "node:fs/promises";
 import {
   basename,
   dirname,
@@ -14,6 +14,8 @@ import {
 } from "node:path";
 import type { HttpClient } from "../executor/index.js";
 import { DescriptionFetchError, downloadDescription } from "../fetch/index.js";
+import { readBoundedBytes } from "../openapi/parse.js";
+import { OpenApiLoadError } from "../openapi/types.js";
 import { decodeXml } from "../xml/decode.js";
 import {
   displayAddress,
@@ -241,10 +243,11 @@ export async function readWsdlFolder(
   return collect(
     basename(file),
     async (address, left) => {
-      const wanted = resolve(folder, address);
       try {
-        // A link out of the folder leaves it as `..` does.
-        const inside = relative(real, await realpath(wanted));
+        // A link out of the folder leaves it as `..` does. What is read is
+        // the path that was checked, with its links already followed.
+        const target = await realpath(resolve(folder, address));
+        const inside = relative(real, target);
         if (
           address !== basename(file) &&
           (inside === ".." ||
@@ -255,14 +258,15 @@ export async function readWsdlFolder(
             "its path leaves the folder of the WSDL",
             "file-not-found",
           );
-        const info = await stat(wanted);
-        if (!info.isFile()) throw new Gap("it is not a file", "not-a-file");
-        if (info.size > left) throw tooLarge(maxBytes);
-        return { bytes: await readFile(wanted), contentType: "" };
+        // Its kind and size are checked on the open file, not by its path.
+        return { bytes: await readBoundedBytes(target, left), contentType: "" };
       } catch (error) {
-        if (error instanceof Gap || error instanceof WsdlCollectError)
-          throw error;
-        throw codeOf(error);
+        if (error instanceof Gap) throw error;
+        if (!(error instanceof OpenApiLoadError)) throw codeOf(error);
+        if (error.code === "too-large") throw tooLarge(maxBytes);
+        throw error.code === "not-a-file"
+          ? new Gap("it is not a file", "not-a-file")
+          : new Gap("the file cannot be read", "file-not-found");
       }
     },
     maxBytes,
