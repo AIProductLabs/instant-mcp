@@ -55,6 +55,8 @@ says what this step decides where the design was open, and what it leaves to the
 | `anyAttribute` | Left out, with a warning |
 | A repeated group with **one** element in it | That element, repeated |
 | A `choice` with a branch that cannot be given | The branch is left out. The last one that is left is an ordinary element |
+| A field of a branch that may be left out | Marked "(optional)" where the description names the branch |
+| A least length on a type whose spaces XSD collapses | `minLength`, a line in the description, and a check of the length without those spaces |
 | A group that may be left out and has required elements | The description says which fields come together |
 | `key`, `keyref`, `unique` | The description says that the rule is not checked |
 | `INF` and `NaN` | Cannot be given, and the description says so |

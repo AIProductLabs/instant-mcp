@@ -391,6 +391,19 @@ const FORMS: Readonly<Record<string, string>> = {
   hexBinary: "Bytes, as hexadecimal digits.",
 };
 
+/** The least length of a value; 0 for none. */
+const leastLength = ({ length, minLength }: Facets) => length ?? minLength ?? 0;
+
+/**
+ * Whether a text can be long enough for its keyword and too short for XSD,
+ * which takes spaces out before it counts.
+ */
+const spacesCount = ({ item, family, collapse, facets }: SimpleType) =>
+  item === undefined &&
+  family === "text" &&
+  collapse &&
+  leastLength(facets) > 0;
+
 /**
  * What the keywords of {@link simpleSchema} do not say of a type, for the
  * description: also a limit that is checked before the call, so that the
@@ -430,6 +443,10 @@ export function limitText(type: SimpleType): string[] {
     if (facets.maxLength !== undefined)
       lines.push(`At most ${facets.maxLength} bytes.`);
   }
+  if (spacesCount(type))
+    lines.push(
+      "Spaces at the ends, and all but one between words, do not count for the length.",
+    );
   if (item === undefined && facets.totalDigits !== undefined)
     lines.push(`At most ${facets.totalDigits} digits.`);
   if (item === undefined && (facets.fractionDigits ?? 0) > 0)
@@ -540,8 +557,9 @@ function byteProblem(type: SimpleType, value: string): string | undefined {
 
 /**
  * Why a value that fits {@link simpleSchema} breaks a limit no keyword can
- * carry: a range or a number of digits on a number held as text, and a length
- * in bytes. Undefined when it does not. Patterns and ranges of dates are the
+ * carry: a range or a number of digits on a number held as text, a length in
+ * bytes or without the spaces XSD takes out, and an item of a list that would
+ * be none or several. Undefined when it does not. Patterns and ranges of dates are the
  * service's to check.
  */
 export function limitProblem(
@@ -551,10 +569,21 @@ export function limitProblem(
   const { item, family, facets, builtin } = type;
   if (item !== undefined) {
     for (const member of Array.isArray(value) ? value : []) {
+      if (
+        typeof member === "string" &&
+        !/^[^ \t\r\n]+$/.test(collapsed(member))
+      )
+        return "has an item that is empty or has a space in it";
       const problem = limitProblem(item, member);
       if (problem !== undefined) return problem;
     }
     return undefined;
+  }
+  if (spacesCount(type) && typeof value === "string") {
+    const least = leastLength(facets);
+    return Array.from(collapsed(value)).length < least
+      ? `must have at least ${least} characters, without the spaces at its ends and repeated ones`
+      : undefined;
   }
   if (family === "digits")
     return typeof value === "string"

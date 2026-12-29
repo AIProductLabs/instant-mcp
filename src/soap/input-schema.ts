@@ -238,7 +238,26 @@ function inWords(
       ];
 }
 
-const branchInWords = (part: Particle) => inWords(part).join(" with ");
+/**
+ * A branch of a choice in words. In one of several fields, those that may be
+ * left out are marked: the others are what choosing the branch asks for.
+ */
+function branchInWords(branch: Particle): string {
+  if (fieldNames(branch).length < 2) return inWords(branch).join(" with ");
+  const words = (part: Particle, optional: boolean): string[] => {
+    if (
+      part.kind === "group" &&
+      (part.order !== "choice" || part.items.length === 1)
+    )
+      return part.items
+        .filter(hasFields)
+        .flatMap((item) => words(item, optional || item.min === 0));
+    // A choice that may be empty says so itself.
+    const mark = optional && !(part.kind === "group" && mayBeEmpty(part));
+    return inWords(part).map((text) => (mark ? `${text} (optional)` : text));
+  };
+  return words(branch, false).join(" with ");
+}
 
 class Writer {
   readonly leftOut: string[] = [];

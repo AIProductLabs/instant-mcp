@@ -55,6 +55,32 @@ describe("each row of the XSD table", () => {
     }
   });
 
+  it("choice: says which fields of a branch may be left out", () => {
+    const optional = 'minOccurs="0"';
+    const of = (branch: string) =>
+      input(op(`<xs:choice>${branch}${el("z")}</xs:choice>`)).description;
+    const sequence = (items: string, more = "") =>
+      `<xs:sequence ${more}>${items}</xs:sequence>`;
+    expect(of(sequence(el("a", "xs:string", optional) + el("b")))).toBe(
+      "Give exactly one of: a (optional) with b; z.\nWhen any of a, b is given, b must be given.",
+    );
+    // Also in a group that may be left out, and in one inside a choice.
+    expect(of(sequence(sequence(el("a") + el("b"), optional) + el("c")))).toBe(
+      "Give exactly one of: a (optional) with b (optional) with c; z.\nWhen any of a, b, c is given, c must be given.\nWhen any of a, b is given, a, b must be given.",
+    );
+    const inner = `<xs:choice>${sequence(el("a", "xs:string", optional) + el("b"))}${el("c")}</xs:choice>`;
+    expect(of(sequence(inner + el("d")))).toContain(
+      "Give exactly one of: one of (a (optional) with b; c) with d; z.",
+    );
+    expect(of(sequence(sequence(inner, optional) + el("d")))).toContain(
+      "one of (a (optional) with b; c) (optional) with d; z.",
+    );
+    // With one field there is nothing to tell apart.
+    expect(of(el("a", "xs:string", optional))).toBe(
+      "Give at most one of: a; z.",
+    );
+  });
+
   it("maxOccurs: an array with its limits; 0 is no field", () => {
     const { properties, required } = input(
       seq(
@@ -1504,6 +1530,28 @@ describe("limits on a value", () => {
       ["00ff"],
       ["00", "00ffff", "0", "zz"],
     ],
+    // XSD takes the spaces out before it counts.
+    [
+      "the least length of a token",
+      "token",
+      '<xs:minLength value="3"/>',
+      ["abc", " abc ", "a b"],
+      [" a ", "a   ", "a  ", "    "],
+    ],
+    [
+      "the length of a token",
+      "token",
+      '<xs:length value="3"/>',
+      ["abc", "a b"],
+      [" a ", "a  "],
+    ],
+    [
+      "the length of a string, where each space counts",
+      "string",
+      '<xs:minLength value="3"/>',
+      [" a ", "   "],
+      [],
+    ],
   ];
   it.each(rows)("%s", (_, base, facets, good, bad) => {
     const type = limited(base, facets);
@@ -1541,6 +1589,36 @@ describe("limits on a value", () => {
       description:
         "Must match the XSD pattern [A-Z]\\d (not checked before the call).",
     });
+  });
+
+  it("says that spaces do not count for the length of a token", () => {
+    const made = (base: string, facets: string) =>
+      input(
+        seq(
+          el("a", "t:T"),
+          `<xs:simpleType name="T"><xs:restriction base="xs:${base}">${facets}</xs:restriction></xs:simpleType>`,
+        ),
+      ).properties["a"];
+    expect(made("token", '<xs:minLength value="3"/>')).toEqual({
+      type: "string",
+      minLength: 3,
+      description:
+        "Spaces at the ends, and all but one between words, do not count for the length.",
+    });
+    for (const [base, facets] of [
+      ["string", '<xs:minLength value="3"/>'],
+      ["token", '<xs:maxLength value="3"/>'],
+      ["token", ""],
+    ] as const)
+      expect(made(base, facets)).not.toHaveProperty("description");
+  });
+
+  it("refuses an item of a list that would be none or several", () => {
+    const list = builtinType("NMTOKENS");
+    if (list === undefined) throw new Error("no type");
+    expect(limitProblem(list, ["a", " b "])).toBeUndefined();
+    for (const item of ["", " ", "a b", "a\nb"])
+      expect(limitProblem(list, ["a", item]), item).toContain("an item");
   });
 
   it("checks the members of a list, and the digits of an int", () => {
