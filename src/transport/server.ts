@@ -11,8 +11,8 @@ import {
 import type { ListedTool } from "../catalog/index.js";
 import {
   encodedForms,
+  fileHoldsSecret,
   fileWithSecret,
-  holdsSecret,
   isShownImage,
   redact,
   type ResultFile,
@@ -146,7 +146,7 @@ function withoutSecretFile(
   secrets: readonly string[],
 ): OperationResult {
   const { file, ...rest } = result;
-  return file === undefined || !holdsSecret(file.data, secrets)
+  return file === undefined || !fileHoldsSecret(file, secrets)
     ? result
     : { ...rest, body: fileWithSecret(file.data.byteLength) };
 }

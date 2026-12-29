@@ -18,8 +18,8 @@ export {
 } from "./arguments.js";
 export { CallLimiter, type CallSlot } from "./call-limit.js";
 export {
+  fileHoldsSecret,
   fileWithSecret,
-  holdsSecret,
   isShownImage,
   type ResultFile,
 } from "./file.js";

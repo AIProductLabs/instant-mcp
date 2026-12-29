@@ -50,10 +50,7 @@ export function base64Length(bytes: number): number {
  * True when the bytes have one of `forms`, as UTF-8 or as UTF-16, which a PDF
  * or an Office file can use. What a file holds compressed is not seen.
  */
-export function holdsSecret(
-  data: Uint8Array,
-  forms: readonly string[],
-): boolean {
+function bytesHoldSecret(data: Uint8Array, forms: readonly string[]): boolean {
   const bytes = Buffer.from(data.buffer, data.byteOffset, data.byteLength);
   return forms.some((form) => {
     if (form === "") return false;
@@ -64,6 +61,22 @@ export function holdsSecret(
       bytes.includes(Buffer.from(utf16).swap16())
     );
   });
+}
+
+/**
+ * True when a file has one of `forms` in its bytes or in its media type, the
+ * two things of it that a client is given. The type is in lower case, so the
+ * redaction of text would not find a secret there.
+ */
+export function fileHoldsSecret(
+  { mimeType, data }: ResultFile,
+  forms: readonly string[],
+): boolean {
+  return (
+    forms.some(
+      (form) => form !== "" && mimeType.includes(form.toLowerCase()),
+    ) || bytesHoldSecret(data, forms)
+  );
 }
 
 const startsWith = (data: Uint8Array, text: string, at = 0) =>
@@ -130,13 +143,10 @@ export function readFile(
     );
   if (IMAGE_STARTS[mimeType]?.(data) === false)
     return refuse(`it is not the ${mimeType} that its Content-Type says`);
-  if (
-    holdsSecret(data, forms) ||
-    forms.some((form) => form !== "" && mimeType.includes(form.toLowerCase()))
-  )
-    return { text: fileWithSecret(size) };
+  const file: ResultFile = { mimeType, data };
+  if (fileHoldsSecret(file, forms)) return { text: fileWithSecret(size) };
   return {
     text: `(file of ${size} bytes, ${mimeType}, attached)`,
-    file: { mimeType, data },
+    file,
   };
 }

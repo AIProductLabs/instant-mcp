@@ -228,6 +228,26 @@ describe("a credential in a file", () => {
     ]);
     expect((await run(["other"])).content).toHaveLength(2);
   });
+
+  it.each(["callertoken", "CallerToken"])(
+    "is not returned when the caller's token %s is in the media type",
+    async (token) => {
+      const { result } = await call(PDF, `image/${token}`);
+      expect(result.file).toBeDefined();
+      const given = await callRuntimeTool(
+        { callTool: () => Promise.resolve(result) } as unknown as Runtime,
+        { name: "x" },
+        new AbortController().signal,
+        [token],
+      );
+      expect(given.content).toEqual([
+        {
+          type: "text",
+          text: "HTTP 200\nContent-Type: image/[REDACTED]\n\n(file of 11 bytes not returned: it contains a credential)",
+        },
+      ]);
+    },
+  );
 });
 
 describe("alt=media of a Google API", () => {
