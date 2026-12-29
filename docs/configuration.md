@@ -1573,6 +1573,14 @@ Writes an OpenAPI document from a Postman collection (format 2.1), once, for a p
 | `--max-document-bytes <n>`   | Largest collection to read. Default 5242880 (5 MiB), at most 67108864 (64 MiB).              |
 | `--json`                     | Print the result as one JSON document: the file, the hosts, and what was left out or is to be checked. See [JSON output for scripts and tools](json-output.md#import-postman-file---json). |
 
+### `instant-mcp import curl <file>`
+
+```sh
+npx instant-mcp import curl ./request.sh --out openapi.yaml
+```
+
+Writes an OpenAPI document with one operation from one curl command, for a person to review. The guide is [Import a curl command](how-to/import-a-curl-command.md). The command is read as bash would read it and never run; no file it names is opened. `$NAME` in the path becomes a path parameter. Schemas are guessed and marked, credentials and values are left out, and the document has no `servers`, as with `import postman`. The options are those of `import postman` without `--host`. With both, a `<file>` of `-` is standard input.
+
 ### The pin
 
 When `api.source.sha256` is set, `validate` and `serve` compute the SHA-256 of the file at `api.openapi` and exit with status 1 if it differs. The message names the expected and the actual hash. The hash is taken over the bytes of the file, so any edit changes it, including reformatting. If you edit the file on purpose, review the change and put the new hash in the configuration.

@@ -10,7 +10,7 @@ A program that drives Instant MCP (a setup script, a CI job, a web page that let
 | `validate`   | The tools a configuration exposes and what they cost.                                   |
 | `fetch`      | The saved path, the URL, the SHA-256 and the size.                                      |
 | `refresh`    | Whether the document changed, the old and new SHA-256, and the operations added, removed and changed. |
-| `import postman` | The file written, the hosts, and what of the collection was left out or is to be checked, each with a code. |
+| `import postman`, `import curl` | The file written, the hosts, and what of the collection or command was left out or is to be checked, each with a code. |
 
 `serve` is not one of them: it already logs one JSON line per tool call (see [Read the logs](how-to/read-the-logs.md)). `stats --json` prints its own report and is described in [See which tools are used](how-to/see-which-tools-are-used.md).
 
@@ -229,6 +229,10 @@ An entry of `leftOut`, `dropped` or `check` is `{ "request", "code", "reason" }`
 
 On failure nothing was written. The errors `several-hosts` and `unknown-host` have `hosts`, the hosts to choose from, in the form above. With `no-operations`, `leftOut` says why for each request.
 
+## `import curl <file> --json`
+
+The fields and codes of `import postman`. There is one request, called `the curl command` in every `request`. `hosts` has its host, `scripts` is `0`, and `authBlocks` is the number of options that sign in (`--user`, `--oauth2-bearer`): neither is copied. A credential in a header or a cookie is in `dropped`.
+
 ## `refresh --config <file> --json`
 
 | Field | Meaning |
@@ -316,7 +320,10 @@ The same commands, for a GraphQL endpoint ([configuration](configuration.md#a-gr
 | `several-hosts`, `unknown-host` | `import` | The requests go to several hosts and `--host` was not given; or `--host` names one that no request goes to. `hosts` lists them. |
 | `no-operations` | `import` | No request of the collection can be imported. |
 | `converted-document-invalid` | `import` | The document made from the collection does not load. |
-| `output-is-input` | `import` | `--out` is the collection itself. |
+| `not-a-curl-command`, `several-commands` | `import curl` | The file does not start with `curl`; has more than one command, URL or request. |
+| `unsupported-syntax`, `unknown-option`, `unsupported-url` | `import curl` | The command has something only a shell can work out, is not written for bash or is not complete; has an option curl does not have; has a URL that is not `http` or `https`. |
+| `request-in-file` | `import curl` | A part of the request is in another file (`@file`, `--config`), which is not opened. |
+| `output-is-input` | `import` | `--out` is the file that is imported. |
 | `hash-mismatch` | `validate` | The local document is not the one `api.source.sha256` pins. |
 | `invalid-config` | `validate`, `refresh` | A problem in the configuration file. One error per problem, with `path`, the field. |
 | `credential-unavailable` | `validate --check-credentials` | The token endpoint gave no token. The message has its status code, or says that it could not be reached. |
