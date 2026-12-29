@@ -83,7 +83,7 @@ allowed change, what that person can. The API's audit log would name that person
 
 ## What the store keeps
 
-Two records of the server itself, encrypted like the others. The **sign-in** (kind `auth.account`):
+Records of the server itself, encrypted like the others. The **sign-in** (kind `auth.account`):
 
 | Kept | Why |
 | --- | --- |
@@ -92,9 +92,10 @@ Two records of the server itself, encrypted like the others. The **sign-in** (ki
 | A SHA-256 digest of the given token it started from | To tell a new given token from the old one |
 | The account's id, with `identity` | To show it |
 
-And the **ended marks** (kind `auth.account-ended`): for each given token that the provider refused or that
+And the **ended marks** (kind `auth.account-ended`), a record each: for each given token that the provider refused or that
 `auth logout` ended, its digest, which of the two it was, and when. A mark holds no token. It stays beside a sign-in
-that comes later, so a token that ended stays ended when the variable is set back to it. The newest 100 are kept.
+that comes later, so a token that ended stays ended when the variable is set back to it. There is no limit
+on their number and none makes room for another: each comes from one token that an operator gave.
 
 - **`store` is required**, for both ways. Without it, a replaced refresh token would be lost at the next restart,
   and nothing would say so until then.
@@ -103,8 +104,11 @@ that comes later, so a token that ended stays ended when the variable is set bac
   copied store, end each other's at a provider that replaces tokens. Each needs its own sign-in.
 - **A sign-in unused for `store.deleteUnusedAfterDays` (90 by default) is deleted**, like every record. Nothing
   is renewed without a tool call.
-- **Ended marks are not deleted for being unused.** Otherwise a given token would come back to life after 90
-  days. `instant-mcp store delete --owner ""` removes them, and is how to start again with the same given token.
+- **Only a person deletes an ended mark.** Otherwise a given token would come back to life. Marks are not deleted for
+  being unused, nor when the provider or client in the configuration changes: a mark names the ones it is for, and
+  counts again when they are set back. The one exception is a refusal that newer tokens prove wrong (see "What an
+  answer does to the store").
+  `instant-mcp store delete --owner ""` removes them, and is how to start again with the same given token.
 
 ### Which token is used
 
@@ -180,6 +184,9 @@ since. The first row that fits decides.
 - **Tokens are revoked only when no sign-in is meant to be left.** Where another sign-in took their place they are only
   dropped: at some providers revoking one token ends every token of the account and client, the new sign-in's too.
   Per-person sign-in does the same (#184). "Revoked" needs a `revocationEndpoint`.
+- **A mark that cannot be written is not forgotten.** After a refusal the process keeps it in memory, does not send that
+  token, and tries the write again as for tokens. `auth logout` writes its mark first, and when it cannot, changes
+  nothing and fails.
 - **A given token can be refused before anything from it was stored.** It gets its mark all the same.
 - **A new given token that is refused does not cost the old sign-in.** With the variable set back, the old one is used.
 - **A mark left by a refusal also has the digest of the token that was refused**, which the third row compares.
@@ -319,6 +326,8 @@ All of it runs offline, against `test/helpers/upstream-provider.ts` of #184.
    kept and used.
 10. **Given** a given token that ended and a second one that works, **When** the variable is set back to the first,
     **Then** it is not sent.
+11. **Given** a token that `auth logout` ended and more than 100 that ended after it, **When** the variable is set
+    back to the first, **Then** it is not sent. The same after `clientId` was changed and set back.
 
 ### User Story 4 - Others use the server (Priority: P1)
 
@@ -345,7 +354,7 @@ All of it runs offline, against `test/helpers/upstream-provider.ts` of #184.
 - **FR-006**: Only an answer that says the grant ended MUST end a sign-in, and only the sign-in whose token was
   refused. An answer MUST NOT change a sign-in that was stored after its request began.
 - **FR-007**: A given token that the provider refused, or that `auth logout` ended, MUST NOT be sent again from that
-  store, however much time passes. A different one MUST be used.
+  store until a person deletes its mark, however much time passes and however many others ended. A different one MUST be used.
 - **FR-008**: Every call MUST use the account, whoever the caller is. `validate`, `serve` and the documentation MUST
   say so for a server over HTTP.
 - **FR-009**: The listener of `auth login` MUST be on a loopback address, MUST accept one path, and MUST check the
