@@ -152,6 +152,9 @@ export function childOf(
   return node.children.find((c) => c.ns === ns && c.local === local);
 }
 
+/** The attributes of XSD whose value is a name, or a list of names. */
+const NAMING = ["type", "ref", "base", "itemType", "substitutionGroup"];
+
 /** Two elements that say the same, whatever prefixes they use for elements. */
 export function sameTree(a: XmlNode, b: XmlNode): boolean {
   const sameMap = (
@@ -163,6 +166,12 @@ export function sameTree(a: XmlNode, b: XmlNode): boolean {
     a.local === b.local &&
     a.text === b.text &&
     sameMap(a.attributes, b.attributes) &&
+    // One prefix can stand for two namespaces in two files.
+    NAMING.every((name) =>
+      (a.attributes.get(name)?.trim().split(/\s+/) ?? []).every(
+        (value) => resolveQName(a, value)?.ns === resolveQName(b, value)?.ns,
+      ),
+    ) &&
     sameMap(a.foreign, b.foreign) &&
     a.children.length === b.children.length &&
     a.children.every((child, i) => {

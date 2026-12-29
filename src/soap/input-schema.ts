@@ -72,7 +72,8 @@ function orNull(schema: Schema): Schema {
  * Which types a value can be given for. A complex type can when each part it
  * requires can, so the answer for one depends on others, and types can hold
  * one another: it starts from none and adds until nothing changes. A type
- * that requires itself is therefore never one. Shared by all operations.
+ * that requires itself is therefore never one, unless `null` can end it.
+ * Shared by all operations.
  */
 export class Usability {
   readonly #usable = new Map<TypeModel, boolean>();
@@ -115,7 +116,8 @@ export class Usability {
   /** Whether a particle can be given once. */
   fits(part: Particle): boolean {
     if (part.kind === "refused") return false;
-    if (part.kind === "element") return this.usable(part.type());
+    if (part.kind === "element")
+      return this.usable(part.type()) || acceptsNil(part);
     return part.order === "choice"
       ? part.items.length === 0 ||
           part.items.some((item) => item.min === 0 || this.fits(item))
@@ -196,10 +198,24 @@ const fieldNames = (part: Particle): string[] =>
     p.kind === "element" && p.field !== undefined ? [p.field] : [],
   );
 
-/** `null` has no place for the value of an attribute that must be given. */
-export const acceptsNil = (type: TypeModel): boolean =>
-  type.kind !== "complex" ||
-  type.attributes.every((a) => !a.required || a.fixed !== undefined);
+/**
+ * Whether `null` can be given for an element. It has no place for a fixed
+ * text or for the value of an attribute that must be given, and an element
+ * of an abstract type is not valid with it either.
+ */
+export function acceptsNil({ nillable, fixed, type }: ElementPart): boolean {
+  if (!nillable || fixed !== undefined) return false;
+  const of = type();
+  return (
+    of.kind === "simple" ||
+    (of.kind === "complex" &&
+      !of.abstract &&
+      of.attributes.every(
+        (a) =>
+          !a.required || (a.fixed !== undefined && a.refused === undefined),
+      ))
+  );
+}
 
 class Writer {
   readonly leftOut: string[] = [];
@@ -225,6 +241,9 @@ class Writer {
       for (const part of elementsOf(this.offered(type.content))) {
         if (part.kind !== "element" || part.field === undefined) continue;
         const inner = part.type();
+        // Written in place, without its text; or only as null.
+        if (part.fixed !== undefined && inner.kind === "complex") continue;
+        if (!this.usability.usable(inner)) continue;
         const count = (uses.get(inner) ?? 0) + 1;
         uses.set(inner, count);
         if (count === 1) pending.push(inner);
@@ -246,7 +265,12 @@ class Writer {
   /** A particle without what cannot be given; undefined when nothing is left. */
   offered(part: Particle | undefined, report = false): Particle | undefined {
     if (part === undefined) return undefined;
-    if (!this.usability.fits(part)) {
+    // One that can only be null is offered where it must be given.
+    const fits =
+      part.kind === "element" && part.min === 0
+        ? this.usability.usable(part.type())
+        : this.usability.fits(part);
+    if (!fits) {
       if (report)
         for (const p of elementsOf(part)) {
           const why =
@@ -290,7 +314,8 @@ class Writer {
     return reference;
   }
 
-  written(type: TypeModel): Schema {
+  /** `textFixed`: the element fixes the text, so only attributes are given. */
+  written(type: TypeModel, textFixed = false): Schema {
     if (type.kind === "simple")
       return described(simpleSchema(type), [
         this.doc(type.doc),
@@ -300,7 +325,7 @@ class Writer {
     if (this.#path.length > MAX_SOAP_INPUT_SCHEMA_DEPTH) throw new TooDeep();
     if (type.derived && type.name !== undefined)
       this.asThemselves.add(type.name);
-    const { properties, required, rules } = this.fields(type);
+    const { properties, required, rules } = this.fields(type, textFixed);
     return described(
       {
         type: "object",
@@ -312,7 +337,7 @@ class Writer {
     );
   }
 
-  fields(type: ComplexType) {
+  fields(type: ComplexType, textFixed = false) {
     const properties: Schema = {};
     const required: string[] = [];
     const rules: string[] = [];
@@ -352,8 +377,16 @@ class Writer {
           `When any of ${fieldNames(part).join(", ")} is given, ${needed.join(", ")} must be given.`,
         );
     };
+    // An element with no field is not shown, but what it leaves out is said.
+    for (const part of elementsOf(content)) {
+      if (part.kind !== "element" || part.field !== undefined) continue;
+      const inner = part.type();
+      for (const a of inner.kind === "complex" ? inner.attributes : [])
+        if (a.refused !== undefined)
+          this.#leave(`${part.name}.${a.name}`, a.refused);
+    }
     if (content !== undefined) visit(content, true);
-    if (type.text !== undefined) {
+    if (type.text !== undefined && !textFixed) {
       define(properties, "value", this.written(type.text));
       required.push("value");
     }
@@ -390,16 +423,24 @@ class Writer {
 
   element(part: ElementPart): Schema {
     const type = part.type();
+    const usable = this.usability.usable(type);
+    if (!usable)
+      this.#leave(
+        part.name,
+        `only null can be given, because ${this.usability.why(type)}`,
+      );
     this.#path.push(part.name);
     let schema: Schema;
-    if (part.fixed !== undefined && type.kind === "simple")
-      schema = only(type, part.fixed);
+    if (!usable) schema = { type: "null" };
+    else if (part.fixed !== undefined && type.kind !== "refused")
+      schema =
+        type.kind === "simple"
+          ? only(type, part.fixed)
+          : this.written(type, type.text !== undefined);
     else {
       schema = this.type(type);
-      if (part.nillable) {
-        if (acceptsNil(type)) schema = orNull(schema);
-        else this.noNull.push(this.#path.join("."));
-      }
+      if (acceptsNil(part)) schema = orNull(schema);
+      else if (part.nillable) this.noNull.push(this.#path.join("."));
     }
     if (part.head) this.asThemselves.add(part.name);
     this.#path.pop();
@@ -495,12 +536,16 @@ function writeInput(
   let lines: (string | undefined)[] = [];
   try {
     if (type.kind === "complex") {
-      const fields = writer.fields(type);
+      const fields = writer.fields(
+        type,
+        body.fixed !== undefined && type.text !== undefined,
+      );
       ({ properties, required } = fields);
       lines = [writer.doc(type.doc), ...body.rules, ...fields.rules];
       if (type.derived && type.name !== undefined)
         writer.asThemselves.add(type.name);
-      if (body.nillable) writer.noNull.push(body.name);
+      if (body.nillable && body.fixed === undefined)
+        writer.noNull.push(body.name);
     } else if (type.kind === "simple" && body.fixed === undefined) {
       const value = writer.written(type);
       define(properties, "value", body.nillable ? orNull(value) : value);

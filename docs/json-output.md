@@ -261,7 +261,7 @@ The same commands, for a SOAP service ([configuration](configuration.md#a-soap-s
 | `configuration`, `soap`, `local` | The configuration file, the service (as above), and the snapshot file. |
 | `changed`, `pinChanged`, `sha256`, `compared`, `written` | As for an API, for the snapshot and `api.soap.sha256`. |
 | `missing` | The files that were not read, as above. |
-| `operations` | One entry per listed operation that is affected: `operationId`; `usable`, with `problem` when it is `false`; `newRequired`, the paths of the fields that must be given now, with `[]` after a list; and `inputChanged`, `answerChanged` and `actionChanged`. |
+| `operations` | One entry per listed operation that is affected: `operationId`; `usable`, with `problem` when it is `false`; `wasUsable`, absent when the local snapshot does not load (when it is `false` and `usable` is `true`, all of the operation is new); `newRequired`, the paths of the fields that must be given now, with `[]` after a list; and `inputChanged`, `answerChanged` and `actionChanged`. |
 | `affected` | Their operationIds. |
 | `otherChanges` | `added`, `removed` and `changed`: how many operations that are not listed. `null` when the two were not compared. |
 

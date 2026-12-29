@@ -9,6 +9,11 @@ export interface SoapOperationChange {
   readonly operationId: string;
   /** False when the operation is gone or cannot be used any more. */
   readonly usable: boolean;
+  /**
+   * Whether it could be used before; absent when that is not known. When it
+   * could not, all of it is new and counts as changed.
+   */
+  readonly wasUsable?: boolean;
   /** Why it cannot be used. */
   readonly problem?: string;
   /** Fields that must be given now and did not have to be. */
@@ -53,10 +58,14 @@ export function compareServices(
   const operations: SoapOperationChange[] = [];
   for (const name of [...listed].sort()) {
     const is = next.get(name);
+    const was = old.get(name);
+    const wasUsable =
+      before === undefined ? {} : { wasUsable: was !== undefined };
     if (is === undefined) {
       operations.push({
         operationId: name,
         usable: false,
+        ...wasUsable,
         problem: rules.get(name) ?? "it is gone from the WSDL",
         newRequired: [],
         inputChanged: false,
@@ -65,14 +74,26 @@ export function compareServices(
       });
       continue;
     }
-    const was = old.get(name);
-    if (was === undefined) continue;
+    if (before === undefined) continue;
+    if (was === undefined) {
+      operations.push({
+        operationId: name,
+        usable: true,
+        ...wasUsable,
+        newRequired: [...requiredPaths(is.inputSchema)],
+        inputChanged: true,
+        answerChanged: true,
+        actionChanged: true,
+      });
+      continue;
+    }
     const change = differs(was, is);
     if (!Object.values(change).includes(true)) continue;
     const required = requiredPaths(was.inputSchema);
     operations.push({
       operationId: name,
       usable: true,
+      ...wasUsable,
       newRequired: [...requiredPaths(is.inputSchema)].filter(
         (path) => !required.has(path),
       ),

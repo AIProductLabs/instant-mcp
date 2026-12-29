@@ -494,6 +494,30 @@ describe("what changed", () => {
     ]);
   });
 
+  it("names a listed operation that can be used now and could not before", () => {
+    const broken = of('<xs:element name="a" type="t:Gone"/>');
+    const change = {
+      operationId: "Op",
+      usable: true,
+      wasUsable: false,
+      newRequired: ["a"],
+      inputChanged: true,
+      answerChanged: true,
+      actionChanged: true,
+    };
+    expect(compareServices(broken, was, new Set(["Op"])).operations).toEqual([
+      change,
+    ]);
+    // Also when it was not there at all.
+    expect(
+      compareServices(readWsdl(HR), was, new Set(["Op"])).operations,
+    ).toEqual([change]);
+    // Nothing is known of what it was.
+    expect(compareServices(undefined, was, new Set(["Op"])).operations).toEqual(
+      [],
+    );
+  });
+
   it("says why an operation cannot be used, or that it is gone", () => {
     expect(diff(of("<xs:any/>")).operations).toMatchObject([
       { usable: false, problem: expect.stringContaining("xs:any") as string },

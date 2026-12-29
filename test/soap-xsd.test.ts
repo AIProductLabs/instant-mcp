@@ -8,7 +8,7 @@ import {
   type SimpleType,
 } from "../src/soap/simple.js";
 import { Schemas } from "../src/soap/schemas.js";
-import type { UsableSoapOperation } from "../src/soap/wsdl.js";
+import { readWsdl, type UsableSoapOperation } from "../src/soap/wsdl.js";
 import { filesOf, schema, serviceOf, wsdl } from "./helpers/wsdl.js";
 
 /** `t:Op` with this content, and other definitions beside it. */
@@ -826,6 +826,178 @@ describe("fixed", () => {
     expect(
       input(op('<xs:attribute name="s" fixed="x"/>')).properties["s"],
     ).toEqual({ type: "string", enum: ["x"] });
+  });
+});
+
+describe("fixed text beside attributes", () => {
+  const typed = (attributes: string) =>
+    `<xs:complexType name="T"><xs:simpleContent><xs:extension base="xs:string">${attributes}</xs:extension></xs:simpleContent></xs:complexType>`;
+  const free = '<xs:attribute name="k" type="xs:int" use="required"/>';
+
+  it("leaves the attributes to give, and not the text", () => {
+    const service = seq(el("v", "t:T", 'fixed="x"'), typed(free));
+    expect(input(service)).toMatchObject({ required: ["v"] });
+    const check = accepts(service);
+    expect(check({ v: { k: 1 } })).toBe(true);
+    for (const bad of [{}, { v: {} }, { v: { k: 1, value: "x" } }, { v: null }])
+      expect(check(bad)).toBe(false);
+    // An optional attribute is a choice too.
+    expect(
+      input(seq(el("v", "t:T", 'fixed="x"'), typed('<xs:attribute name="k"/>')))
+        .properties,
+    ).toHaveProperty("v");
+  });
+
+  it("is not shown when the attributes leave nothing to decide", () => {
+    const service = seq(
+      el("v", "t:T", 'fixed="x"') + el("a"),
+      typed(
+        '<xs:attribute name="k" fixed="1" use="required"/><xs:anyAttribute/>',
+      ),
+    );
+    expect(Object.keys(input(service).properties)).toEqual(["a"]);
+    expect(usable(service).notes.leftOut.join()).toContain("v.(any attribute)");
+  });
+
+  it("is never null or free text, also when optional or the body", () => {
+    const optional = accepts(
+      seq(
+        el("v", "t:T", 'fixed="x" minOccurs="0" nillable="true"') +
+          el("w", "t:T", 'minOccurs="0"'),
+        typed('<xs:attribute name="k"/>'),
+      ),
+    );
+    for (const good of [{}, { v: {} }, { v: { k: "1" } }, { w: { value: "" } }])
+      expect(optional(good)).toBe(true);
+    for (const bad of [{ v: null }, { v: { value: "x" } }, { w: {} }])
+      expect(optional(bad)).toBe(false);
+    expect(
+      Object.keys(
+        input(serviceOf(`${el("Op", "t:T", 'fixed="x"')}${typed(free)}`))
+          .properties,
+      ),
+    ).toEqual(["k"]);
+  });
+
+  it("looks at the type of an element that is still being made", () => {
+    const service = seq(
+      el("n", "t:N"),
+      `<xs:complexType name="N"><xs:sequence>${el("v", "t:T", 'fixed="x"')}${el("n", "t:N", 'minOccurs="0"')}</xs:sequence></xs:complexType>${typed(free)}`,
+    );
+    expect(accepts(service)({ n: { v: { k: 1 }, n: { v: { k: 2 } } } })).toBe(
+      true,
+    );
+  });
+});
+
+describe("a schema without a namespace, included in two", () => {
+  const files = (common: string) =>
+    readWsdl(
+      filesOf(
+        wsdl({
+          schemas:
+            schema(
+              `<xs:import namespace="urn:u"/><xs:include schemaLocation="c.xsd"/><xs:simpleType name="Id"><xs:restriction base="xs:int"/></xs:simpleType><xs:element name="Op"><xs:complexType><xs:sequence>${el("a", "t:Pair")}${el("b", "u:Pair")}<xs:element ref="t:G"/><xs:group ref="u:Grp"/></xs:sequence><xs:attributeGroup ref="u:At"/></xs:complexType></xs:element>`,
+            ) +
+            '<xs:schema targetNamespace="urn:u"><xs:include schemaLocation="c.xsd"/><xs:simpleType name="Id"><xs:restriction base="xs:boolean"/></xs:simpleType></xs:schema>',
+        }),
+        {
+          "c.xsd": `<xs:schema xmlns:xs="http://www.w3.org/2001/XMLSchema">${common}</xs:schema>`,
+        },
+      ),
+    );
+
+  it("has the names and types of each", () => {
+    const service = files(
+      `<xs:complexType name="Pair"><xs:sequence>${el("id", "Id")}</xs:sequence></xs:complexType>${el("G", "Id")}<xs:group name="Grp"><xs:sequence>${el("g", "Id")}</xs:sequence></xs:group><xs:attributeGroup name="At"><xs:attribute name="at" type="Id"/></xs:attributeGroup>`,
+    );
+    const check = accepts(service);
+    const good = { a: { id: 1 }, b: { id: true }, G: 1, g: true, at: true };
+    expect(check(good)).toBe(true);
+    for (const bad of [
+      { a: { id: true } },
+      { b: { id: 1 } },
+      { G: true },
+      { g: 1 },
+      { at: 1 },
+    ])
+      expect(check({ ...good, ...bad })).toBe(false);
+  });
+});
+
+describe("one definition in two files", () => {
+  const twice = (first: string, second: string, body: string) =>
+    readWsdl(
+      filesOf(
+        wsdl({
+          schemas: `<xs:schema targetNamespace="urn:t" ${first}>${body}<xs:element name="Op" type="t:T"/></xs:schema><xs:schema targetNamespace="urn:t" ${second}>${body}</xs:schema>`,
+        }),
+      ),
+    );
+  const type = `<xs:complexType name="T"><xs:sequence>${el("a")}</xs:sequence></xs:complexType>`;
+
+  it("is one when both mean the same, and refused otherwise", () => {
+    const qualified = 'elementFormDefault="qualified"';
+    expect(twice(qualified, qualified, type).operations).toHaveLength(1);
+    expect(rule(twice(qualified, "", type))).toContain("defined twice");
+    const prefixed = type.replace("xs:string", "p:string");
+    expect(
+      rule(
+        twice(
+          'xmlns:p="http://www.w3.org/2001/XMLSchema"',
+          'xmlns:p="urn:u"',
+          prefixed,
+        ),
+      ),
+    ).toContain("defined twice");
+  });
+});
+
+describe("nillable that ends a value", () => {
+  const node = (attributes: string, more = "") =>
+    seq(
+      el("n", "t:Node"),
+      `<xs:complexType name="Node"><xs:sequence>${el("next", "t:Node", 'nillable="true"')}${more}</xs:sequence>${attributes}</xs:complexType>`,
+    );
+
+  it("a type that requires itself can end with null", () => {
+    const check = accepts(node(""));
+    expect(check({ n: { next: null } })).toBe(true);
+    expect(check({ n: { next: { next: null } } })).toBe(true);
+    expect(check({ n: {} })).toBe(false);
+    expect(
+      accepts(node('<xs:attribute name="k" fixed="1" use="required"/>'))({
+        n: { next: null },
+      }),
+    ).toBe(true);
+  });
+
+  it("not when an attribute has no place, or for an abstract type", () => {
+    expect(
+      rule(node('<xs:attribute name="k" type="xs:int" use="required"/>')),
+    ).toContain("requires itself");
+    expect(
+      rule(
+        seq(
+          el("a", "t:A", 'nillable="true"'),
+          '<xs:complexType name="A" abstract="true"/>',
+        ),
+      ),
+    ).toContain("abstract");
+  });
+
+  it("takes only null when nothing else can be given, and says so", () => {
+    const beside = `<xs:complexType name="X"><xs:sequence><xs:any/></xs:sequence></xs:complexType>`;
+    const service = seq(
+      el("x", "t:X", 'nillable="true"') +
+        el("y", "t:X", 'nillable="true" minOccurs="0"'),
+      beside,
+    );
+    expect(input(service).properties).toEqual({ x: { type: "null" } });
+    expect(usable(service).notes.leftOut).toEqual([
+      expect.stringMatching(/^y: .*xs:any/),
+      expect.stringMatching(/^x: only null can be given, because .*xs:any/),
+    ]);
   });
 });
 

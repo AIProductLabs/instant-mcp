@@ -477,11 +477,13 @@ function changeLines(change: SoapOperationChange): string[] {
   if (!change.usable)
     return [`  ${operationId}: cannot be used: ${change.problem ?? ""}`];
   return [
-    `  ${operationId}: ${[
-      ...(change.inputChanged ? ["its input changed"] : []),
-      ...(change.answerChanged ? ["its answer changed"] : []),
-      ...(change.actionChanged ? ["its SOAP action changed"] : []),
-    ].join(", ")}`,
+    change.wasUsable === false
+      ? `  ${operationId}: can be used now, and could not before; all of it is new`
+      : `  ${operationId}: ${[
+          ...(change.inputChanged ? ["its input changed"] : []),
+          ...(change.answerChanged ? ["its answer changed"] : []),
+          ...(change.actionChanged ? ["its SOAP action changed"] : []),
+        ].join(", ")}`,
     ...(change.newRequired.length > 0
       ? [`    now required: ${change.newRequired.join(", ")}`]
       : []),

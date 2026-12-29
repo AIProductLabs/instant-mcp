@@ -49,7 +49,7 @@ says what this step decides where the design was open, and what it leaves to the
 | `union`, `QName`, `NOTATION` | A refused part |
 | `override`, and XSD 1.1's `assert`, `alternative` and `openContent` | A refused part |
 | A facet this reader does not know | The type is refused, since a limit would be lost in silence |
-| A name defined twice | One definition when both are the same; otherwise refused |
+| A name defined twice | One definition when both mean the same, also by their namespaces and form defaults; otherwise refused |
 | `anyAttribute` | Left out, with a warning |
 | A repeated group with **one** element in it | That element, repeated |
 | A `choice` with a branch that cannot be given | The branch is left out. The last one that is left is an ordinary element |
@@ -58,7 +58,12 @@ says what this step decides where the design was open, and what it leaves to the
 | `INF` and `NaN` | Cannot be given, and the description says so |
 
 - **An operation is usable when every required part is.** A type that requires itself never ends, so an
-  operation that needs it is not usable. A type that can leave itself out is.
+  operation that needs it is not usable. A type that can leave itself out is, and so is one that can end with
+  `null`.
+- **A required `nillable` element whose fields cannot be given** takes only `null`, with a warning. An abstract
+  type and one that is refused as a whole do not: whether `null` is valid there is not known.
+- **`fixed` on an element with attributes fixes its text only.** The element is an object with its attributes
+  and without `value`. It is not shown when the attributes leave nothing to decide.
 - **Documentation gives way first.** The text of a field is cut at 300 characters. When an input schema is
   still over 256 KiB, that text is left out, with a warning. eBay's documentation made eleven of its 73
   operations too large before this. What the schema requires is never cut by it.

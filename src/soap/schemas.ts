@@ -85,7 +85,7 @@ export interface AttributePart {
 }
 
 interface Content {
-  readonly content?: Particle;
+  readonly content?: Particle | undefined;
   readonly attributes: readonly AttributePart[];
 }
 
@@ -122,6 +122,35 @@ interface SchemaDoc {
   readonly elementsQualified: boolean;
   readonly attributesQualified: boolean;
 }
+
+/**
+ * What was made of a node in a schema. A file without a namespace takes that
+ * of each schema that includes it, so one node can stand for several things.
+ */
+class Made<T> {
+  readonly #schemas = new Map<SchemaDoc, Map<XmlNode, T>>();
+
+  get(doc: SchemaDoc, node: XmlNode): T | undefined {
+    return this.#schemas.get(doc)?.get(node);
+  }
+
+  set(doc: SchemaDoc, node: XmlNode, value: T): void {
+    const nodes = this.#schemas.get(doc);
+    if (nodes === undefined) this.#schemas.set(doc, new Map([[node, value]]));
+    else nodes.set(node, value);
+  }
+
+  delete(doc: SchemaDoc, node: XmlNode): void {
+    this.#schemas.get(doc)?.delete(node);
+  }
+}
+
+/** Whether the same words mean the same in two schemas of one namespace. */
+const sameContext = (a: SchemaDoc, b: SchemaDoc): boolean =>
+  a.elementsQualified === b.elementsQualified &&
+  a.attributesQualified === b.attributesQualified &&
+  a.root.attributes.has("targetNamespace") ===
+    b.root.attributes.has("targetNamespace");
 
 interface Declared {
   readonly node: XmlNode;
@@ -213,13 +242,10 @@ export class Schemas {
   };
   readonly #bases = new Set<string>();
   readonly #heads = new Set<string>();
-  readonly #types = new Map<XmlNode, TypeModel | "open">();
-  readonly #groups = new Map<XmlNode, Particle | "open">();
-  readonly #attributeGroups = new Map<
-    XmlNode,
-    readonly AttributePart[] | "open"
-  >();
-  readonly #elements = new Map<XmlNode, ElementPart | RefusedPart>();
+  readonly #types = new Made<TypeModel | "open">();
+  readonly #groups = new Made<Particle | "open">();
+  readonly #attributeGroups = new Made<readonly AttributePart[] | "open">();
+  readonly #elements = new Made<ElementPart | RefusedPart>();
   #order = 0;
   #chain = 0;
 
@@ -341,7 +367,15 @@ export class Schemas {
     const known = table.get(key);
     const order = known?.order ?? this.#order++;
     const twice =
-      known !== undefined && !sameTree(known.node, node)
+      known !== undefined &&
+      !(
+        sameTree(known.node, node) &&
+        // The forms say nothing of a simple type.
+        (node.local === "simpleType"
+          ? known.doc.root.attributes.has("targetNamespace") ===
+            doc.root.attributes.has("targetNamespace")
+          : sameContext(known.doc, doc))
+      )
         ? "it is defined twice, and not in the same way"
         : undefined;
     const why = refused ?? known?.refused ?? twice;
@@ -414,10 +448,10 @@ export class Schemas {
 
   #globalElement(found: Declared & { key: string }): ElementPart | RefusedPart {
     const { node, doc } = found;
-    let part = this.#elements.get(node);
+    let part = this.#elements.get(doc, node);
     if (part === undefined) {
       part = this.#readElement(node, doc, doc.ns, this.#heads.has(found.key));
-      this.#elements.set(node, part);
+      this.#elements.set(doc, node, part);
     }
     return part;
   }
@@ -517,10 +551,10 @@ export class Schemas {
   }
 
   #type(node: XmlNode, doc: SchemaDoc, named?: Declared): TypeModel {
-    const known = this.#types.get(node);
+    const known = this.#types.get(doc, node);
     if (known === "open") return refusedType("it is made from itself");
     if (known !== undefined) return known;
-    this.#types.set(node, "open");
+    this.#types.set(doc, node, "open");
     let type: TypeModel;
     if (++this.#chain > MAX_CHAIN) type = refusedType(tooLong);
     else {
@@ -539,7 +573,7 @@ export class Schemas {
           : this.#complex(node, doc, own);
     }
     this.#chain--;
-    this.#types.set(node, type);
+    this.#types.set(doc, node, type);
     return type;
   }
 
@@ -606,6 +640,10 @@ export class Schemas {
       raw.attributes.length > MAX_PARTS
     )
       return refusedType(`it has more than ${MAX_PARTS} parts`);
+    // Named when first asked for: that looks at the types of its elements,
+    // which may still be being made here.
+    let named: Content | undefined;
+    const withNames = () => (named ??= withFields(raw, text !== undefined));
     return {
       kind: "complex",
       ...own,
@@ -614,7 +652,12 @@ export class Schemas {
         own.name !== undefined &&
         this.#bases.has(keyOf({ ns: doc.ns, local: own.name })),
       ...(text !== undefined && { text }),
-      ...withFields(raw, text !== undefined),
+      get content() {
+        return withNames().content;
+      },
+      get attributes() {
+        return withNames().attributes;
+      },
       raw,
     };
   }
@@ -802,10 +845,10 @@ export class Schemas {
   }
 
   #group(node: XmlNode, doc: SchemaDoc, called: string): Particle | undefined {
-    const known = this.#groups.get(node);
+    const known = this.#groups.get(doc, node);
     if (known === "open") return refused(called, "it is made from itself");
     if (known !== undefined) return known;
-    this.#groups.set(node, "open");
+    this.#groups.set(doc, node, "open");
     const inner = node.children.find(
       (c) => c.ns === XSD_NS && c.local !== "annotation",
     );
@@ -813,8 +856,8 @@ export class Schemas {
     if (++this.#chain > MAX_CHAIN) part = refused(called, tooLong);
     else if (inner !== undefined) part = this.#particle(inner, doc);
     this.#chain--;
-    if (part === undefined) this.#groups.delete(node);
-    else this.#groups.set(node, part);
+    if (part === undefined) this.#groups.delete(doc, node);
+    else this.#groups.set(doc, node, part);
     return part;
   }
 
@@ -858,18 +901,18 @@ export class Schemas {
     node: XmlNode,
     doc: SchemaDoc,
   ): readonly AttributePart[] | string {
-    const known = this.#attributeGroups.get(node);
+    const known = this.#attributeGroups.get(doc, node);
     if (known === "open") return "it is made from itself";
     if (known !== undefined) return known;
-    this.#attributeGroups.set(node, "open");
+    this.#attributeGroups.set(doc, node, "open");
     const attributes =
       ++this.#chain > MAX_CHAIN ? undefined : this.#attributes(node, doc);
     this.#chain--;
     if (attributes === undefined) {
-      this.#attributeGroups.delete(node);
+      this.#attributeGroups.delete(doc, node);
       return tooLong;
     }
-    this.#attributeGroups.set(node, attributes);
+    this.#attributeGroups.set(doc, node, attributes);
     return attributes;
   }
 
@@ -1006,6 +1049,21 @@ function repeated(part: Particle): Particle {
 }
 
 /**
+ * Whether a fixed element leaves something to decide. Only its text is fixed:
+ * an attribute that can be given or left out is still the agent's.
+ */
+function isSettled(part: ElementPart): boolean {
+  const type = part.type();
+  return (
+    type.kind !== "complex" ||
+    (type.text !== undefined &&
+      type.raw.attributes.every(
+        (a) => a.refused !== undefined || (a.required && a.fixed !== undefined),
+      ))
+  );
+}
+
+/**
  * Give every element and attribute its field ("Names"): elements by their
  * local name, the text as `value`, then attributes, with `_attribute` when
  * the name is taken. Parts that still share a name become refused parts. What
@@ -1023,7 +1081,8 @@ function withFields(raw: Content, hasText: boolean): Content {
       part.fixed !== undefined &&
       !free &&
       part.min === 1 &&
-      part.max === 1
+      part.max === 1 &&
+      isSettled(part)
     )
       hidden.add(part);
     else counts.set(part.name, (counts.get(part.name) ?? 0) + 1);
