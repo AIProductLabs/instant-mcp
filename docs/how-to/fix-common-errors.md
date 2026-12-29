@@ -210,6 +210,8 @@ Printed after `instant-mcp import:`. The command is never quoted: it may hold se
 | `the command has $(...) or a ${...} ...`, `the command has a backtick, ...` | Write a value or `$NAME` there. A command for PowerShell or the Windows command prompt has to be copied for bash. |
 | `the command has a < outside quotes: ...` | Put the URL in quotes, or write the body into the command in place of the file. |
 | `word N of the command looks like an option, ...` | Count the words from `curl`, which is the first. Correct the option, or put the value before it in quotes. |
+| `the command has --request-target, ...` | Write that path in the URL and take the option out. |
+| `the command has --no-head, ...` | Take it out. |
 | `a part of the request is in another file ...` | Write the content in place of `@file`. |
 
 ### Running from an API URL

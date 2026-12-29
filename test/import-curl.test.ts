@@ -154,6 +154,7 @@ describe("the fixture with a secret in every place", () => {
       "https://b.example.com/secret",
       "-d @/home/ana/secret",
       "-H @secret",
+      "--request-target /secret",
       "'secret",
       "-T secret",
       "-F password=secret",
@@ -228,6 +229,8 @@ describe("the words of a command", () => {
     ["curl --json @f h/a", "request-in-file"],
     ["curl --data-urlencode a@f h/a", "request-in-file"],
     ["curl ftp://h/a", "unsupported-url"],
+    ["curl h/a --request-target /b", "unsupported-option"],
+    ["curl h/a -I --no-head", "unsupported-option"],
   ])("refuses %j as %s", (command, code) => {
     expect(failure(command).code).toBe(code);
   });
@@ -243,6 +246,8 @@ describe("the request", () => {
     ["curl -d a=1 h/a", "post /a"],
     ["curl -X PUT -d a=1 h/a", "put /a"],
     ["curl -Gd a=1 h/a", "get /a"],
+    ["curl h/a --get --no-get -d a=1", "post /a"],
+    ["curl h/a --no-get --get -d a=1", "get /a"],
     ["curl --no-progress-meter -m 5 -o x -w '%{http_code}' h/a", "get /a"],
     [
       'curl "$BASE_URL/pets/<pet id>/:part/{x}"',
@@ -312,6 +317,22 @@ describe("the request", () => {
       convert("curl -u key-without-digits: h/key-without-digits").call,
     ).toBe("get /{value}");
     expect(convert("curl -u admin h/admin").call).toBe("get /admin");
+  });
+
+  it.each([
+    "-u admin:super-private -u admin:replacement",
+    "-u super-private: -u admin:replacement",
+    "--oauth2-bearer super-private --oauth2-bearer replacement",
+    "-b s=super-private -b s=replacement",
+    "--pass super-private --pass replacement",
+    "-H 'X-Api-Key: super-private' -H 'X-Api-Key: replacement'",
+    "-H 'Authorization: Bearer super-private' -H 'Authorization: Bearer x'",
+  ])("looks for a credential that a later one replaces: %s", (options) => {
+    const command = `curl h/super-private ${options}`;
+    const converted = convert(command);
+    expect(converted.call).toBe("get /{value}");
+    expect(JSON.stringify(converted)).not.toContain("super-private");
+    expect(converted.authBlocks).toBeLessThan(2);
   });
 
   it.each([

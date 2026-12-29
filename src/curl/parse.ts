@@ -89,6 +89,18 @@ function encoded(value: string): string {
   return name === "" ? content : `${name}=${content}`;
 }
 
+/** What `--user` gives, as an `auth` block. */
+function basicAuth(user: string): JsonObject {
+  const [username = "", ...password] = user.split(":");
+  return {
+    type: "basic",
+    basic: [
+      { key: "username", value: username },
+      { key: "password", value: password.join(":") },
+    ],
+  };
+}
+
 /** Adds to the query. A fragment is not sent, so it goes. */
 function withQuery(url: string, query: readonly string[]): string {
   const address = url.replace(/#.*$/s, "");
@@ -136,13 +148,25 @@ export function parseCurl(source: string): JsonObject {
         continue;
       case "request":
         method = value;
-        continue;
+        break;
       case "head":
         head = true;
         continue;
+      case "no-head":
+        throw new CurlImportError(
+          "unsupported-option",
+          "the command has --no-head, which curl does not take together with --head: take it out",
+        );
+      // It can be turned off again; the last one counts.
       case "get":
-        get = true;
+      case "no-get":
+        get = name === "get";
         continue;
+      case "request-target":
+        throw new CurlImportError(
+          "unsupported-option",
+          "the command has --request-target, which asks for another path than the URL has: write that path in the URL and take the option out",
+        );
       case "next":
         throw new CurlImportError(
           "several-commands",
@@ -195,11 +219,18 @@ export function parseCurl(source: string): JsonObject {
         // Without "=" it is the name of a file.
         if (value.includes("=")) headers.push({ key: "Cookie", value });
         break;
+      // The last one is sent. One before it is a secret all the same, so each
+      // is looked for.
       case "user":
         user = value;
+        others.push({ auth: basicAuth(value) });
+        // A key is often given as the username, with no password.
+        if (/^[^:]*:$/.test(value))
+          others.push({ key: name, value: value.slice(0, -1), type: "secret" });
         continue;
       case "oauth2-bearer":
         bearer = value;
+        others.push({ key: name, value, type: "secret" });
         continue;
     }
     if (value === "") continue;
@@ -231,13 +262,6 @@ export function parseCurl(source: string): JsonObject {
   if (json && !headers.some(isContentType))
     headers.push({ key: "Content-Type", value: "application/json" });
 
-  const colon = user?.indexOf(":") ?? -1;
-  const username = colon === -1 ? user : user?.slice(0, colon);
-  const password = colon === -1 ? "" : (user?.slice(colon + 1) ?? "");
-  // A key is often given as the username, with no password.
-  if (username !== undefined && colon !== -1 && password === "")
-    others.push({ key: "username", value: username, type: "secret" });
-
   const request: JsonObject = {
     method:
       method ??
@@ -250,15 +274,7 @@ export function parseCurl(source: string): JsonObject {
             : "GET"),
     header: headers,
     ...(url !== undefined && { url: withQuery(url, query) }),
-    ...(user !== undefined && {
-      auth: {
-        type: "basic",
-        basic: [
-          { key: "username", value: username ?? "" },
-          { key: "password", value: password },
-        ],
-      },
-    }),
+    ...(user !== undefined && { auth: basicAuth(user) }),
     ...(multipart
       ? { body: { mode: "formdata", formdata: [{ key: "" }] } }
       : upload
