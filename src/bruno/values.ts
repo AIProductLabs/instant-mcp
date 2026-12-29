@@ -83,11 +83,24 @@ const named = (key: string, value: string, secret = false): JsonObject => ({
 const body = (raw: string): JsonObject => ({ raw: plainVariables(raw) });
 const address = (url: string): JsonObject => ({ url: plainVariables(url) });
 
-/** A part of a multipart body may end in `@contentType(...)`, which is not sent. */
-function withoutType(value: string): string {
+/**
+ * What a value in a Bru file stands for, beside the text itself: a part of a
+ * multipart body may end in `@contentType(...)`, which is not sent, and
+ * `@file(a|b)` names files.
+ */
+function meanings(value: string): string[] {
   const at = value.lastIndexOf("@contentType(");
-  return at === -1 ? value : value.slice(0, at).trimEnd();
+  const plain = at === -1 ? value : value.slice(0, at).trimEnd();
+  const files =
+    plain.startsWith("@file(") && plain.endsWith(")")
+      ? plain.slice("@file(".length, -1).split("|")
+      : [];
+  return [...new Set([value, plain, ...files])];
 }
+
+/** With the line ends that `\n` and `\r` stand for in double quotes. */
+const unescaped = (value: string): string =>
+  value.replaceAll("\\n", "\n").replaceAll("\\r", "\r");
 
 /** Members that are no value: text, or a word of the format such as `inherit`. */
 const NO_VALUE =
@@ -95,7 +108,8 @@ const NO_VALUE =
 
 /**
  * The values in text that is not read further: a saved example, or a file
- * with a mistake. Every line with a colon counts as a pair.
+ * with a mistake. Every line with a colon counts as a pair, and every other
+ * item of a list as a value.
  */
 export function looseValues(text: string): JsonObject[] {
   const found: JsonObject[] = [];
@@ -103,7 +117,11 @@ export function looseValues(text: string): JsonObject[] {
   text.split("'''").forEach((part, i) => {
     if (i % 2 === 1) found.push(body(part));
     for (const line of part.split(/\r\n|\r|\n/)) {
+      const item = /^\s*-\s+(\S.*)$/.exec(line)?.[1];
       const colon = line.indexOf(":");
+      // `- C:\file` is no pair either.
+      if (item !== undefined && /^[^:]*$|^["']?[A-Za-z]:[\\/]/.test(item))
+        found.push(named("", item.trim().replace(/^(["'])(.*)\1$/, "$2")));
       if (colon === -1) continue;
       const key = line
         .slice(0, colon)
@@ -115,10 +133,17 @@ export function looseValues(text: string): JsonObject[] {
         .replace(/,$/, "");
       if (value === "" || NO_VALUE.test(key)) continue;
       // What is in quotes is a value without what is around it.
-      const quoted = [...value.matchAll(/"([^"]*)"|'([^']*)'/g)].map(
-        ([, double, single]) => double ?? single ?? "",
+      const quoted = [...value.matchAll(/"([^"]*)"|'([^']*)'/g)].flatMap(
+        ([, double, single]) =>
+          double === undefined
+            ? [single ?? ""]
+            : [
+                double,
+                unescaped(double),
+                unescaped(double).replaceAll("\\t", "\t"),
+              ],
       );
-      for (const it of [withoutType(value), value, ...quoted])
+      for (const it of [...meanings(value), ...quoted])
         found.push(/^url$/i.test(key) ? address(it) : named(key, it));
     }
   });
@@ -140,7 +165,11 @@ export function bruValues(blocks: readonly BruBlock[]): JsonObject[] {
     const type = /^auth:([^:]+)$/.exec(name)?.[1];
     if (type !== undefined)
       found.push(
-        signIn(pairs.map((pair) => attribute(pair.name, pair.value, type))),
+        signIn(
+          pairs.flatMap((pair) =>
+            meanings(pair.value).map((it) => attribute(pair.name, it, type)),
+          ),
+        ),
       );
     else
       for (const pair of pairs)
@@ -149,10 +178,7 @@ export function bruValues(blocks: readonly BruBlock[]): JsonObject[] {
             ? [address(pair.value)]
             : NO_VALUE.test(pair.name) && METHOD.test(name)
               ? []
-              : [
-                  named(pair.name, pair.value),
-                  named(pair.name, withoutType(pair.value)),
-                ]),
+              : meanings(pair.value).map((it) => named(pair.name, it))),
           // A message of gRPC or a WebSocket, a variable that is an object.
           ...(/^\s*[[{]/.test(pair.value) ? [body(pair.value)] : []),
         );
@@ -183,16 +209,26 @@ export function treeValues(source: Json): JsonObject[] {
         found.push(body(value));
       else found.push(...credential(name, value));
     } else if (Array.isArray(node))
-      // Parameters that a sign-in adds are fields as any other.
-      for (const child of node) pending.push({ name, node: child });
+      for (const child of node)
+        pending.push({
+          name,
+          node: child,
+          // Parameters that a sign-in adds are fields as any other.
+          ...(auth !== undefined && !isObject(child) && { auth }),
+        });
     else if (isObject(node)) {
       const of = node["value"];
-      // `{ type: object, data: "..." }` is a value with its type.
-      const held = scalar(isObject(of) ? of["data"] : of);
-      if (held !== undefined && auth === undefined)
-        found.push(
-          named(scalar(node["name"]) ?? "", held, node["secret"] === true),
-        );
+      // `{ type: object, data: "..." }` is a value with its type, and the
+      // files of a multipart body are a list.
+      const held = isObject(of) ? of["data"] : of;
+      if (auth === undefined)
+        for (const it of Array.isArray(held) ? held : [held]) {
+          const text = scalar(it);
+          if (text !== undefined)
+            found.push(
+              named(scalar(node["name"]) ?? "", text, node["secret"] === true),
+            );
+        }
       for (const [member, child] of Object.entries(node)) {
         const type =
           member === "auth" && isObject(child)
@@ -209,11 +245,14 @@ export function treeValues(source: Json): JsonObject[] {
   return found;
 }
 
+/** `filePath` of a body, `certificateFilePath`, `path` of a proto file. */
+const FILE_PATH = /(?:^|file)path$/i;
+
 /** A member on its own is only a value when its name says so. */
 const credential = (name: string, value: string): JsonObject[] =>
   /^passphrase$/i.test(name)
     ? [named(name, value, true)]
-    : isCredentialName(name) && !NO_VALUE.test(name)
+    : FILE_PATH.test(name) || (isCredentialName(name) && !NO_VALUE.test(name))
       ? [named(name, value)]
       : [];
 
@@ -233,6 +272,6 @@ export const dotenvValues = (text: string): JsonObject[] =>
       quoted === undefined
         ? // Another program may read the "#" as a part of the value.
           [plain.replace(/#.*$/, ""), plain]
-        : [quoted, quoted.replaceAll("\\n", "\n")];
+        : [quoted, unescaped(quoted)];
     return [...new Set(written)].map((value) => named(key, value.trim()));
   });

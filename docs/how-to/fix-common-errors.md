@@ -195,7 +195,7 @@ Printed after `instant-mcp import:`. See [Import a Postman collection](import-a-
 | `the requests go to N hosts, and a document describes one API: ...` | Add `--host` with one of the hosts listed, as it is written there, in quotes. |
 | `no request goes to a host given with --host; ...` | Write the host as the message lists it, without `https://` and without a path. |
 | `no request can be imported: ...` | The message gives the reason for the first five requests. |
-| `--out is the collection itself; name another file` | Give `--out` another name. |
+| `--out is the collection itself; name another file`, `--out is a file of the collection; ...` | Give `--out` another name. |
 | `the converted document does not load, so nothing was written: ...` | The collection has something the converter let through and the loader refuses, most often its size. Remove that request from the collection, or [open an issue](https://github.com/AIProductLabs/instant-mcp/issues). |
 
 ### Importing an Insomnia export

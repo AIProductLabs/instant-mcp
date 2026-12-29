@@ -345,6 +345,10 @@ describe("the folder", () => {
     ['KEY=`hunter"#secret`', 'hunter"#secret'],
     ["A='it\\'\nKEY=huntersecret", "huntersecret"],
     ['KEY="huntersecret1\\nhuntersecret2"', "huntersecret2"],
+    ['KEY="huntersecret1\\rhuntersecret2"', "huntersecret2"],
+    // Not a tab: dotenv leaves it as it is.
+    ['KEY="huntersecret1\\nswordfish\\t99"', "swordfish\\t99"],
+    ['KEY="huntersecret1\\r\\nhuntersecret2"', "huntersecret2"],
     ['KEY="huntersecret1\nhuntersecret2"\nB=c', "huntersecret2"],
   ])("has the values of its .env file removed: %j", async (env, value) => {
     // Not a credential by its name, which is the weaker of the two searches.
@@ -376,6 +380,62 @@ describe("the folder", () => {
       "b.bru": 'headers {\n  a: "huntersecret"; more\n',
     });
     expect((await convert("in")).file).toContain("Use [removed] here.");
+  });
+
+  const PATH = "/home/alice/report.pdf";
+  const data = (entry: object) => ({
+    http: { url: "h/b", body: { data: [entry] } },
+  });
+  it.each<[string, Files]>([
+    [
+      "b.bru",
+      {
+        "b.bru": `body:multipart-form {\n  f: @file(a|${PATH}) @contentType(a/b)\n}`,
+      },
+    ],
+    ["b.bru", { "b.bru": `body:file {\n  file: @file(${PATH})\n}` }],
+    ["b.bru", { "b.bru": `auth:oauth1 {\n  private_key: @file(${PATH})\n}` }],
+    ["b.bru", { "b.bru": `body:file {\n  file: @file(${PATH})\n` }],
+    ["b.yml", { "b.yml": stringify(data({ name: "f", value: ["a", PATH] })) }],
+    ["b.yml", { "b.yml": stringify(data({ filePath: PATH })) }],
+    ["b.yml", { "b.yml": `value:\n  - "${PATH}"\nmistake: [` }],
+    ["b.yml", { "b.yml": `value: "first\\r${PATH}"\nmistake: [` }],
+    [
+      "bruno.json",
+      { "bruno.json": JSON.stringify({ certs: [{ certFilePath: PATH }] }) },
+    ],
+  ])("has the path of a file removed that is in %s: %j", async (_, files) => {
+    const docs = `Use ${PATH} here.`;
+    const isYaml = "b.yml" in files;
+    bru({
+      ...(isYaml
+        ? {
+            "opencollection.yml": "info: {name: a}",
+            "a.yml": stringify(request("A", "h/a", {}, { docs })),
+          }
+        : { "a.bru": `${get("h/a")}docs {\n  ${docs}\n}\n` }),
+      ...files,
+    });
+    const { file } = await convert("in");
+    expect(file).toContain("Use [removed] here.");
+  });
+
+  it("is not written over, whichever of its files --out is", async () => {
+    writeFiles(join(dir, "in"), { ...PETS_BRU, "my.yaml": "mine" });
+    for (const path of [
+      ...["bruno.json", "collection.bru", ".env", "upload.bru"],
+      ...["environments/Local.bru", "Animals/folder.bru", "Animals/add.bru"],
+    ]) {
+      const { report } = await convert("in", "--out", `in/${path}`);
+      expect(report.errors).toMatchObject([{ code: "output-is-input" }]);
+      expect(readFileSync(join(dir, "in", path), "utf8")).toBe(PETS_BRU[path]);
+    }
+    symlinkSync(join(dir, "in/bruno.json"), join(dir, "link.json"));
+    const linked = await cli("in", "--force", "--out", "link.json");
+    expect(linked.err).toContain("--out is a file of the collection");
+    // A file that is no part of the collection is replaced, with --force.
+    expect((await cli("in", "--force", "--out", "in/my.yaml")).status).toBe(0);
+    expect(readFileSync(join(dir, "in/my.yaml"), "utf8")).toMatch(/^openapi:/);
   });
 
   it("has one size limit for all its files", async () => {

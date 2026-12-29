@@ -336,7 +336,7 @@ The same commands, for a GraphQL endpoint ([configuration](configuration.md#a-gr
 | `unsupported-syntax`, `unknown-option`, `unsupported-url` | `import curl` | The command has something only a shell can work out, is not written for bash or is not complete; has an option curl does not have; has a URL that is not `http` or `https`. |
 | `unsupported-option` | `import curl` | The command has `--request-target`, which asks for another path than the URL has, or `--no-head`. |
 | `request-in-file` | `import curl` | A part of the request is in another file (`@file`, `--config`), which is not opened. |
-| `output-is-input` | `import` | `--out` is the file that is imported. |
+| `output-is-input` | `import` | `--out` is the file that is imported, or one in the folder that is. |
 | `hash-mismatch` | `validate` | The local document is not the one `api.source.sha256` pins. |
 | `invalid-config` | `validate`, `refresh` | A problem in the configuration file. One error per problem, with `path`, the field. |
 | `credential-unavailable` | `validate --check-credentials` | The token endpoint gave no token. The message has its status code, or says that it could not be reached. |

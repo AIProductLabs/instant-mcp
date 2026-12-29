@@ -68,7 +68,11 @@ const FORMATS: Readonly<
         path: string,
         maxBytes: number,
         hosts: readonly string[] | undefined,
-      ) => Promise<ConvertedCollection>;
+      ) => Promise<{
+        readonly converted: ConvertedCollection;
+        /** The files that were read. */
+        readonly files: readonly string[];
+      }>;
       readonly auth: string;
       readonly values: string;
       readonly goTo: string;
@@ -112,11 +116,13 @@ const FORMATS: Readonly<
   bruno: {
     input: "the collection",
     convert: (text, hosts) => convertedBruno(parseBruno(text), hosts),
-    convertFolder: async (path, maxBytes, hosts) =>
-      convertedBruno(
-        convertBruno(await readBrunoFolder(path, maxBytes)),
-        hosts,
-      ),
+    convertFolder: async (path, maxBytes, hosts) => {
+      const folder = await readBrunoFolder(path, maxBytes);
+      return {
+        converted: convertedBruno(convertBruno(folder), hosts),
+        files: folder.files,
+      };
+    },
     auth: "auth block(s)",
     values: "environments, variables, example values and saved examples",
     goTo: "The requests go to",
@@ -234,9 +240,18 @@ export async function importCommand(
       format.convertFolder !== undefined &&
       !fromInput &&
       (await isDirectory(source))
-    )
-      converted = await format.convertFolder(source, maxBytes, args.hosts);
-    else {
+    ) {
+      const folder = await format.convertFolder(source, maxBytes, args.hosts);
+      // Only an output that exists can be one of them.
+      if (await exists(out))
+        for (const file of folder.files)
+          if (await sameFile(out, file))
+            return fail(
+              "output-is-input",
+              `--out is a file of ${format.input}; name another file`,
+            );
+      converted = folder.converted;
+    } else {
       const bytes = fromInput
         ? await readInput(deps.stdin ?? process.stdin, maxBytes)
         : await readBoundedBytes(source, maxBytes);

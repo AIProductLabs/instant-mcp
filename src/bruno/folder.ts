@@ -25,6 +25,12 @@ export interface BrunoSource {
   readonly values: readonly JsonObject[];
 }
 
+/** One that was read from a folder. */
+export interface BrunoFolder extends BrunoSource {
+  /** The path of every file that was read. */
+  readonly files: readonly string[];
+}
+
 const METHODS =
   /^(?:get|post|put|delete|patch|options|head|connect|trace|http)$/;
 
@@ -119,6 +125,7 @@ const yaml = (text: string): JsonObject => {
 
 class FolderReader {
   readonly values: JsonObject[] = [];
+  readonly files: string[] = [];
   /** Paths that the collection says are no part of it. */
   ignored: readonly string[] = [];
   private entries = 0;
@@ -157,6 +164,7 @@ class FolderReader {
         throw error;
       throw unreadable(path);
     }
+    this.files.push(file);
     this.bytes += bytes.length;
     return new TextDecoder().decode(bytes);
   }
@@ -291,7 +299,7 @@ const strings = (value: Json | undefined): string[] =>
 export async function readBrunoFolder(
   directory: string,
   maxBytes: number,
-): Promise<BrunoSource> {
+): Promise<BrunoFolder> {
   let names: string[];
   try {
     names = await readdir(directory);
@@ -340,5 +348,6 @@ export async function readBrunoFolder(
       items: [...(Array.isArray(root["items"]) ? root["items"] : []), ...items],
     },
     values: reader.values,
+    files: reader.files,
   };
 }
