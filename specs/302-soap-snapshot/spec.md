@@ -68,14 +68,15 @@ says what this step decides where the design was open, and what it leaves to the
   and without `value`. It is not shown when the attributes leave nothing to decide.
 - **Documentation gives way first.** The text of a field is cut at 300 characters. When an input schema is
   still over 256 KiB, that text is left out, with a warning. eBay's documentation made eleven of its 73
-  operations too large before this. What the schema requires is never cut by it.
+  operations too large before this. What the schema requires is never cut: rules that do
+  not fit in 256 KiB make the operation unusable.
 - **Bounds on the model**: 10,000 parts in one type and 64 types or groups made from one another. Groups that
   double at each step are refused at once.
 
 ### What `refresh` compares
 
-The element of the request and of the answer, with its types, names, namespaces, order, occurrence and
-limits. Not the words, not the names of types, and not the prefixes. A new required field is named by its
+The element of the request and of the answer, with its types, names, namespaces, order, occurrence, limits
+and defaults. Not the words, not the names of types, and not the prefixes. A new required field is named by its
 path, with `[]` after a list.
 
 ## What is left to the calls

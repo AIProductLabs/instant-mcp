@@ -53,6 +53,8 @@ export interface ElementPart extends Occurs {
   readonly field?: string;
   readonly nillable: boolean;
   readonly fixed?: string;
+  /** What an empty element stands for. Not one that is left out. */
+  readonly default?: string;
   readonly doc?: string;
   /** Rules of the schema that nothing checks. */
   readonly rules: readonly string[];
@@ -493,6 +495,7 @@ export class Schemas {
     const type = () => this.#elementType(node, doc, inline);
     const docText = documentation(node);
     const fixed = node.attributes.get("fixed");
+    const byDefault = node.attributes.get("default");
     return {
       kind: "element",
       name,
@@ -501,6 +504,7 @@ export class Schemas {
       max: 1,
       nillable: isTrue(node.attributes.get("nillable")),
       ...(fixed !== undefined && { fixed }),
+      ...(byDefault !== undefined && { default: byDefault }),
       ...(docText !== undefined && { doc: docText }),
       rules,
       head,
@@ -712,7 +716,7 @@ export class Schemas {
     const inherited = base.kind === "complex" ? base.raw.attributes : [];
     const attributes =
       step.local === "extension"
-        ? [...inherited, ...added.attributes]
+        ? [...new Set([...inherited, ...added.attributes])]
         : restrictedAttributes(inherited, added.attributes);
     if (outer.local === "simpleContent") {
       let text = base.kind === "simple" ? base : base.text;
@@ -870,18 +874,21 @@ export class Schemas {
 
   /** With `use="prohibited"` kept, as an attribute with no type. */
   #attributes(node: XmlNode, doc: SchemaDoc): AttributePart[] {
-    const out: AttributePart[] = [];
+    // Two groups can share a third, whose attributes are then the same ones and
+    // not two of a name. A group is made once, so they are the same objects.
+    const out = new Set<AttributePart>();
+    const groups = new Set<readonly AttributePart[]>();
     for (const child of node.children) {
-      if (child.ns !== XSD_NS || out.length > MAX_PARTS) continue;
+      if (child.ns !== XSD_NS || out.size > MAX_PARTS) continue;
       if (child.local === "anyAttribute")
-        out.push({
+        out.add({
           name: ANY_ATTRIBUTE,
           ns: "",
           required: false,
           refused: "it is xs:anyAttribute, which has no known content",
         });
       else if (child.local === "attribute")
-        out.push(this.#attribute(child, doc));
+        out.add(this.#attribute(child, doc));
       else if (child.local === "attributeGroup") {
         const ref = child.attributes.get("ref") ?? "";
         const found = this.#find("attributeGroup", child, doc, ref);
@@ -891,16 +898,19 @@ export class Schemas {
             : this.#attributeGroup(found.node, found.doc);
         if (typeof group === "string")
           // Whether one of its attributes is required is not known.
-          out.push({
+          out.add({
             name: ref.replace(/^.*:/, ""),
             ns: "",
             required: true,
             refused: group,
           });
-        else out.push(...group);
+        else if (!groups.has(group)) {
+          groups.add(group);
+          for (const attribute of group) out.add(attribute);
+        }
       }
     }
-    return out;
+    return [...out];
   }
 
   /** The attributes of a group, made once; or why it cannot be used. */

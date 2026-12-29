@@ -3,7 +3,7 @@
 // element the input leaves out. A part with no safe form is left out where it
 // may be, and makes the operation unusable where it may not.
 import { canonicalJson } from "../openapi/canonical.js";
-import { MAX_DESCRIPTION_LENGTH, sanitizeText } from "../openapi/sanitize.js";
+import { sanitizeText } from "../openapi/sanitize.js";
 import type { JsonSchema, SoapInputSchema } from "../openapi/types.js";
 import {
   elementsOf,
@@ -45,10 +45,15 @@ function define(target: Schema, key: string, value: unknown): void {
   });
 }
 
+/**
+ * Write the description. It is not cut here: the WSDL's own text was, and the
+ * rest is what a value must be, which stands nowhere else. The limit on the
+ * whole schema bounds it.
+ */
 function described(schema: Schema, lines: readonly (string | undefined)[]) {
   const clean = sanitizeText(
     lines.filter((line) => line !== undefined).join("\n"),
-    MAX_DESCRIPTION_LENGTH,
+    Infinity,
   );
   if (clean !== undefined) define(schema, "description", clean);
   return schema;
@@ -676,6 +681,8 @@ export function shapeOf(body: ElementPart): string {
             ...occurs(part),
             part.nillable,
             part.fixed ?? null,
+            part.default ?? null,
+            part.rules,
             numberOf(part.type()),
           ];
   const simple = (type: SimpleType): unknown => [

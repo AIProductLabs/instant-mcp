@@ -210,6 +210,20 @@ function excludesAll(
   );
 }
 
+/** Whether an `xs:float` is within its limits, both in single precision. */
+function isWithin(facets: Facets, written: string): boolean {
+  const single = (text: string) =>
+    Math.fround(Number(text.replace("INF", "Infinity")));
+  const value = single(written);
+  const { minInclusive, maxInclusive, minExclusive, maxExclusive } = facets;
+  return (
+    (minInclusive === undefined || value >= single(minInclusive)) &&
+    (maxInclusive === undefined || value <= single(maxInclusive)) &&
+    (minExclusive === undefined || value > single(minExclusive)) &&
+    (maxExclusive === undefined || value < single(maxExclusive))
+  );
+}
+
 /** A type with the limits a restriction states, or why it is refused. */
 export function restrict(
   base: SimpleType,
@@ -269,7 +283,12 @@ export function restrict(
   };
   if (values.some((value) => jsonValue(type, value) === undefined))
     return { refused: "an xs:enumeration with a value that cannot be given" };
-  return type;
+  if (type.builtin !== "float" || type.item !== undefined || !type.values)
+    return type;
+  const within = type.values.filter((value) => isWithin(type.facets, value));
+  return within.length === 0
+    ? { refused: "an xs:enumeration with no value within its limits" }
+    : { ...type, values: within };
 }
 
 const collapsed = (value: string) =>
@@ -333,8 +352,11 @@ export function simpleSchema(type: SimpleType): Record<string, unknown> {
       ...allowed,
     };
   if (family === "integer" || family === "float") {
+    // The values of an `xs:float` were held against its limits as the service
+    // does it. As JSON numbers, which are more precise, they could be outside.
+    const settled = type.builtin === "float" && values !== undefined;
     const bound = (name: (typeof BOUNDS)[number], keyword: string) => {
-      const value = facets[name];
+      const value = settled ? undefined : facets[name];
       const number = value === undefined ? NaN : Number(value);
       return Number.isFinite(number) ? { [keyword]: number } : {};
     };

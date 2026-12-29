@@ -470,6 +470,27 @@ describe("what changed", () => {
     expect(diff(now).operations).toEqual([]);
   });
 
+  it("sees the default of an element, and a rule about it", () => {
+    const by = (value: string) => of(a.replace("/>", ` default="${value}"/>`));
+    expect(
+      compareServices(by("A"), by("A"), new Set(["Op"])).operations,
+    ).toEqual([]);
+    const unique = of(
+      a.replace(
+        "/>",
+        '><xs:unique name="U"><xs:selector xpath="b"/><xs:field xpath="c"/></xs:unique></xs:element>',
+      ),
+    );
+    for (const [before, now] of [
+      [by("A"), by("B")],
+      [was, by("A")],
+      [was, unique],
+    ] as const)
+      expect(
+        compareServices(before, now, new Set(["Op"])).operations,
+      ).toMatchObject([{ inputChanged: true, newRequired: [] }]);
+  });
+
   it("names new required input, also inside a list", () => {
     const now = of(
       `${a}<xs:element name="b" maxOccurs="9"><xs:complexType><xs:sequence><xs:element name="c" type="xs:int"/><xs:element name="d" type="xs:int" minOccurs="0"/></xs:sequence></xs:complexType></xs:element>`,

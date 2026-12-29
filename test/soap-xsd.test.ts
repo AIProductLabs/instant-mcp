@@ -104,6 +104,34 @@ describe("each row of the XSD table", () => {
     );
   });
 
+  it("the rules are said to the end, however long", () => {
+    const pairs = (count: number) =>
+      op(
+        `<xs:sequence><xs:annotation/>${Array.from(
+          { length: count },
+          (_, i) =>
+            `<xs:choice>${el(`left${i}`)}${el(`right${i}`)}</xs:choice>`,
+        ).join("")}</xs:sequence>`,
+      );
+    const { description } = input(pairs(110));
+    expect(description?.length).toBeGreaterThan(4096);
+    expect(description?.split("\n")).toHaveLength(110);
+    expect(description).toMatch(/exactly one of: left109; right109\.$/);
+    // Rules that do not fit at all make the operation unusable.
+    expect(rule(pairs(3000))).toContain("its input schema is");
+    // So for the patterns of a value.
+    const pattern = `[a-z]{1,9}${"x".repeat(5000)}`;
+    expect(
+      input(
+        seq(
+          `<xs:element name="a"><xs:simpleType><xs:restriction base="xs:string"><xs:pattern value="${pattern}"/></xs:restriction></xs:simpleType></xs:element>`,
+        ),
+      ).properties["a"],
+    ).toMatchObject({
+      description: expect.stringContaining(pattern) as string,
+    });
+  });
+
   it("a choice stays one where the fields around it are named", () => {
     const described = (content: string) => input(op(content)).description;
     const choice = (items: string, more = "") =>
@@ -324,6 +352,32 @@ describe("each row of the XSD table", () => {
     expect(
       input(op('<xs:attribute name="p" type="t:E"/>', E)),
     ).not.toHaveProperty("$defs");
+  });
+
+  it("attribute groups that share a group have its attributes once", () => {
+    const group = (name: string, content: string) =>
+      `<xs:attributeGroup name="${name}">${content}</xs:attributeGroup>`;
+    const ref = (name: string) => `<xs:attributeGroup ref="t:${name}"/>`;
+    const id = '<xs:attribute name="id" use="required"/>';
+    const groups =
+      group("Common", id) +
+      group("A", `${ref("Common")}<xs:attribute name="a"/>`) +
+      group("B", `${ref("Common")}<xs:attribute name="b"/>`);
+    for (const service of [
+      op(ref("A") + ref("B"), groups),
+      // Also when a type and the one it is made from share it.
+      op(
+        `<xs:complexContent><xs:extension base="t:Base">${ref("B")}</xs:extension></xs:complexContent>`,
+        `${groups}<xs:complexType name="Base">${ref("A")}</xs:complexType>`,
+      ),
+    ]) {
+      expect(Object.keys(input(service).properties)).toEqual(["id", "a", "b"]);
+      expect(input(service).required).toEqual(["id"]);
+    }
+    // Two declarations of one name are still two.
+    expect(
+      rule(op(ref("C") + ref("D"), group("C", id) + group("D", id))),
+    ).toContain("another field of the type has its name");
   });
 
   it("documentation: the description, cleaned and shortened", () => {
@@ -706,7 +760,7 @@ describe("sizes that would take too long", () => {
       return `<xs:${element} name="G${i}">${wrap(ref + ref)}</xs:${element}>`;
     }).join("");
 
-  it("groups and attribute groups that double are refused at once", () => {
+  it("groups that double are refused, and attribute groups read, at once", () => {
     const started = Date.now();
     const groups = op(
       '<xs:group ref="t:G0"/>',
@@ -719,7 +773,8 @@ describe("sizes that would take too long", () => {
       doubling("attributeGroup", (inner) => inner) +
         '<xs:attributeGroup name="G40"><xs:attribute name="a"/></xs:attributeGroup>',
     );
-    expect(rule(attributes)).toContain("more than 10000 parts");
+    // The same attribute each time, so the type has one.
+    expect(Object.keys(input(attributes).properties)).toEqual(["a"]);
     // Also when they hold nothing.
     const empty = op(
       '<xs:attributeGroup ref="t:G0"/>',
@@ -914,6 +969,50 @@ describe("names", () => {
 
   it("a name with a hidden character is refused", () => {
     expect(rule(seq(el("a\u200db")))).toContain("name is not one");
+  });
+});
+
+describe("an xs:float with values and limits", () => {
+  const limited = (base: string, facets: string) =>
+    seq(
+      `<xs:element name="x"><xs:simpleType><xs:restriction base="xs:${base}">${facets}</xs:restriction></xs:simpleType></xs:element>`,
+    );
+  const values = (...all: string[]) =>
+    all.map((v) => `<xs:enumeration value="${v}"/>`).join("");
+
+  it("compares them in single precision, as the service does", () => {
+    const min = '<xs:minInclusive value="0.100000001"/>';
+    const service = limited("float", min + values("0.1", "0.05", "2"));
+    expect(input(service).properties["x"]).toMatchObject({
+      type: "number",
+      enum: [0.1, 2],
+    });
+    expect(input(service).properties["x"]).not.toHaveProperty("minimum");
+    expect(accepts(service)({ x: 0.1 })).toBe(true);
+    // The two are one value, which is not more than itself.
+    expect(
+      rule(
+        limited(
+          "float",
+          `<xs:minExclusive value="0.1"/>${values("0.100000001")}`,
+        ),
+      ),
+    ).toContain("no value within its limits");
+    const both =
+      '<xs:minExclusive value="-INF"/><xs:maxExclusive value="5"/><xs:maxInclusive value="4"/>';
+    expect(
+      input(limited("float", both + values("1", "4", "5"))).properties["x"],
+    ).toMatchObject({ enum: [1, 4] });
+  });
+
+  it("keeps the limits of a float without values, and of a double", () => {
+    const min = '<xs:minInclusive value="0.5"/>';
+    expect(input(limited("float", min)).properties["x"]).toMatchObject({
+      minimum: 0.5,
+    });
+    expect(
+      input(limited("double", min + values("1"))).properties["x"],
+    ).toMatchObject({ minimum: 0.5, enum: [1] });
   });
 });
 
