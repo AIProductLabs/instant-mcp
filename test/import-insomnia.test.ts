@@ -372,9 +372,85 @@ describe("a request", () => {
       ),
     );
     expect(calls.map((it) => it.parameters)).toEqual([
-      ["header x-c", "header X-D", "header X-B", "header X-A"],
+      ["header X-D", "header X-B", "header X-C", "header X-A"],
       ["header X-A", "header x-b"],
     ]);
+  });
+
+  it("leaves out what is switched off, and still looks for its value", () => {
+    const fields = (kind: string) => [
+      { name: `${kind}_on`, value: "1" },
+      { name: `${kind}_off`, value: `${kind}-off-secret-1`, disabled: true },
+    ];
+    const { calls, document } = convert(
+      collection([
+        request("Send query-off-secret-1 header-off-secret-1", "h/a", {
+          method: "POST",
+          meta: { id: "req_1", description: "As form-off-secret-1" },
+          parameters: fields("query"),
+          headers: [
+            ...fields("header"),
+            { name: "Content-Type", value: "text/plain", disabled: true },
+          ],
+          body: {
+            mimeType: "application/x-www-form-urlencoded",
+            params: fields("form"),
+          },
+        }),
+      ]),
+    );
+    expect(calls[0]?.parameters).toEqual([
+      "query query_on",
+      "header header_on",
+    ]);
+    expect(calls[0]?.body).toEqual({
+      "application/x-www-form-urlencoded": {
+        schema: { type: "object", properties: { form_on: { type: "number" } } },
+      },
+    });
+    expect(JSON.stringify(document)).not.toMatch(/off/);
+  });
+
+  it.each([
+    ["hawk", "id"],
+    ["hawk", "key"],
+    ["bearer", "token"],
+    ["basic", "username"],
+    ["basic", "password"],
+    ["apikey", "value"],
+    ["oauth2", "clientSecret"],
+    ["asap", "issuer"],
+  ])("has a URL as its %s %s removed as a credential", (type, member) => {
+    const value = "https://secret.example/customer";
+    const { document } = convert(
+      collection([
+        request("A", "h/a", {
+          meta: { id: "req_1", description: `Use ${value} here` },
+          authentication: { type, [member]: value },
+        }),
+      ]),
+    );
+    expect(JSON.stringify(document)).not.toContain("secret.example");
+  });
+
+  it("keeps the address of a sign-in, without the login in it", () => {
+    const names = ["accessTokenUrl", "authorizationUrl", "redirectUrl"];
+    for (const member of [...names, "callback", "audience"]) {
+      const { document } = convert(
+        collection([
+          request("A", "h/oauth/token", {
+            meta: { id: "req_1", description: "At id.example with pw-secret" },
+            authentication: {
+              type: "oauth2",
+              [member]: "https://ana:pw-secret@id.example/oauth/token",
+            },
+          }),
+        ]),
+      );
+      const text = JSON.stringify(document);
+      expect(text).toContain("At id.example with [removed]");
+      expect(text).toContain("/oauth/token");
+    }
   });
 
   it("has its body read by its type", () => {

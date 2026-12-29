@@ -92,6 +92,7 @@ Insomnia: a type or a required field is the usual cause.
   the tag's name.
 - **Credentials.** `authentication`, cookies, certificates, and headers and query parameters that carry
   a key or token.
+- **What is switched off.** A header, parameter or form field that is disabled is not in the operation.
 - **Values.** Environments, example values and saved examples.
 - **gRPC, WebSocket and Socket.IO requests.** For gRPC, see [Use a gRPC service](use-a-grpc-service.md).
 - **Bodies** that are multipart, a file, XML, text or GraphQL. For GraphQL, use `init --graphql <url>`.

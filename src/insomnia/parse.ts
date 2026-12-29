@@ -35,19 +35,24 @@ const text = (value: Json | undefined): string =>
 const described = (value: Json | undefined): JsonObject =>
   typeof value === "string" && value !== "" ? { description: value } : {};
 
-/** Headers, parameters and form fields: `name` is `key` for the converter. */
+/**
+ * Headers, parameters and form fields: `name` is `key` for the converter.
+ * One that is switched off is not sent, so it is no part of the operation;
+ * its value is still among the saved ones (values.ts).
+ */
 const fields = (value: Json | undefined): JsonObject[] =>
-  objects(value).map((entry) => ({
-    key: text(entry["name"]),
-    value: text(entry["value"]),
-    ...described(entry["description"]),
-    ...(entry["disabled"] === true && { disabled: true }),
-  }));
+  objects(value)
+    .filter((entry) => entry["disabled"] !== true)
+    .map((entry) => ({
+      key: text(entry["name"]),
+      value: text(entry["value"]),
+      ...described(entry["description"]),
+    }));
 
 /** A folder, or the collection itself: what its requests take from it. */
 interface Folder {
   readonly name: string;
-  /** Those that are sent, each once. */
+  /** Each name once. */
   readonly headers: ReadonlyMap<string, JsonObject>;
 }
 
@@ -101,7 +106,6 @@ function bodyOf(request: JsonObject): JsonObject | undefined {
 const mediaType = (body: JsonObject): string =>
   text(body["mimeType"]).split(";")[0]?.trim().toLowerCase() ?? "";
 
-const isSent = (header: JsonObject): boolean => header["disabled"] !== true;
 const nameOf = (header: JsonObject): string =>
   (header["key"] as string).trim().toLowerCase();
 
@@ -114,7 +118,7 @@ function headersOf(
   folders: readonly Folder[],
 ): JsonObject[] {
   const headers = fields(request["headers"]);
-  const known = new Set(headers.filter(isSent).map(nameOf));
+  const known = new Set(headers.map(nameOf));
   for (const folder of [...folders].reverse())
     for (const [name, header] of folder.headers) {
       if (known.has(name)) continue;
@@ -150,9 +154,7 @@ function counted(node: JsonObject): JsonObject {
 
 function folderOf(node: JsonObject): Folder {
   const headers = new Map(
-    fields(node["headers"])
-      .filter(isSent)
-      .map((header) => [nameOf(header), header]),
+    fields(node["headers"]).map((header) => [nameOf(header), header]),
   );
   if (headers.size > MAX_INHERITED_HEADERS)
     throw tooMuch(`a folder has more than ${MAX_INHERITED_HEADERS} headers`);

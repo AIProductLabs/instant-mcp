@@ -25,8 +25,10 @@ describe("import insomnia", () => {
           fc.array(secret, { minLength: 12, maxLength: 12 }),
           fc.constantFrom("bearer", "apikey", "basic", "hawk", "oauth2", "x"),
           fc.constantFrom("token", "key", "password", "id", "clientSecret"),
-          (s, type, member) => {
-            const quoted = `Use ${s.join(" or ")}.`;
+          fc.boolean(),
+          (s, type, member, asUrl) => {
+            const credential = asUrl ? `https://${s[0]}/${s[0]}` : s[0];
+            const quoted = `Use ${[credential, ...s.slice(1)].join(" or ")}.`;
             const pair = (i: number, name: string) => ({
               ...{ id: "pair_1", name, value: s[i], description: quoted },
             });
@@ -34,9 +36,9 @@ describe("import insomnia", () => {
             const attribute = type === "apikey" ? "value" : member;
             const source = JSON.stringify({
               type: "collection.insomnia.rest/5.0",
-              name: `API ${s[0]}`,
+              name: `API ${credential}`,
               meta: { description: quoted },
-              authentication: { type, [attribute]: s[0] },
+              authentication: { type, [attribute]: credential },
               environments: {
                 data: { a: { b: [s[1]] } },
                 subEnvironments: [{ data: { password: s[2] } }],

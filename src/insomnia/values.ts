@@ -28,6 +28,9 @@ const AUTH_SETTINGS: ReadonlySet<string> = new Set([
   "version",
 ]);
 
+/** Members that are an address: `accessTokenUrl`, `redirectUrl`, `callback`. */
+const AUTH_URL = /(?:url|callback)$/i;
+
 /** True for an `authentication` that signs in: not `{}`, and not switched off. */
 export function signsIn(authentication: Json | undefined): boolean {
   if (!isObject(authentication) || authentication["disabled"] === true)
@@ -43,11 +46,12 @@ function authValues(authentication: JsonObject): JsonObject {
   const values: JsonObject[] = [];
   for (const [member, written] of Object.entries(authentication)) {
     if (typeof written !== "string" && typeof written !== "number") continue;
-    if (AUTH_SETTINGS.has(member)) continue;
     const value = String(written);
     // For an API key, `key` is the name of the header; for Hawk it is the key.
     if (member === "key" && authentication["type"] === "apikey") continue;
-    if (value.includes("://"))
+    // The member says whether it is a setting. A key may look like a URL, and
+    // a setting that is one can hold a login or a token.
+    if (AUTH_SETTINGS.has(member) || AUTH_URL.test(member))
       values.push({ key: "accessTokenUrl", value: plain(value) });
     else
       values.push({
