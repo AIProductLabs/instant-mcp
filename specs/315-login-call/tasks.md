@@ -9,19 +9,19 @@ Each phase after the first is one pull request. Phases 2 and 3 start after the s
 - [x] T001 The token request of #41, the described calls of #289 and the retry rule read
 - [x] T002 A prototype against Pi-hole and qBittorrent, and Metabase with `curl` (not merged)
 - [x] T003 spec.md, plan.md and the entry in `docs/roadmap.md`
-- [ ] T004 Review, and the eight decisions in "Decisions for the reviewer"
+- [x] T004 Review, and the eight decisions in "Decisions for the reviewer"
 
 ## Phase 2: The login
 
-- [ ] T005 The schema, the loader's rules, the JSON Schema, `docs/configuration.md`
-- [ ] T006 `Set-Cookie` headers kept apart, and a cookie's value and lifetime read
-- [ ] T007 The held token as a part of its own; no change for client credentials
-- [ ] T008 The login: writing it, the tokens, the lifetime, redaction
-- [ ] T009 Refused, wait and no answer; a token never accepted; one login a minute after refusals
-- [ ] T010 `refusedStatus` in the exchange; `401` only for every other type
-- [ ] T011 `validate`, `--check-credentials`, `install`, `connect`, and the refusals in "The commands"
-- [ ] T012 Through `serve`, for a token and for a cookie: first login, expiry, refused login, parallel calls
-- [ ] T013 The messages in `docs/how-to/fix-common-errors.md`
+- [x] T005 The schema, the loader's rules, the JSON Schema, `docs/configuration.md`
+- [x] T006 `Set-Cookie` headers kept apart, and a cookie's value and lifetime read
+- [x] T007 The held token as a part of its own; no change for client credentials
+- [x] T008 The login: writing it, the tokens, the lifetime, redaction
+- [x] T009 Refused, wait and no answer; a token never accepted; one login a minute after refusals
+- [x] T010 `refusedStatus` in the exchange; `401` only for every other type
+- [x] T011 `validate`, `--check-credentials`, `install`, `connect`, and the refusals in "The commands"
+- [x] T012 Through `serve`, for a token and for a cookie: first login, expiry, refused login, parallel calls
+- [x] T013 The messages in `docs/how-to/fix-common-errors.md`
 
 ## Phase 3: Logout and guide
 

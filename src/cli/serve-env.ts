@@ -16,6 +16,7 @@ import {
   ACCOUNT_CREDENTIALS,
   BASIC_CREDENTIALS,
   DIGEST_CREDENTIALS,
+  SOAP_HEADER_CREDENTIALS,
   WSS_USERNAME_CREDENTIALS,
   ConfigError,
   DEFAULT_MAX_DOCUMENT_BYTES,
@@ -25,6 +26,7 @@ import {
   MAX_DOCUMENT_BYTES_LIMIT,
   type RuntimeConfig,
   type ServerSettings,
+  LOGIN_CREDENTIALS,
   OAUTH_CLIENT_CREDENTIALS,
   OAUTH_JWT_BEARER,
   PERSON_CREDENTIALS,
@@ -453,6 +455,10 @@ export async function envCommand(
     problems.push(
       `credentials.type: ${ACCOUNT_CREDENTIALS}: no variable states the provider, and there is no store to keep a renewed token in; from the environment the credential is a value that is sent as it is`,
     );
+  } else if (fileCredentials?.type === LOGIN_CREDENTIALS) {
+    problems.push(
+      `credentials.type: ${LOGIN_CREDENTIALS}: no variable states a login call; from the environment the credential is a value that is sent as it is`,
+    );
   } else if (fileCredentials?.type === DIGEST_CREDENTIALS) {
     problems.push(
       `credentials.type: ${DIGEST_CREDENTIALS}: no variable states HTTP Digest; from the environment the credential is a value that is sent as it is`,
@@ -466,10 +472,13 @@ export async function envCommand(
     problems.push(
       `credentials.type: ${PERSON_CREDENTIALS}: from the environment the credential is one value for every caller, not each person's own`,
     );
-  } else if (fileCredentials?.type === WSS_USERNAME_CREDENTIALS) {
+  } else if (
+    fileCredentials?.type === WSS_USERNAME_CREDENTIALS ||
+    fileCredentials?.type === SOAP_HEADER_CREDENTIALS
+  ) {
     // It exists only with api.soap, which is refused above.
     problems.push(
-      `credentials.type: ${WSS_USERNAME_CREDENTIALS}: no variable states a username token`,
+      `credentials.type: ${fileCredentials.type}: no variable states what goes in a SOAP envelope`,
     );
   } else if (
     fileCredentials?.type === BASIC_CREDENTIALS &&

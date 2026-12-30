@@ -1,6 +1,7 @@
 // Library entry: the tool catalog (see docs/library.md). It answers "what
 // would an agent be given?" for a configuration and a description, without
 // starting anything.
+import { catalogLogin } from "../described/login.js";
 import {
   buildToolCatalog,
   type ExcludedOperation,
@@ -137,6 +138,7 @@ export function buildCatalog(
     operations: config.operations,
     credentialParameters: credentialParameters(config.credentials),
     credentialCookies: credentialCookies(config.credentials),
+    ...catalogLogin(config.credentials, config.api.baseUrl),
     ...(config.api.headers !== undefined && {
       fixedHeaders: config.api.headers,
     }),

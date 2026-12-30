@@ -12,6 +12,7 @@ import {
   DEFAULT_MAX_DOCUMENT_BYTES,
   MAX_DOCUMENT_BYTES_LIMIT,
   MAX_PORT,
+  LOGIN_CREDENTIALS,
   OAUTH_CLIENT_CREDENTIALS,
   OAUTH_JWT_BEARER,
   PERSON_CREDENTIALS,
@@ -2665,6 +2666,12 @@ async function load(
       io.stderr(`instant-mcp ${command}: ${message}\n`);
       return { failed: [{ code: "one-account-not-managed", message }] };
     }
+    // Nor a login the operator wrote, for the same reasons.
+    if (manage && config.credentials?.type === LOGIN_CREDENTIALS) {
+      const message = `a configuration with credentials.type: ${LOGIN_CREDENTIALS} cannot be served with --manage. Run it with serve --config`;
+      io.stderr(`instant-mcp ${command}: ${message}\n`);
+      return { failed: [{ code: "login-not-managed", message }] };
+    }
     // A keychain entry is looked for now, as a credential's variable is
     // when the file is read: a server that cannot call the API does not
     // start. Nothing touches a keychain unless the configuration names one.
@@ -2746,7 +2753,8 @@ async function load(
 
 /**
  * What `validate --check-credentials` found, as one line and as fields.
- * Three types have something to ask. With `oauth2-client-credentials` and
+ * Four types have something to ask. With `login` one sign-in is made and
+ * its tokens are dropped. With `oauth2-client-credentials` and
  * `oauth2-jwt-bearer` a token is requested as a tool call would request it,
  * and dropped. With `oauth2-refresh-token` the sign-in is renewed, and the
  * result stored.
@@ -2776,6 +2784,17 @@ async function checkCredentials(
     return {
       line: `Credentials: the sign-in at ${ref.provider.name} was renewed, and the new tokens are in the store`,
       fields: { type: ref.type, checked: true, provider: ref.provider.name },
+    };
+  }
+  if (ref.type === LOGIN_CREDENTIALS) {
+    const answer = await credentialProviderFor(ref, env, keychain, {
+      http: config.http,
+      api: config.api,
+    }).resolve({ signal: AbortSignal.timeout(config.http.timeoutMs) });
+    if ("unavailable" in answer) return { failed: unavailableMessage(answer) };
+    return {
+      line: "Credentials: the login gave every token. It was one sign-in, and the tokens are dropped",
+      fields: { type: ref.type, checked: true },
     };
   }
   if (ref.type === SIGNED_JWT) {

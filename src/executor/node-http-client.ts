@@ -139,6 +139,7 @@ export class NodeHttpClient implements HttpClient, StreamingHttpClient {
               status: res.statusCode ?? 0,
               statusText: res.statusMessage ?? "",
               headers: flattenHeaders(res.headers),
+              ...setCookiesOf(res.headers),
               body: new Uint8Array(Buffer.concat(chunks, size)),
               truncated,
             });
@@ -328,6 +329,14 @@ function toClientError(error: unknown): HttpClientError {
       ? `the request failed (${code})`
       : "the request failed",
   );
+}
+
+/** Each `Set-Cookie` header, before the join of {@link flattenHeaders}. */
+function setCookiesOf(
+  headers: http.IncomingHttpHeaders,
+): Pick<HttpResponse, "setCookies"> {
+  const setCookies = headers["set-cookie"];
+  return setCookies === undefined ? {} : { setCookies };
 }
 
 function flattenHeaders(

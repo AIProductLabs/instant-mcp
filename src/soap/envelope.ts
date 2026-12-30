@@ -26,6 +26,12 @@ const XML_NS = "http://www.w3.org/XML/1998/namespace";
 
 type Fields = Readonly<Record<string, unknown>>;
 
+/**
+ * Stands for a value that is given later, to try whether the rest can be
+ * written. No argument is ever one: they are read from JSON.
+ */
+export const UNKNOWN_VALUE = Symbol("unknown value");
+
 /** Most names one message lists. */
 const MAX_NAMED = 10;
 
@@ -140,6 +146,7 @@ class BodyWriter {
   #text(type: SimpleType, value: unknown, path: string): string {
     if (value === undefined || value === null)
       throw new ArgumentError(`${at(path)} is required`);
+    if (value === UNKNOWN_VALUE) return "-";
     const problem = limitProblem(type, value);
     if (problem !== undefined)
       throw new ArgumentError(`${at(path)} ${problem}`);
@@ -257,13 +264,13 @@ export function writeBody(request: ElementPart, args: Fields): string {
 }
 
 /**
- * The envelope around a body from {@link writeBody}. `header` is one header
- * block, written by this server; `soap` is the envelope's prefix in it.
+ * The envelope around a body from {@link writeBody}. `header` is the header
+ * blocks, written by this server; `soap` is the envelope's prefix in them.
  */
 export function writeEnvelope(
   version: SoapVersion,
   body: string,
   header?: string,
 ): string {
-  return `<?xml version="1.0" encoding="utf-8"?><soap:Envelope xmlns:soap="${ENVELOPE_NS[version]}">${header === undefined ? "" : `<soap:Header>${header}</soap:Header>`}<soap:Body>${body}</soap:Body></soap:Envelope>`;
+  return `<?xml version="1.0" encoding="utf-8"?><soap:Envelope xmlns:soap="${ENVELOPE_NS[version]}">${header === undefined || header === "" ? "" : `<soap:Header>${header}</soap:Header>`}<soap:Body>${body}</soap:Body></soap:Envelope>`;
 }

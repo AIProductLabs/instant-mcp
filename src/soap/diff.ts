@@ -1,7 +1,10 @@
 // What `refresh` says when a WSDL changed (specs/271-soap-wsdl, "The other
 // files"): for each listed operation, what the change does to it. Meaning is
 // compared, not text. Changes of other operations are counted.
-import { requiredPaths } from "./input-schema.js";
+import { NO_SOAP_HEADERS, type SentSoapHeaders } from "../config/index.js";
+import { quote } from "../openapi/sanitize.js";
+import { HeaderPlanner, isSent } from "./headers.js";
+import { requiredPaths, Shapes } from "./input-schema.js";
 import { elementsOf, type Particle, type TypeModel } from "./schemas.js";
 import { keyOf } from "./tree.js";
 import { WSSE_NS } from "./username-token.js";
@@ -63,14 +66,70 @@ export interface SoapChanges {
   }[];
 }
 
-const differs = (a: UsableSoapOperation, b: UsableSoapOperation) => ({
+/** The headers of one reading of a service that the configuration sends. */
+class SentHeaders {
+  readonly #sent: SentSoapHeaders;
+  readonly #shapes = new Map<string, string>();
+  readonly #faults = new Map<string, readonly string[]>();
+
+  constructor(sent: SentSoapHeaders) {
+    this.#sent = sent;
+  }
+
+  /** What the headers of an operation are: their names, and what those sent hold. */
+  shapeOf({ headers, headerNames }: UsableSoapOperation): string {
+    const key = headerNames.join("\n");
+    let shape = this.#shapes.get(key);
+    if (shape === undefined) {
+      // That of WS-Security is written without the schemas.
+      const parts = headers
+        .filter((header) => !header.security && isSent(this.#sent, header))
+        .map((header) => header.part());
+      const shapes = new Shapes(
+        parts.flatMap((part) => (part.kind === "refused" ? [] : [part])),
+      );
+      shape = [
+        key,
+        ...parts
+          .map((part) =>
+            part.kind === "refused"
+              ? `${part.name} ${part.reason}`
+              : `${keyOf({ ns: part.ns, local: part.name })} ${shapes.of(part) ?? "too many parts"}`,
+          )
+          .sort(),
+      ].join("\n");
+      this.#shapes.set(key, shape);
+    }
+    return shape;
+  }
+
+  /** Why the configured headers cannot be sent with an operation. */
+  faultsOf({ headers, headerNames }: UsableSoapOperation): readonly string[] {
+    const key = headerNames.join("\n");
+    let faults = this.#faults.get(key);
+    if (faults === undefined) {
+      const planner = new HeaderPlanner(this.#sent);
+      planner.plan(headers);
+      faults = planner.faults;
+      this.#faults.set(key, faults);
+    }
+    return faults;
+  }
+}
+
+const differs = (
+  a: UsableSoapOperation,
+  b: UsableSoapOperation,
+  before: SentHeaders,
+  now: SentHeaders,
+) => ({
   inputChanged:
     a.inputShape !== b.inputShape ||
     a.element.namespace !== b.element.namespace ||
     a.element.name !== b.element.name,
   answerChanged: a.answerShape !== b.answerShape,
   actionChanged: a.action !== b.action,
-  headersChanged: a.headerNames.join("\n") !== b.headerNames.join("\n"),
+  headersChanged: before.shapeOf(a) !== now.shapeOf(b),
 });
 
 /**
@@ -145,46 +204,74 @@ function policiesDiffer(before: WsdlService, now: WsdlService): boolean {
 
 /**
  * The headers of an operation that another reading of it does not ask for,
- * without the one of a username token when that is sent.
+ * without those that are sent.
  */
 const headersBeside = (
   is: UsableSoapOperation,
   was: UsableSoapOperation | undefined,
-  usernameToken: boolean,
+  sent: SentSoapHeaders,
 ): string[] => {
   const had = new Set(was?.headerNames);
   return is.headerNames
-    .filter((name) => !had.has(name) && !(usernameToken && name === SECURITY))
-    .map((name) => name.replace(/^.*\}/s, ""));
+    .filter((key) => !had.has(key))
+    .map((key) => ({
+      name: key.replace(/^.*\}/s, ""),
+      security: key === SECURITY,
+    }))
+    .filter((header) => !isSent(sent, header))
+    .map(({ name }) => name);
 };
 
 /**
  * Compare a service with what it was. `before` is absent when the local
  * snapshot cannot be read: then only whether each operation can be used is
- * known. `usernameToken`: a WS-Security header is sent.
+ * known. `sent`: the headers the configuration sends.
  */
 export function compareServices(
   before: WsdlService | undefined,
   now: WsdlService,
   listed: ReadonlySet<string>,
-  usernameToken = false,
+  sent: SentSoapHeaders = NO_SOAP_HEADERS,
 ): SoapChanges {
   const old = new Map(before?.operations.map((op) => [op.name, op]));
   const next = new Map(now.operations.map((op) => [op.name, op]));
   const rules = new Map(now.unusable.map((op) => [op.name, op.rule]));
+  const [hadSent, hasSent] = [new SentHeaders(sent), new SentHeaders(sent)];
+  // A configured header that no listed operation asks for stops startup too.
+  const planner = new HeaderPlanner(sent);
+  for (const name of listed) planner.plan(next.get(name)?.headers ?? []);
+  const { unasked } = planner;
   const operations: SoapOperationChange[] = [];
   const newSubstitutes: { operationId: string; names: string[] }[] = [];
   for (const name of [...listed].sort()) {
     const is = next.get(name);
     const was = old.get(name);
     const wasUsable =
-      before === undefined ? {} : { wasUsable: was !== undefined };
-    if (is === undefined) {
+      before === undefined
+        ? {}
+        : {
+            wasUsable: was !== undefined && hadSent.faultsOf(was).length === 0,
+          };
+    const lost = unasked.filter(
+      (header) =>
+        before === undefined || was?.headers.some((h) => h.name === header),
+    );
+    const problem =
+      is === undefined
+        ? (rules.get(name) ?? "it is gone from the WSDL")
+        : [
+            ...hasSent.faultsOf(is),
+            ...lost.map(
+              (header) =>
+                `the SOAP header ${quote(header)} is configured, and no listed operation asks for it`,
+            ),
+          ].join("; ");
+    if (is === undefined || problem !== "") {
       operations.push({
         operationId: name,
         usable: false,
         ...wasUsable,
-        problem: rules.get(name) ?? "it is gone from the WSDL",
+        problem,
         newRequired: [],
         inputChanged: false,
         answerChanged: false,
@@ -205,14 +292,14 @@ export function compareServices(
         answerChanged: true,
         actionChanged: true,
         headersChanged: true,
-        newHeaders: headersBeside(is, undefined, usernameToken),
+        newHeaders: headersBeside(is, undefined, sent),
       });
       continue;
     }
     const had = substitutesOf(was);
     const names = [...substitutesOf(is)].filter((n) => !had.has(n)).sort();
     if (names.length > 0) newSubstitutes.push({ operationId: name, names });
-    const change = differs(was, is);
+    const change = differs(was, is, hadSent, hasSent);
     if (!Object.values(change).includes(true)) continue;
     const required = requiredPaths(was.inputSchema);
     operations.push({
@@ -223,7 +310,7 @@ export function compareServices(
         (path) => !required.has(path),
       ),
       ...change,
-      newHeaders: headersBeside(is, was, usernameToken),
+      newHeaders: headersBeside(is, was, sent),
     });
   }
   const names = (service: WsdlService | undefined) =>
@@ -244,7 +331,7 @@ export function compareServices(
           had.has(name) &&
           (a === undefined || b === undefined
             ? a !== b
-            : Object.values(differs(a, b)).includes(true))
+            : Object.values(differs(a, b, hadSent, hasSent)).includes(true))
         );
       }).length,
     },

@@ -7,7 +7,8 @@ import {
 } from "../config/index.js";
 import type { Keychain } from "../keychain/index.js";
 import { readVersion } from "../cli/version.js";
-import { sameCredential, statedLifetimeMs, tokenTimes } from "./credential.js";
+import { statedLifetimeMs, tokenTimes } from "./credential.js";
+import { TokenKeeper, type HeldToken, type NotObtained } from "./held-token.js";
 import { NodeHttpClient } from "./node-http-client.js";
 import { readKeyFrom, signToken } from "./signed-token.js";
 import {
@@ -68,21 +69,11 @@ const JWT_BEARER_GRANT = "urn:ietf:params:oauth:grant-type:jwt-bearer";
 const JWT_BEARER_ASSERTION =
   "urn:ietf:params:oauth:client-assertion-type:jwt-bearer";
 
-interface Token {
+interface Token extends HeldToken<Client> {
   readonly value: string;
-  /** The client it was issued to, so a changed variable is not served an old token. */
-  readonly client: Client;
   /** What it was asked for with: the client secret, or the key and the signed token. */
   readonly secrets: readonly string[];
-  /** When the answer arrived. Its life is counted from when it was asked for. */
-  readonly obtainedAt: number;
-  /** From here on a new token is asked for. */
-  readonly renewAt: number;
-  /** From here on the token is not sent. */
-  readonly expiresAt: number;
 }
-
-type Obtained = Token | Extract<CredentialUnavailable, { unavailable: string }>;
 
 function sameClient(a: Client, b: Client): boolean {
   return a.id === b.id && a.secret === b.secret;
@@ -121,18 +112,9 @@ export class OAuthClientCredentialsProvider implements CredentialProvider {
   readonly #now: () => number;
   readonly #keychain: Keychain | undefined;
   readonly #userAgent = `instant-mcp/${readVersion()}`;
-  #token: Token | undefined;
-  #pending:
-    | {
-        readonly client: Client;
-        /** Filled as the request is made. */
-        readonly secrets: readonly string[];
-        readonly answer: Promise<Obtained>;
-      }
-    | undefined;
-  #failed:
-    | { readonly at: number; readonly client: Client; readonly why: Obtained }
-    | undefined;
+  readonly #keeper: TokenKeeper<Client, Token>;
+  /** What the last token request was made with. Filled as it is made. */
+  #asking: readonly string[] = [];
 
   constructor(
     ref: OAuthClientCredentialsRef | OAuthJwtBearerCredentialsRef,
@@ -149,6 +131,11 @@ export class OAuthClientCredentialsProvider implements CredentialProvider {
       });
     this.#now = options.now ?? Date.now;
     this.#keychain = options.keychain;
+    this.#keeper = new TokenKeeper({
+      now: this.#now,
+      sameKey: sameClient,
+      request: (client) => this.#request(client),
+    });
   }
 
   #read(name: string): string | undefined {
@@ -172,21 +159,7 @@ export class OAuthClientCredentialsProvider implements CredentialProvider {
   async resolve(): Promise<AppliedCredential | CredentialUnavailable> {
     const client = this.#client();
     if ("unavailable" in client) return client;
-    const held = this.#token;
-    const current =
-      held !== undefined && sameClient(held.client, client) ? held : undefined;
-    if (current !== undefined && this.#now() < current.renewAt)
-      return applied(current);
-    const obtained = await this.#obtain(client);
-    if (!("unavailable" in obtained)) return applied(obtained);
-    // The token being replaced is still good until it expires.
-    if (
-      current !== undefined &&
-      this.#token === current &&
-      this.#now() < current.expiresAt
-    )
-      return applied(current);
-    return obtained;
+    return this.#keeper.resolve(client);
   }
 
   /**
@@ -204,18 +177,13 @@ export class OAuthClientCredentialsProvider implements CredentialProvider {
   async invalidate(
     context?: Pick<RefusedCredentialRequest, "refused">,
   ): Promise<boolean> {
-    const held = this.#token;
-    const refused = context?.refused;
-    if (this.#pending === undefined && held !== undefined) {
-      const isHeld =
-        refused === undefined
-          ? undefined
-          : sameCredential(applied(held), refused);
-      if (isHeld === false) return true;
-      if (this.#now() - held.obtainedAt < MIN_REQUEST_INTERVAL_MS)
-        return isHeld === undefined;
-      this.#token = undefined;
-    }
+    let unnamed = false;
+    const outcome = this.#keeper.refused(context?.refused, (held, isHeld) => {
+      unnamed = isHeld === undefined;
+      return this.#now() - held.obtainedAt >= MIN_REQUEST_INTERVAL_MS;
+    });
+    if (outcome === "replaced") return true;
+    if (outcome === "kept") return unnamed;
     return "headers" in (await this.resolve());
   }
 
@@ -233,49 +201,14 @@ export class OAuthClientCredentialsProvider implements CredentialProvider {
     const secret =
       ref.jwt === undefined ? this.#read(ref.clientSecretEnv) : undefined;
     if (secret !== undefined) listed.add(secret);
-    if (this.#token !== undefined) {
-      listed.add(this.#token.value);
-      for (const secret of this.#token.secrets) listed.add(secret);
+    const { token, pendingKey } = this.#keeper;
+    if (token !== undefined) {
+      listed.add(token.value);
+      for (const secret of token.secrets) listed.add(secret);
     }
-    for (const secret of this.#pending?.secrets ?? []) listed.add(secret);
+    if (pendingKey !== undefined)
+      for (const secret of this.#asking) listed.add(secret);
     return [...listed];
-  }
-
-  /**
-   * One token request at a time: whoever asks for the same client while it
-   * runs gets its answer. A caller whose client id or secret differs, because
-   * the variables changed meanwhile, waits for it to end and then asks for a
-   * token of its own: it is never given the token of another client.
-   */
-  #obtain(client: Client): Promise<Obtained> {
-    const running = this.#pending;
-    if (running !== undefined)
-      return sameClient(running.client, client)
-        ? running.answer
-        : running.answer.then(() => this.#obtain(client));
-    const failed = this.#failed;
-    if (
-      failed !== undefined &&
-      sameClient(failed.client, client) &&
-      this.#now() - failed.at < MIN_REQUEST_INTERVAL_MS
-    )
-      return Promise.resolve(failed.why);
-    const secrets = client.secret === undefined ? [] : [client.secret];
-    const answer = this.#request(client, secrets).then((obtained) => {
-      this.#pending = undefined;
-      if ("unavailable" in obtained) {
-        // A key that cannot be read caused no request, so there is nothing
-        // to hold back, and the next call finds it once it is there again.
-        if (obtained.unavailable === "token-endpoint")
-          this.#failed = { at: this.#now(), client, why: obtained };
-      } else {
-        this.#failed = undefined;
-        this.#token = obtained;
-      }
-      return obtained;
-    });
-    this.#pending = { client, secrets, answer };
-    return answer;
   }
 
   /**
@@ -285,7 +218,7 @@ export class OAuthClientCredentialsProvider implements CredentialProvider {
   async #identify(
     client: Client,
     secrets: string[],
-  ): Promise<Identified | Extract<Obtained, { unavailable: string }>> {
+  ): Promise<Identified | CredentialUnavailable> {
     const ref = this.#ref;
     if (ref.jwt === undefined) {
       const basic = Buffer.from(
@@ -331,14 +264,20 @@ export class OAuthClientCredentialsProvider implements CredentialProvider {
    * Never rejects, and passes on nothing the endpoint said but a status and
    * a listed error code.
    */
-  async #request(client: Client, secrets: string[]): Promise<Obtained> {
-    const problem = (problem: TokenEndpointProblem): Obtained => ({
-      unavailable: "token-endpoint",
-      problem,
+  async #request(client: Client): Promise<Token | NotObtained> {
+    // The keeper makes one request at a time, so these are its secrets.
+    const secrets = client.secret === undefined ? [] : [client.secret];
+    this.#asking = secrets;
+    const problem = (problem: TokenEndpointProblem): NotObtained => ({
+      why: () => ({ unavailable: "token-endpoint", problem }),
+      retryAt: this.#now() + MIN_REQUEST_INTERVAL_MS,
     });
     const ref = this.#ref;
     const identified = await this.#identify(client, secrets);
-    if ("unavailable" in identified) return identified;
+    // Nothing was asked of the endpoint, so there is nothing to hold back:
+    // the next call finds the key once it is there again.
+    if ("unavailable" in identified)
+      return { why: () => identified, retryAt: this.#now() };
     const form = new URLSearchParams(identified.form);
     if (ref.scopes.length > 0) form.set("scope", ref.scopes.join(" "));
     if (ref.type !== OAUTH_JWT_BEARER && ref.audience !== undefined)
@@ -404,7 +343,8 @@ export class OAuthClientCredentialsProvider implements CredentialProvider {
     if (obtainedAt >= askedAt + lifetimeMs) return problem({ kind: "expired" });
     return {
       value,
-      client,
+      applied: { headers: { authorization: `Bearer ${value}` } },
+      key: client,
       secrets,
       obtainedAt,
       ...tokenTimes(askedAt, lifetimeMs),
@@ -424,8 +364,4 @@ function membersOf(body: Uint8Array): ((key: string) => unknown) | undefined {
     return undefined;
   const members = answer as Record<string, unknown>;
   return (key) => (Object.hasOwn(members, key) ? members[key] : undefined);
-}
-
-function applied(token: Token): AppliedCredential {
-  return { headers: { authorization: `Bearer ${token.value}` } };
 }

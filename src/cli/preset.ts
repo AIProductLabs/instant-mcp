@@ -15,6 +15,7 @@ import {
   ACCOUNT_CREDENTIALS,
   BASIC_CREDENTIALS,
   DIGEST_CREDENTIALS,
+  SOAP_HEADER_CREDENTIALS,
   WSS_USERNAME_CREDENTIALS,
   ConfigError,
   credentialEnvNames,
@@ -22,6 +23,7 @@ import {
   credentialParameters,
   DEFAULT_MAX_DOCUMENT_BYTES,
   DEFAULT_TIMEOUT_MS,
+  LOGIN_CREDENTIALS,
   OAUTH_CLIENT_CREDENTIALS,
   OAUTH_JWT_BEARER,
   PERSON_CREDENTIALS,
@@ -146,6 +148,7 @@ function credentialFields(
     ref.type === OAUTH_JWT_BEARER ||
     ref.type === ACCOUNT_CREDENTIALS ||
     ref.type === PERSON_CREDENTIALS ||
+    ref.type === LOGIN_CREDENTIALS ||
     ref.type === SIGNED_JWT ||
     ref.type === BASIC_CREDENTIALS ||
     ref.type === DIGEST_CREDENTIALS ||
@@ -164,11 +167,12 @@ function valueFields(ref: ValueCredentialsRef): Record<string, unknown> {
     ...(ref.type === "header" && { header: ref.header }),
     ...(ref.type === QUERY_CREDENTIALS && { parameter: ref.parameter }),
     ...(ref.type === COOKIE_CREDENTIALS && { cookie: ref.cookie }),
+    ...(ref.type === SOAP_HEADER_CREDENTIALS && { element: ref.element }),
   };
 }
 
 function describeValue(ref: ValueCredentialsRef): string {
-  return `${describeProposal(ref)} from ${
+  return `${ref.type === SOAP_HEADER_CREDENTIALS ? `${ref.element} SOAP header` : describeProposal(ref)} from ${
     ref.keychain !== undefined
       ? `the keychain entry ${ref.keychain}`
       : `the environment variable ${ref.env}`
@@ -187,6 +191,12 @@ function describeCredentials(ref: CredentialsRef | undefined): string {
     return `Credentials: a token from ${ref.tokenUrl}, for one signed with your private key (credentials.jwt.key says where the key is)`;
   if (ref.type === ACCOUNT_CREDENTIALS)
     return `Credentials: one account's sign-in at ${ref.provider.name}, ${ref.refreshTokenEnv === undefined ? "made with instant-mcp auth login" : `renewed with the refresh token in the environment variable ${ref.refreshTokenEnv}`}`;
+  if (ref.type === LOGIN_CREDENTIALS)
+    return `Credentials: a token from the API's own login${
+      credentialEnvNames(ref).length === 0
+        ? ""
+        : `, with values from the environment: ${credentialEnvNames(ref).join(" and ")}`
+    }`;
   if (ref.type === PERSON_CREDENTIALS)
     return "Credentials: the token of each person who signs in (server.auth.type: upstream)";
   if (ref.type === SIGNED_JWT)

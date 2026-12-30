@@ -4,21 +4,26 @@ import { parse as parseYaml, YAMLParseError } from "yaml";
 import type { z } from "zod";
 import { ConfigError, type ConfigIssue } from "./errors.js";
 import { describeOperation } from "../described/describe.js";
+import { describeLogin } from "../described/login.js";
 import {
   ACCOUNT_CREDENTIALS,
   DIGEST_CREDENTIALS,
   configDocumentSchema,
   credentialEntries,
   credentialEnvPlaces,
+  credentialTargets,
+  LOGIN_CREDENTIALS,
   OAUTH_CLIENT_CREDENTIALS,
   OAUTH_JWT_BEARER,
   PERSON_CREDENTIALS,
   signedTokenOf,
   COOKIE_CREDENTIALS,
   QUERY_CREDENTIALS,
+  SOAP_HEADER_CREDENTIALS,
   WSS_USERNAME_CREDENTIALS,
   UPSTREAM_AUTH,
   type CredentialsRef,
+  type LoginCredentialsRef,
   type RuntimeConfig,
 } from "./schema.js";
 
@@ -191,9 +196,13 @@ export function parseConfig(
   }
   const account = accountIssues(parsed);
   if (account.length > 0) throw new ConfigError(source, account);
-  for (const { path, ref } of credentialEntries(credentials)) {
-    if (ref.type !== "header") continue;
-    const used = ref.header.toLowerCase();
+  if (credentials?.type === LOGIN_CREDENTIALS) {
+    const wrong = loginIssues(parsed, credentials);
+    if (wrong.length > 0) throw new ConfigError(source, wrong);
+  }
+  for (const { field, to } of credentialTargets(credentials)) {
+    if (to.type !== "header") continue;
+    const used = to.header.toLowerCase();
     const same = Object.keys(parsed.api.headers ?? {}).filter(
       (name) => name.toLowerCase() === used,
     );
@@ -202,7 +211,7 @@ export function parseConfig(
         source,
         same.map((name) => ({
           path: formatPath(["api", "headers", name]),
-          message: `must not be the header named by ${path}.header, which carries the credential`,
+          message: `must not be the header named by ${field}, which carries the credential`,
         })),
       );
     const listed = [...parsed.operations].flatMap(([id, { response }]) =>
@@ -211,7 +220,7 @@ export function parseConfig(
           ? [
               {
                 path: `${formatPath(["operations", id])}.response.headers[${index}]`,
-                message: `must not be the header named by ${path}.header, which carries the credential`,
+                message: `must not be the header named by ${field}, which carries the credential`,
               },
             ]
           : [],
@@ -289,6 +298,9 @@ export function parseConfig(
               }),
               ...(parsed.api.soap.importOrigins !== undefined && {
                 importOrigins: parsed.api.soap.importOrigins,
+              }),
+              ...(parsed.api.soap.headers !== undefined && {
+                headers: parsed.api.soap.headers,
               }),
             },
             maxDocumentBytes: parsed.api.maxDocumentBytes,
@@ -372,6 +384,10 @@ function withKeyPath(ref: CredentialsRef, base: string): CredentialsRef {
 /** Mappings whose keys Zod's record parser would drop without a message. */
 const PROTO_GUARDED: readonly (readonly string[])[] = [
   ["api", "headers"],
+  ["credentials", "secrets"],
+  ["credentials", "request", "query"],
+  ["credentials", "request", "headers"],
+  ["credentials", "request", "body", "form"],
   ["credentials", "jwt", "claims"],
   ["server", "auth", "allow", "claims"],
   ["server", "auth", "provider", "authorizationParams"],
@@ -450,6 +466,46 @@ function accountIssues(
 
 function hasRequest(entry: unknown): boolean {
   return isPlainObject(entry) && Object.hasOwn(entry, "request");
+}
+
+/**
+ * The rules of `credentials.type: login` that need the rest of the file, or
+ * its `request` read as a whole.
+ */
+function loginIssues(
+  parsed: z.output<typeof configDocumentSchema>,
+  credentials: LoginCredentialsRef,
+): ConfigIssue[] {
+  const other = (["mcp", "graphql", "soap"] as const).find(
+    (key) => parsed.api[key] !== undefined,
+  );
+  if (other !== undefined)
+    return [
+      {
+        path: "credentials.type",
+        message: `${LOGIN_CREDENTIALS} is not supported with api.${other} yet: it is for an HTTP API`,
+      },
+    ];
+  const { url } = credentials.request;
+  if (
+    url !== undefined &&
+    !parsed.http.allowPrivateNetwork &&
+    new URL(url).protocol !== "https:"
+  )
+    return [
+      {
+        path: "credentials.request.url",
+        message:
+          "must use https; plain http is accepted only with http.allowPrivateNetwork: true",
+      },
+    ];
+  const described = describeLogin(credentials, parsed.api.baseUrl ?? "");
+  return described.ok
+    ? []
+    : described.issues.map(({ path, message }) => ({
+        path: formatPath(["credentials", ...path]),
+        message,
+      }));
 }
 
 /**
@@ -579,6 +635,12 @@ function mcpUpstreamIssues(
       path: "credentials.type",
       message: `${WSS_USERNAME_CREDENTIALS} is only used with api.soap: the username token is written in the header of a SOAP envelope`,
     });
+  for (const { path, ref } of credentialEntries(parsed.credentials))
+    if (ref.type === SOAP_HEADER_CREDENTIALS)
+      issues.push({
+        path: `${path}.type`,
+        message: `${SOAP_HEADER_CREDENTIALS} is only used with api.soap: use header for a header of an HTTP request`,
+      });
   // Neither answers in XML or with a file of its own, and the headers of
   // either belong to its protocol, so the keys would say what never happens.
   if (graphql !== undefined || parsed.api.mcp !== undefined)
@@ -720,6 +782,15 @@ function soapIssues(
       message: `${PERSON_CREDENTIALS} is not supported with api.soap: a SOAP service is called with one credential for the deployment`,
     });
   issues.push(...headerCredentialOnly(parsed.credentials, "api.soap"));
+  for (const { path, ref } of credentialEntries(parsed.credentials))
+    if (
+      ref.type === SOAP_HEADER_CREDENTIALS &&
+      Object.hasOwn(soap.headers ?? {}, ref.element)
+    )
+      issues.push({
+        path: formatPath(["api", "soap", "headers", ref.element]),
+        message: `must not be the element named by ${path}.element, which carries the credential`,
+      });
   // Also with http.allowPrivateNetwork: the digest is there for such a service.
   if (
     parsed.credentials?.type === WSS_USERNAME_CREDENTIALS &&

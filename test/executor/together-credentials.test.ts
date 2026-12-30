@@ -96,6 +96,7 @@ function carried(
     return request?.headers.cookie
       ?.split("; ")
       .find((pair) => pair.startsWith(`${ref.cookie}=`));
+  if (ref.type === "soap-header") throw new Error("sent in the body, not here");
   const name = ref.type === "bearer" ? "authorization" : ref.header;
   return request?.headers[name.toLowerCase()];
 }
