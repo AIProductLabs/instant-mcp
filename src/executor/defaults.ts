@@ -1,4 +1,5 @@
 import {
+  ACCOUNT_CREDENTIALS,
   BASIC_CREDENTIALS,
   COOKIE_CREDENTIALS,
   cookieValueProblem,
@@ -233,7 +234,7 @@ export interface CredentialProviderOptions {
   readonly httpClient?: HttpClient;
 }
 
-const NO_PERSON_CREDENTIAL: CredentialProvider = {
+const NO_STORED_CREDENTIAL: CredentialProvider = {
   resolve: () => Promise.resolve({ unavailable: "not-obtained" }),
   secrets: () => [],
 };
@@ -250,13 +251,14 @@ export function credentialProviderFor(
   keychain?: Keychain,
   options: CredentialProviderOptions = {},
 ): CredentialProvider {
-  // A person's token comes from their sign-in and is kept in the store: the
-  // provider for it is PersonCredentialProvider (src/auth-server), which the
-  // server of per-person sign-in makes with the store it opened and hands to
-  // the runtime. Nothing here opens a store, so a runtime that was not given
+  // A token that comes from a sign-in is kept in the store, a person's own
+  // and one account's: the provider for both is PersonCredentialProvider
+  // (src/auth-server), which `serve` makes with the store it opened and
+  // hands to the runtime. Nothing here opens a store, so a runtime that was not given
   // that provider has no credential to send, and a call says so instead of
   // reaching the API without one.
-  if (ref.type === PERSON_CREDENTIALS) return NO_PERSON_CREDENTIAL;
+  if (ref.type === PERSON_CREDENTIALS || ref.type === ACCOUNT_CREDENTIALS)
+    return NO_STORED_CREDENTIAL;
   if (ref.type === OAUTH_CLIENT_CREDENTIALS)
     return new OAuthClientCredentialsProvider(ref, env, {
       http: options.http ?? {

@@ -8,7 +8,6 @@ import { extname, join, resolve } from "node:path";
 import { toolNameFor } from "../catalog/index.js";
 import {
   configSchemaUrl,
-  credentialKeychainPlaces,
   DEFAULT_MAX_DOCUMENT_BYTES,
   DEFAULT_MAX_RESPONSE_BYTES,
   DEFAULT_TIMEOUT_MS,
@@ -19,9 +18,8 @@ import {
   type McpApiSettings,
   type RuntimeConfig,
 } from "../config/index.js";
-import { credentialProviderFor } from "../executor/index.js";
+import type { CredentialProvider } from "../executor/index.js";
 import { renderMcpConfig, type McpToolLine } from "../init/index.js";
-import { systemKeychain } from "../keychain/index.js";
 import {
   diffToolLists,
   parseSnapshot,
@@ -52,7 +50,9 @@ import {
   sanitizeLine,
   sanitizeText,
 } from "../openapi/sanitize.js";
+import { StoreError } from "../store/index.js";
 import { McpUpstreamClient } from "../transport/upstream/index.js";
+import { withCredential } from "./account.js";
 import { exists, replaceFile, stageFile } from "./fetch.js";
 import {
   CONFIG_FILE_NAME,
@@ -112,6 +112,33 @@ async function fetchToolList(
   credentials: CredentialsRef | undefined,
   maxListBytes: number,
   deps: CliDeps,
+  /** The configuration `credentials` is from, and where a warning goes. */
+  from?: { readonly config: RuntimeConfig; readonly io: CliIo },
+): Promise<Fetched> {
+  try {
+    return await withCredential(
+      credentials,
+      from?.config,
+      http,
+      (line) => from?.io.stderr(`instant-mcp refresh: ${line}\n`),
+      deps,
+      (provider) => askForTools(url, http, provider, maxListBytes),
+    );
+  } catch (error) {
+    if (!(error instanceof StoreError)) throw error;
+    return {
+      ok: false,
+      code: "credential-unavailable",
+      message: error.message,
+    };
+  }
+}
+
+async function askForTools(
+  url: string,
+  http: HttpSettings,
+  credentialProvider: CredentialProvider | undefined,
+  maxListBytes: number,
 ): Promise<Fetched> {
   let client: McpUpstreamClient;
   try {
@@ -119,16 +146,7 @@ async function fetchToolList(
       url,
       http,
       maxListBytes,
-      ...(credentials !== undefined && {
-        credentialProvider: credentialProviderFor(
-          credentials,
-          deps.env ?? process.env,
-          credentialKeychainPlaces(credentials).length === 0
-            ? undefined
-            : (deps.keychain ?? systemKeychain()),
-          { http },
-        ),
-      }),
+      ...(credentialProvider !== undefined && { credentialProvider }),
     });
   } catch (error) {
     if (!(error instanceof UpstreamUrlError)) throw error;
@@ -770,6 +788,7 @@ export async function refreshMcpCommand(
       config.api.maxDocumentBytes ??
       DEFAULT_MAX_DOCUMENT_BYTES,
     deps,
+    { config, io },
   );
   if (!fetched.ok) return fail(fetched.code, fetched.message);
   // Not the option's value: --max-document-bytes raises what this run reads

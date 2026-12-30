@@ -24,6 +24,7 @@ export {
   setSourceSha256,
 } from "./pin.js";
 export {
+  ACCOUNT_CREDENTIALS,
   BASIC_CREDENTIALS,
   basicValueProblem,
   importOrigin,
@@ -69,12 +70,15 @@ export {
   QUERY_CREDENTIALS,
   UNQUOTED_REFERENCE,
   UPSTREAM_AUTH,
+  type AccountCredentialsRef,
+  type AccountProvider,
   type ApiSettings,
   type ApiSourcePin,
   type BasicCredentialsRef,
   type BearerAuthRef,
   type ClaimValue,
   samePlace,
+  sharesStore,
   TOGETHER_CREDENTIALS,
   type CredentialDestination,
   type CredentialEntry,

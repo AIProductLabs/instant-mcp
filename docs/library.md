@@ -241,6 +241,8 @@ const result = await runtime.callTool("point", { latitude: 39.7, longitude: -104
 | `description` | A description from `loadApiDescription` to use in place of the file. `api.source.sha256` is then not checked; pass `sha256` to `loadApiDescription`. |
 | `notify` | With `api.mcp`: a function that is given one line of text when a tool is found to be defined otherwise by the MCP server than it was pinned, once for each tool. The line names the tool and the fields that changed, and holds no text of the MCP server. Default: nothing is told. |
 
+A configuration with `credentials.type: oauth2-refresh-token` is refused with `ConfigError`: the renewed tokens are kept in a store on disk, which only `instant-mcp serve` opens.
+
 A runtime has `description`, `tools` (what `tools/list` returns), `callTool(name, args, options)` and `close()`, which ends the session of an MCP server that is the upstream and does nothing for an API. `callTool` resolves to a result that belongs to no protocol (`OperationResult`); `createMcpServer` turns it into an MCP tool result. It rejects with `UnknownToolError` for a name that is not a listed tool. `options.signal` cancels the upstream request.
 
 | Field | Meaning |

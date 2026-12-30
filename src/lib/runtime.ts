@@ -1,6 +1,8 @@
 // Library entry: the runtime (see docs/library.md). The same wiring `serve`
 // uses: configuration -> description -> catalog -> policy -> executor.
 import {
+  ACCOUNT_CREDENTIALS,
+  ConfigError,
   PERSON_CREDENTIALS,
   type McpUpstreamSettings,
   type RuntimeConfig,
@@ -68,11 +70,11 @@ export interface RuntimeState {
   /** Inbound tokens, redacted from every log entry. Filled in by whatever accepts them. */
   readonly secrets: string[];
   /**
-   * With `credentials.type: person`: the provider of each person's own
-   * upstream token, set by the server of per-person sign-in once it has
-   * opened the store. Until then a call has no credential.
+   * With `credentials.type: person` or `oauth2-refresh-token`: the provider
+   * of the tokens kept in the store, set by `serve` once it has opened it.
+   * Until then a call has no credential.
    */
-  personCredential?: CredentialProvider;
+  storedCredential?: CredentialProvider;
 }
 
 const states = new WeakMap<Runtime, RuntimeState>();
@@ -96,10 +98,30 @@ export function runtimeState(runtime: Runtime): RuntimeState {
  * contacted when a tool is called. Call `close()` on the runtime when it is
  * no longer used, to end the session the MCP server may have assigned.
  *
- * Rejects with `OpenApiLoadError` when the description cannot be loaded and
- * with `CatalogError` when the configuration cannot be applied to it.
+ * Rejects with `OpenApiLoadError` when the description cannot be loaded,
+ * with `CatalogError` when the configuration cannot be applied to it, and
+ * with `ConfigError` for `credentials.type: oauth2-refresh-token`, which
+ * needs the store that only `instant-mcp serve` opens.
  */
 export async function createRuntime(
+  config: RuntimeConfig,
+  options: CreateRuntimeOptions = {},
+): Promise<Runtime> {
+  if (config.credentials?.type === ACCOUNT_CREDENTIALS)
+    throw new ConfigError(config.source, [
+      {
+        path: "credentials.type",
+        message: `${ACCOUNT_CREDENTIALS} is served by \`instant-mcp serve\` only: the renewed tokens are kept in a store on disk, which a program that uses the library does not open`,
+      },
+    ]);
+  return createServedRuntime(config, options);
+}
+
+/**
+ * Not part of the public entry: {@link createRuntime} for the CLI, which
+ * opens the store and sets {@link RuntimeState.storedCredential}.
+ */
+export async function createServedRuntime(
   config: RuntimeConfig,
   options: CreateRuntimeOptions = {},
 ): Promise<Runtime> {
@@ -110,8 +132,9 @@ export async function createRuntime(
   const credentialProvider =
     config.credentials === undefined
       ? undefined
-      : config.credentials.type === PERSON_CREDENTIALS
-        ? personCredential(
+      : config.credentials.type === PERSON_CREDENTIALS ||
+          config.credentials.type === ACCOUNT_CREDENTIALS
+        ? storedCredential(
             state,
             credentialProviderFor(config.credentials, options.env ?? {}),
           )
@@ -166,15 +189,15 @@ async function upstreamClient(
 }
 
 /**
- * The credential of a runtime in per-person sign-in: whatever provider the
- * server gave its state, asked at each call, and `none` (no credential, and
+ * A credential that is kept in the store: whatever provider the server
+ * gave the runtime's state, asked at each call, and `none` (no credential, and
  * the call says so) for as long as there is none.
  */
-function personCredential(
+function storedCredential(
   state: RuntimeState,
   none: CredentialProvider,
 ): CredentialProvider {
-  const now = () => state.personCredential ?? none;
+  const now = () => state.storedCredential ?? none;
   return {
     resolve: (context) => now().resolve(context),
     invalidate: (context) =>

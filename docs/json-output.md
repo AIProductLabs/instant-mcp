@@ -160,7 +160,7 @@ When nothing is selected, `init` writes the configuration with every operation a
 
 The fields `validate --json` has had since it was added (`configuration`, `api`, `upstream`, `tools`, `toolMode`, `searchable`, `modes`, `toolList`, `notExposed`) are unchanged and described in [Check a configuration](how-to/check-a-configuration.md#get-the-result-as-json). `ok`, `command`, `warnings` and `errors` were added, and an invalid configuration now prints `{"ok": false, ...}` with one error per problem where stdout used to be empty.
 
-With `--check-credentials` the document has `credentials`: `checked` is `true` when a token was asked for and given, with `type` and `tokenUrl` (without its query); `false` when there was nothing to ask, for a `bearer`, `header`, `query`, `cookie` or `basic` credential or none. A token that is not given is the error `credential-unavailable`. No token is in the output.
+With `--check-credentials` the document has `credentials`: `checked` is `true` when a token was asked for and given, with `type` and `tokenUrl` (without its query), or, for `oauth2-refresh-token`, `provider`, its name; `false` when there was nothing to ask, for a `bearer`, `header`, `query`, `cookie` or `basic` credential or none. A token that is not given is the error `credential-unavailable`. No token is in the output.
 
 ## `fetch <url> --json`
 
@@ -373,7 +373,7 @@ The same commands, for a SOAP service ([configuration](configuration.md#a-soap-s
 | `output-is-input` | `import` | `--out` is the file that is imported, or one in the folder that is. |
 | `hash-mismatch` | `validate` | The local document, or snapshot, is not the one its `sha256` pins. |
 | `invalid-config` | `validate`, `refresh` | A problem in the configuration file. One error per problem, with `path`, the field. |
-| `credential-unavailable` | `validate --check-credentials` | The token endpoint gave no token. The message has its status code, or says that it could not be reached. |
+| `credential-unavailable` | `validate --check-credentials` | The token endpoint gave no token, the sign-in of `oauth2-refresh-token` has ended, or its store could not be used. The message says which. |
 | `invalid-catalog` | `validate`, `init` | The allowlist cannot become tools: an operationId that is not in the document, two that get the same tool name, an operation no tool can be made from. |
 | `base-url-unknown` | `init` | Neither the document nor the argument says where the API is served, or the address in a WSDL cannot be used. Pass `--base-url`. (A warning for `operations`.) |
 | `unknown-operation`, `write-operation`, `unknown-tag` | `init` | `--operations` names an operationId the document does not have, or a write; `--tag` matches no read operation. |
@@ -399,6 +399,7 @@ The same commands, for a SOAP service ([configuration](configuration.md#a-soap-s
 | `preset-description-changed` | `init <preset>` | The downloaded description is not the one the preset was checked against. Every allowlisted operation is still in it, and the configuration pins the downloaded one. |
 | `preset-document-limit-raised` | `init <preset>` | The description is larger than the preset allows and was downloaded because `--max-document-bytes` allowed it. The configuration sets `api.maxDocumentBytes` to that value, so `validate` and `serve` load it. |
 | `tool-list-too-large` | `init`, `validate` | The tool list is estimated above the limit (`--max-tool-tokens` for `validate`). |
+| `shared-account` | `validate` | With `credentials.type: oauth2-refresh-token` and `server.transport: http`: every caller acts as the one account that signed in. |
 | `wsdl-file-not-read` | `init --wsdl`, `operations --wsdl`, `refresh` | A file the WSDL loads was not read, with `address`. The message has the reason; operations that need the file cannot be used. |
 | `unusable-soap-operation` | `operations --wsdl`, `validate` | An operation of the WSDL cannot be listed in a configuration, and is not. The message names the operation and the rule. |
 | `soap-part-left-out`, `soap-null-not-offered`, `soap-derived-types`, `soap-documentation-left-out` | `validate` | A listed SOAP operation is offered without some optional parts; takes no `null` where the schema allows nil; offers a type as itself though others extend it; or is offered without the text about its fields, which made its input schema too large. |

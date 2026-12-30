@@ -74,6 +74,10 @@ export const RETRY_MS = 1_000;
 const MAX_REMEMBERED = 2_000;
 
 const NOT_OBTAINED: CredentialUnavailable = { unavailable: "not-obtained" };
+const EXPIRED: CredentialUnavailable = {
+  unavailable: "token-endpoint",
+  problem: { kind: "expired" },
+};
 
 /**
  * What a renewal needs of the store. `PersonStore` keeps one grant for each
@@ -107,6 +111,10 @@ export interface PersonCredentialOptions {
   >;
   /** Set: every request is for this subject, whoever the caller is. */
   readonly account?: string;
+  /** What a call is told when no sign-in is left. Default: `not-obtained`. */
+  readonly ended?: () => CredentialUnavailable;
+  /** Further values to redact from a result, such as a token an operator gave. */
+  readonly given?: () => readonly string[];
   /** One line for the operator. Never a token, and no person's name. */
   readonly notify?: (line: string) => void;
   /** Default: the clock. */
@@ -190,8 +198,14 @@ function unavailableFor(problem: UpstreamProblem): CredentialUnavailable {
   }
 }
 
+function hasExpired(grant: UpstreamGrant, now: number): boolean {
+  const times = timesOf(grant);
+  return times !== undefined && now >= times.expiresAt;
+}
+
 /**
- * The upstream credential of `credentials.type: person`.
+ * The upstream credential of `credentials.type: person`, and, with
+ * `account` set, of `oauth2-refresh-token`.
  *
  * - `resolve` gives the token of the request's subject, and renews it first
  *   when it is about to expire, so that a write, which is never sent twice,
@@ -241,19 +255,23 @@ export class PersonCredentialProvider implements CredentialProvider {
   /** A lease this process has not given back. */
   readonly #leases = new Map<string, string>();
   readonly #account: string | undefined;
+  readonly #ended: () => CredentialUnavailable;
+  readonly #given: () => readonly string[];
   readonly #notify: (line: string) => void;
   readonly #leaseWaitMs: number;
   readonly #takeoverWaitMs: number;
   readonly #retryMs: number;
   readonly #closing = new AbortController();
   #retry: NodeJS.Timeout | undefined;
-  /** The access tokens last sent for a subject: the current one, and the one before. */
-  readonly #sent = new Map<string, readonly string[]>();
+  /** The grants last used for a subject: the current one, and the one before. */
+  readonly #sent = new Map<string, readonly UpstreamGrant[]>();
 
   constructor(options: PersonCredentialOptions) {
     this.#store = options.store;
     this.#upstream = options.upstream;
     this.#account = options.account;
+    this.#ended = options.ended ?? (() => NOT_OBTAINED);
+    this.#given = options.given ?? (() => []);
     this.#notify = options.notify ?? (() => {});
     this.#now = options.now ?? (() => Date.now());
     this.#leaseWaitMs = options.leaseWaitMs ?? 2 * LEASE_MS;
@@ -289,7 +307,7 @@ export class PersonCredentialProvider implements CredentialProvider {
       const grant = await this.#current(subject);
       if (grant === undefined) {
         this.#forget(subject);
-        return NOT_OBTAINED;
+        return this.#ended();
       }
       const times = timesOf(grant);
       if (times === undefined || this.#now() < times.renewAt)
@@ -300,7 +318,7 @@ export class PersonCredentialProvider implements CredentialProvider {
         if (this.#now() < times.expiresAt) return this.#send(grant);
         await this.#store.endGrant(grant);
         this.#forget(subject);
-        return NOT_OBTAINED;
+        return this.#ended();
       }
       const renewal = await this.#renew(grant, grant.refreshToken);
       if ("grant" in renewal) return this.#send(renewal.grant);
@@ -312,7 +330,7 @@ export class PersonCredentialProvider implements CredentialProvider {
       const current = await this.#current(subject);
       if (current === undefined) {
         this.#forget(subject);
-        return NOT_OBTAINED;
+        return this.#ended();
       }
       const left = timesOf(current);
       if (left === undefined || this.#now() < left.expiresAt)
@@ -364,14 +382,54 @@ export class PersonCredentialProvider implements CredentialProvider {
   }
 
   /**
-   * The access tokens sent for this person, and the client secret. The
+   * Renews the account's tokens now, whether or not it is time, for a
+   * command that has no later call. What could not be stored is tried again
+   * for up to `storeWaitMs`. `not-stored`: the new tokens are lost with
+   * this process, and the one they replaced may have ended.
+   */
+  async renewNow(
+    storeWaitMs: number,
+  ): Promise<"renewed" | "not-stored" | CredentialUnavailable> {
+    const subject = this.#account;
+    if (subject === undefined) return NOT_OBTAINED;
+    try {
+      const grant = await this.#current(subject);
+      if (grant?.refreshToken === undefined) return this.#ended();
+      const renewal = await this.#renew(grant, grant.refreshToken);
+      for (
+        let waited = 0;
+        this.#held.has(subject) && waited < storeWaitMs;
+        waited += this.#retryMs
+      ) {
+        await sleep(this.#retryMs);
+        await this.#storeHeld(subject);
+      }
+      if ("failed" in renewal) return renewal.failed;
+      if (this.#held.has(subject)) return "not-stored";
+      return hasExpired(renewal.grant, this.#now()) ? EXPIRED : "renewed";
+    } catch {
+      return NOT_OBTAINED;
+    }
+  }
+
+  /**
+   * The tokens used for this person, the client secret and what was given.
+   * An API can repeat a refresh token too, and one may work for long. The
    * values `resolve` returned are redacted by the executor already; these
    * cover a token that was replaced while a request carried it.
    */
   secrets(context: CredentialContext): readonly string[] {
     const subject = this.#account ?? context.subject;
     const sent = subject === undefined ? undefined : this.#sent.get(subject);
-    return [...(sent ?? []), ...this.#upstream.secrets()];
+    return [
+      ...(sent ?? []).flatMap(({ accessToken, refreshToken }) =>
+        refreshToken === undefined
+          ? [accessToken]
+          : [accessToken, refreshToken],
+      ),
+      ...this.#upstream.secrets(),
+      ...this.#given(),
+    ];
   }
 
   /**
@@ -404,15 +462,16 @@ export class PersonCredentialProvider implements CredentialProvider {
 
   /** The credential for a grant, unless its token has ended. */
   #send(grant: UpstreamGrant): AppliedCredential | CredentialUnavailable {
-    const times = timesOf(grant);
     // A token whose life ended while the answer was on its way is not one
     // to send: the API would refuse it, and a write is not sent again.
-    if (times !== undefined && this.#now() >= times.expiresAt)
-      return { unavailable: "token-endpoint", problem: { kind: "expired" } };
+    if (hasExpired(grant, this.#now())) return EXPIRED;
     const before = this.#sent.get(grant.subject) ?? [];
-    if (before[0] !== grant.accessToken) {
+    if (
+      before[0]?.accessToken !== grant.accessToken ||
+      before[0].refreshToken !== grant.refreshToken
+    ) {
       this.#sent.delete(grant.subject);
-      this.#sent.set(grant.subject, [grant.accessToken, ...before.slice(0, 1)]);
+      this.#sent.set(grant.subject, [grant, ...before.slice(0, 1)]);
       if (this.#sent.size > MAX_REMEMBERED)
         for (const oldest of this.#sent.keys()) {
           this.#sent.delete(oldest);
@@ -577,7 +636,7 @@ export class PersonCredentialProvider implements CredentialProvider {
       this.#held.set(answer.previous.subject, answer);
       this.#schedule();
       return answer.next === undefined
-        ? { failed: NOT_OBTAINED, ended: true }
+        ? { failed: this.#ended(), ended: true }
         : { grant: answer.next };
     }
     const { previous, next } = answer;
@@ -588,7 +647,7 @@ export class PersonCredentialProvider implements CredentialProvider {
     // that would end the other sign-in too.
     if (outcome === "superseded") return this.#stored(previous.subject);
     await this.#discard(answer);
-    return { failed: NOT_OBTAINED, ended: true };
+    return { failed: this.#ended(), ended: true };
   }
 
   #apply({
@@ -658,6 +717,6 @@ export class PersonCredentialProvider implements CredentialProvider {
     const current = await this.#current(subject);
     if (current !== undefined) return { grant: current };
     this.#forget(subject);
-    return { failed: NOT_OBTAINED, ended: true };
+    return { failed: this.#ended(), ended: true };
   }
 }

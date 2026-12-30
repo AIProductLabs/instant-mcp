@@ -1478,7 +1478,7 @@ describe("one renewal at a time across processes (#316)", () => {
 });
 
 describe("what is redacted", () => {
-  it("lists the person's token, the one it replaced, and the client secret", async () => {
+  it("lists the person's tokens, the ones they replaced, and the client secret", async () => {
     const f = await fixture();
     const first = await f.signIn(ALICE);
     await f.signIn(BOB);
@@ -1488,15 +1488,20 @@ describe("what is redacted", () => {
     await f.credentials.resolve({ subject: "583231", signal });
     expect(f.credentials.secrets({ subject: "583231" })).toEqual([
       first.accessToken,
+      first.refreshToken,
       f.provider.clientSecret,
     ]);
     f.now = START + HOUR;
     const second = tokenOf(
       await f.credentials.resolve({ subject: "583231", signal }),
     );
+    const renewed = await f.people.grant("583231");
+    expect(renewed?.refreshToken).not.toBe(first.refreshToken);
     expect(f.credentials.secrets({ subject: "583231" })).toEqual([
       second,
+      renewed?.refreshToken,
       first.accessToken,
+      first.refreshToken,
       f.provider.clientSecret,
     ]);
     // Nothing of hers for him, or for nobody.

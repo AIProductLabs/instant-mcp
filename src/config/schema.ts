@@ -1154,6 +1154,12 @@ export const OAUTH_CLIENT_CREDENTIALS = "oauth2-client-credentials";
 export const PERSON_CREDENTIALS = "person";
 
 /**
+ * The `credentials.type` that renews one account's OAuth sign-in and keeps
+ * it in the store. See specs/316-account-refresh-token.
+ */
+export const ACCOUNT_CREDENTIALS = "oauth2-refresh-token";
+
+/**
  * The `server.auth.type` in which Instant MCP is the authorization server
  * for its own `/mcp` and signs each person in at the API's provider. See
  * specs/136-per-person-upstream and specs/182-per-person-config.
@@ -1441,6 +1447,147 @@ function valueRef(
     : { ...how, env: value.env ?? "" };
 }
 
+const MAX_DISPLAY_NAME_LENGTH = 100;
+
+// RFC 6749, appendix A.1: visible ASCII. Without the space, which a form
+// would not carry unchanged.
+const CLIENT_ID = /^[\x21-\x7e]+$/;
+
+function hasControlCharacter(value: string): boolean {
+  for (let i = 0; i < value.length; i++) {
+    const code = value.charCodeAt(i);
+    if (code < 0x20 || code === 0x7f) return true;
+  }
+  return false;
+}
+
+/** A name shown to the person on the consent page. */
+const displayName = z
+  .string({ error: "must be a name" })
+  .min(1, { error: "must not be empty" })
+  .max(MAX_DISPLAY_NAME_LENGTH, {
+    error: `must be at most ${MAX_DISPLAY_NAME_LENGTH} characters`,
+  })
+  .refine((v) => !hasControlCharacter(v) && v.trim() === v, {
+    error:
+      "must not contain a line break or a control character, or begin or end with a space",
+  });
+
+/** An http(s) URL kept exactly as written: it is compared with token claims. */
+const authUrl = z
+  .string({ error: "must be an https URL string" })
+  .max(MAX_AUTH_VALUE_LENGTH, { error: "is too long" })
+  .superRefine((value, ctx) => {
+    const problem = authUrlProblem(value);
+    if (problem !== undefined)
+      ctx.addIssue({ code: "custom", message: problem });
+  });
+
+function authUrlProblem(value: string): string | undefined {
+  let url: URL;
+  try {
+    url = new URL(value);
+  } catch {
+    return "must be an absolute https URL";
+  }
+  if (url.protocol !== "http:" && url.protocol !== "https:")
+    return "must be an https URL";
+  if (url.username !== "" || url.password !== "")
+    return "must not contain credentials";
+  if (url.search !== "" || value.includes("?"))
+    return "must not contain a query";
+  if (url.hash !== "" || value.includes("#"))
+    return "must not contain a fragment";
+  return undefined;
+}
+
+const PROVIDER_ISSUER =
+  "For an OpenID provider: its issuer identifier, an https URL, exactly as its ID tokens carry it in iss. The endpoints and keys are read from its discovery document.";
+
+const clientAuthentication = z
+  .enum(["basic", "body"], { error: "must be 'basic' or 'body'" })
+  .optional()
+  .describe(
+    "How the client secret is sent to the token endpoint: 'basic' in the Authorization header (HTTP Basic), 'body' in the form. Default: as the issuer's discovery document says, and 'body' when the endpoints are written out.",
+  );
+
+const providerClientId = z
+  .string({ error: "must be a client id string" })
+  .regex(CLIENT_ID, {
+    error: "must be a client id: visible characters without spaces",
+  })
+  .max(MAX_AUTH_VALUE_LENGTH, { error: "is too long" })
+  .describe(
+    "The id of the client you registered at the provider for this server. It is not a secret.",
+  );
+
+/**
+ * `credentials.provider`: the fields of `server.auth.provider` that a
+ * renewal uses, with the same names and rules. Nobody signs in here, and a
+ * client may have been registered without a secret.
+ */
+const accountProvider = z
+  .strictObject(
+    {
+      name: displayName.describe(
+        "What messages call the provider, for example GitHub.",
+      ),
+      issuer: authUrl
+        .optional()
+        .describe(`${PROVIDER_ISSUER} Give issuer or tokenEndpoint, not both.`),
+      tokenEndpoint: tokenUrl
+        .optional()
+        .describe(
+          "For a provider without a discovery document: the https URL where a refresh token is exchanged. The refresh token and the client secret are sent there. In place of issuer.",
+        ),
+      revocationEndpoint: tokenUrl
+        .optional()
+        .describe(
+          "The provider's RFC 7009 revocation endpoint, an https URL, when it has one. Tokens that are no longer wanted are revoked there.",
+        ),
+      clientId: providerClientId,
+      clientSecretEnv: envVarName
+        .optional()
+        .describe(
+          "Name of the environment variable that holds that client's secret. The secret itself never goes in this file. Leave it out for a client that was registered without a secret.",
+        ),
+      clientAuthentication,
+    },
+    {
+      error:
+        "must be a mapping with name, clientId and the provider's issuer or tokenEndpoint",
+    },
+  )
+  .superRefine((value, ctx) => {
+    if (value.issuer !== undefined && value.tokenEndpoint !== undefined)
+      ctx.addIssue({
+        code: "custom",
+        message: "must have issuer or tokenEndpoint, not both",
+      });
+    else if (value.issuer === undefined && value.tokenEndpoint === undefined)
+      ctx.addIssue({
+        code: "custom",
+        path: ["tokenEndpoint"],
+        message: "is required, unless issuer is given",
+      });
+    if (
+      value.clientAuthentication !== undefined &&
+      value.clientSecretEnv === undefined
+    )
+      ctx.addIssue({
+        code: "custom",
+        path: ["clientAuthentication"],
+        message: "is only used with clientSecretEnv",
+      });
+  });
+
+/** Without the keys that are present but undefined. */
+function defined(value: z.output<typeof accountProvider>): AccountProvider {
+  return Object.fromEntries(
+    Object.entries(value).filter(([, field]) => field !== undefined),
+  ) as unknown as AccountProvider;
+}
+
 const oneCredential = z
   .discriminatedUnion(
     "type",
@@ -1487,6 +1634,21 @@ const oneCredential = z
       }),
       z.strictObject({
         type: z
+          .literal(ACCOUNT_CREDENTIALS)
+          .describe(
+            'Renews the access token of one account with an OAuth refresh token, and sends it as "Authorization: Bearer <token>". Every call acts as that account, whoever the caller is. Needs store, where the tokens are kept, encrypted.',
+          ),
+        provider: accountProvider.meta({
+          title: "credentials.provider",
+          description:
+            "The API's authorization server, and the client you registered there.",
+        }),
+        refreshTokenEnv: envVarName.describe(
+          "Name of the environment variable that holds the first refresh token. The token itself never goes in this file. Once it was used, the tokens in the store are used in its place; a different value replaces them.",
+        ),
+      }),
+      z.strictObject({
+        type: z
           .literal(PERSON_CREDENTIALS)
           .describe(
             `Sends the upstream token of the person who signed in, as "Authorization: Bearer <token>". Only with server.auth.type: ${UPSTREAM_AUTH}, which obtains that token and keeps it in the store. It names no variable: there is no shared secret.`,
@@ -1494,14 +1656,15 @@ const oneCredential = z
       }),
     ],
     {
-      error: `type must be 'bearer', 'header', '${QUERY_CREDENTIALS}', '${COOKIE_CREDENTIALS}', '${BASIC_CREDENTIALS}', '${OAUTH_CLIENT_CREDENTIALS}' or '${PERSON_CREDENTIALS}'`,
+      error: `type must be 'bearer', 'header', '${QUERY_CREDENTIALS}', '${COOKIE_CREDENTIALS}', '${BASIC_CREDENTIALS}', '${OAUTH_CLIENT_CREDENTIALS}', '${ACCOUNT_CREDENTIALS}' or '${PERSON_CREDENTIALS}'`,
     },
   )
   .superRefine((value, ctx) => {
-    // The token endpoint's credential names its two variables itself, and a
-    // person's token comes from their sign-in.
+    // The credentials of a token endpoint name their variables themselves,
+    // and a person's token comes from their sign-in.
     if (
       value.type === OAUTH_CLIENT_CREDENTIALS ||
+      value.type === ACCOUNT_CREDENTIALS ||
       value.type === PERSON_CREDENTIALS
     )
       return;
@@ -1515,6 +1678,12 @@ const oneCredential = z
   })
   .transform((value): CredentialsRef => {
     if (value.type === PERSON_CREDENTIALS) return { type: value.type };
+    if (value.type === ACCOUNT_CREDENTIALS)
+      return {
+        type: value.type,
+        provider: defined(value.provider),
+        refreshTokenEnv: value.refreshTokenEnv,
+      };
     if (value.type === OAUTH_CLIENT_CREDENTIALS) {
       // No key that is present but undefined.
       const { audience, ...rest } = value;
@@ -1670,34 +1839,6 @@ export const MIN_SERVER_TOKEN_LENGTH = 32;
  * metadata.
  */
 export const REFRESH_TOKEN_SCOPE = "offline_access";
-
-/** An http(s) URL kept exactly as written: it is compared with token claims. */
-const authUrl = z
-  .string({ error: "must be an https URL string" })
-  .max(MAX_AUTH_VALUE_LENGTH, { error: "is too long" })
-  .superRefine((value, ctx) => {
-    const problem = authUrlProblem(value);
-    if (problem !== undefined)
-      ctx.addIssue({ code: "custom", message: problem });
-  });
-
-function authUrlProblem(value: string): string | undefined {
-  let url: URL;
-  try {
-    url = new URL(value);
-  } catch {
-    return "must be an absolute https URL";
-  }
-  if (url.protocol !== "http:" && url.protocol !== "https:")
-    return "must be an https URL";
-  if (url.username !== "" || url.password !== "")
-    return "must not contain credentials";
-  if (url.search !== "" || value.includes("?"))
-    return "must not contain a query";
-  if (url.hash !== "" || value.includes("#"))
-    return "must not contain a fragment";
-  return undefined;
-}
 
 function isPlainHttp(value: string): boolean {
   try {
@@ -1997,8 +2138,6 @@ export const MAX_ACCESS_TOKEN_MINUTES = 60;
 export const DEFAULT_REFRESH_TOKEN_DAYS = 30;
 export const MAX_REFRESH_TOKEN_DAYS = 365;
 
-const MAX_DISPLAY_NAME_LENGTH = 100;
-
 /**
  * Parameters of the authorization request that Instant MCP sets itself. A
  * configuration that could replace one would undo the check it belongs to
@@ -2020,32 +2159,9 @@ const RESERVED_AUTHORIZATION_PARAMS = new Set([
 ]);
 
 const PARAM_NAME = /^[A-Za-z0-9_.-]+$/;
-// RFC 6749, appendix A.1: visible ASCII. Without the space, which a form
-// would not carry unchanged.
-const CLIENT_ID = /^[\x21-\x7e]+$/;
 // A DNS name as a URL's host has it: lower case, at least two labels.
 const HOST_NAME =
   /^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)+$/;
-
-function hasControlCharacter(value: string): boolean {
-  for (let i = 0; i < value.length; i++) {
-    const code = value.charCodeAt(i);
-    if (code < 0x20 || code === 0x7f) return true;
-  }
-  return false;
-}
-
-/** A name shown to the person on the consent page. */
-const displayName = z
-  .string({ error: "must be a name" })
-  .min(1, { error: "must not be empty" })
-  .max(MAX_DISPLAY_NAME_LENGTH, {
-    error: `must be at most ${MAX_DISPLAY_NAME_LENGTH} characters`,
-  })
-  .refine((v) => !hasControlCharacter(v) && v.trim() === v, {
-    error:
-      "must not contain a line break or a control character, or begin or end with a space",
-  });
 
 /** An endpoint of the upstream provider, kept as written. A query is allowed. */
 const endpointUrl = tokenUrl;
@@ -2132,7 +2248,7 @@ const upstreamProvider = z
       issuer: authUrl
         .optional()
         .describe(
-          "For an OpenID provider: its issuer identifier, an https URL, exactly as its ID tokens carry it in iss. The endpoints and keys are read from its discovery document. Give issuer, or authorizationEndpoint and tokenEndpoint, not both.",
+          `${PROVIDER_ISSUER} Give issuer, or authorizationEndpoint and tokenEndpoint, not both.`,
         ),
       authorizationEndpoint: endpointUrl
         .optional()
@@ -2149,18 +2265,11 @@ const upstreamProvider = z
         .describe(
           "The provider's RFC 7009 revocation endpoint, an https URL, when it has one. A removed person's upstream tokens are revoked there.",
         ),
-      clientId: z
-        .string({ error: "must be a client id string" })
-        .regex(CLIENT_ID, {
-          error: "must be a client id: visible characters without spaces",
-        })
-        .max(MAX_AUTH_VALUE_LENGTH, { error: "is too long" })
-        .describe(
-          "The id of the client you registered at the provider for this server. It is not a secret.",
-        ),
+      clientId: providerClientId,
       clientSecretEnv: envVarName.describe(
         "Name of the environment variable that holds that client's secret. The secret itself never goes in this file.",
       ),
+      clientAuthentication,
       scopes: z
         .array(scopeName, { error: "must be a list of scope names" })
         .max(MAX_PROVIDER_SCOPES, {
@@ -2426,6 +2535,9 @@ function upstreamAuthRef(v: z.output<typeof upstreamAuth>): UpstreamAuthRef {
       }),
       clientId: provider.clientId,
       clientSecretEnv: provider.clientSecretEnv,
+      ...(provider.clientAuthentication !== undefined && {
+        clientAuthentication: provider.clientAuthentication,
+      }),
       scopes: provider.scopes,
       authorizationParams: provider.authorizationParams,
       // The checks above leave exactly one of the two.
@@ -3070,6 +3182,35 @@ export interface OAuthClientCredentialsRef {
 }
 
 /**
+ * The provider one account signed in at. Its token endpoint is read from
+ * `issuer`'s discovery document or written out, never both.
+ */
+export interface AccountProvider {
+  /** What messages call the provider. */
+  readonly name: string;
+  readonly issuer?: string;
+  readonly tokenEndpoint?: string;
+  /** An RFC 7009 revocation endpoint, when the provider has one. */
+  readonly revocationEndpoint?: string;
+  readonly clientId: string;
+  /** Absent: the client was registered without a secret. */
+  readonly clientSecretEnv?: string;
+  /** How the secret is sent. See {@link UpstreamProvider.clientAuthentication}. */
+  readonly clientAuthentication?: "basic" | "body";
+}
+
+/** One account's OAuth sign-in, renewed with its refresh token and kept in the store. */
+export interface AccountCredentialsRef {
+  readonly type: typeof ACCOUNT_CREDENTIALS;
+  readonly provider: AccountProvider;
+  /** The variable that holds the first refresh token. */
+  readonly refreshTokenEnv: string;
+  /** Never set: what is sent is not a value from a variable or the keychain. */
+  readonly env?: undefined;
+  readonly keychain?: undefined;
+}
+
+/**
  * The upstream token of the person who signed in, with
  * `server.auth.type: upstream`. The section names nothing else.
  */
@@ -3084,6 +3225,7 @@ export type CredentialsRef =
   | ValueCredentialsRef
   | BasicCredentialsRef
   | OAuthClientCredentialsRef
+  | AccountCredentialsRef
   | PersonCredentialsRef
   | TogetherCredentialsRef;
 
@@ -3151,6 +3293,20 @@ export function credentialEnvPlaces(
       { path: "credentials.clientIdEnv", name: ref.clientIdEnv },
       { path: "credentials.clientSecretEnv", name: ref.clientSecretEnv },
     ];
+  if (ref.type === ACCOUNT_CREDENTIALS) {
+    const { clientSecretEnv } = ref.provider;
+    return [
+      ...(clientSecretEnv === undefined
+        ? []
+        : [
+            {
+              path: "credentials.provider.clientSecretEnv",
+              name: clientSecretEnv,
+            },
+          ]),
+      { path: "credentials.refreshTokenEnv", name: ref.refreshTokenEnv },
+    ];
+  }
   return credentialEntries(ref).flatMap((entry) => places(entry, "env"));
 }
 
@@ -3303,6 +3459,11 @@ export interface UpstreamProvider {
   readonly revocationEndpoint?: string;
   readonly clientId: string;
   readonly clientSecretEnv: string;
+  /**
+   * How the secret is sent. Absent: as the discovery document says, and in
+   * the body when the endpoints are written out.
+   */
+  readonly clientAuthentication?: "basic" | "body";
   /** Scopes asked of the provider, the same for everyone. May be empty. */
   readonly scopes: readonly string[];
   /** Further parameters of the authorization request. May be empty. */
@@ -3551,6 +3712,20 @@ export function openApiSettings(config: {
       "this configuration describes its operations by hand (request), and has no API description",
     );
   return config.api;
+}
+
+/**
+ * Whether several processes use the store at once: each then holds its lock
+ * for one change at a time. With per-person sign-in the `auth` commands run
+ * beside the server; for one account each MCP client starts its own server.
+ */
+export function sharesStore(
+  config: Pick<RuntimeConfig, "credentials" | "server">,
+): boolean {
+  return (
+    config.server.auth?.type === UPSTREAM_AUTH ||
+    config.credentials?.type === ACCOUNT_CREDENTIALS
+  );
 }
 
 /** A validated, fully resolved runtime configuration. Contains no secret values. */
