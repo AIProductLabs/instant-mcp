@@ -496,6 +496,8 @@ export type LoadWarningCode =
   | "ignored-parameter"
   | "ignored-request-body"
   | "unsupported-parameter-style"
+  /** Parts of a very large input schema accept any value. */
+  | "schema-simplified"
   /** A tool of an MCP server that cannot be listed, and is not. */
   | "unusable-tool"
   /** `access: read` for a tool whose own definition says it may destroy. */

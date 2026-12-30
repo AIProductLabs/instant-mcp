@@ -553,13 +553,25 @@ body:
 
 ### Schemas that contain themselves
 
-A filter with conditions inside conditions, a tree of folders or comments, and the message of Gmail's `messages.send` have a schema that refers to itself. Such a schema is written once in `$defs` at the root of the tool's input schema, and a local `$ref` (`#/$defs/Folder`) stands wherever it is used again. The first level is written out as well, so a client that does not follow references still shows the fields. Every other schema is inlined.
+A filter with conditions inside conditions, a tree of folders or comments, and the message of Gmail's `messages.send` have a schema that refers to itself. Such a schema is written once in `$defs` at the root of the tool's input schema, and a local `$ref` (`#/$defs/Folder`) stands wherever it is used again. The first level is written out as well, so a client that does not follow references still shows the fields. Every other schema is inlined, unless the result is [very large](#very-large-schemas).
 
 - **Clients.** Claude Code takes such a tool and fills in nested values (tested with 2.1.358). An API that compiles a tool's schema to enforce it can refuse one: the Claude API does so for strict tools. If a client refuses the tool, take the operation out of `operations`.
-- **Size.** Each definition counts once toward the limit of 10,000 nodes for one schema. An operation over it is skipped with a warning.
+- **Size.** Each definition counts once toward the limit of 10,000 nodes for one schema. See [Very large schemas](#very-large-schemas).
 - **Arguments** of such a tool may nest at most 64 levels deep, and a call that takes too many steps to check is refused. Both are `invalid-arguments`, and nothing is sent.
 - **In a form**, a field of a `multipart/form-data` body can hold such a value, as JSON. A URL-encoded form has no way to write one: an optional field is left out, and an operation that requires it is skipped.
 - **A schema that is only itself**, such as `A: { allOf: [A] }`, describes nothing. The operation is skipped with a warning.
+
+### Very large schemas
+
+The schema of one parameter or body may have 10,000 nodes: every schema in it counts, and every value of an `enum`, an `example` and the like. One that has more when every type is written out where it is used is made smaller, in this order:
+
+1. **Every type is written once**, in `$defs` at the root of the tool's input schema, with a `$ref` wherever it is used, as for [a schema that contains itself](#schemas-that-contain-themselves). Nothing is lost: the same values are accepted. The first level stays written out, and a type shorter than a reference is repeated. The limits on arguments of such a tool apply here too.
+2. **If that is still too large, the deepest optional parts are simplified**: such a part keeps its type and description, and accepts any value of that type. Its description tells the agent so, and the API still checks the value. As many levels are kept as fit. A `oneOf` in such a schema becomes an `anyOf`, so that no value the API takes is refused. A warning (`schema-simplified`) names the parts, such as `"filter.and[]"`, in the output of `validate` and `init`, also with `--json`.
+3. **Otherwise the operation is skipped** with a warning: its required parts alone are too large, it has more than 100,000 nodes with every type written once, a simplified part would be inside `not`, `if`, `contains` or `propertyNames`, or the document has too many such schemas.
+
+A schema that fits is never changed.
+
+A tool with such a schema still takes much of the agent's context. On 2026-12-29, by the estimate `validate` uses: 4,500 tokens for Notion's database query, 12,000 to 16,000 for its other large operations, and 33,000 to 47,000 for the largest of Google Docs and Sheets. All of these need only the first step. `validate` prints the size of each tool. For several of them, [serve the API through three tools](how-to/serve-a-large-api.md), so that a schema is read only when it is needed.
 
 ### Operations without an operationId
 
