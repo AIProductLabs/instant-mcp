@@ -84,6 +84,9 @@ For an API that gives you a client id and secret and issues short-lived tokens, 
 `type: oauth2-client-credentials`:
 [Call an API that issues short-lived tokens](use-oauth-client-credentials.md).
 
+For an API that you sign in to in a browser, use `type: oauth2-refresh-token`:
+[Call the API as one account that signs in](sign-in-as-one-account.md).
+
 `env` is the variable's name; choose any name. The value is sent as it is, so store only the token
 or key, without a `Bearer` or `Basic` prefix. It is sent with every operation.
 

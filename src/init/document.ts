@@ -73,6 +73,23 @@ export interface SecurityScheme {
    * token endpoint is an https URL: instant-mcp can obtain the token itself.
    */
   readonly clientCredentials?: { readonly tokenUrl: string };
+  /**
+   * Present for an OAuth 2.0 scheme with an authorization code flow whose
+   * endpoints are https URLs: a person can sign in with `auth login`.
+   */
+  readonly authorizationCode?: AuthorizationCodeFlow;
+}
+
+/** Where a person signs in, and where the code is exchanged. */
+export interface AuthorizationCodeFlow {
+  readonly authorizationUrl: string;
+  readonly tokenUrl: string;
+}
+
+/** What `credentials` of type `oauth2-refresh-token` takes from a document. */
+export interface AuthorizationCodeProposal extends AuthorizationCodeFlow {
+  /** The scopes the selected operations ask for with this scheme. */
+  readonly scopes: readonly string[];
 }
 
 /** What `credentials` of type `oauth2-client-credentials` takes from a document. */
@@ -285,6 +302,11 @@ export type SchemeChoice =
       /** Present when the chosen scheme has a client credentials flow. */
       readonly clientCredentials?: ClientCredentialsProposal;
       /**
+       * Present when the chosen scheme has an authorization code flow and no
+       * client credentials flow, which needs nobody to sign in.
+       */
+      readonly authorizationCode?: AuthorizationCodeProposal;
+      /**
        * A scheme that takes a key in the query, when the document declares
        * one and the chosen scheme sends the credential in a header instead.
        */
@@ -470,10 +492,10 @@ export function chooseCredentialScheme(
   // A token endpoint is proposed only when it is the endpoint of the scheme
   // every operation that needs a credential names: a token from another
   // scheme's endpoint, or one that serves only some of them, is no use.
-  const flow =
-    chosen !== undefined && namedByAll(chosen.key)
-      ? chosen.scheme.clientCredentials
-      : undefined;
+  const named =
+    chosen !== undefined && namedByAll(chosen.key) ? chosen.scheme : undefined;
+  const flow = named?.clientCredentials;
+  const signIn = flow === undefined ? named?.authorizationCode : undefined;
   const inQuery = schemes.find((s) => s.proposal?.type === "query");
   return {
     ok: true,
@@ -487,6 +509,13 @@ export function chooseCredentialScheme(
       flow !== undefined && {
         clientCredentials: {
           tokenUrl: flow.tokenUrl,
+          scopes: requestedScopes(document, operations, chosen.key),
+        },
+      }),
+    ...(chosen !== undefined &&
+      signIn !== undefined && {
+        authorizationCode: {
+          ...signIn,
           scopes: requestedScopes(document, operations, chosen.key),
         },
       }),
@@ -773,20 +802,38 @@ function requestedScopes(
   return [...scopes];
 }
 
-/** The token endpoint of an OAuth 2.0 scheme's client credentials flow, when usable. */
-function clientCredentialsTokenUrl(raw: Json): string | undefined {
+function oauthFlow(raw: Json, name: string): Json | undefined {
   const flows = isObject(raw) ? raw["flows"] : undefined;
-  const flow = isObject(flows) ? flows["clientCredentials"] : undefined;
-  const tokenUrl = isObject(flow) ? flow["tokenUrl"] : undefined;
+  return isObject(flows) ? flows[name] : undefined;
+}
+
+/** An address of an OAuth 2.0 flow, when a configuration would take it. */
+function flowUrl(flow: Json | undefined, field: string): string | undefined {
+  const url = isObject(flow) ? flow[field] : undefined;
   if (
-    typeof tokenUrl !== "string" ||
-    tokenUrl.length > 2048 ||
-    /[\s\\]/.test(tokenUrl) ||
-    tokenUrlProblem(tokenUrl) !== undefined ||
-    new URL(tokenUrl).protocol !== "https:"
+    typeof url !== "string" ||
+    url.length > 2048 ||
+    /[\s\\]/.test(url) ||
+    tokenUrlProblem(url) !== undefined ||
+    new URL(url).protocol !== "https:"
   )
     return undefined;
-  return tokenUrl;
+  return url;
+}
+
+/** An OAuth 2.0 scheme's authorization code flow, when a sign-in can use it. */
+function authorizationCodeFlow(raw: Json): AuthorizationCodeFlow | undefined {
+  const flow = oauthFlow(raw, "authorizationCode");
+  const authorizationUrl = flowUrl(flow, "authorizationUrl");
+  const tokenUrl = flowUrl(flow, "tokenUrl");
+  if (authorizationUrl === undefined || tokenUrl === undefined)
+    return undefined;
+  // A renewal goes to the token endpoint. One address for both is what
+  // OAuth 2.0 has, and the only kind a configuration can state.
+  const refreshUrl = isObject(flow) ? flow["refreshUrl"] : undefined;
+  if (refreshUrl !== undefined && refreshUrl !== "" && refreshUrl !== tokenUrl)
+    return undefined;
+  return { authorizationUrl, tokenUrl };
 }
 
 function describeScheme(
@@ -836,15 +883,19 @@ function describeScheme(
   }
   if (type === "oauth2" || type === "openIdConnect") {
     // The access token is sent as a bearer token. With a client credentials
-    // flow instant-mcp can get it; otherwise getting one is up to the
-    // operator.
-    const tokenUrl =
-      type === "oauth2" ? clientCredentialsTokenUrl(raw) : undefined;
+    // flow instant-mcp can get it, and with an authorization code flow a
+    // person can sign in; otherwise getting one is up to the operator.
+    const oauth2 = type === "oauth2";
+    const tokenUrl = oauth2
+      ? flowUrl(oauthFlow(raw, "clientCredentials"), "tokenUrl")
+      : undefined;
+    const signIn = oauth2 ? authorizationCodeFlow(raw) : undefined;
     return {
       name,
       kind: type === "oauth2" ? "OAuth 2.0" : "OpenID Connect",
       proposal: { type: "bearer" },
       ...(tokenUrl !== undefined && { clientCredentials: { tokenUrl } }),
+      ...(signIn !== undefined && { authorizationCode: signIn }),
     };
   }
   return { name, kind: "unsupported" };

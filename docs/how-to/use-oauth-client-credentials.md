@@ -8,6 +8,10 @@ that lasts an hour or less (the OAuth 2.0 client credentials grant). With `type:
 fetch a token by hand and replace it every hour. With `type: oauth2-client-credentials` the
 configuration names the token endpoint and the two variables, and the server does the rest.
 
+If the API has no such grant and a person has to sign in, see
+[Call the API as one account that signs in](sign-in-as-one-account.md), which also says
+[when to choose which](sign-in-as-one-account.md#when-to-choose-which).
+
 This is about how Instant MCP signs in to the API behind it. Who may call Instant MCP is a
 separate setting: see [Let people sign in with OAuth](sign-in-with-oauth.md).
 
@@ -111,9 +115,8 @@ repeats the token in a response, the result shows `[REDACTED]` in its place.
 
 ## Limits
 
-- One credential per deployment: every caller uses the same token. Each person calling the API as
-  themselves is a different feature
-  ([#136](https://github.com/AIProductLabs/instant-mcp/issues/136)).
+- One credential per deployment: every caller uses the same token. For each person's own access see
+  [Let each person call the API as themselves](call-the-api-as-each-person.md).
 - The client authenticates with HTTP Basic only. A token endpoint that takes the secret only in
   the form body, mutual TLS, and signed client assertions are not supported.
 - `instant-mcp env`, `serve --api` and a server configured from environment variables alone cannot
@@ -122,6 +125,7 @@ repeats the token in a response, the result shows `[REDACTED]` in its place.
 ## Related
 
 - [Add an API key or token](add-credentials.md): for an API that gives you a long-lived secret
+- [Call the API as one account that signs in](sign-in-as-one-account.md)
 - [`credentials` fields](../configuration.md#fields)
 - [Use an API on your own network](private-network.md)
 - [Fix common errors](fix-common-errors.md#other-codes)

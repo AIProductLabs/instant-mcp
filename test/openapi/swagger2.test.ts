@@ -775,7 +775,15 @@ describe("Swagger 2.0: what init reads", () => {
         proposal: { type: "header", header: "X-Api-Key" },
       },
       { name: "login", kind: "HTTP basic", proposal: { type: "basic" } },
-      { name: "oauth", kind: "OAuth 2.0", proposal: { type: "bearer" } },
+      {
+        name: "oauth",
+        kind: "OAuth 2.0",
+        proposal: { type: "bearer" },
+        authorizationCode: {
+          authorizationUrl: "https://orders.example.com/oauth/authorize",
+          tokenUrl: "https://orders.example.com/oauth/token",
+        },
+      },
     ]);
     const choice = chooseCredentialScheme(document, [
       { operationId: "listOrders", method: "GET", pathTemplate: "/orders" },

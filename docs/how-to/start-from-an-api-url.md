@@ -117,4 +117,5 @@ comments.
 
 - It does not choose operations interactively; the options above work without a terminal.
 - It does not edit your MCP client's configuration; it prints the entry to paste.
-- It does not handle OAuth flows that need a browser. It leaves a note in the file.
+- It does not sign you in. For an API with an OAuth sign-in page it writes the section as a comment;
+  see [Call the API as one account that signs in](sign-in-as-one-account.md).

@@ -19,8 +19,10 @@ export type ConnectTarget =
        * a command.
        */
       command(value: (name: string) => string): ServerCommand;
-      /** The credential's variables: none, one, or two (a client id and secret, a username and password). */
+      /** The variables the server reads: those of its credential (none, one, or two), and the keys of its store. */
       readonly credentialEnvs: readonly string[];
+      /** `instant-mcp auth login ...`, when an account has to be signed in once. */
+      readonly signIn?: string;
       /** `instant-mcp install <client> ...` for the same entry. */
       install(client: string): string;
     }
@@ -45,6 +47,15 @@ export function connectSteps(
   const marker = (variable: string) => `<value of ${variable}>`;
   const markers = credentialEnvs.map(marker).join(" and ");
   const several = credentialEnvs.length > 1;
+  const signIn =
+    target.signIn === undefined
+      ? []
+      : [
+          {
+            text: "Sign in once, if you have not, in a shell with the same variables set:",
+            copy: target.signIn,
+          },
+        ];
   if (client.kind === "hosted")
     return {
       ok: false,
@@ -60,7 +71,7 @@ export function connectSteps(
           text:
             credentialEnvs.length === 0
               ? "Run:"
-              : `Run this, with the credential in place of ${markers}:`,
+              : `Run this, with the ${several ? "values" : "credential"} in place of ${markers}:`,
           copy: commandLine(
             [
               client.executable,
@@ -69,6 +80,7 @@ export function connectSteps(
             where.platform,
           ),
         },
+        ...signIn,
         { text: client.afterChange },
       ],
     };
@@ -98,9 +110,10 @@ export function connectSteps(
         ? []
         : [
             {
-              text: `The configuration reads its credential from ${credentialEnvs.join(" and ")}: put the value${several ? "s" : ""} in "env" in the entry.`,
+              text: `The server reads ${credentialEnvs.join(" and ")}: put the value${several ? "s" : ""} in "env" in the entry.`,
             },
           ]),
+      ...signIn,
       { text: client.afterChange },
     ],
   };
