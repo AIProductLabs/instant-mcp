@@ -161,7 +161,9 @@ the error is only in the body the agent reads.
 
 ## A service that takes XML
 
-Older services often take XML, many of them as SOAP. Write the body under `xml`, as the documentation
+Older services often take XML, many of them as SOAP. When a SOAP service has a WSDL,
+[start from that](use-a-soap-service.md): lists, faults and namespaces are then taken care of.
+Otherwise write the body under `xml`, as the documentation
 of the service shows it: a key is an element and `"@name"` is an attribute. This calls a public
 calculator that needs no account. It has no `https` address, so do not send it anything private.
 

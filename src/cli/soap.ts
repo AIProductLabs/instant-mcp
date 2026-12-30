@@ -458,7 +458,6 @@ export async function initSoapCommand(
     `${dryRun ? "Would write" : "Wrote"}: ${configPath}`,
     "",
     `No operation is listed yet. Each is a comment in ${configPath}: list the ones you want, with access: read or allowWrite: true, then run: instant-mcp validate --config ${configPath}`,
-    "This version cannot call a SOAP service yet, so serve refuses the configuration.",
     ...(dryRun
       ? [
           "",

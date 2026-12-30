@@ -156,8 +156,6 @@ const catalog = buildCatalog(loaded.config, description);
 - It rejects with `OpenApiLoadError` when a file cannot be read, the snapshot has another hash or is not a schema, or the document cannot be used as a whole; with `CatalogError` when the configuration lists an operation that cannot be one, or a mutation with `access: read`; and with a `TypeError` for a configuration without `api.graphql`.
 - The GraphQL library is loaded by this function, and by `createRuntime` for such a configuration, and by nothing else.
 
-A runtime for such a configuration lists the tools, but does not call them yet: a call is refused with `request-rejected` and nothing is sent.
-
 ## `loadSoapOperations`
 
 For a configuration whose upstream is a SOAP service ([`api.soap`](configuration.md#a-soap-service-as-the-upstream)): reads the snapshot of its WSDL and returns the operations of the port as operations of the `soap` kind, with the warnings about what is left out and what cannot be listed.
@@ -175,7 +173,7 @@ const catalog = buildCatalog(loaded.config, description);
 - An operation is a write unless its entry says `access: read`.
 - It rejects with `OpenApiLoadError` when the file cannot be read, has another hash or is not a WSDL that can be used; with `CatalogError` when the configuration lists an operation that cannot be used; and with a `TypeError` for a configuration without `api.soap`.
 
-A runtime for such a configuration lists the tools, but does not call them yet: a call is refused with `request-rejected` and nothing is sent.
+A runtime calls the operations as one `POST` each. It needs the operation objects this function returned: a copy of one is refused with `request-rejected`, since the schemas its request is written from are not part of it.
 
 ## `loadDescribedOperations`
 
@@ -251,7 +249,7 @@ A runtime has `description`, `tools` (what `tools/list` returns), `callTool(name
 | `body` | The response body as text, with a note when it was truncated or shaped; a binary body is summarized. For a call without a response, the error message. For a tool of an MCP server, the text of its result; there is then no `status`. |
 | `file` | The file the API answered with, when [`response.files`](configuration.md#a-file-as-the-answer) allows it: `mimeType`, and the bytes in `data` (a `Uint8Array`). `body` is then a line that says so. |
 | `truncated` | Whether the body was cut at `http.maxResponseBytes`. For a stream: whether it was left, or broke, before its end. |
-| `errorCode` | Why a call ended without a response: `invalid-arguments`, `credential-unavailable`, `call-limit`, `request-rejected`, `redirect-refused`, `too-many-redirects`, `blocked-destination`, `timeout`, `network`, `cancelled` or `invalid-response`. With `api.mcp` also `definition-changed`, `upstream-refused`, `upstream-http`, `upstream-error`, `response-too-large`, `upstream-session-ended`, `upstream-protocol` and `upstream-unsupported`. With `api.graphql` also `graphql-error` (the endpoint answered with `errors`; `body` has them, and the `data`) and `response-too-large`. |
+| `errorCode` | Why a call ended without a response: `invalid-arguments`, `credential-unavailable`, `call-limit`, `request-rejected`, `redirect-refused`, `too-many-redirects`, `blocked-destination`, `timeout`, `network`, `cancelled` or `invalid-response`. With `api.mcp` also `definition-changed`, `upstream-refused`, `upstream-http`, `upstream-error`, `response-too-large`, `upstream-session-ended`, `upstream-protocol` and `upstream-unsupported`. With `api.graphql` also `graphql-error` (the endpoint answered with `errors`; `body` has them, and the `data`) and `response-too-large`. With `api.soap` also `soap-fault` (the service answered with a fault, whatever the status; `body` has its code, reason and detail) and `response-too-large`. |
 
 In search mode, `search_operations` and `describe_operation` answer from the catalog: `ok` is `true`, `body` is JSON, and there is no `status`.
 

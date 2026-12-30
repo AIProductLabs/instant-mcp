@@ -3,13 +3,15 @@ import {
   isGraphqlOperation,
   isHttpOperation,
   isMcpOperation,
+  isSoapOperation,
   matchResponsePath,
   type ApiDescription,
   type Operation,
+  type SoapOperation,
 } from "../openapi/index.js";
 import type { Json } from "../openapi/refs.js";
 import { quote } from "../openapi/sanitize.js";
-import { parsePath } from "../response/index.js";
+import { parsePath, type PathStep } from "../response/index.js";
 
 /**
  * One warning for each `select` or `omit` path that cannot match the
@@ -21,11 +23,13 @@ import { parsePath } from "../response/index.js";
  * of a result is the output schema of the pinned definition, when it has
  * one: it describes the structured content, which is what is shaped. For
  * an operation of the `graphql` kind it is what the operation selects, the
- * keys of its `data`, which is what is shaped.
+ * keys of its `data`, which is what is shaped. For one of the `soap` kind
+ * `soapPaths` reads the schemas of the WSDL; without it there is no warning.
  */
 export function responsePathWarnings(
   config: RuntimeConfig,
   description: ApiDescription<Operation>,
+  soapPaths?: (operation: SoapOperation, steps: readonly PathStep[]) => boolean,
 ): string[] {
   const byId = new Map(
     description.operations.map((op) => [op.operationId, op]),
@@ -57,8 +61,17 @@ export function responsePathWarnings(
         ? "the output schema the MCP server gives for this tool"
         : operation?.kind === "graphql"
           ? "the data this GraphQL operation selects"
-          : "the response the OpenAPI document describes for this operation";
-    if (policy.response === undefined || documented === undefined) continue;
+          : operation?.kind === "soap"
+            ? "the answer the WSDL describes for this operation"
+            : "the response the OpenAPI document describes for this operation";
+    const isMiss =
+      operation !== undefined && isSoapOperation(operation)
+        ? soapPaths &&
+          ((steps: readonly PathStep[]) => !soapPaths(operation, steps))
+        : documented &&
+          ((steps: readonly PathStep[]) =>
+            matchResponsePath(documented, steps) === "miss");
+    if (policy.response === undefined || isMiss === undefined) continue;
     // The paths are those of the converted XML, which starts at the root
     // element. What the description says of the JSON is not that.
     if (policy.response.xmlToJson === true) continue;
@@ -68,7 +81,7 @@ export function responsePathWarnings(
       (policy.response[list] ?? []).forEach((path, index) => {
         const parsed = parsePath(path);
         if (!parsed.ok) return;
-        if (matchResponsePath(documented, parsed.steps) !== "miss") return;
+        if (!isMiss(parsed.steps)) return;
         warnings.push(
           `operations.${operationKey(id)}.response.${list}[${index}]: path ${quote(path)} matches nothing in ${where}; check its spelling`,
         );

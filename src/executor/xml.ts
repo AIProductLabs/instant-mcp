@@ -22,7 +22,8 @@ const REFERENCES: Readonly<Record<string, string>> = {
   "\r": "&#13;",
 };
 
-function escape(text: string): string {
+/** Text as it stands in an element or a quoted attribute. */
+export function escapeXml(text: string): string {
   return text.replace(/[&<>"'\t\n\r]/g, (char) => REFERENCES[char] ?? char);
 }
 
@@ -44,7 +45,7 @@ function argumentText(name: string, value: unknown): string {
     throw new ArgumentError(
       `${label} has a character that XML cannot carry, such as a control character`,
     );
-  return escape(text);
+  return escapeXml(text);
 }
 
 /** The argument for a place, or undefined when an optional one was not given. */
@@ -59,7 +60,7 @@ function argumentFor(
 
 /** The escaped text of a place, or undefined when it is left out. */
 function textOf(value: XmlValue, args: Arguments): string | undefined {
-  if (value.kind === "fixed") return escape(value.value);
+  if (value.kind === "fixed") return escapeXml(value.value);
   const given = argumentFor(value, args);
   return given === undefined ? undefined : argumentText(value.name, given);
 }

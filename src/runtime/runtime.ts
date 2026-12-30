@@ -12,6 +12,7 @@ import {
   type McpUpstreamSettings,
   type ResponseOptions,
   type RuntimeConfig,
+  type SoapUpstreamSettings,
   type ToolSettings,
 } from "../config/index.js";
 import {
@@ -42,6 +43,7 @@ import {
   type McpOperation,
   type NormalizedOperation,
   type Operation,
+  type SoapOperation,
 } from "../openapi/index.js";
 import type { UpstreamClient } from "../mcp-upstream/types.js";
 import { quote, sanitizeLine } from "../openapi/sanitize.js";
@@ -95,6 +97,8 @@ export interface KindExecutors {
   readonly mcp?: OperationExecutor<McpOperation>;
   /** Absent: a `graphql` operation is refused and nothing is sent. */
   readonly graphql?: OperationExecutor<GraphqlOperation>;
+  /** Absent: a `soap` operation is refused and nothing is sent. */
+  readonly soap?: OperationExecutor<SoapOperation>;
 }
 
 /** Why an operation of each kind cannot be called when its kind has no executor. */
@@ -102,7 +106,7 @@ const NO_EXECUTOR: Readonly<Record<string, string>> = {
   http: "is an operation of an API, which this server has none of",
   mcp: "is a tool of an MCP server, which this server cannot call",
   graphql: "is a GraphQL operation, which this server has no endpoint for",
-  soap: "is a SOAP operation, which this version cannot call yet",
+  soap: "is a SOAP operation, which this server has no service for",
 };
 
 /**
@@ -116,9 +120,12 @@ export function executorByKind(
   executors: KindExecutors,
   logger: ExecutionLogger = noopLogger,
 ): OperationExecutor {
-  const each = [executors.http, executors.mcp, executors.graphql] as readonly (
-    OperationExecutor<never> | undefined
-  )[];
+  const each = [
+    executors.http,
+    executors.mcp,
+    executors.graphql,
+    executors.soap,
+  ] as readonly (OperationExecutor<never> | undefined)[];
   return {
     async check() {
       await Promise.all(each.map((executor) => executor?.check?.()));
@@ -149,6 +156,14 @@ export function executorByKind(
           if (executors.graphql !== undefined)
             return executors.graphql.execute(
               operation as GraphqlOperation,
+              args,
+              options,
+            );
+          break;
+        case "soap":
+          if (executors.soap !== undefined)
+            return executors.soap.execute(
+              operation as SoapOperation,
               args,
               options,
             );
@@ -518,9 +533,14 @@ export async function createRuntime(options: RuntimeOptions): Promise<Runtime> {
     options.executor ??
     executorByKind(
       // A configuration names one upstream.
-      // A SOAP service has no executor yet: its calls are refused.
       config.api.soap !== undefined
-        ? {}
+        ? await soapExecutors(
+            config.api.soap,
+            responses,
+            options,
+            credentialProvider,
+            callLimiter,
+          )
         : config.api.graphql !== undefined
           ? await graphqlExecutors(
               config.api.graphql,
@@ -619,6 +639,34 @@ async function graphqlExecutors(
   return {
     graphql: new GraphqlExecutor({
       url: graphql.url,
+      http: options.config.http,
+      ...(responses.size > 0 && { responses }),
+      ...(callLimiter !== undefined && { callLimiter }),
+      ...(options.httpClient !== undefined && {
+        httpClient: options.httpClient,
+      }),
+      ...(credentialProvider !== undefined && { credentialProvider }),
+      ...(options.logger !== undefined && { logger: options.logger }),
+    }),
+  };
+}
+
+/**
+ * The executor for the operations of a configuration's SOAP service. Its
+ * code, with the XML parser, is loaded only for a configuration that has
+ * `api.soap`.
+ */
+async function soapExecutors(
+  soap: SoapUpstreamSettings,
+  responses: ReadonlyMap<string, ResponseOptions>,
+  options: RuntimeOptions,
+  credentialProvider: CredentialProvider | undefined,
+  callLimiter: CallLimiter | undefined,
+): Promise<KindExecutors> {
+  const { SoapExecutor } = await import("../soap/executor.js");
+  return {
+    soap: new SoapExecutor({
+      url: soap.url,
       http: options.config.http,
       ...(responses.size > 0 && { responses }),
       ...(callLimiter !== undefined && { callLimiter }),

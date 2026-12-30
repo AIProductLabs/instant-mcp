@@ -1,5 +1,5 @@
 // A SOAP service as the upstream, through the configuration, the commands
-// and the library (#302). Calls are not built: `serve` refuses the kind.
+// and the library (#302, #303).
 import {
   chmodSync,
   existsSync,
@@ -23,6 +23,7 @@ import {
   OpenApiLoadError,
 } from "../src/index.js";
 import { sha256Hex } from "../src/openapi/index.js";
+import { startServer } from "./executor/helpers.js";
 import { CAN_DENY_ACCESS } from "./helpers/permissions.js";
 import { startWsdlServer, type WsdlServer } from "./helpers/wsdl.js";
 
@@ -369,20 +370,36 @@ describe("validate and serve", () => {
     });
   });
 
-  it("serve refuses it until calls are built", async () => {
+  it("serve --manage refuses it", async () => {
     const { config } = await initialized();
-    for (const more of [[], ["--manage"], ["--transport", "http"]]) {
-      const { status, err } = await cli(["serve", "--config", config, ...more]);
-      expect(status).toBe(1);
-      expect(err).toContain(
-        "a configuration with api.soap cannot be served yet",
-      );
-    }
+    const { status, err } = await cli([
+      "serve",
+      "--config",
+      config,
+      "--manage",
+    ]);
+    expect(status).toBe(1);
+    expect(err).toContain(
+      "a configuration with api.soap cannot be served with --manage",
+    );
+  });
+
+  it("validate warns of a response path the answer cannot have, and of no other", async () => {
+    const { config } = await initialized(
+      '  GetEmployee: { access: read, response: { select: [name, "address[].street", address.street, nmae] } }',
+    );
+    const { status, err } = await cli(["validate", "--config", config]);
+    expect(status, err).toBe(0);
+    const lines = err.split("\n").filter((l) => l.includes("matches nothing"));
+    expect(lines).toHaveLength(2);
+    expect(lines[0]).toContain('path "address.street"');
+    expect(lines[1]).toContain('path "nmae"');
+    expect(lines[0]).toContain("the answer the WSDL describes");
   });
 });
 
 describe("the library", () => {
-  it("reads the operations, builds the catalog, and refuses each call", async () => {
+  it("reads the operations, builds the catalog, and calls the service", async () => {
     const { config } = await initialized();
     const loaded = await configured(config);
     const description = await loadSoapOperations(loaded);
@@ -395,10 +412,42 @@ describe("the library", () => {
       },
     ]);
     await expect(loadDescribedOperations(loaded)).rejects.toThrow(TypeError);
-    const runtime = await createRuntime(loaded, { env: {} });
-    const result = await runtime.callTool("GetEmployee", { employeeId: "1" });
-    expect(result).toMatchObject({ ok: false });
-    expect(JSON.stringify(result)).toContain("this version cannot call yet");
+    const service = await startServer((_request, response) => {
+      response.writeHead(200, { "content-type": "text/xml; charset=utf-8" });
+      response.end(
+        `<e:Envelope xmlns:e="http://schemas.xmlsoap.org/soap/envelope/"><e:Body><GetEmployeeResponse xmlns="urn:example:hr:messages"><name>Ada</name><address><street xmlns="urn:example:hr:types">Main</street></address></GetEmployeeResponse></e:Body></e:Envelope>`,
+      );
+    });
+    try {
+      if (loaded.api.soap === undefined) throw new Error("no api.soap");
+      const runtime = await createRuntime(
+        {
+          ...loaded,
+          api: {
+            ...loaded.api,
+            soap: { ...loaded.api.soap, url: `${service.origin}/hr/?v=1` },
+          },
+          http: { ...loaded.http, allowPrivateNetwork: true },
+        },
+        { env: {} },
+      );
+      const result = await runtime.callTool("GetEmployee", { employeeId: "1" });
+      expect(result).toMatchObject({ ok: true, status: 200 });
+      expect(JSON.parse(result.body)).toEqual({
+        name: "Ada",
+        address: [{ street: "Main" }],
+      });
+      // The WSDL's own address is another one, and is not asked.
+      expect(service.requests).toMatchObject([
+        {
+          method: "POST",
+          url: "/hr/?v=1",
+          headers: { soapaction: '"urn:example:hr/GetEmployee"' },
+        },
+      ]);
+    } finally {
+      await service.close();
+    }
   });
 
   it("rejects a snapshot that is not one", async () => {

@@ -18,6 +18,7 @@ import { noopLogger } from "../executor/defaults.js";
 import {
   DEFAULT_MAX_REDIRECTS,
   exchange,
+  postRedirect,
   type RedirectStep,
 } from "../executor/exchange.js";
 import { NodeHttpClient } from "../executor/node-http-client.js";
@@ -124,17 +125,14 @@ export function graphqlRedirect(
   method: HttpMethod,
   to: URL,
 ): RedirectStep {
-  if (status !== 307 && status !== 308)
-    return {
-      refuse: `the GraphQL endpoint redirected with ${status}, which would send the request again without its body; write the address it redirects to in api.graphql.url`,
-    };
-  // Userinfo would become an Authorization header in node:http.
-  if (to.origin !== endpoint.origin || to.username !== "" || to.password !== "")
-    return {
-      refuse:
-        "the GraphQL endpoint redirected to another origin; write the address it redirects to in api.graphql.url",
-    };
-  return { method, dropBody: false };
+  return postRedirect(
+    endpoint,
+    status,
+    method,
+    to,
+    "the GraphQL endpoint",
+    "api.graphql.url",
+  );
 }
 
 /**

@@ -4,7 +4,7 @@
 
 **Created**: 2026-12-28
 
-**Status**: Built. No call is made: that is the next issue.
+**Status**: Built. Calls are in [303-soap-calls](../303-soap-calls/spec.md).
 
 **Input**: The first of the three steps in [271-soap-wsdl](../271-soap-wsdl/spec.md): the kind `soap`,
 `api.soap`, the reader of a WSDL 1.1, one pinned snapshot, the input schema made from the XSD, and `init`,

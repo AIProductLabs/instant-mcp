@@ -32,6 +32,6 @@ a spec directory of its own.
 
 ## Phase 5: Build (only if the decision is to build)
 
-- [ ] T012 The kind, the WSDL and its snapshot
-- [ ] T013 Calls
+- [x] T012 The kind, the WSDL and its snapshot
+- [x] T013 Calls
 - [ ] T014 WS-Security username tokens

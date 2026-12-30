@@ -186,14 +186,14 @@ class TooDeep extends Error {}
 class TooLarge extends Error {}
 
 /** Whether nothing at all may be given for a particle. */
-const mayBeEmpty = (part: Particle): boolean =>
+export const mayBeEmpty = (part: Particle): boolean =>
   part.min === 0 ||
   (part.kind === "group" &&
     (part.order === "choice"
       ? part.items.length === 0 || part.items.some(mayBeEmpty)
       : part.items.every(mayBeEmpty)));
 
-const fieldNames = (part: Particle): string[] =>
+export const fieldNames = (part: Particle): string[] =>
   elementsOf(part).flatMap((p) =>
     p.kind === "element" && p.field !== undefined ? [p.field] : [],
   );
@@ -224,7 +224,7 @@ const hasFields = (part: Particle): boolean => fieldNames(part).length > 0;
  * The fields of a particle in words, for each of its parts that `which` takes.
  * A choice stays one: its branches are never named as if all were given.
  */
-function inWords(
+export function inWords(
   part: Particle,
   which: (item: Particle) => boolean = hasFields,
 ): string[] {
@@ -243,7 +243,7 @@ function inWords(
  * A branch of a choice in words. In one of several fields, those that may be
  * left out are marked: the others are what choosing the branch asks for.
  */
-function branchInWords(branch: Particle): string {
+export function branchInWords(branch: Particle): string {
   if (fieldNames(branch).length < 2) return inWords(branch).join(" with ");
   const words = (part: Particle, optional: boolean): string[] => {
     if (

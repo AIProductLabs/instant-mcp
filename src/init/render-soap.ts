@@ -46,7 +46,6 @@ export function renderSoapConfig(input: SoapRenderInput): string {
       : []),
     "# Instant MCP configuration for a SOAP service.",
     '# Written by "instant-mcp init --wsdl". Check it with "instant-mcp validate".',
-    "# This version reads the service and lists its tools; it cannot call it yet.",
     "version: 1",
     "",
     "api:",
