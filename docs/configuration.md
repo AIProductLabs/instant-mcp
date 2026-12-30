@@ -74,7 +74,8 @@ store:
 | `api.openapi`              | unless `api.mcp`, `api.graphql`, `api.soap`, or operations with a `request` | Path to a local OpenAPI 3.0, 3.1 or [3.2](#openapi-32-descriptions), [Swagger 2.0](#swagger-20-descriptions) or [Google Discovery](#google-discovery-documents) document. URLs are rejected. Relative paths resolve from the directory of the configuration file.                                                                                                   |
 | `api.baseUrl`              | unless `api.mcp`, `api.graphql` or `api.soap` | Absolute `http` or `https` URL: scheme, host, optional port, optional base path. No user info, query, or fragment. A trailing slash is removed.                                                                              |
 | `api.headers` | no | Map of headers sent with every request to `api.baseUrl`, next to the credential. The values are **not secret**: use `credentials` for a secret. Not with `api.mcp`. See [Fixed headers](#fixed-headers). |
-| `api.headers.<id>` | no | `<id>` is here the header's name. The value is a string of 1 to 2048 printable ASCII characters, without a line break and without a space at either end; write a number in quotes. Rejected: `Authorization`, the header `credentials` uses, the headers the HTTP client manages (`Host`, `Content-Length`, `Connection`, `Cookie`, `Content-Type`, `Accept`, `Accept-Encoding`, `User-Agent`, and similar), and a name given twice. |
+| `api.headers.<id>` | no | `<id>` is here the header's name. The value is a string of 1 to 2048 printable ASCII characters, without a line break and without a space at either end; write a number in quotes. Rejected: `Authorization`, the header `credentials` uses, the headers the HTTP client manages (`Host`, `Content-Length`, `Connection`, `Cookie`, `Content-Type`, `Accept`, `Accept-Encoding`, `User-Agent`, and similar), and a name given twice. For `Accept` there is `api.accept`. |
+| `api.accept` | no | The `Accept` header of every request to `api.baseUrl`: one or more media types with a comma between two, at most 2048 characters. Default: `application/json, */*;q=0.5`. Not secret. Not with `api.mcp`, `api.graphql` or `api.soap`. See [The Accept header](#the-accept-header). |
 | `api.maxDocumentBytes`     | no       | Largest OpenAPI document to load, in bytes. Integer from 1 to 67108864 (64 MiB). Default 5242880 (5 MiB). Raise it for large descriptions such as GitHub's or Stripe's. The `--max-document-bytes` option of `serve` and `validate` overrides it. |
 | `api.source.url`           | with `api.source` | The `http` or `https` URL the document was downloaded from. No user info or fragment. Only `instant-mcp refresh` contacts it; `serve` and `validate` never do. |
 | `api.source.sha256`        | no       | SHA-256 of the local document, as 64 hexadecimal characters. When set, `serve` and `validate` hash the file at `api.openapi` and stop if it differs. See [Downloading and pinning a description](#downloading-and-pinning-a-description). |
@@ -111,6 +112,7 @@ store:
 | `operations.<id>.response.stream.maxMs` | no | Stop this many milliseconds after the answer began. Integer from 1 to 300000. Default: none, and `http.timeoutMs` alone applies. |
 | `operations.<id>.response.stream.endEvent` | no | The name of the server-sent event that is the last one. Its data is returned. At most 200 characters. |
 | `operations.<id>.response.stream.endData` | no | The text of the item that marks the end, such as `[DONE]`. It is not returned. At most 200 characters. |
+| `operations.<id>.accept` | no | The `Accept` header of this operation's request, in place of `api.accept` and of what `response.files` or `response.stream` asks for. The same rules. See [The Accept header](#the-accept-header). |
 | `operations.<id>.request.method` | with `request` | `GET`, `HEAD`, `POST`, `PUT`, `PATCH` or `DELETE`. Every method except `GET` and `HEAD` is a write and needs `allowWrite: true`. See [A call described by hand](#a-call-described-by-hand), also for the rows below. |
 | `operations.<id>.request.path` | with `request` | The path under `api.baseUrl`, starting with one `/`. `{name}` is an input. No host, query, fragment, or `.` or `..` segment. |
 | `operations.<id>.request.query` | no | Map of query parameters sent with the call. |
@@ -282,6 +284,34 @@ api:
 - **Where they go.** With every request to `api.baseUrl`, for reads and writes, and to no other address: a redirect that leaves `api.baseUrl` is refused, and `credentials.tokenUrl` does not get them.
 - **They replace a parameter.** When an operation has a header parameter with the same name (in any case), the fixed value is sent and the tool does not offer the parameter.
 - **`validate` says when one is missing.** It warns (`header-not-configured` with `--json`) when an exposed operation needs several headers together and the configuration does not send all of them.
+
+### The Accept header
+
+Every call is sent with `Accept: application/json, */*;q=0.5`: JSON if there is a choice, and anything else otherwise. Some APIs answer an error to that, often a 406 or a 500 to every call, and some choose the version or the form of the answer by this header. `accept` sets another one, for the whole API or for one operation:
+
+```yaml
+api:
+  openapi: ./openapi.json
+  baseUrl: https://api.example.com
+  accept: application/json
+operations:
+  listItems: {}
+  getReport:
+    accept: application/vnd.example.v2+json
+```
+
+The first of these that is set is sent:
+
+1. `accept` of the operation.
+2. What [`response.files`](#a-file-as-the-answer) and [`response.stream`](#an-answer-that-arrives-as-a-stream) of the operation ask for.
+3. `api.accept`.
+4. The default.
+
+- **If an API answers an error to every call**, and the same call works with `curl`, set `api.accept: application/json`, or `"*/*"`, which is what `curl` sends. In YAML a value that starts with `*` needs the quotes.
+- **An operation with `files` or `stream`** does not use `api.accept`. If the API refuses the list that is made for it, give the operation an `accept` with the one type it answers with, such as `image/png`.
+- **The agent does not see the value** and cannot change it. An `Accept` parameter in the API description is not offered and has no effect.
+- **It changes what is asked for, not how the answer is read**: that goes by the answer's own `Content-Type`.
+- **Where it goes.** Where `api.headers` go: to `api.baseUrl`, with the [login and logout](how-to/sign-in-with-a-login-call.md) there too, and to no other address.
 
 ### Username and password
 
@@ -1055,7 +1085,7 @@ operations:
 - **Text is not a file.** `text/...`, JSON, XML, JavaScript, YAML and an answer without a `Content-Type` are returned as text, as before, and those types are refused in `files`. SVG is a file, unless [`xmlToJson`](#an-xml-answer-as-json) is on.
 - **A file is returned whole or not at all.** `maxFileBytes` counts the base64 text the agent is sent, which is a third larger than the file. A file over `http.maxResponseBytes` is not returned either. `response.maxBytes` does not apply to files.
 - **A file that contains the credential is not returned**, nor one that contains the token the client sent. They are looked for in the bytes as they are, in UTF-8 and UTF-16. **Inside compressed content, such as a ZIP or Office file and most of a PDF, they are not found.** Do not list such types for an API that writes your credential into its files.
-- **The request's `Accept`** names the listed types first, then JSON, so an API that offers both answers with the file.
+- **The request's `Accept`** names the listed types first, then JSON, so an API that offers both answers with the file. The operation's [`accept`](#the-accept-header) replaces it.
 - **The log** has the size of the file as `responseBytes` and its size as base64 as `returnedBytes`.
 - An error response is handled as without the option.
 - **With a [Google Discovery document](#google-discovery-documents)**, a method that can download has an argument `alt` when `files` is set: `media` answers with the content of the file. A text file is then returned as text.
@@ -1106,7 +1136,7 @@ operations:
 - **A connection that breaks** gives the items so far too, but the result is marked as an error. The request is not sent again, whether it is a read or a write. A write may have taken effect.
 - **`select`, `omit` and `maxBytes` apply to the list**, so a path starts with `[]`: `[].title`. `validate` does not check these paths. If the operation can also answer with one JSON object, the same paths apply to that and match nothing in it.
 - **The credential is redacted, also where the API sends it in parts**, a few characters in each of several items: what is at the same place in the items is searched as one text. Where a limit ends the stream in the middle of the credential, the part that arrived is not recognised.
-- **The request's `Accept`** names the types of a stream first.
+- **The request's `Accept`** names the types of a stream first. The operation's [`accept`](#the-accept-header) replaces it.
 - **The log** has the bytes that were read as `responseBytes`, and `truncated: true` when the stream was left before its end.
 - An error response and an answer of any other type are handled as without the option. Without it, server-sent events are returned as text once the API closes the stream, or the call ends in a `timeout`; lines of JSON are left out.
 
@@ -1198,7 +1228,7 @@ mutation CreateIssue($input: IssueCreateInput!) {
 - **Seeing what changed.** `instant-mcp refresh --config <file>` obtains the schema again and prints, for each listed operation, whether it still validates, which of its variables' types changed, and which fields it selects became deprecated or changed type. Other changes to the schema are counted. `--write` saves the new snapshot and sets `api.graphql.sha256`; your document and `operations` are never changed. `instant-mcp operations --graphql <url> --documents <file>` checks a document against the endpoint's schema, and lists each operation with its class and cost, without writing anything.
 - **The call.** A call is one `POST` to `api.graphql.url` with `{ "query", "operationName", "variables" }`: `query` is the listed operation and the fragments it uses, printed from your document when the configuration was loaded, without comments, and the agent's arguments are only ever the `variables`, checked against the input schema first (invalid arguments send nothing). It asks for `application/graphql-response+json, application/json;q=0.9`. Never `GET`, also for a query. A redirect is followed only when it is a 307 or 308 on the same origin; a 301, 302 or 303 would turn the `POST` into a `GET` without its body, and is refused with `redirect-refused`. After a 401 a query may be sent once more with a renewed credential; a mutation, or a query with `access: write`, is never sent twice. `http.timeoutMs`, `http.maxCallsPerMinute` and the credential work as for an API.
 - **Results and errors.** An answer with `data` and no `errors` gives the agent the value of `data`, as JSON; `response.select`, `omit` and `maxBytes` apply to it, with paths that start inside `data` (`team.issues.nodes[].title`), and `validate` warns of a path that matches nothing the operation selects. An answer with `errors`, with or without `data`, whatever its status, is an error, `graphql-error`, with the `errors` (their `extensions` included) and the `data` as text, redacted and not shaped; for a mutation a line says that part of it may have taken effect. A status that is not a success is an API error, as for an API. An answer over `http.maxResponseBytes` is `response-too-large`, and is not cut: half of the JSON could not show whether it held `errors`. An answer that is not a GraphQL response is `invalid-response`. The log has the operation name, the outcome and the sizes, never the query text or the variables, and `stats` counts `graphql-error` in a column of its own.
-- **Not available with `api.graphql`.** `serve --api`, `serve --manage`, a configuration from environment variables alone, `api.headers`, `credentials.type: person` and `server.auth.type: upstream`.
+- **Not available with `api.graphql`.** `serve --api`, `serve --manage`, a configuration from environment variables alone, `api.headers`, `accept`, `credentials.type: person` and `server.auth.type: upstream`.
 
 ### A SOAP service as the upstream
 
@@ -1279,7 +1309,7 @@ operations:
 | `in: formData` parameters | A [form body](#request-bodies) with one field each, when `consumes` has `application/x-www-form-urlencoded` or is absent. A [multipart form](#multipart-forms-and-files) when there is a `type: file` parameter, or when `consumes` has `multipart/form-data` and not the other. `collectionFormat` `csv` joins values with commas and `multi` repeats the name. |
 | `definitions` and `#/definitions/...` references | Schemas, inlined as for OpenAPI 3. |
 | `securityDefinitions` (`apiKey`, `basic`, `oauth2`) | What `init` and `serve --api` read to propose a credential. `flow: application` is the client credentials flow. |
-| `produces` | Not used: the runtime sets `Accept` itself, as for OpenAPI 3. |
+| `produces` | Not used: `Accept` is the runtime's own or the one [you set](#the-accept-header), as for OpenAPI 3. |
 
 What cannot be sent is not guessed. Each case is reported by `validate` as a warning:
 
@@ -1893,7 +1923,7 @@ An AWS Lambda function (the package's `instant-mcp/lambda` entry, see [Deploy to
 
 Prints, as `NAME=value` lines on stdout, the variables that make `serve` from the environment expose what a read-only configuration exposes. `INSTANT_MCP_API` is `api.source.url`, or the path of the local document when the file records no URL; `INSTANT_MCP_API_SHA256` is the hash of the local document; `INSTANT_MCP_BASE_URL` is `api.baseUrl`. No secret is read or printed: stderr names the variables to set them in.
 
-A configuration that says something no variable can say is refused with exit status 1, and nothing is printed: operations with a `request`, an operation with `allowWrite: true`, an `access`, a `response` section or a `name` other than the one made from its operationId, `api.headers`, `http.maxCallsPerMinute`, `server.cors`, more than one `server.auth` token, OAuth `requiredScopes`, `writeScopes`, `impliedScopes`, `tokens` or `allow`, a `resource` that differs from the audience, or `allowPrivateNetwork`, a credential of type `oauth2-client-credentials`, `oauth2-jwt-bearer`, `signed-jwt` or `oauth2-refresh-token`, and a credential sent another way than the OpenAPI document declares for the selected operations. A write operation listed without `allowWrite` is not exposed by the file and is left out.
+A configuration that says something no variable can say is refused with exit status 1, and nothing is printed: operations with a `request`, an operation with `allowWrite: true`, an `access`, an `accept`, a `response` section or a `name` other than the one made from its operationId, `api.headers`, `api.accept`, `http.maxCallsPerMinute`, `server.cors`, more than one `server.auth` token, OAuth `requiredScopes`, `writeScopes`, `impliedScopes`, `tokens` or `allow`, a `resource` that differs from the audience, or `allowPrivateNetwork`, a credential of type `oauth2-client-credentials`, `oauth2-jwt-bearer`, `signed-jwt` or `oauth2-refresh-token`, and a credential sent another way than the OpenAPI document declares for the selected operations. A write operation listed without `allowWrite` is not exposed by the file and is left out.
 
 ### `instant-mcp fetch <url>`
 

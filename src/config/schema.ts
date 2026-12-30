@@ -72,6 +72,14 @@ const OWN_HEADERS = new Set([
 // Visible ASCII with spaces and tabs inside, and not at either end.
 const FIXED_HEADER_VALUE = /^[\x21-\x7e]([\t\x20-\x7e]*[\x21-\x7e])?$/;
 const MAX_HEADER_NAME_LENGTH = 128;
+// RFC 9110, section 12.5.1: media ranges with their parameters, and a comma
+// between two. Without empty list members, which some servers refuse.
+const ACCEPT_VALUE = (() => {
+  const token = "[!#$%&'*+.^_`|~0-9A-Za-z\\-]+";
+  const parameter = `[\\t ]*;[\\t ]*${token}=(?:${token}|"[\\t !#-\\[\\]-~]*")`;
+  const range = `${token}/${token}(?:${parameter})*`;
+  return new RegExp(`^${range}(?:[\\t ]*,[\\t ]*${range})*$`);
+})();
 const URL_SCHEME = /^[A-Za-z][A-Za-z0-9+.-]*:\/\//;
 
 /** True when `credentials.env` accepts this name. */
@@ -638,6 +646,15 @@ const fixedHeaderName = z
   .regex(HEADER_NAME, { error: "must be a valid HTTP header name" })
   .max(MAX_HEADER_NAME_LENGTH, { error: "is too long" });
 
+/** `api.accept` and `operations.<id>.accept`. An error never quotes it. */
+const acceptValue = z
+  .string({ error: "must be a string" })
+  .max(2048, { error: "is too long" })
+  .regex(ACCEPT_VALUE, {
+    error:
+      "must be one or more media types as the Accept header has them, such as application/json or application/vnd.example.v2+json, with a comma between two",
+  });
+
 /** Refuses the names a mapping of headers must not have. */
 function fixedHeaderIssues(
   value: Readonly<Record<string, unknown>>,
@@ -650,7 +667,7 @@ function fixedHeaderIssues(
       lower === "authorization"
         ? "must not be set here; use the credentials section, which keeps the secret out of this file"
         : RESERVED_HEADERS.has(lower) || OWN_HEADERS.has(lower)
-          ? "must not be a header managed by the HTTP client"
+          ? `must not be a header managed by the HTTP client${lower === "accept" ? "; set api.accept, or accept of one operation" : ""}`
           : seen.has(lower)
             ? "is given twice; header names do not differ by case"
             : undefined;
@@ -1072,6 +1089,11 @@ const operationPolicy = z
         "The description a client is given for this tool, in place of the one from the API description or the MCP server.",
       )
       .meta({ minLength: 1 }),
+    accept: acceptValue
+      .optional()
+      .describe(
+        "The Accept header of this operation's request, in place of api.accept and of what response.files or response.stream asks for. The agent does not see it. Not with api.mcp, api.graphql or api.soap.",
+      ),
     request: operationRequest.optional().meta({
       title: "operations.<id>.request",
       description:
@@ -1095,6 +1117,7 @@ const operationPolicy = z
       ...(v?.access !== undefined && { access: v.access }),
       ...(v?.name !== undefined && { name: v.name }),
       ...(v?.description !== undefined && { description: v.description }),
+      ...(v?.accept !== undefined && { accept: v.accept }),
       ...(v?.request !== undefined && { request: v.request }),
       ...(shaped && {
         response: {
@@ -4023,8 +4046,13 @@ export const configDocumentSchema = z.strictObject({
         headers: fixedHeaders.optional().meta({
           title: "api.headers",
           description:
-            "Headers sent with every request to api.baseUrl, next to the credential, such as the client name or the API version an API asks for. The values are not secret: they are in this file as they are, and are not redacted. Use credentials for a secret. Not Authorization, the header credentials uses, or a header the HTTP client manages (Host, Content-Type, Accept, User-Agent, and similar). Not with api.mcp.",
+            "Headers sent with every request to api.baseUrl, next to the credential, such as the client name or the API version an API asks for. The values are not secret: they are in this file as they are, and are not redacted. Use credentials for a secret. Not Authorization, the header credentials uses, or a header the HTTP client manages (Host, Content-Type, Accept, User-Agent, and similar). For Accept there is api.accept. Not with api.mcp.",
         }),
+        accept: acceptValue
+          .optional()
+          .describe(
+            "The Accept header of every request to the API, in place of 'application/json, */*;q=0.5': for an API that answers an error to that, or that chooses the version of its answer by this header. An operation's own accept wins, and so does what its response.files or response.stream asks for. Not a secret. Not with api.mcp, api.graphql or api.soap.",
+          ),
         maxDocumentBytes: positiveInt(MAX_DOCUMENT_BYTES_LIMIT, "bytes")
           .optional()
           .default(DEFAULT_MAX_DOCUMENT_BYTES)
@@ -4180,6 +4208,8 @@ export interface OperationPolicy {
   readonly description?: string;
   /** How the operation's successful JSON results are cut down, when set. */
   readonly response?: ResponseOptions;
+  /** The `Accept` header of its request. Wins over every other one. */
+  readonly accept?: string;
   /** The HTTP call, described by hand, when no API description names it. */
   readonly request?: RequestSettings;
 }
@@ -5004,6 +5034,8 @@ export interface OpenApiSettings {
    * secret, and never one the credential uses.
    */
   readonly headers?: Readonly<Record<string, string>>;
+  /** The `Accept` header of requests to `baseUrl`, in place of the default. */
+  readonly accept?: string;
   /** Largest OpenAPI document accepted, in bytes. Defaults to 5 MiB. */
   readonly maxDocumentBytes?: number;
   /** Download origin and pinned hash of the document, when recorded. */
@@ -5033,6 +5065,7 @@ export interface McpApiSettings {
   readonly openapi?: undefined;
   readonly baseUrl?: undefined;
   readonly headers?: undefined;
+  readonly accept?: undefined;
   readonly source?: undefined;
   readonly graphql?: undefined;
   readonly soap?: undefined;
@@ -5060,6 +5093,7 @@ export interface GraphqlApiSettings {
   readonly openapi?: undefined;
   readonly baseUrl?: undefined;
   readonly headers?: undefined;
+  readonly accept?: undefined;
   readonly source?: undefined;
   readonly mcp?: undefined;
   readonly soap?: undefined;
@@ -5091,6 +5125,7 @@ export interface SoapApiSettings {
   readonly openapi?: undefined;
   readonly baseUrl?: undefined;
   readonly headers?: undefined;
+  readonly accept?: undefined;
   readonly source?: undefined;
   readonly mcp?: undefined;
   readonly graphql?: undefined;
@@ -5105,6 +5140,8 @@ export interface DescribedApiSettings {
   readonly baseUrl: string;
   /** See {@link OpenApiSettings.headers}. */
   readonly headers?: Readonly<Record<string, string>>;
+  /** See {@link OpenApiSettings.accept}. */
+  readonly accept?: string;
   /** Not used: there is no document. */
   readonly maxDocumentBytes?: number;
   readonly openapi?: undefined;

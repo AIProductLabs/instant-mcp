@@ -340,6 +340,10 @@ export async function envCommand(
       problems.push(
         `operations: ${JSON.stringify(id)} has a response section, and response shaping needs a configuration file`,
       );
+    } else if (policy.accept !== undefined) {
+      problems.push(
+        `operations: ${JSON.stringify(id)} has accept, and an Accept header of its own needs a configuration file`,
+      );
     } else if (op === undefined) {
       problems.push(
         `operations: ${JSON.stringify(id)} is not in the OpenAPI document`,
@@ -375,6 +379,9 @@ export async function envCommand(
     problems.push(
       "api.headers: no variable states headers to send with every request",
     );
+
+  if (config.api.accept !== undefined)
+    problems.push("api.accept: no variable states the Accept header");
 
   if (config.http.maxCallsPerMinute !== undefined)
     problems.push(

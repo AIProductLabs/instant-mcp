@@ -27,7 +27,7 @@
         },
         "headers": {
           "title": "api.headers",
-          "description": "Headers sent with every request to api.baseUrl, next to the credential, such as the client name or the API version an API asks for. The values are not secret: they are in this file as they are, and are not redacted. Use credentials for a secret. Not Authorization, the header credentials uses, or a header the HTTP client manages (Host, Content-Type, Accept, User-Agent, and similar). Not with api.mcp.",
+          "description": "Headers sent with every request to api.baseUrl, next to the credential, such as the client name or the API version an API asks for. The values are not secret: they are in this file as they are, and are not redacted. Use credentials for a secret. Not Authorization, the header credentials uses, or a header the HTTP client manages (Host, Content-Type, Accept, User-Agent, and similar). For Accept there is api.accept. Not with api.mcp.",
           "type": "object",
           "propertyNames": {
             "type": "string",
@@ -40,6 +40,12 @@
             "pattern": "^[\\x21-\\x7e]([\\t\\x20-\\x7e]*[\\x21-\\x7e])?$",
             "description": "The value sent in the header named by the key. It is not a secret: use credentials for one."
           }
+        },
+        "accept": {
+          "description": "The Accept header of every request to the API, in place of 'application/json, */*;q=0.5': for an API that answers an error to that, or that chooses the version of its answer by this header. An operation's own accept wins, and so does what its response.files or response.stream asks for. Not a secret. Not with api.mcp, api.graphql or api.soap.",
+          "type": "string",
+          "maxLength": 2048,
+          "pattern": "^[!#$%&'*+.^_`|~0-9A-Za-z\\-]+\\/[!#$%&'*+.^_`|~0-9A-Za-z\\-]+(?:[\\t ]*;[\\t ]*[!#$%&'*+.^_`|~0-9A-Za-z\\-]+=(?:[!#$%&'*+.^_`|~0-9A-Za-z\\-]+|\"[\\t !#-\\[\\]-~]*\"))*(?:[\\t ]*,[\\t ]*[!#$%&'*+.^_`|~0-9A-Za-z\\-]+\\/[!#$%&'*+.^_`|~0-9A-Za-z\\-]+(?:[\\t ]*;[\\t ]*[!#$%&'*+.^_`|~0-9A-Za-z\\-]+=(?:[!#$%&'*+.^_`|~0-9A-Za-z\\-]+|\"[\\t !#-\\[\\]-~]*\"))*)*$"
         },
         "maxDocumentBytes": {
           "default": 5242880,
@@ -428,6 +434,12 @@
                 "minLength": 1,
                 "type": "string",
                 "maxLength": 4096
+              },
+              "accept": {
+                "description": "The Accept header of this operation's request, in place of api.accept and of what response.files or response.stream asks for. The agent does not see it. Not with api.mcp, api.graphql or api.soap.",
+                "type": "string",
+                "maxLength": 2048,
+                "pattern": "^[!#$%&'*+.^_`|~0-9A-Za-z\\-]+\\/[!#$%&'*+.^_`|~0-9A-Za-z\\-]+(?:[\\t ]*;[\\t ]*[!#$%&'*+.^_`|~0-9A-Za-z\\-]+=(?:[!#$%&'*+.^_`|~0-9A-Za-z\\-]+|\"[\\t !#-\\[\\]-~]*\"))*(?:[\\t ]*,[\\t ]*[!#$%&'*+.^_`|~0-9A-Za-z\\-]+\\/[!#$%&'*+.^_`|~0-9A-Za-z\\-]+(?:[\\t ]*;[\\t ]*[!#$%&'*+.^_`|~0-9A-Za-z\\-]+=(?:[!#$%&'*+.^_`|~0-9A-Za-z\\-]+|\"[\\t !#-\\[\\]-~]*\"))*)*$"
               },
               "request": {
                 "title": "operations.<id>.request",

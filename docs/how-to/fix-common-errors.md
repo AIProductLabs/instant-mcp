@@ -53,7 +53,9 @@ These follow `Invalid configuration in <file>:`, one per line, each starting wit
 | `api.baseUrl: must be an absolute URL`, `must use http or https`, `must not contain a query`, `must not contain a fragment` | Write the base URL as scheme, host, optional port, and optional base path, for example `https://api.example.com/v1`. The same messages appear when `INSTANT_MCP_BASE_URL` is set to a bad value. |
 | `api.headers.Authorization: must not be set here; ...` | The value would be a secret in the file. Use a [`credentials` section](add-credentials.md). |
 | `api.headers["..."]: must not be the header named by credentials.header, ...` | The credential is sent in that header. Remove it from `api.headers`. |
-| `api.headers["..."]: must not be a header managed by the HTTP client` | Instant MCP sets that header itself. Remove it. |
+| `api.headers["..."]: must not be a header managed by the HTTP client` | Instant MCP sets that header itself. Remove it. For `Accept`, use [`api.accept`](../configuration.md#the-accept-header). |
+| `api.accept: must be one or more media types ...` (also `operations.<id>.accept`) | Write it as the header has it: `application/json`, or `text/csv, application/json;q=0.5`. A word such as `json` is not a media type. |
+| `operations.<id>.accept: is not used with api.mcp: ...` (also `api.graphql`, `api.soap`) | The protocol decides the header there. Remove the field. |
 | `api.headers["..."]: must be a string; ...`, `must be printable ASCII without line breaks, ...` | Write the value on one line, and a number in quotes: `X-Api-Version: "2"`. |
 | `http.maxCallsPerMinute: must be a number`, `must be an integer`, `must be greater than 0`, `must be at most 10000 calls` | Write a whole number from 1 to 10000, without quotes. For no limit, remove the field. |
 | `http.maxUploadBytes: must be a number`, `must be an integer`, `must be greater than 0`, `must be at most 104857600 bytes` | Write a whole number of bytes, without quotes: `1048576` is 1 MiB. |
@@ -499,6 +501,7 @@ The request was made and the API refused it. The body is the API's own explanati
 | 404          | On every call: `api.baseUrl` is missing its base path (such as `/v1`) or has the wrong one. On some calls: the thing asked for does not exist.                   |
 | 400, 422     | The API rejected arguments that the description allowed.                                                                                                         |
 | 429          | The API's rate limit. Requests are not retried.                                                                                                                  |
+| 406, 500     | On every call, while the same call works with `curl`: the API may refuse the `Accept` header. Set `api.accept: application/json`, or `"*/*"`. See [The Accept header](../configuration.md#the-accept-header). |
 
 ### Other codes
 

@@ -339,12 +339,18 @@ export function parseConfig(
                   ...(parsed.api.headers !== undefined && {
                     headers: parsed.api.headers,
                   }),
+                  ...(parsed.api.accept !== undefined && {
+                    accept: parsed.api.accept,
+                  }),
                 }
               : {
                   openapi: resolve(dirname(source), parsed.api.openapi),
                   baseUrl: parsed.api.baseUrl ?? "",
                   ...(parsed.api.headers !== undefined && {
                     headers: parsed.api.headers,
+                  }),
+                  ...(parsed.api.accept !== undefined && {
+                    accept: parsed.api.accept,
                   }),
                   maxDocumentBytes: parsed.api.maxDocumentBytes,
                   ...(parsed.api.source !== undefined && {
@@ -576,7 +582,15 @@ function apiShapeIssues(doc: unknown): ConfigIssue[] {
     ];
   }
   if (has("soap"))
-    return ["openapi", "baseUrl", "headers", "source", "mcp", "graphql"]
+    return [
+      "openapi",
+      "baseUrl",
+      "headers",
+      "accept",
+      "source",
+      "mcp",
+      "graphql",
+    ]
       .filter((key) => has(key))
       .map((key) => ({
         path: `api.${key}`,
@@ -584,7 +598,7 @@ function apiShapeIssues(doc: unknown): ConfigIssue[] {
           "is not used with api.soap: a configuration names an API, an MCP server, a GraphQL endpoint or a SOAP service, one of them",
       }));
   if (has("graphql"))
-    return ["openapi", "baseUrl", "headers", "source", "mcp"]
+    return ["openapi", "baseUrl", "headers", "accept", "source", "mcp"]
       .filter((key) => has(key))
       .map((key) => ({
         path: `api.${key}`,
@@ -595,7 +609,7 @@ function apiShapeIssues(doc: unknown): ConfigIssue[] {
     return ["openapi", "baseUrl"]
       .filter((key) => !has(key))
       .map((key) => ({ path: `api.${key}`, message: "is required" }));
-  return ["openapi", "baseUrl", "headers", "source"]
+  return ["openapi", "baseUrl", "headers", "accept", "source"]
     .filter((key) => has(key))
     .map((key) => ({
       path: `api.${key}`,
@@ -629,7 +643,17 @@ function mcpUpstreamIssues(
 ): ConfigIssue[] {
   const issues: ConfigIssue[] = [];
   const { graphql, soap } = parsed.api;
-  if (soap !== undefined) return soapIssues(parsed, soap);
+  const kind = (["soap", "graphql", "mcp"] as const).find(
+    (key) => parsed.api[key] !== undefined,
+  );
+  if (kind !== undefined)
+    for (const [id, policy] of parsed.operations)
+      if (policy.accept !== undefined)
+        issues.push({
+          path: `${formatPath(["operations", id])}.accept`,
+          message: `is not used with api.${kind}: its protocol decides the Accept header`,
+        });
+  if (soap !== undefined) return [...issues, ...soapIssues(parsed, soap)];
   if (parsed.credentials?.type === WSS_USERNAME_CREDENTIALS)
     issues.push({
       path: "credentials.type",
