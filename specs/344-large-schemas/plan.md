@@ -47,7 +47,9 @@ Which clients follow `$ref` is in [the plan of #310](../310-recursive-schemas/pl
 
 - `src/openapi/refs.ts`: `inlineSchema` tries as before, then with each type once, then simplifies.
 - `src/openapi/simplify.ts`: finds the most levels that fit, by bisection. A definition belongs to the least
-  deep place that uses it; a reference to one that is written anyway stays.
+  deep place that uses it. A reference always stays, and the definition is simplified in its place, so a
+  schema with more levels is never smaller; a property test checks that. A type that only refers to another
+  one is passed over when every type is written once.
 
 ## Constitution check
 

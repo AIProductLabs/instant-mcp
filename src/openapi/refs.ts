@@ -455,6 +455,33 @@ function writeSchema(
     }
   };
 
+  const ends = new Map<string, { ref: string; resolved: Json }>();
+  /**
+   * What a reference leads to. When every type is written once, one that only
+   * refers to another one is passed over, however many there are in a row.
+   */
+  const targetOf = (ref: string): { ref: string; resolved: Json } => {
+    const passed: string[] = [];
+    let end = ends.get(ref);
+    for (let at = ref; end === undefined;) {
+      const resolved = resolvePointer(root, at);
+      passed.push(at);
+      const next = isObject(resolved) ? resolved["$ref"] : undefined;
+      if (
+        once &&
+        isObject(resolved) &&
+        typeof next === "string" &&
+        (openapi30 || Object.keys(resolved).length === 1) &&
+        !graph.isEndless(resolved)
+      ) {
+        end = ends.get(next);
+        at = next;
+      } else end = { ref: at, resolved };
+    }
+    for (const at of passed) ends.set(at, end);
+    return end;
+  };
+
   /** Deep copy of plain JSON data (enum, default, example, ...). */
   const copyData = (value: Json, depth: number): Json => {
     charge(depth);
@@ -491,8 +518,7 @@ function writeSchema(
     }
 
     if (typeof value["$ref"] === "string") {
-      const ref = value["$ref"];
-      const resolved = resolvePointer(root, ref);
+      const { ref, resolved } = targetOf(value["$ref"]);
       let target: JsonSchema;
       if (isObject(resolved) && graph.isEndless(resolved)) {
         throw new UnsupportedConstructError(

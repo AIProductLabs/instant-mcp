@@ -83,6 +83,22 @@ describe("a schema that repeats its types", () => {
     expect(accepts({ p3: { other: "a" } })).toBe(false);
   });
 
+  it("does not require a readOnly property behind many aliases", () => {
+    const aliases: JsonObject = {
+      A0: { type: "string", readOnly: true, description: "x".repeat(80) },
+    };
+    for (let i = 1; i <= 35; i++) aliases[`A${i}`] = ref(`A${i - 1}`);
+    const body = object(
+      { id: ref("A35"), ...fields(20, () => ref("Leaf")) },
+      { required: ["id"] },
+    );
+    for (const limit of [undefined, 250]) {
+      const { input, accepts } = load(body, { ...schemas, ...aliases }, limit);
+      expect(input?.["$defs"] !== undefined).toBe(limit !== undefined);
+      expect(accepts({ p0: { p0: "a" } })).toBe(true);
+    }
+  });
+
   it("stays inlined when it fits", () => {
     const { input } = load(wide, schemas);
     expect(JSON.stringify(input)).not.toContain("$ref");
@@ -187,6 +203,42 @@ describe("a schema that is still too large", () => {
       300,
     );
     expect(input).toBeUndefined();
+  });
+
+  it("fits where simplified parts would be larger than references", () => {
+    const big = object({
+      deep: object(fields(60, () => ({ type: "string" }))),
+    });
+    for (const required of [["p0"], []]) {
+      const { warnings, input, accepts } = load(
+        object(
+          fields(40, () => ref("Big")),
+          { required },
+        ),
+        { Big: big },
+        110,
+      );
+      expect(warnings.map((w) => w.code)).toEqual(["schema-simplified"]);
+      expect(JSON.stringify(input)).toContain('"p39":{"$ref":"#/$defs/Big"}');
+      expect(accepts({ p0: { deep: { p0: 1 } } })).toBe(true);
+      expect(accepts({ p0: { deep: 1 } })).toBe(false);
+    }
+  });
+
+  it("names every place that uses a simplified type, and keeps its type", () => {
+    const { warnings, input } = load(
+      object({ a: ref("Alias"), b: ref("Alias") }),
+      {
+        Alias: ref("Alias2"),
+        Alias2: ref("Big"),
+        Big: object(fields(60, () => ({ type: "string" }))),
+      },
+      30,
+    );
+    expect(warnings[0]?.message).toMatch(/: "a", "b"$/);
+    expect(input?.["$defs"]).toEqual({
+      Big: { type: "object", description: expect.any(String) as string },
+    });
   });
 
   it("keeps a reference to a type that is written anyway", () => {

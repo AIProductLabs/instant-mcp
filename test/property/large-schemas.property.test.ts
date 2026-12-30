@@ -5,6 +5,7 @@ import { expect, it } from "vitest";
 import { ArgumentValidator } from "../../src/executor/index.js";
 import { normalizeOpenApiDocument } from "../../src/openapi/index.js";
 import type { Json } from "../../src/openapi/refs.js";
+import { cutAt, sizeOf } from "../../src/openapi/simplify.js";
 import { check, TIMEOUT_MS } from "./support.js";
 
 const COUNT = 6;
@@ -110,6 +111,44 @@ it(
             if (accepted) expect(now, said).toMatchObject({ ok: true });
             // Only simplifying lets more values through.
             else if (!simplified) expect(now.ok, said).toBe(false);
+          }
+        },
+      ),
+    );
+  },
+  TIMEOUT_MS,
+);
+
+it(
+  "a schema with more levels is never smaller, so the search finds the most that fit",
+  async () => {
+    // The same schemas, as they are after every type is written once.
+    const local = (value: Json): Json =>
+      JSON.parse(
+        JSON.stringify(value).replaceAll("#/components/schemas/", "#/$defs/"),
+      ) as Json;
+    await check(
+      fc.property(
+        fc.array(schema, { minLength: COUNT, maxLength: COUNT }),
+        fc.dictionary(name, schema),
+        (schemas, properties) => {
+          const definitions = Object.fromEntries(
+            schemas.map((s, i) => [
+              `S${i}`,
+              // None is only a reference then.
+              Object.hasOwn(s as object, "$ref")
+                ? { items: local(s) }
+                : local(s),
+            ]),
+          );
+          const root = { type: "object", properties: local(properties) };
+          let before = 0;
+          for (let limit = 1; limit <= 12; limit++) {
+            const cut = cutAt(root, definitions, limit, Infinity);
+            if (cut === undefined) return;
+            const size = sizeOf(cut.schema as Json);
+            expect(size, `level ${limit}`).toBeGreaterThanOrEqual(before);
+            before = size;
           }
         },
       ),
