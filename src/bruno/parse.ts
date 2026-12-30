@@ -3,13 +3,13 @@
 // are the same for both. The input is an OpenCollection tree: what Bruno
 // exports as one YAML file, or what folder.ts made of a folder.
 
-import { OpenApiLoadError, parseDocumentText } from "../openapi/index.js";
+import { OpenApiLoadError } from "../openapi/index.js";
 import { isObject, type Json, type JsonObject } from "../openapi/refs.js";
 import { DEFAULT_MAX_OPERATIONS } from "../openapi/types.js";
 import { decodedField, splitUrl } from "../postman/text.js";
 import { BrunoImportError } from "./error.js";
 import type { BrunoSource } from "./folder.js";
-import { plainVariables, treeValues } from "./values.js";
+import { plainVariables, treeValues, yamlTree } from "./values.js";
 
 const MAX_FOLDER_DEPTH = 64;
 /** Every request gets a copy of its folders' headers, so they are bounded. */
@@ -253,7 +253,7 @@ export function convertBruno({ root, values }: BrunoSource): JsonObject {
 export function parseBruno(source: string): JsonObject {
   let root: Json;
   try {
-    root = parseDocumentText(source.replace(/^\uFEFF/, ""), "yaml");
+    root = yamlTree(source.replace(/^\uFEFF/, ""));
   } catch (error) {
     if (!(error instanceof OpenApiLoadError)) throw error;
     // The parser's message quotes the file, so it is not repeated.

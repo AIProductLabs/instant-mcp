@@ -3,6 +3,7 @@
 // examples, certificates, variables and requests that are not imported are
 // there too, and a name or a description can quote any of them.
 
+import { OpenApiLoadError, parseDocumentText } from "../openapi/index.js";
 import { isObject, type Json, type JsonObject } from "../openapi/refs.js";
 import { isCredentialName } from "../postman/secrets.js";
 import type { BruBlock } from "./bru.js";
@@ -190,6 +191,33 @@ const scalar = (value: Json | undefined): string | undefined =>
   typeof value === "string" || typeof value === "number"
     ? String(value)
     : undefined;
+
+/**
+ * YAML text as a tree. An alias inside the node that it stands for makes a
+ * tree without an end, which nothing here could walk: that is a mistake too.
+ */
+export function yamlTree(source: string): Json {
+  const root = parseDocumentText(source, "yaml");
+  /** True while the walk is inside the node, false after it. */
+  const inside = new Map<object, boolean>();
+  const pending: { node: Json; leave?: true }[] = [{ node: root }];
+  for (let next = pending.pop(); next !== undefined; next = pending.pop()) {
+    const { node, leave } = next;
+    if (typeof node !== "object" || node === null) continue;
+    if (leave) {
+      inside.set(node, false);
+      continue;
+    }
+    const seen = inside.get(node);
+    if (seen === true)
+      throw new OpenApiLoadError("parse-error", "an alias refers to itself");
+    if (seen === false) continue;
+    inside.set(node, true);
+    pending.push({ node, leave: true });
+    for (const child of Object.values(node)) pending.push({ node: child });
+  }
+  return root;
+}
 
 /** The values of a file in YAML or JSON. Walks it without recursing. */
 export function treeValues(source: Json): JsonObject[] {

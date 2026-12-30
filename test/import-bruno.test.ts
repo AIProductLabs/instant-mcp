@@ -221,6 +221,25 @@ describe("the file", () => {
     expect(readdirSync(dir)).toEqual(["in.yml"]);
   });
 
+  const HEAD = "opencollection: 1.0.0\ninfo: {name: c}\n";
+  const ITEM =
+    '{info: {name: a, type: http}, http: {method: GET, url: "https://h.example/a"}}';
+  it.each([
+    ["a mapping", `items: [${ITEM}]\nconfig: &c {self: *c}\n`],
+    ["a list", `items: [${ITEM}]\nconfig: &c [[*c]]\n`],
+    ["its folders", `items: &i [${ITEM}, {items: *i}, {items: *i}]\n`],
+  ])("is refused when an alias refers to itself in %s", async (_, text) => {
+    save(HEAD + text);
+    const { report } = await convert("in.yml");
+    expect(report.errors).toMatchObject([{ code: "parse-error" }]);
+    expect(readdirSync(dir)).toEqual(["in.yml"]);
+  });
+
+  it("may use an alias more than once", async () => {
+    save(`${HEAD}x: &x {a: [1]}\ny: [*x, *x, {z: *x}]\nitems: [${ITEM}]\n`);
+    expect((await convert("in.yml")).report).toMatchObject({ operations: 1 });
+  });
+
   it("is refused when it is too large in some way", async () => {
     let deep: object = request("a", "h/a");
     for (let i = 0; i < 70; i++)
@@ -450,6 +469,54 @@ describe("the folder", () => {
     expect(small.report.errors).toMatchObject([{ code: "too-large" }]);
     expect((await convert("in")).report.operations).toBe(9);
   });
+
+  it("may have an alias that refers to itself in one of its files", async () => {
+    const cycle = "x: &x {self: *x}\n";
+    const files = {
+      "opencollection.yml": "info: {name: a}\n",
+      "a.yml": stringify(
+        request("A", "h/a", {}, { docs: "Use huntersecret here." }),
+      ),
+      "b.yml": `${cycle}token: huntersecret\n`,
+      "environments/c.yml": cycle,
+    };
+    writeFiles(join(dir, "in"), files);
+    const { report, file } = await convert("in");
+    expect(report).toMatchObject({ operations: 1 });
+    expect(file).toContain("Use [removed] here.");
+    // Every request depends on this one.
+    writeFiles(join(dir, "in"), { "opencollection.yml": cycle });
+    expect((await convert("in")).report.errors).toMatchObject([
+      { code: "parse-error" },
+    ]);
+  });
+
+  it.each(["environments", "mocks"])(
+    "is not read where it is ignored below %s",
+    async (folder) => {
+      const files = {
+        "a.bru": get("h/a"),
+        [`${folder}/old/big.bru`]: `vars {\n  a: ${"x".repeat(3000)}\n}\n`,
+        [`${folder}/deep/${"d/".repeat(66)}a.bru`]: "",
+        [`${folder}/one.bru`]: `vars {\n  a: ${"x".repeat(3000)}\n}\n`,
+      };
+      const code = async (ignore: string[]) => {
+        bru({
+          ...files,
+          "bruno.json": JSON.stringify({ version: "1", name: "a", ignore }),
+        });
+        const { report } = await convert("in", "--max-document-bytes", "2000");
+        return report.errors[0]?.code ?? report.operations;
+      };
+      const [old, deep, one] = ["old", "deep/", "one.bru"].map(
+        (it) => `${folder}/${it}`,
+      ) as [string, string, string];
+      expect(await code([old, deep, one])).toBe(1);
+      expect(await code([deep, one])).toBe("too-large");
+      expect(await code([old, deep])).toBe("too-large");
+      expect(await code([old, one])).toBe("limit-exceeded");
+    },
+  );
 
   it("is refused when folders are nested too deeply", async () => {
     bru({ [`${"d/".repeat(66)}a.bru`]: get("h/a") });

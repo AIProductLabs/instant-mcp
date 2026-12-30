@@ -5,16 +5,18 @@
 
 import { lstat, readdir } from "node:fs/promises";
 import { join } from "node:path";
-import {
-  OpenApiLoadError,
-  parseDocumentText,
-  readBoundedBytes,
-} from "../openapi/index.js";
+import { OpenApiLoadError, readBoundedBytes } from "../openapi/index.js";
 import { isObject, type Json, type JsonObject } from "../openapi/refs.js";
 import { sanitizeLine } from "../openapi/sanitize.js";
 import { BruSyntaxError, parseBru, type BruBlock } from "./bru.js";
 import { BrunoImportError } from "./error.js";
-import { bruValues, dotenvValues, looseValues, treeValues } from "./values.js";
+import {
+  bruValues,
+  dotenvValues,
+  looseValues,
+  treeValues,
+  yamlTree,
+} from "./values.js";
 
 const MAX_ENTRIES = 20_000;
 const MAX_FOLDER_DEPTH = 64;
@@ -118,7 +120,7 @@ const NAMES = {
 } as const;
 
 const yaml = (text: string): JsonObject => {
-  const root = parseDocumentText(text, "yaml");
+  const root = yamlTree(text);
   if (!isObject(root)) throw new BruSyntaxError();
   return root;
 };
@@ -169,6 +171,7 @@ class FolderReader {
     return new TextDecoder().decode(bytes);
   }
 
+  /** What is in a folder, without what the collection ignores. */
   private async list(path: string) {
     let found;
     try {
@@ -178,6 +181,12 @@ class FolderReader {
     } catch {
       throw unreadable(path);
     }
+    found = found.filter(({ name }) => {
+      const inside = path === "" ? name : `${path}/${name}`;
+      return !this.ignored.some(
+        (it) => inside === it || inside.startsWith(`${it}/`),
+      );
+    });
     this.entries += found.length;
     if (this.entries > MAX_ENTRIES)
       throw new BrunoImportError(
@@ -245,10 +254,6 @@ class FolderReader {
     for (const entry of await this.list(path)) {
       const { name } = entry;
       const inside = path === "" ? name : `${path}/${name}`;
-      if (
-        this.ignored.some((it) => inside === it || inside.startsWith(`${it}/`))
-      )
-        continue;
       if (entry.isDirectory()) {
         if (/^(?:\.git|node_modules)$/.test(name)) continue;
         if (path === "" && /^(?:environments|mocks)$/.test(name)) {
