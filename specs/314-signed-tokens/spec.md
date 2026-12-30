@@ -4,8 +4,8 @@
 
 **Created**: 2026-12-29
 
-**Status**: Proposed. This document and [plan.md](plan.md) are the first of four pull requests for #314.
-Building starts after they are accepted. No runtime code changes with them.
+**Status**: Accepted on 2026-12-29 (pull request #355) with the recommendations as they were. Being built in the
+steps of [plan.md](plan.md).
 
 **Input**: "Client credentials with a secret are supported. Some APIs want a token signed with a private key
 instead: Google service accounts and Salesforce's server-to-server flow are examples. Others accept a signed
@@ -215,7 +215,7 @@ a token without it. `jwt.type` sets another value.
 
 | What | What is said |
 | --- | --- |
-| The key is missing, unreadable, or refused | Startup stops. During a call: `the upstream credential is not available (the private key in <place> <reason>)` |
+| The key is missing, unreadable, or refused | Startup stops. During a call: `the upstream credential is not available (<place> <reason>)`. For a file the place is `the file named by credentials.jwt.key.file`, since an agent need not see the path; at startup the path is named. |
 | The token endpoint refuses | As today the status, and **the error code when it is one of RFC 6749's six**: `the token endpoint answered 400 (invalid_grant)` |
 | `invalid_grant` or `invalid_client`, with a signed token | Also: `check the audience, the issuer, the key and this machine's clock` |
 

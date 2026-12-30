@@ -15,6 +15,7 @@ import {
   LOGIN_CREDENTIALS,
   OAUTH_CLIENT_CREDENTIALS,
   PERSON_CREDENTIALS,
+  SIGNED_JWT,
   TOGETHER_CREDENTIALS,
   UPSTREAM_AUTH,
   SERVER_TRANSPORTS,
@@ -174,6 +175,13 @@ import {
 } from "./serve-env.js";
 import { CONFIG_FILE_NAME, URL_SCHEME } from "./init.js";
 import { DEFAULT_SERVER_TOKEN_ENV } from "./connect.js";
+import {
+  checkSigningKey,
+  signingKeyFields,
+  signingKeyLine,
+  trySigning,
+  type CheckedKey,
+} from "./signing-key.js";
 import { modeCosts, summaryJson, summaryLines } from "./summary.js";
 import {
   credentialInUrlWarning,
@@ -2334,6 +2342,9 @@ async function runCommand(
       env,
     });
 
+  if (loaded.signingKey?.exposed !== undefined)
+    io.stderr(`instant-mcp serve: warning: ${loaded.signingKey.exposed}\n`);
+
   // The store is opened last before the server starts, and released when
   // it stops, however it stops.
   const settings = loaded.config.server;
@@ -2581,6 +2592,8 @@ function parsePort(text: string): number | undefined {
 interface Loaded {
   readonly config: RuntimeConfig;
   readonly runtime: Runtime;
+  /** Only when the configuration signs tokens. */
+  readonly signingKey?: CheckedKey;
 }
 
 /** Load config, the API description, and the catalog; report failures on stderr. */
@@ -2671,6 +2684,12 @@ async function load(
       }
       if (issues.length > 0) throw new ConfigError(config.source, issues);
     }
+    // So is a private key, wherever it is.
+    const signingKey = await checkSigningKey(
+      config,
+      deps.env ?? process.env,
+      keychain,
+    );
     // Credentials resolve from the same environment the configuration was
     // checked against, so an injected env is never mixed with process.env.
     // The library refuses the one type that needs the store `serve` opens.
@@ -2697,7 +2716,11 @@ async function load(
         `instant-mcp ${command}: warning: ${warning.message}${where}\n`,
       );
     }
-    return { config, runtime };
+    return {
+      config,
+      runtime,
+      ...(signingKey !== undefined && { signingKey }),
+    };
   } catch (error) {
     if (error instanceof ConfigError || error instanceof CatalogError) {
       io.stderr(`instant-mcp ${command}: ${error.message}\n`);
@@ -2733,7 +2756,7 @@ async function load(
  * `oauth2-refresh-token` the sign-in is renewed, and the result stored.
  */
 async function checkCredentials(
-  config: RuntimeConfig,
+  { config, signingKey }: Loaded,
   env: Readonly<Record<string, string | undefined>>,
   notify: (line: string) => void,
   keychain: Keychain | undefined,
@@ -2775,6 +2798,13 @@ async function checkCredentials(
       fields: { type: ref.type, checked: true },
     };
   }
+  if (ref.type === SIGNED_JWT) {
+    if (signingKey !== undefined) await trySigning(signingKey);
+    return {
+      line: "Credentials: a token was signed, and not sent. Whether the API accepts it shows when a tool is called",
+      fields: { type: ref.type, checked: false },
+    };
+  }
   if (ref.type === BASIC_CREDENTIALS || ref.type === WSS_USERNAME_CREDENTIALS)
     return {
       line: "Credentials: the username and the password are there. They are sent as they are, so there is nothing more to check without calling the API",
@@ -2811,7 +2841,7 @@ async function checkCredentials(
 }
 
 async function validate(
-  { config, runtime }: Loaded,
+  loaded: Loaded,
   io: CliIo,
   maxToolTokens: number,
   json: boolean,
@@ -2821,6 +2851,7 @@ async function validate(
     readonly keychain: Keychain | undefined;
   },
 ): Promise<number> {
+  const { config, runtime, signingKey } = loaded;
   const size = toolListSize(runtime.tools);
   const modes = modeCosts(runtime.catalog, runtime.exposure, config.tools);
   const summary = {
@@ -2844,10 +2875,12 @@ async function validate(
   const out = new CommandOutput("validate", io, json);
   out.set(summaryJson(summary, maxToolTokens));
   out.warnLoad(runtime.description);
+  if (signingKey !== undefined)
+    out.set({ signingKey: signingKeyFields(signingKey) });
   let credentialLine: string | undefined;
   if (credentials.check) {
     const checked = await checkCredentials(
-      config,
+      loaded,
       credentials.env,
       (line) => io.stderr(`instant-mcp validate: ${line}\n`),
       credentials.keychain,
@@ -2859,6 +2892,7 @@ async function validate(
   }
   out.text([
     ...summaryLines(summary),
+    ...(signingKey === undefined ? [] : [signingKeyLine(signingKey)]),
     ...(credentialLine === undefined ? [] : [credentialLine]),
   ]);
   const warning = toolListWarning(size, maxToolTokens, "--max-tool-tokens");
@@ -2888,6 +2922,10 @@ async function validate(
   for (const { code, message } of describedCallWarnings(config)) {
     out.warn({ code, message });
     io.stderr(`instant-mcp validate: warning: ${message}\n`);
+  }
+  if (signingKey?.exposed !== undefined) {
+    out.warn({ code: "key-file-exposed", message: signingKey.exposed });
+    io.stderr(`instant-mcp validate: warning: ${signingKey.exposed}\n`);
   }
   const inUrl = credentialInUrlWarning(config);
   if (inUrl !== undefined) {

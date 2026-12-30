@@ -10,15 +10,15 @@ Each phase after the first is one pull request. Phases 2 to 4 start after the sp
 - [x] T002 Six providers' documentation, RFC 7523 and RFC 10070 read
 - [x] T003 A prototype: key forms, errors, an independent server, two real endpoints (not merged)
 - [x] T004 spec.md, plan.md and the entry in `docs/roadmap.md`
-- [ ] T005 Review, and the eight decisions in "Decisions for the reviewer"
+- [x] T005 Review, and the eight decisions in "Decisions for the reviewer"
 
 ## Phase 2: The key, and a token sent directly
 
-- [ ] T006 The key from its text: every form, every refusal, and no part of it in a message
-- [ ] T007 The schema, the loader's rules, the JSON Schema, `docs/configuration.md`
-- [ ] T008 The signer: the claims, the times, a key that is replaced
-- [ ] T009 The provider for `signed-jwt`: use again, renewal, a `401`, redaction
-- [ ] T010 `validate` and `serve`: the line about the key, `key-file-exposed`, the refusals in "The commands"
+- [x] T006 The key from its text: every form, every refusal, and no part of it in a message
+- [x] T007 The schema, the loader's rules, the JSON Schema, `docs/configuration.md`
+- [x] T008 The signer: the claims, the times, a key that is replaced
+- [x] T009 The provider for `signed-jwt`: use again, renewal, a `401`, redaction
+- [x] T010 `validate` and `serve`: the line about the key, `key-file-exposed`, the refusals in "The commands"
 
 ## Phase 3: The token endpoint
 

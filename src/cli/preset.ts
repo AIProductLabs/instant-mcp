@@ -25,6 +25,7 @@ import {
   LOGIN_CREDENTIALS,
   OAUTH_CLIENT_CREDENTIALS,
   PERSON_CREDENTIALS,
+  SIGNED_JWT,
   COOKIE_CREDENTIALS,
   QUERY_CREDENTIALS,
   TOGETHER_CREDENTIALS,
@@ -145,6 +146,7 @@ function credentialFields(
     ref.type === ACCOUNT_CREDENTIALS ||
     ref.type === PERSON_CREDENTIALS ||
     ref.type === LOGIN_CREDENTIALS ||
+    ref.type === SIGNED_JWT ||
     ref.type === BASIC_CREDENTIALS ||
     ref.type === DIGEST_CREDENTIALS ||
     ref.type === WSS_USERNAME_CREDENTIALS
@@ -187,6 +189,8 @@ function describeCredentials(ref: CredentialsRef | undefined): string {
     }`;
   if (ref.type === PERSON_CREDENTIALS)
     return "Credentials: the token of each person who signs in (server.auth.type: upstream)";
+  if (ref.type === SIGNED_JWT)
+    return "Credentials: a token signed with your private key (credentials.jwt.key says where the key is)";
   if (
     ref.type === BASIC_CREDENTIALS ||
     ref.type === DIGEST_CREDENTIALS ||

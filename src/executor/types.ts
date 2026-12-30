@@ -232,6 +232,14 @@ export type CredentialUnavailable =
       readonly place?: "cookie" | "digest" | "envelope" | "header";
     }
   | {
+      /** The private key a token is signed with cannot be used. */
+      readonly unavailable: "key-unusable";
+      /** Where the key is, for a message. Not a path. */
+      readonly where: string;
+      /** Fixed text that completes a sentence about `where`. */
+      readonly problem: string;
+    }
+  | {
       /** The credential could not be obtained for this request. */
       readonly unavailable: "not-obtained";
     }
