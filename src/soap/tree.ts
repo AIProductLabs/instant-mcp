@@ -64,17 +64,23 @@ export function resolveQName(node: XmlNode, value: string): QName | undefined {
 
 /**
  * The text of an element, such as an XPath, with the namespace in place of
- * each prefix, so that it is the same for every way to write its names.
+ * each prefix, so that it is the same for every way to write its names. What
+ * stands in quotes is a value, and is kept as it is.
  */
 export const textIn = (node: XmlNode): string =>
   node.text
     .trim()
-    .replace(/\s+/g, " ")
     // Each word is taken whole, so a long one is read once.
     .replace(
-      /([\p{L}\p{N}_.-]+)(:(?=[\p{L}_*]))?/gu,
-      (written: string, prefix: string, colon: string | undefined) => {
-        const ns = colon && lookup(node.scope, prefix);
+      /"[^"]*"|'[^']*'|\s+|([\p{L}\p{N}_.-]+)(:(?=[\p{L}_*]))?/gu,
+      (
+        written: string,
+        prefix: string | undefined,
+        colon: string | undefined,
+      ) => {
+        if (/^\s/.test(written)) return " ";
+        if (prefix === undefined || colon === undefined) return written;
+        const ns = lookup(node.scope, prefix);
         return ns === undefined ? written : `{${ns}}`;
       },
     );

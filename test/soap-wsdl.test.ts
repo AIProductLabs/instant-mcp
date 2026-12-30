@@ -841,6 +841,27 @@ describe("what changed", () => {
       ),
     ])
       expect(change(signs, same).policies).toBeNull();
+    // In quotes, each space and each prefix is part of a value.
+    const both = 'xmlns:m="urn:m" xmlns:n="urn:m"';
+    const having = (literal: string) =>
+      signed(`//m:Order[@id=${literal}]`, both);
+    for (const [x, y] of [
+      ["'a  b'", "'a b'"],
+      ["'m:x'", "'n:x'"],
+      ['"m:x"', '"n:x"'],
+      [`"it's  m:x"`, `"it's  n:x"`],
+    ] as const)
+      expect(change(having(x), having(y)).policies, x).not.toBeNull();
+    // Outside them nothing changed, also after a quote that does not end.
+    expect(
+      change(
+        having("'a  b']  /m:Id[.='c'"),
+        signed("//n:Order[@id='a  b'] /n:Id[.='c']", both),
+      ).policies,
+    ).toBeNull();
+    expect(
+      change(signed("it's m:x", both), signed("it's  n:x", both)).policies,
+    ).toBeNull();
     // A long word is read once, not once from each of its letters.
     const started = performance.now();
     expect(
