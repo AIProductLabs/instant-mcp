@@ -5,6 +5,7 @@ import {
   COOKIE_CREDENTIALS,
   cookieValueProblem,
   DEFAULT_TIMEOUT_MS,
+  LOGIN_CREDENTIALS,
   OAUTH_CLIENT_CREDENTIALS,
   PERSON_CREDENTIALS,
   QUERY_CREDENTIALS,
@@ -28,6 +29,7 @@ import { PairCredentialProvider } from "./pair-credentials.js";
 import { PAIR_PART } from "./username-password.js";
 import { OAuthClientCredentialsProvider } from "./client-credentials.js";
 import { sameCredential } from "./credential.js";
+import { LoginProvider } from "./login.js";
 import { SignedJwtProvider } from "./signed-token.js";
 import { TogetherCredentialProvider } from "./together-credentials.js";
 import type {
@@ -248,7 +250,12 @@ export interface CredentialProviderOptions {
    * rule of an upstream request. Default: 30 seconds, no private address.
    */
   readonly http?: Pick<HttpSettings, "timeoutMs" | "allowPrivateNetwork">;
-  /** Sends token requests. Default: a client honoring `http.allowPrivateNetwork`. */
+  /** The `api` section, which `credentials.type: login` needs. */
+  readonly api?: {
+    readonly baseUrl?: string | undefined;
+    readonly headers?: Readonly<Record<string, string>> | undefined;
+  };
+  /** Sends token requests and logins. Default: a client honoring `http.allowPrivateNetwork`. */
   readonly httpClient?: HttpClient;
 }
 
@@ -277,20 +284,31 @@ export function credentialProviderFor(
   // reaching the API without one.
   if (ref.type === PERSON_CREDENTIALS || ref.type === ACCOUNT_CREDENTIALS)
     return NO_STORED_CREDENTIAL;
+  const requests = {
+    http: options.http ?? {
+      timeoutMs: DEFAULT_TIMEOUT_MS,
+      allowPrivateNetwork: false,
+    },
+    ...(options.httpClient !== undefined && {
+      httpClient: options.httpClient,
+    }),
+  };
   if (ref.type === OAUTH_CLIENT_CREDENTIALS)
-    return new OAuthClientCredentialsProvider(ref, env, {
-      http: options.http ?? {
-        timeoutMs: DEFAULT_TIMEOUT_MS,
-        allowPrivateNetwork: false,
-      },
-      ...(options.httpClient !== undefined && {
-        httpClient: options.httpClient,
-      }),
-    });
+    return new OAuthClientCredentialsProvider(ref, env, requests);
   if (ref.type === SIGNED_JWT)
     return new SignedJwtProvider(ref.jwt, env, keychain);
   const partProviderFor = (source: CredentialSource) =>
     valueProviderFor({ type: "header", header: PAIR_PART, ...source });
+  if (ref.type === LOGIN_CREDENTIALS) {
+    const { baseUrl, headers } = options.api ?? {};
+    // Whoever makes the provider without the API's address has no login.
+    if (baseUrl === undefined) return NO_STORED_CREDENTIAL;
+    return new LoginProvider(ref, partProviderFor, {
+      ...requests,
+      baseUrl,
+      ...(headers !== undefined && { headers }),
+    });
+  }
   if (ref.type === BASIC_CREDENTIALS || ref.type === WSS_USERNAME_CREDENTIALS)
     return new PairCredentialProvider(ref, partProviderFor);
   if (ref.type === DIGEST_CREDENTIALS)

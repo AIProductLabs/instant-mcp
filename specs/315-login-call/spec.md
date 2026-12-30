@@ -4,8 +4,7 @@
 
 **Created**: 2026-12-30
 
-**Status**: Proposed. This document and [plan.md](plan.md) are the first of three pull requests for #315.
-Building starts after they are accepted. No runtime code changes with them.
+**Status**: Accepted. The login is built; logout and the guide are the third pull request for #315.
 
 **Input**: "Some APIs, often older or self-hosted, have no standard sign-in. A call to `/login` with a username
 and password returns a token or a session cookie that every later call must carry."

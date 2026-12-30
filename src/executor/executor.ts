@@ -1,3 +1,4 @@
+import { isLogin, type LoginAddress } from "../described/login.js";
 import type { HttpSettings, ResponseOptions } from "../config/index.js";
 import type { NormalizedOperation } from "../openapi/index.js";
 import { readVersion } from "../cli/version.js";
@@ -53,6 +54,8 @@ export interface ApiExecutorOptions {
   readonly credentialParameters?: readonly string[];
   /** The cookies credentials are sent as, under the same rule. */
   readonly credentialCookies?: readonly string[];
+  /** The login of `credentials.type: login`: never sent as a call. */
+  readonly login?: LoginAddress;
   /**
    * The `response` section of each operation that has one, by operationId.
    * It shapes that operation's successful JSON results, and its XML ones
@@ -195,6 +198,18 @@ export class ApiExecutor {
       throw error;
     }
 
+    // An operation with a variable in its path can become the login, whose
+    // answer has a token.
+    const { login } = this.options;
+    if (
+      login !== undefined &&
+      isLogin(login, operation.method, new URL(prepared.url))
+    )
+      return reject(
+        "request-rejected",
+        "this is the login that the server makes itself, which is not a tool",
+      );
+
     const files = this.files.get(operation.operationId);
     const stream = this.streams.get(operation.operationId);
     const accept =
@@ -253,6 +268,12 @@ export class ApiExecutor {
         const toGet =
           (status === 303 && method !== "GET" && method !== "HEAD") ||
           ((status === 301 || status === 302) && method === "POST");
+        // The method it is sent with decides whether it is the login.
+        if (login !== undefined && isLogin(login, toGet ? "GET" : method, next))
+          return {
+            refuse:
+              "the upstream redirected to the login that the server makes itself, which is not a tool",
+          };
         return toGet
           ? { method: "GET", dropBody: true }
           : { method, dropBody: false };

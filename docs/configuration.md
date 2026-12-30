@@ -137,7 +137,7 @@ store:
 | `operations.<id>.request.inputs.<id>.items` | no | With `type: array`: the JSON Schema of each entry. |
 | `operations.<id>.request.inputs.<id>.schema` | in place of `type` | A whole JSON Schema, in place of `type` and the limits above. `$ref` is refused. |
 | `credentials` | no | One credential, with the fields below, or a list of 2 to 8 that are all sent with every request. In a list each has `type: bearer`, `header`, `query`, `cookie` or `soap-header` and its own `env` or `keychain`. See [Several credentials together](#several-credentials-together). |
-| `credentials.type`         | no       | `bearer` (sends `Authorization: Bearer <value>`), `header` (sends the value in `credentials.header`), `query` (sends the value in the URL, as the query parameter `credentials.parameter`, where it can end up in logs; see [A key in the query](#a-key-in-the-query)), `cookie` (sends the value as the cookie `credentials.cookie`; see [A secret in a cookie](#a-secret-in-a-cookie)), `soap-header` (with `api.soap`: sends the value in the SOAP header `credentials.element`; see [SOAP headers of a service's own](#soap-headers-of-a-services-own)), `basic` (sends a username and a password as `Authorization: Basic`; see [Username and password](#username-and-password)), `digest` (answers an HTTP Digest challenge with a username and a password; see [HTTP Digest](#http-digest)), `wss-username` (with `api.soap`: sends them in the SOAP envelope; see [A WS-Security username token](#a-ws-security-username-token)), `oauth2-client-credentials` (obtains a short-lived access token from `credentials.tokenUrl` and sends it as a bearer token; see [OAuth client credentials](#oauth-client-credentials)), `oauth2-refresh-token` (renews one account's sign-in and sends its access token as a bearer token; see [One account's refresh token](#one-accounts-refresh-token)), `signed-jwt` (signs a token with your private key and sends it as a bearer token; see [A signed token](#a-signed-token)), or `person` (the token of the person who signed in, with `server.auth.type: upstream` only, and with no other field; see [Per-person sign-in](#per-person-sign-in)). |
+| `credentials.type`         | no       | `bearer` (sends `Authorization: Bearer <value>`), `header` (sends the value in `credentials.header`), `query` (sends the value in the URL, as the query parameter `credentials.parameter`, where it can end up in logs; see [A key in the query](#a-key-in-the-query)), `cookie` (sends the value as the cookie `credentials.cookie`; see [A secret in a cookie](#a-secret-in-a-cookie)), `soap-header` (with `api.soap`: sends the value in the SOAP header `credentials.element`; see [SOAP headers of a service's own](#soap-headers-of-a-services-own)), `basic` (sends a username and a password as `Authorization: Basic`; see [Username and password](#username-and-password)), `digest` (answers an HTTP Digest challenge with a username and a password; see [HTTP Digest](#http-digest)), `login` (signs in with the API's own login call and sends the token or cookie it gives; see [A login call of the API's own](#a-login-call-of-the-apis-own)), `wss-username` (with `api.soap`: sends them in the SOAP envelope; see [A WS-Security username token](#a-ws-security-username-token)), `oauth2-client-credentials` (obtains a short-lived access token from `credentials.tokenUrl` and sends it as a bearer token; see [OAuth client credentials](#oauth-client-credentials)), `oauth2-refresh-token` (renews one account's sign-in and sends its access token as a bearer token; see [One account's refresh token](#one-accounts-refresh-token)), `signed-jwt` (signs a token with your private key and sends it as a bearer token; see [A signed token](#a-signed-token)), or `person` (the token of the person who signed in, with `server.auth.type: upstream` only, and with no other field; see [Per-person sign-in](#per-person-sign-in)). |
 | `credentials.env`          | with `type: bearer`, `header`, `query`, `cookie`, `soap-header`, `basic`, `digest` or `wss-username`, unless `keychain` (or, for `basic`, `emptyPassword`) is given | Name of the environment variable holding the secret; for `basic`, `digest` and `wss-username`, the password. The variable must be set and non-empty when the configuration loads. Its value is read again when a request is made and never stored in the loaded configuration. |
 | `credentials.keychain`     | in place of `env` | Name of an entry in the operating system's keychain, as `<service>/<account>`, for example `instant-mcp/github`. `instant-mcp secret set` stores it. For a server on your own machine; see [The operating system's keychain](#the-operating-systems-keychain). Exactly one of `env` and `keychain` is given. Not with `type: oauth2-client-credentials`. |
 | `credentials.parameter`    | with `type: query` | Name of the query parameter the secret is sent in, for example `api_key`: 1 to 128 letters, digits or `_ . ~ $ : @ [ ] -`, without `?` or `=`. |
@@ -149,6 +149,25 @@ store:
 | `credentials.emptyPassword` | in place of `env` or `keychain` | With `type: basic`: `true` for an API that takes its key as the username and no password. No other value is accepted, and `username` is refused beside it: the key is a secret. |
 | `credentials.passwordType` | with `type: wss-username` | How the token carries the password, as the service asks for it: `text`, which needs an `https` address in `api.soap.url`, or `digest`. There is no default. |
 | `credentials.allowMd5` | no | With `type: digest`: `true` accepts a server that offers MD5 only. No other value is accepted. Default: such a server gets no answer. See [HTTP Digest](#http-digest). |
+| `credentials.request.path` | with `type: login`, or `url` | The path of the login under `api.baseUrl`, starting with `/`, without a query. No `{name}`: an address ends up in logs. |
+| `credentials.request.url` | in place of `path` | The whole address, for a login on another host. Plain `http` is accepted only with `http.allowPrivateNetwork: true`. |
+| `credentials.request.method` | no | `POST`, `PUT` or `GET`. Default: `POST`. |
+| `credentials.request.query` | no | Query parameters of the login. |
+| `credentials.request.query.<id>` | no | Fixed text. A secret is refused here. |
+| `credentials.request.headers` | no | Headers of the login, by name. |
+| `credentials.request.headers.<id>` | no | A value under `credentials.secrets`, as `"{name}"`, or fixed text. `Authorization` only as `"{name}"`. |
+| `credentials.request.basic.username` | with `basic` | For a login that takes HTTP Basic: `"{name}"`, or fixed text. |
+| `credentials.request.basic.password` | with `basic` | `"{name}"`. |
+| `credentials.request.body.json` | no | A JSON body, in which the string `"{name}"` is replaced by that secret, as one value. Not with `GET`. |
+| `credentials.request.body.form` | in place of `json` | A form body (`application/x-www-form-urlencoded`), by field name. |
+| `credentials.request.body.form.<id>` | no | `"{name}"`, or fixed text. |
+| `credentials.secrets` | with `type: login` | The values the login is given, by a name of your own: 1 to 8. Each must be used in `credentials.request`. |
+| `credentials.secrets.<id>.env` | one of the two | Name of the environment variable holding the value. |
+| `credentials.secrets.<id>.keychain` | one of the two | Name of an entry in the operating system's keychain, as `<service>/<account>`. |
+| `credentials.tokens` | with `type: login` | What the login gives: a list of 1 to 4, each with `from` and, if the default does not fit, `to`. Every one must be in the answer. See [A login call of the API's own](#a-login-call-of-the-apis-own). |
+| `credentials.lifetimeSeconds` | no | With `type: login`: how long a token is used, from 60 seconds to 30 days. Default: what `credentials.expiresIn` or the cookie says, or until the API refuses it. |
+| `credentials.expiresIn` | no | With `type: login`: the path of a number of seconds in the JSON answer, such as `session.validity`. |
+| `credentials.refusedStatus` | no | With `type: login`: the statuses that say that a call is not signed in, of `401`, `403`, `419` and `440`. Default: `[401]`. |
 | `credentials.tokenUrl`     | with `type: oauth2-client-credentials` | The authorization server's token endpoint: an absolute `https` URL without user info or a fragment. Plain `http` is accepted only with `http.allowPrivateNetwork: true`, and a private, loopback or link-local address is refused without it. The client secret is sent there and nowhere else. |
 | `credentials.clientIdEnv`  | with `type: oauth2-client-credentials` | Name of the environment variable holding the client id. Must be set and non-empty when the configuration loads. |
 | `credentials.clientSecretEnv` | with `type: oauth2-client-credentials` | Name of the environment variable holding the client secret. Must be set and non-empty when the configuration loads. The secret itself never goes in the file. |
@@ -381,9 +400,41 @@ credentials:
 - **What the agent can do with it.** Nothing. A cookie parameter of the same name in the description is not offered, also when it is required. Names count as the same when a server could read them as the same, as for [a key in the query](#a-key-in-the-query).
 - **What is refused.** A value with a space, `;`, or a character outside printable ASCII, which would end the cookie or start another one: at startup, and again when a request is made, since the value is read again then.
 - **What is never shown.** A result that repeats the value, as it is or percent-decoded, has `[REDACTED]` in its place.
-- **Cookies that the API sets are not kept.** A `Set-Cookie` in an answer is ignored. When a session ends, or the API replaces its cookie, set the variable or the keychain entry again.
+- **Cookies that the API sets are not kept.** A `Set-Cookie` in an answer is ignored. When a session ends, or the API replaces its cookie, set the variable or the keychain entry again. To get the cookie from a login, use [`type: login`](#a-login-call-of-the-apis-own).
 - **From a description.** `init` and `serve --api` propose this type only when the operations take nothing else: a cookie is most often the session of a person's browser, which ends.
 - **Not with** `api.mcp`, `api.graphql` or `api.soap`.
+
+### A login call of the API's own
+
+For an API that has no key and no standard sign-in, but a login call that takes a username and a password and answers with a token or sets a cookie. If the API can give you a key, use that instead: it can be limited and revoked, and there is no session to keep.
+
+```yaml
+credentials:
+  type: login
+  request:
+    path: /api/login # under api.baseUrl; or url, for another host
+    body:
+      json: { username: "{user}", password: "{password}" } # or form
+  secrets:
+    user: { env: EXAMPLE_USER }
+    password: { env: EXAMPLE_PASSWORD } # or keychain
+  tokens:
+    - from: { json: data.token }
+      to: { header: X-Session-Token }
+```
+
+For a session cookie, `tokens` is `[{ from: { cookie: SID } }]`: the cookie is sent back under its own name.
+
+- **The login.** It is made when a tool is first called, and calls that arrive together share it. It is not a tool. An operation with its method and address is refused at startup, and a call whose path would make it that address, or that the API redirects there, is refused too. Fixed text in `request.query` is part of the address, so an API with one path for everything can be used when a query parameter names the operation. One that tells its calls apart by the body only, such as JSON-RPC, cannot.
+- **`request`.** `"{name}"` as a whole value is a secret from `secrets`; it is encoded for its place, so any character is safe in it. A secret is refused in the path, the address and its query, and a password written in the file is refused. `api.headers` are sent too when the login goes to the origin of `api.baseUrl`. A redirect is not followed.
+- **`tokens`.** `from` has one of `json` (the path of a text in the answer), `header`, `cookie`, or `body: true` (the whole answer is the token). `to` has one of `header`, with an optional `scheme` such as `Token`, `cookie`, or `query`. Without `to`, a cookie is sent as the same cookie, and anything else as `Authorization: Bearer`. A token in the query can end up in logs, and `validate` warns of it. Tokens go to `api.baseUrl` only, and are kept in memory only.
+- **How long a token is used.** `lifetimeSeconds`; without it the seconds at `expiresIn`; without that the `Max-Age` or `Expires` of a cookie in `tokens`; without any, until the API refuses it. A new login is made shortly before the end. State a lifetime when you know it: then a write does not meet an ended session.
+- **When the API refuses a call.** With a status in `refusedStatus` the token is replaced by a new login, and a read is sent once more. **A write is not sent again**: the agent gets the API's answer, and the next call uses the new token. Add `403` only for an API that answers it when there is no session, since most use it for a missing permission. Refusals cause at most one login a minute, and none while no call was ever accepted with the token.
+- **When the login is refused.** Any other `4xx`, a redirect, or a success without every token counts as refused, and it is **not tried again** until a secret's value changes or the server restarts: repeated logins lock accounts. After `408`, `425` or `429` the next login waits as long as `Retry-After` says, from 1 to 15 minutes. After a `5xx`, no answer, or an answer that is cut off or broken it waits 5 seconds, then twice as long each time, up to 5 minutes. Until then calls fail at once and nothing is sent to the API.
+- **What is never shown.** Every value under `secrets`, every token and the `Authorization` header made from `basic`. Of the login's answer only the status is ever shown.
+- **One account.** Every caller acts as the account that signs in. Give the agent one of its own, with few rights. Over HTTP `validate` warns of it.
+- **No logout yet.** A session is left to end by itself when the server stops. Some APIs allow only a few at a time.
+- **Not with** `api.mcp`, `api.graphql`, `api.soap`, a list of credentials, `serve --api`, `serve --manage` or a configuration from environment variables alone. `init` does not propose it: write the section yourself, then run `validate --check-credentials`.
 
 ### Several credentials together
 
@@ -399,7 +450,7 @@ credentials:
     env: EXAMPLE_APP_KEY
 ```
 
-- **What can be in it.** 2 to 8 entries of type `bearer`, `header`, `query`, `cookie` or `soap-header`, in any combination, also two query parameters or two cookies. Each has the fields and the rules it has alone, and its own `env` or `keychain`. `basic`, `wss-username`, `oauth2-client-credentials`, `oauth2-refresh-token` and `person` are used alone.
+- **What can be in it.** 2 to 8 entries of type `bearer`, `header`, `query`, `cookie` or `soap-header`, in any combination, also two query parameters or two cookies. Each has the fields and the rules it has alone, and its own `env` or `keychain`. `basic`, `wss-username`, `login`, `oauth2-client-credentials`, `oauth2-refresh-token` and `person` are used alone.
 - **What is sent.** All of them, with every request to `api.baseUrl`. When one has no value, nothing is sent and the error names it.
 - **What is refused at startup.** Two in the same place: the same header in any case, `bearer` beside a header named `Authorization`, or query parameters or cookies a server could read as the same name. Also a variable that is not set or a keychain entry that does not exist, named by its place in the list (`credentials[1].env`).
 - **What is never shown.** Each secret is redacted from results, errors and the log, and none goes to another origin after a redirect. [A key in the query](#a-key-in-the-query) can still end up in the logs of the API, and `validate` warns of each.
@@ -523,7 +574,7 @@ npx instant-mcp auth login --config instant-mcp.yaml
 
 ### `validate --check-credentials`
 
-`validate` makes no network request by default. With `--check-credentials` and credentials of type `oauth2-client-credentials`, it asks the token endpoint for a token, as the first tool call would, prints `Credentials: the token endpoint <url> gave an access token`, and exits 1 with the reason when none is given. The token is dropped and never printed, and the API itself is not called. With `oauth2-refresh-token` it renews the sign-in once and keeps the new tokens in the store, because dropping them could end the sign-in; it needs the store's key, and may run beside a server. With `signed-jwt` it signs a token and does not send it. For `bearer`, `header`, `query`, `basic`, `digest` and `wss-username` there is nothing to ask: the line says that the values are there.
+`validate` makes no network request by default. With `--check-credentials` and credentials of type `oauth2-client-credentials`, it asks the token endpoint for a token, as the first tool call would, prints `Credentials: the token endpoint <url> gave an access token`, and exits 1 with the reason when none is given. The token is dropped and never printed, and the API itself is not called. With `oauth2-refresh-token` it renews the sign-in once and keeps the new tokens in the store, because dropping them could end the sign-in; it needs the store's key, and may run beside a server. With `login` it signs in once, which counts as an attempt at the API, says whether every token was in the answer, and drops them; the session it opened is left to end by itself. With `signed-jwt` it signs a token and does not send it. For `bearer`, `header`, `query`, `basic`, `digest` and `wss-username` there is nothing to ask: the line says that the values are there.
 
 
 ### Editor support

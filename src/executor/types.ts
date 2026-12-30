@@ -25,6 +25,12 @@ export interface HttpResponse {
   readonly statusText: string;
   /** Lower-case header names; repeated headers joined with ", ". */
   readonly headers: Readonly<Record<string, string>>;
+  /**
+   * Each `Set-Cookie` header by itself. Joined, as in `headers`, they cannot
+   * be told apart: `Expires` has a comma of its own. Absent when there is
+   * none, or when the client does not keep them.
+   */
+  readonly setCookies?: readonly string[];
   readonly body: Uint8Array;
   readonly truncated: boolean;
   /**
@@ -218,18 +224,20 @@ export type CredentialUnavailable =
       readonly keychain: string;
     }
   | {
-      /** The variable's value is one HTTP Basic, HTTP Digest, a cookie or an envelope cannot carry. */
+      /** The variable's value is one HTTP Basic, HTTP Digest, a cookie, a header or an envelope cannot carry. */
       readonly unavailable: "env-invalid";
       readonly env: string;
       /** Absent for HTTP Basic. */
-      readonly place?: "cookie" | "digest" | "envelope" | "soap-header";
+      readonly place?:
+        "cookie" | "digest" | "envelope" | "header" | "soap-header";
     }
   | {
-      /** The keychain entry's value is one HTTP Basic, HTTP Digest, a cookie or an envelope cannot carry. */
+      /** The keychain entry's value is one HTTP Basic, HTTP Digest, a cookie, a header or an envelope cannot carry. */
       readonly unavailable: "keychain-invalid";
       readonly keychain: string;
       /** Absent for HTTP Basic. */
-      readonly place?: "cookie" | "digest" | "envelope" | "soap-header";
+      readonly place?:
+        "cookie" | "digest" | "envelope" | "header" | "soap-header";
     }
   | {
       /** The private key a token is signed with cannot be used. */
@@ -257,6 +265,11 @@ export type CredentialUnavailable =
       readonly problem: TokenEndpointProblem;
     }
   | {
+      /** The API's own login call gave no token. */
+      readonly unavailable: "login";
+      readonly problem: LoginProblem;
+    }
+  | {
       /** The server's answer is not one HTTP Digest can go on from. */
       readonly unavailable: "digest";
       readonly problem: DigestProblem;
@@ -275,6 +288,38 @@ export type DigestProblem =
   | { readonly kind: "unsupported" }
   /** It did not ask for a sign-in, and the request has a body still to send. */
   | { readonly kind: "not-asked"; readonly status: number };
+
+/**
+ * How a login failed (`credentials.type: login`), without anything the API
+ * sent but its status code. `env` and `keychain` name where the values it was
+ * given come from, and `what` is a name of the configuration.
+ */
+export type LoginProblem =
+  /** The API refused it, or answered with a redirect. */
+  | {
+      readonly kind: "refused";
+      readonly status: number;
+      readonly env: readonly string[];
+      readonly keychain: readonly string[];
+    }
+  /** It succeeded, and a token is not in the answer. */
+  | {
+      readonly kind: "no-token";
+      readonly status: number;
+      readonly what: string;
+      readonly env: readonly string[];
+      readonly keychain: readonly string[];
+    }
+  /** No login is made for some time. */
+  | {
+      readonly kind: "wait";
+      readonly status: number;
+      readonly seconds: number;
+    }
+  | { readonly kind: "unreachable"; readonly code: HttpClientErrorCode }
+  /** It succeeded, and its answer was cut off or is broken. */
+  | { readonly kind: "unreadable" }
+  | { readonly kind: "expired" };
 
 /**
  * How a token request failed, without anything the endpoint sent but its
@@ -306,13 +351,23 @@ export interface CredentialProvider {
     context: CredentialRequest,
   ): Promise<AppliedCredential | CredentialUnavailable>;
   /**
-   * Called after a 401 from the upstream, with the credential that was
+   * Called after a 401 from the upstream, or another of `refusedStatuses`, with the credential that was
    * refused. Returns true if `resolve` may now give a credential that
    * works, so that a retry may succeed: because this call replaced the
    * refused one, or because it had been replaced already. If it has not
    * answered when `signal` aborts, the call ends without a retry.
    */
   invalidate?(context: RefusedCredentialRequest): Promise<boolean>;
+  /**
+   * The statuses with which the upstream says that a credential is not, or no
+   * longer, good: `invalidate` is called after one. Default: `401` only.
+   */
+  readonly refusedStatuses?: ReadonlySet<number>;
+  /**
+   * Called with the credential of a request the upstream answered with any
+   * other status.
+   */
+  accepted?(applied: AppliedCredential): void;
   /**
    * Values to redact from the log line and the result of this request,
    * besides the values `resolve` returned.
