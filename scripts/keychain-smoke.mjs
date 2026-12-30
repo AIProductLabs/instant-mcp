@@ -239,11 +239,10 @@ async function signingKey(dir, api, seen) {
     "    issuer: smoke",
   ]);
   await callTool(config);
-  const [head, claims, signature] = (seen.at(-1) ?? "")
+  const [head, claims, signature = ""] = (seen.at(-1) ?? "")
     .replace("Bearer ", "")
     .split(".");
   if (
-    signature === undefined ||
     !verify(
       "sha256",
       Buffer.from(`${head}.${claims}`),
