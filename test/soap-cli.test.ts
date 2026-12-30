@@ -530,6 +530,39 @@ describe("refresh", () => {
     expect((await cli(["validate", "--config", config])).status).toBe(0);
   });
 
+  it("says what changed beside the input and the answer", async () => {
+    const server = await hrServer();
+    const { config } = await fromServer(
+      server,
+      "  GetEmployee: { access: read }",
+    );
+    const path = Object.keys(server.answers).find((p) => /wsdl/i.test(p)) ?? "";
+    const wsdl = String(server.answers[path]?.body);
+    const other = wsdl
+      .replace(
+        /(address\s+location=")[^"]*"/g,
+        '$1https://moved.example.com/hr"',
+      )
+      .replace(
+        /(<(?:\w+:)?binding [^>]*type=[^>]*>)/g,
+        '$1<wsaw:UsingAddressing xmlns:wsaw="http://www.w3.org/2006/05/addressing/wsdl"/>',
+      );
+    expect(other).not.toBe(wsdl);
+    server.answers[path] = { body: other };
+    expect(json((await refresh(config)).out)).toMatchObject({
+      changed: true,
+      operations: [],
+      addressChange: { new: "https://moved.example.com/hr" },
+      policiesChange: { old: [], new: ["WS-Addressing"] },
+      newSubstitutes: [],
+    });
+    const { out } = await cli(["refresh", "--config", config]);
+    expect(out).toContain("The address in the WSDL changed: ");
+    expect(out).toContain("Calls still go to ");
+    expect(out).toContain("not supported: nothing -> WS-Addressing");
+    expect(out).toContain("Listed operations affected: none");
+  });
+
   it("repairs a snapshot that is gone or changed", async () => {
     const server = await hrServer();
     const { config, snapshot } = await fromServer(server);

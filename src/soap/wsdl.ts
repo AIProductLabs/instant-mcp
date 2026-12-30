@@ -1,6 +1,7 @@
 // A WSDL 1.1 as the operations of one port (specs/271-soap-wsdl, "Reading a
 // WSDL"): document/literal over HTTP, SOAP 1.1 or 1.2. An operation that
 // cannot be called is kept with the rule that keeps it from being one.
+import { createHash } from "node:crypto";
 import { hasUnsafeNameChars, quote } from "../openapi/sanitize.js";
 import type { SoapInputSchema, SoapVersion } from "../openapi/types.js";
 import { WSDL_NS } from "./files.js";
@@ -46,6 +47,8 @@ export interface UsableSoapOperation {
   readonly notes: InputNotes;
   /** Headers the binding asks for, by name. None is sent. */
   readonly headers: readonly string[];
+  /** The same with their namespaces, in a fixed order. For `refresh`. */
+  readonly headerNames: readonly string[];
   /** What the request and the answer are, for `refresh`: a hash of each. */
   readonly inputShape: string;
   readonly answerShape: string;
@@ -73,6 +76,8 @@ export interface WsdlService {
   readonly unusable: readonly UnusableSoapOperation[];
   /** What a policy of the port asks for that is not supported. */
   readonly policies: readonly string[];
+  /** All its policies say, as a hash; empty without one. For `refresh`. */
+  readonly policyShape: string;
 }
 
 export function unusableMessage({ name, rule }: UnusableSoapOperation): string {
@@ -185,7 +190,10 @@ function choosePort(ports: readonly Port[], wanted: string | undefined): Port {
 }
 
 /** Policy assertions of the port that this server does not meet. */
-function policiesOf(definitions: readonly XmlNode[], port: readonly XmlNode[]) {
+function policiesOf(
+  definitions: readonly XmlNode[],
+  port: readonly XmlNode[],
+): Pick<WsdlService, "policies" | "policyShape"> {
   const byId = new Map<string, XmlNode>();
   for (const root of definitions)
     for (const node of root.children)
@@ -224,7 +232,58 @@ function policiesOf(definitions: readonly XmlNode[], port: readonly XmlNode[]) {
     node.children.forEach(visit);
   };
   port.forEach(visit);
-  return [...asks].sort();
+
+  // Each policy once, and one it refers to by its hash: one can refer to
+  // another many times.
+  const hashes = new Map<XmlNode, string>();
+  const referred = (node: XmlNode): XmlNode | undefined =>
+    node.local === "PolicyReference"
+      ? byId.get((node.attributes.get("URI") ?? "").replace(/^#/, ""))
+      : undefined;
+  const hashOf = (node: XmlNode): string => {
+    const known = hashes.get(node);
+    if (known !== undefined) return known;
+    // Known before it is made: a policy can refer to itself.
+    hashes.set(node, "itself");
+    const policy = referred(node);
+    const isPolicy = node.local === "Policy";
+    const made =
+      policy !== undefined
+        ? hashOf(policy)
+        : createHash("sha256")
+            .update(
+              JSON.stringify([
+                node.ns,
+                node.local,
+                // The name of a policy is only what refers to it.
+                [...node.attributes, ...node.foreign]
+                  .filter(
+                    ([name]) =>
+                      !isPolicy || (name !== "Name" && !name.endsWith("}Id")),
+                  )
+                  .sort(([a], [b]) => (a < b ? -1 : 1)),
+                node.children.map(hashOf).sort(),
+              ]),
+            )
+            .digest("hex");
+    hashes.set(node, made);
+    return made;
+  };
+  const stated = new Set<string>();
+  const collect = (node: XmlNode) => {
+    if (
+      node.local === "Policy" ||
+      node.local === "PolicyReference" ||
+      node.local === "UsingAddressing"
+    )
+      stated.add(hashOf(node));
+    else node.children.forEach(collect);
+  };
+  port.forEach(collect);
+  return {
+    policies: [...asks].sort(),
+    policyShape: [...stated].sort().join(),
+  };
 }
 
 /** Read the operations of one port. Throws {@link WsdlError}. */
@@ -300,7 +359,7 @@ export function readWsdl(files: WsdlFiles, port?: string): WsdlService {
     ...(chosen.address !== undefined && { address: chosen.address }),
     operations,
     unusable,
-    policies: policiesOf(definitions, attached),
+    ...policiesOf(definitions, attached),
   };
 }
 
@@ -369,7 +428,7 @@ function readOperations(
     readonly action: string;
     readonly body: ElementPart;
     readonly answer?: ElementPart;
-    readonly headers: readonly string[];
+    readonly headers: readonly QName[];
   }[] = [];
   const style = extension(binding, "binding")?.node.attributes.get("style");
   const bound = childrenOf(binding, WSDL_NS, "operation");
@@ -456,7 +515,9 @@ function readOperations(
 
   const usability = new Usability();
   usability.add(read.map(({ body }) => body.type()));
-  const shapes = new Shapes();
+  const shapes = new Shapes(
+    read.flatMap(({ body, answer }) => [body, ...(answer ? [answer] : [])]),
+  );
   const operations: UsableSoapOperation[] = [];
   for (const { name, doc, action, body, answer, headers } of read) {
     const input = inputSchemaOf(body, usability);
@@ -482,7 +543,8 @@ function readOperations(
       messages: { request: body, ...(answer !== undefined && { answer }) },
       inputSchema: input.schema,
       notes: input.notes,
-      headers,
+      headers: headers.map(({ local }) => local),
+      headerNames: [...new Set(headers.map(keyOf))].sort(),
       inputShape,
       answerShape,
     });
@@ -494,7 +556,7 @@ function readOperations(
 function headersOf(
   input: XmlNode | undefined,
   messages: ReadonlyMap<string, Named>,
-): string[] {
+): QName[] {
   return (input?.children ?? []).flatMap((node) => {
     if (!Object.hasOwn(BINDINGS, node.ns) || node.local !== "header") return [];
     const name = node.attributes.get("part") ?? "";
@@ -503,6 +565,14 @@ function headersOf(
       WSDL_NS,
       "part",
     ).find((p) => p.attributes.get("name") === name);
-    return [part?.attributes.get("element")?.replace(/^.*:/, "") ?? name];
+    const element = part?.attributes.get("element");
+    if (part === undefined || element === undefined)
+      return [{ ns: "", local: name }];
+    return [
+      {
+        ns: resolveQName(part, element)?.ns ?? "",
+        local: element.replace(/^.*:/, ""),
+      },
+    ];
   });
 }
