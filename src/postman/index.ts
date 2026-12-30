@@ -8,4 +8,5 @@ export {
   type ConvertedCollection,
   type HostRequests,
   type LeftOut,
+  type Recorded,
 } from "./convert.js";

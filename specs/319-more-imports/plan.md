@@ -26,6 +26,10 @@ No deviations.
 - `src/bruno/bru.ts` reads the Bru language, and `src/bruno/folder.ts` a collection's folder, into the
   form of the file that Bruno exports.
 - `src/bruno/parse.ts` turns that into a Postman collection, and `src/bruno/values.ts` lists its values.
+- `src/har/parse.ts` turns the requests to one origin into a Postman collection, and
+  `src/har/values.ts` lists the values of the whole session and says which parts of a path are values.
+  `convertCollection` takes that as `recorded`: it calls a request by its method and path, and joins
+  those that are alike.
 - `src/cli/import.ts` has a table of formats: how one is read, and its words in the summary.
 
 ## Order

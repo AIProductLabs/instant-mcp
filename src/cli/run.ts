@@ -87,6 +87,7 @@ import {
   publicUrl,
   reachableUrl,
 } from "./connect.js";
+import { parseOrigin } from "../har/index.js";
 import { exists, fetchCommand, refreshCommand } from "./fetch.js";
 import {
   DEFAULT_IMPORT_FILE,
@@ -236,8 +237,9 @@ Commands:
                    tool list, a GraphQL schema or a WSDL again, and show
                    what changed
   import           Write an OpenAPI document from a Postman or Bruno
-                   collection, an Insomnia export or a curl command, with
-                   schemas guessed from its examples, for you to review
+                   collection, an Insomnia export, a HAR file or a curl
+                   command, with schemas guessed from its examples, for
+                   you to review
   token            Print a new random token for server.auth
   install          Add a configuration to an MCP client (Claude Desktop,
                    Claude Code, Cursor, VS Code)
@@ -727,12 +729,14 @@ const IMPORT_HELP = `Usage: instant-mcp import postman <file> [--out <file>] [--
        instant-mcp import bruno <folder or file> [the options of postman]
        instant-mcp import curl <file> [--out <file>] [--force]
                          [--max-document-bytes <n>] [--json]
+       instant-mcp import har <file> --origin <origin> [--out <file>]
+                         [--force] [--max-document-bytes <n>] [--json]
 
 Write an OpenAPI document from a Postman collection (format 2.1), an Insomnia
 export (version 4 or 5), a Bruno collection (its folder, or the YAML file that
-Bruno exports) or one curl command, once. None has types or says what is
-required, so the schemas are guessed from the examples and marked x-inferred:
-review the file before use.
+Bruno exports), one curl command or a HAR file (a recorded browser session),
+once. None has types or says what is required, so the schemas are guessed from
+the examples and marked x-inferred: review the file before use.
 
 Nothing is run: no script, no template tag, and not the curl command.
 Credentials, saved variables, example values and example responses are not
@@ -741,15 +745,20 @@ parameter. The document does not say where the API is: give init the base URL.
 Prints what was left out and what to check.
 
 A <file> of - is standard input. A curl command is read as bash would read it,
-and no file that it names is opened.
+and no file that it names is opened. From a HAR file only the requests to
+--origin are imported. The rest is read only to remove its values from the
+document, and no other site in it is printed.
 
 Options:
   -o, --out <file>                Where to write it. Default: ${DEFAULT_IMPORT_FILE}.
                                   A .json file is written as JSON, anything
                                   else as YAML
       --force                     Replace the file if it exists
-      --host <host>[,<host>...]   Not for curl: import only the requests to
-                                  these hosts, as the collection writes them,
+      --origin <origin>           Only for har, and required: the scheme and
+                                  host of the API, such as
+                                  https://api.example.com
+      --host <host>[,<host>...]   Not for curl and har: import only the requests
+                                  to these hosts, as the collection writes them,
                                   such as api.example.com or {{baseUrl}}.
                                   Needed when they go to more than one
       --max-document-bytes <n>    Largest file to read, in bytes
@@ -1009,6 +1018,7 @@ type OptionName =
   | "max-document-bytes"
   | "transport"
   | "host"
+  | "origin"
   | "port"
   | "out"
   | "force"
@@ -1215,7 +1225,7 @@ const COMMANDS: Readonly<Record<string, CommandSpec>> = {
   },
   import: {
     help: IMPORT_HELP,
-    options: ["out", "force", "host", "max-document-bytes", "json"],
+    options: ["out", "force", "host", "origin", "max-document-bytes", "json"],
     positional: "format",
     secondPositional: true,
     checksOwnArguments: true,
@@ -1327,6 +1337,7 @@ async function runCommand(
         "allow-private-network": { type: "boolean" },
         transport: { type: "string" },
         host: { type: "string" },
+        origin: { type: "string" },
         port: { type: "string" },
         "base-url": { type: "string" },
         mcp: { type: "string" },
@@ -1667,6 +1678,15 @@ async function runCommand(
     if (values.out === "") return usage("--out must not be empty");
     if (positional === "curl" && values.host !== undefined)
       return usage("--host is not used with curl: a command has one host");
+    if (positional === "har" && values.host !== undefined)
+      return usage("--host is not used with har: use --origin");
+    if (positional !== "har" && values.origin !== undefined)
+      return usage("--origin is only used with har");
+    const origin = parseOrigin(values.origin ?? "");
+    if (positional === "har" && origin === undefined)
+      return usage(
+        "--origin is required with har: the API's scheme and host, and no path, such as https://api.example.com",
+      );
     const hosts = values.host?.split(",").map((host) => host.trim());
     return importCommand(
       {
@@ -1675,6 +1695,7 @@ async function runCommand(
         ...(values.out !== undefined && { out: values.out }),
         force: values.force ?? false,
         ...(hosts !== undefined && { hosts }),
+        ...(origin !== undefined && { origin }),
         ...(maxDocumentBytes !== undefined && { maxDocumentBytes }),
         json,
       },

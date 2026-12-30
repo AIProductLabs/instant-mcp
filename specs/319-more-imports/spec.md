@@ -4,7 +4,7 @@
 
 **Created**: 2026-12-29
 
-**Status**: curl, Insomnia and Bruno implemented. HAR follows.
+**Status**: Implemented: curl, Insomnia, Bruno and HAR.
 
 **Input**: "People keep the same information in other tools, or have only a recorded browser session
 or a curl command."
@@ -63,6 +63,19 @@ Earlier work: [270-import-postman](../270-import-postman/spec.md), whose rules h
 4. **Given** a request whose file has a mistake, **Then** it is listed as left out, and the others are
    imported.
 
+### User Story 5 - Serve an API known only from a recorded session (Priority: P2)
+
+**Independent Test**: `npx vitest run test/import-har.test.ts test/property/har.property.test.ts`.
+
+**Acceptance Scenarios**:
+
+1. **Given** a HAR file and the origin of an API, **When** `instant-mcp import har <file> --origin
+   <origin>` runs, **Then** the calls to that origin are written, each method and path once.
+2. **Given** a session with a secret in every place the format allows, **Then** none is in the document
+   or on the terminal, also when a path or a name has one.
+3. **Given** no origin, or one the file does not have, **Then** nothing is written, and the origins of
+   the file are not named.
+
 ## Requirements *(mandatory)*
 
 - **FR-001**: The command MUST be parsed and MUST NOT be run. No file it names may be opened, and no
@@ -75,7 +88,10 @@ Earlier work: [270-import-postman](../270-import-postman/spec.md), whose rules h
 - **FR-007**: No script or template tag may be run, and no variable of an environment filled in.
 - **FR-008**: From a folder, only regular files inside it may be read, and all of them together MUST
   stay under the size limit of one file.
-- **FR-006** (not built): From a HAR file, only the one origin the operator states is read.
+- **FR-006**: From a HAR file, only the requests to the one origin the operator states MUST be imported.
+  The rest MUST be read for one purpose, to look for its values, and no other origin may be printed.
+- **FR-009**: A part of a recorded path that is a number, an email address or an id, or that the session
+  gives as the name of a user, MUST become a parameter.
 
 ## Decisions
 
@@ -119,12 +135,31 @@ Of Bruno:
 - **The query of the URL counts,** and `params` adds the descriptions: Bruno sends the URL.
 - **A sign-in's member decides whether it is a secret,** not its text. One we do not know is a secret.
 
+Of a HAR file:
+
+- **The origin is required and never guessed.** Without it the command could only list the sites a person
+  visited.
+- **All of the session is searched for values,** also other origins: a token comes from a sign-in page
+  and is used at the API. This can only take something out of the document.
+- **A request is called by its method and path,** with the values out. A recording has no names, and its
+  URLs are private.
+- **Requests to one method and path are joined.** A page asks for the same thing again and again, each
+  time with other parameters.
+- **What a page is made of is not listed,** by the type of the answer, unless a script asked for it.
+- **Names of sessions and CSRF tokens are credentials here,** more than in a collection: an agent has no
+  way to know the value.
+- **A body that was sent and is not in the file** is imported as any JSON when its type says so, and is
+  otherwise a reason to leave the request out.
+
 ## Limits
 
 - The syntax is that of bash. A command for the Windows command prompt or PowerShell is refused.
 - The options are those of curl 8.18, and must be written in full.
 - URL patterns of curl (`[1-9]`, `{a,b}`) are not expanded.
 - A word in the path stays as it is, as with Postman. The summary says to look.
+- A word in a recorded path that is a value and that nothing else in the session names, such as a search
+  term, stays in the path. The guide and the summary say to look.
+- Answers that are not JSON, such as pages, are not searched for values.
 - A secret written only in an Insomnia or Bruno script is not looked for, as with Postman.
 
 ## The real run
@@ -145,3 +180,9 @@ named. The other 93 were refused with the reason: 74 have no request, and 19 hav
 imported, such as only gRPC, WebSocket or GraphQL. The parser of the Bru language was compared with
 Bruno's own on the 795 `.bru` files there: 786 were read alike, and 6 are refused by both. Of the other
 3, one is refused by Bruno alone, and 2 differ in how a variable's value is shown. No API was called.
+
+Of HAR, the public test file of `alufers/mitmproxy2swagger` was imported on the same day: 18 MB, a real
+session with a shop's app. The 213 requests to its API became 13 operations, with the ids of products,
+shops and categories as parameters; `init` and `validate` took the file. The origins of its images were
+refused: they have only images. Small files from the tests of `grafana/har-to-k6` and
+`microsoft/playwright` were imported, or refused with the reason. No API was called.
