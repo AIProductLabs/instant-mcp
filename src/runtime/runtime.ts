@@ -102,6 +102,7 @@ const NO_EXECUTOR: Readonly<Record<string, string>> = {
   http: "is an operation of an API, which this server has none of",
   mcp: "is a tool of an MCP server, which this server cannot call",
   graphql: "is a GraphQL operation, which this server has no endpoint for",
+  soap: "is a SOAP operation, which this version cannot call yet",
 };
 
 /**
@@ -516,41 +517,50 @@ export async function createRuntime(options: RuntimeOptions): Promise<Runtime> {
   const executor =
     options.executor ??
     executorByKind(
-      // A configuration names an API, an MCP server or a GraphQL endpoint.
-      config.api.graphql !== undefined
-        ? await graphqlExecutors(
-            config.api.graphql,
-            responses,
-            options,
-            credentialProvider,
-            callLimiter,
-          )
-        : config.api.mcp !== undefined
-          ? await mcpExecutors(
-              config.api.mcp,
-              catalog,
+      // A configuration names one upstream.
+      // A SOAP service has no executor yet: its calls are refused.
+      config.api.soap !== undefined
+        ? {}
+        : config.api.graphql !== undefined
+          ? await graphqlExecutors(
+              config.api.graphql,
               responses,
               options,
+              credentialProvider,
               callLimiter,
             )
-          : {
-              http: new ApiExecutor({
-                baseUrl: config.api.baseUrl,
-                http: config.http,
-                ...(config.api.headers !== undefined && {
-                  headers: config.api.headers,
+          : config.api.mcp !== undefined
+            ? await mcpExecutors(
+                config.api.mcp,
+                catalog,
+                responses,
+                options,
+                callLimiter,
+              )
+            : {
+                http: new ApiExecutor({
+                  baseUrl: config.api.baseUrl,
+                  http: config.http,
+                  ...(config.api.headers !== undefined && {
+                    headers: config.api.headers,
+                  }),
+                  credentialParameters: credentialParameters(
+                    config.credentials,
+                  ),
+                  credentialCookies: credentialCookies(config.credentials),
+                  ...(responses.size > 0 && { responses }),
+                  ...(callLimiter !== undefined && { callLimiter }),
+                  ...(options.httpClient !== undefined && {
+                    httpClient: options.httpClient,
+                  }),
+                  ...(credentialProvider !== undefined && {
+                    credentialProvider,
+                  }),
+                  ...(options.logger !== undefined && {
+                    logger: options.logger,
+                  }),
                 }),
-                credentialParameters: credentialParameters(config.credentials),
-                credentialCookies: credentialCookies(config.credentials),
-                ...(responses.size > 0 && { responses }),
-                ...(callLimiter !== undefined && { callLimiter }),
-                ...(options.httpClient !== undefined && {
-                  httpClient: options.httpClient,
-                }),
-                ...(credentialProvider !== undefined && { credentialProvider }),
-                ...(options.logger !== undefined && { logger: options.logger }),
-              }),
-            },
+              },
       options.logger,
     );
   return new Runtime(
@@ -624,14 +634,23 @@ async function graphqlExecutors(
 /**
  * Where the operations of a configuration come from: its OpenAPI document,
  * the snapshot of its MCP server, its GraphQL schema snapshot and
- * documents, or the `request` sections of its entries. The code for an MCP
- * server and for GraphQL, and the GraphQL library, is loaded
- * only for a configuration that has `api.mcp` or `api.graphql`.
+ * documents, the snapshot of its WSDL, or the `request` sections of its
+ * entries. The code for each, with the GraphQL library and the XML parser,
+ * is loaded only for a configuration that names one.
  */
 async function defaultSource(
   config: RuntimeConfig,
 ): Promise<ApiDescriptionSource> {
   const { api } = config;
+  if (api.soap !== undefined) {
+    const { SoapSource } = await import("../soap/source.js");
+    return new SoapSource(api.soap, {
+      operations: config.operations,
+      ...(api.maxDocumentBytes !== undefined && {
+        maxBytes: api.maxDocumentBytes,
+      }),
+    });
+  }
   if (api.graphql !== undefined) {
     const { GraphqlSource } = await import("../graphql/source.js");
     return new GraphqlSource(api.graphql, {

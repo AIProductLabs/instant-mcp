@@ -48,11 +48,20 @@ export function setGraphqlSha256(
   return setUpstreamSha256(text, format, sha256, "graphql", "url");
 }
 
+/** The same for `api.soap.sha256`, the pin of the snapshot of a WSDL. */
+export function setSoapSha256(
+  text: string,
+  format: "json" | "yaml",
+  sha256: string,
+): string {
+  return setUpstreamSha256(text, format, sha256, "soap", "url");
+}
+
 function setUpstreamSha256(
   text: string,
   format: "json" | "yaml",
   sha256: string,
-  section: "mcp" | "graphql",
+  section: "mcp" | "graphql" | "soap",
   required: string,
 ): string {
   if (format === "json") {

@@ -120,6 +120,14 @@ export default defineConfig({
           functions: 98,
           lines: 96,
         },
+        // The SOAP source: which files a WSDL may make init and refresh read,
+        // the pinned snapshot, and what of a schema can be a tool's input.
+        "src/soap/**": {
+          statements: 94,
+          branches: 87,
+          functions: 98,
+          lines: 96,
+        },
         // What per-person sign-in keeps, and the store it is kept in: the
         // encryption of stored credentials, and what makes a removed person
         // stay removed. Also the OAuth client of the upstream provider and

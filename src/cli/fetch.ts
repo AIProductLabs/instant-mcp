@@ -184,6 +184,17 @@ export async function refreshCommand(
       deps,
     );
   }
+  // A SOAP service: its WSDL and the files that loads are downloaded again.
+  if (config.api.soap !== undefined) {
+    const { refreshSoapCommand } = await import("./soap.js");
+    return refreshSoapCommand(
+      { ...config, api: config.api },
+      args,
+      output,
+      io,
+      deps,
+    );
+  }
   if (config.api.mcp !== undefined) {
     const { refreshMcpCommand } = await import("./mcp.js");
     return refreshMcpCommand(

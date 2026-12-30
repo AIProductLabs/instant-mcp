@@ -48,10 +48,11 @@ export interface ListedOperation {
   /** The MCP tool name the operation gets when it is exposed. */
   readonly toolName: string;
   /**
-   * `mcp` for a tool of an MCP server, `graphql` for a GraphQL operation.
+   * `mcp` for a tool of an MCP server, `graphql` for a GraphQL operation,
+   * `soap` for an operation of a SOAP service.
    * Absent for an API operation.
    */
-  readonly kind?: "mcp" | "graphql" | "unknown";
+  readonly kind?: "mcp" | "graphql" | "soap" | "unknown";
   /** Absent with a `kind`: such an operation has no method and no path. */
   readonly method?: string;
   readonly path?: string;

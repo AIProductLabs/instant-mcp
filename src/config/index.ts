@@ -17,10 +17,18 @@ export {
   renderConfigJsonSchema,
   yamlSchemaComment,
 } from "./json-schema.js";
-export { setGraphqlSha256, setMcpSha256, setSourceSha256 } from "./pin.js";
+export {
+  setGraphqlSha256,
+  setMcpSha256,
+  setSoapSha256,
+  setSourceSha256,
+} from "./pin.js";
 export {
   BASIC_CREDENTIALS,
   basicValueProblem,
+  importOrigin,
+  MAX_IMPORT_ORIGINS,
+  soapUrlProblem,
   CONFIG_VERSION,
   credentialEnvNames,
   credentialEnvPlaces,
@@ -95,6 +103,8 @@ export {
   type ServerCors,
   type ServerSettings,
   type ServerTransport,
+  type SoapApiSettings,
+  type SoapUpstreamSettings,
   type StoreSettings,
   type ToolMode,
   type ToolSettings,

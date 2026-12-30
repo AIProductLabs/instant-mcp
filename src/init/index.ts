@@ -22,6 +22,7 @@ export {
   type McpRenderInput,
   type McpToolLine,
 } from "./render-mcp.js";
+export { renderSoapConfig, type SoapRenderInput } from "./render-soap.js";
 export {
   describeProposal,
   headerPreferred,

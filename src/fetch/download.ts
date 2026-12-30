@@ -43,6 +43,8 @@ export interface DownloadOptions {
   /** Default: {@link NodeHttpClient} honoring `allowPrivateNetwork`. */
   readonly httpClient?: HttpClient;
   readonly maxRedirects?: number;
+  /** When set, a redirect to any other origin is refused. */
+  readonly allowedOrigins?: ReadonlySet<string>;
 }
 
 export interface DownloadedDescription {
@@ -50,6 +52,8 @@ export interface DownloadedDescription {
   readonly bytes: Uint8Array;
   /** The URL the body came from, after redirects. */
   readonly finalUrl: URL;
+  /** The `Content-Type` of the answer; empty when it has none. */
+  readonly contentType: string;
 }
 
 const REDIRECT_STATUSES = new Set([301, 302, 303, 307, 308]);
@@ -171,6 +175,12 @@ export async function downloadDescription(
           `${display(url)} redirected to a URL that is not allowed: ${(error as Error).message}`,
         );
       }
+      if (options.allowedOrigins?.has(next.origin) === false) {
+        throw new DescriptionFetchError(
+          "redirect-refused",
+          `${display(url)} redirected to ${next.origin}, which is not an allowed origin`,
+        );
+      }
       if (redirects >= maxRedirects) {
         throw new DescriptionFetchError(
           "too-many-redirects",
@@ -201,6 +211,10 @@ export async function downloadDescription(
         `the document is larger than the ${options.maxBytes}-byte limit; the download was stopped. Raise the limit with --max-document-bytes`,
       );
     }
-    return { bytes: response.body, finalUrl: url };
+    return {
+      bytes: response.body,
+      finalUrl: url,
+      contentType: response.headers["content-type"] ?? "",
+    };
   }
 }
