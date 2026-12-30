@@ -6,7 +6,7 @@ import type {
 } from "../config/index.js";
 import type { NormalizedOperation } from "../openapi/index.js";
 import { readVersion } from "../cli/version.js";
-import { ResponseShaper } from "../response/index.js";
+import { parseJsonExact, ResponseShaper } from "../response/index.js";
 import { collectStoreReads } from "../store/index.js";
 import { ArgumentValidator } from "./arguments.js";
 import type { CallLimiter } from "./call-limit.js";
@@ -107,6 +107,28 @@ interface Refusal {
   readonly code: ExecutorErrorCode;
   readonly message: string;
   readonly path?: string;
+}
+
+/**
+ * A JSON answer that is not shaped, for redaction. Its text is kept, unless
+ * a secret shows only once it is written again: an API may escape any
+ * character of a string (`\u0026` for `&`).
+ */
+function withPlainSecrets(
+  response: HttpResponse,
+  forms: readonly string[],
+): HttpResponse {
+  let written: string;
+  try {
+    written = JSON.stringify(
+      parseJsonExact(new TextDecoder().decode(response.body)),
+    );
+  } catch {
+    return response;
+  }
+  return redact(written, forms) === written
+    ? response
+    : { ...response, body: new TextEncoder().encode(written) };
 }
 
 /** What one request of the operation gave. */
@@ -386,16 +408,23 @@ export class ApiExecutor {
 
     const ok = response.status >= 200 && response.status < 300;
     // An error response is never shaped: the agent sees what the API said.
-    // Nor is the answer that says the work failed, which is one.
+    // Nor is the answer that says the work failed, which is one: it is whole,
+    // but XML still becomes JSON, and what shaping redacts is redacted.
     // An API that repeats the credential repeats it inside JSON or a URL,
     // where a quote, a backslash or a space is written another way.
-    const shaper =
-      ok && !failed ? this.shapers.get(operation.operationId) : undefined;
+    const configured = ok ? this.shapers.get(operation.operationId) : undefined;
+    const shaper = !failed
+      ? configured
+      : configured?.xmlToJson === true
+        ? new ResponseShaper({ xmlToJson: true })
+        : undefined;
     const readXml = needsXmlReader(response, shaper)
       ? (await import("../xml/read.js")).xmlToJson
       : undefined;
     const rendered = renderResponse(
-      response,
+      failed && readXml === undefined
+        ? withPlainSecrets(response, encodedForms(secrets))
+        : response,
       this.options.http.maxResponseBytes,
       encodedForms(secrets),
       shaper,

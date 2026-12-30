@@ -1138,7 +1138,7 @@ For an API that answers the same `GET` with `202` until the result is there, `wa
 
 - **The first check is made at once**, and the next `everySeconds` after an answer, or later when `Retry-After` asks for it, in seconds or as a date. Every check is an ordinary request, with its own credential and `http.timeoutMs`.
 - **The call ends** when the field has a value of `finished` or `failed`, or when an answer was reached through a redirect, which is how some APIs lead from a finished job to its result. So an address that always redirects, for example to add a final `/`, is never waited for.
-- **A failed state is an error** for the agent, though the HTTP status is `200`. It has the whole answer, without `select`, `omit` and `maxBytes`.
+- **A failed state is an error** for the agent, though the HTTP status is `200`. It has the whole answer: `select`, `omit` and `maxBytes` do not apply, and `xmlToJson` does.
 - **A value in neither list means "not finished"**, and the agent is told the value. So a value you forgot, such as `expired`, is seen.
 - **When the time is over**, the last answer is returned with a line such as `[Not finished after 40 seconds and 9 checks: status is "running". Call getExport again with the same arguments.]`. The call returns as soon as no other check would begin within `maxSeconds`, so also at once when `Retry-After` is longer than what is left. A check that is on its way at the end is dropped, but the first has the whole `http.timeoutMs`.
 - **An error ends the wait** and is returned as for any call, except a `429` or `503` with a `Retry-After` that fits in the time.

@@ -286,6 +286,46 @@ describe.concurrent("a call that waits", () => {
     expect(result.body).not.toContain("123456");
   });
 
+  it.each([
+    [
+      "XML",
+      {
+        type: "application/xml",
+        body: "<job><status>failed</status><why>disk</why><token>secret&amp;value</token></job>",
+      },
+      "xmlToJson: true, select: [job.none]",
+      '{"job":{"status":"failed","why":"disk","token":"[REDACTED]"}}',
+    ],
+    [
+      "JSON",
+      {
+        body: '{"status": "failed", "n": 12345678901234567890, "token": "secret\\u0026value"}',
+      },
+      "select: [none]",
+      '{"status":"failed","n":12345678901234567890,"token":"[REDACTED]"}',
+    ],
+  ] as [string, Reply, string, string][])(
+    "redacts an escaped credential in the whole answer of failed work: %s",
+    async (type, reply, response, expected) => {
+      const upstream = await api([reply]);
+      const env = { KEY: "secret&value" };
+      const wait =
+        type === "XML"
+          ? STATE.replace("state: status", "state: job.status")
+          : STATE;
+      const runtime = await createRuntime(
+        load(
+          `${doc(`${wait}\nresponse: { ${response} }`, upstream.origin)}credentials: { type: header, header: X-Key, env: KEY }\n`,
+          env,
+        ),
+        { env },
+      );
+      const result = await runtime.callTool("getExport", { id: "42" });
+      expect(result.ok).toBe(false);
+      expect(result.body.split("\n\n")[0]).toBe(expected);
+    },
+  );
+
   it("does nothing for an operation without wait", async () => {
     const { runtime, upstream, entries } = await setup([running], "name: get");
     const result = await runtime.callTool("get", { id: "42" });
