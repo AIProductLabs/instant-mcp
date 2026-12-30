@@ -48,7 +48,8 @@ credentials:
 - **`Security` of WS-Security is not one of these**: `wss-username` writes it. Fixed headers may stand beside it.
 - **Plain `http`** follows `api.soap.url`: only with `http.allowPrivateNetwork`, as for a bearer token.
 - **In a list** beside `bearer`, `header` and other `soap-header` credentials, by the rules of #275.
-- **`validate` and `refresh`** name only the headers that are not sent.
+- **`validate` and `refresh`** name only the headers that are not sent. `refresh` compares what the sent ones hold,
+  and says that an operation cannot be used when the new WSDL would stop startup because of them.
 - **`init` does not propose them.** A WSDL declares every header it knows and not which a caller needs.
 
 ## Not covered

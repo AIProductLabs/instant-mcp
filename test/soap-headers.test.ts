@@ -514,4 +514,80 @@ describe("the commands", () => {
     expect(line).toContain('"Requester"');
     expect(line).not.toMatch(/"(?:Token|Account)"/);
   });
+
+  describe("refresh, when a header that is sent changed", () => {
+    async function refreshed(before: string, now: string, sent: Given = given) {
+      const server = await service(() => ({ body: now }));
+      const source = `${server.origin}/svc?wsdl`;
+      const config = written(
+        `${server.origin}/svc`,
+        { ...sent, source },
+        before,
+      );
+      const { text } = await cli(["refresh", "--config", config], {
+        TOKEN: SECRET,
+      });
+      return text;
+    }
+    const requester: Given = {
+      headers: {
+        "Requester/Credentials/Username": "me",
+      },
+      credentials: secret("Requester/Credentials/Password"),
+    };
+    const swap = (from: string, to: string) => {
+      expect(SERVICE).toContain(from);
+      return SERVICE.replaceAll(from, to);
+    };
+    const USERNAME = '<xs:element name="Username" type="xs:string"/>';
+
+    it("says that a new required part stops it", async () => {
+      const now = swap(
+        USERNAME,
+        `${USERNAME}<xs:element name="Realm" type="xs:string"/>`,
+      );
+      const text = await refreshed(SERVICE, now, requester);
+      expect(text).toContain(
+        'Op: cannot be used: the SOAP header "Requester" cannot be written: /Credentials must have Realm',
+      );
+      // The same when there is nothing to compare with.
+      const alone = await refreshed("<broken", now, requester);
+      expect(alone).toContain("Op: cannot be used: the SOAP header");
+      expect(alone).not.toContain("all can still be used");
+    });
+
+    it("says that a fixed value is not allowed any more", async () => {
+      const now = swap(
+        '<xs:element name="Account" type="xs:int"/>',
+        '<xs:element name="Account" type="xs:boolean"/>',
+      );
+      expect(await refreshed(SERVICE, now)).toContain(
+        'Op: cannot be used: "Account": its value is not one',
+      );
+    });
+
+    it("names a change that stops nothing, and only of a sent header", async () => {
+      const now = swap(
+        USERNAME,
+        `${USERNAME}<xs:element name="Realm" type="xs:string" minOccurs="0"/>`,
+      );
+      expect(await refreshed(SERVICE, now, requester)).toContain(
+        "Op: the SOAP headers it asks for changed",
+      );
+      expect(await refreshed(SERVICE, now)).toContain(
+        "Listed operations affected: none",
+      );
+    });
+
+    it("says that no operation asks for a header any more", async () => {
+      const now = swap(
+        '<soap:header message="t:H" part="Account" use="literal"/>',
+        "",
+      );
+      const problem =
+        'Op: cannot be used: the SOAP header "Account" is configured, and no listed operation asks for it';
+      expect(await refreshed(SERVICE, now)).toContain(problem);
+      expect(await refreshed("<broken", now)).toContain(problem);
+    });
+  });
 });

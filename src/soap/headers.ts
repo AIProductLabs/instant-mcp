@@ -298,15 +298,24 @@ export class HeaderPlanner {
     return [...roots.values()].flatMap((root) => this.#blockOf(root) ?? []);
   }
 
+  /** What is wrong with the headers that were planned. */
+  get faults(): readonly string[] {
+    return [...this.#problems];
+  }
+
+  /** The configured headers that no planned operation asks for. */
+  get unasked(): readonly string[] {
+    return [...this.#paths.keys()].filter((n) => !this.#asked.has(n));
+  }
+
   /** What is wrong with the configuration, once every operation is planned. */
   problems(): string[] {
-    const unknown = [...this.#paths.keys()].filter((n) => !this.#asked.has(n));
     return [
-      ...unknown.map(
+      ...this.unasked.map(
         (name) =>
           `the SOAP header ${quote(name)} is configured, and no listed operation asks for it${this.#asked.size === 0 ? "" : `; they ask for ${some([...this.#asked])}`}`,
       ),
-      ...this.#problems,
+      ...this.faults,
     ];
   }
 
