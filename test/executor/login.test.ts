@@ -1061,11 +1061,53 @@ describe("logout", () => {
     const under = call();
     await expect.poll(() => a.logins).toBe(1);
     await provider.close();
-    await under;
+    // The call that waited for it is not sent.
+    expect((await under).code).toBe("credential-unavailable");
     expect(a.logouts).toHaveLength(1);
     expect(a.open.size).toBe(0);
     expect((await call()).code).toBe("credential-unavailable");
     expect(a.logins).toBe(1);
+  });
+
+  it("gives no credential to a call that was reading its secret meanwhile", async () => {
+    const a = await sessions();
+    let release = () => {};
+    let reads = 0;
+    const time = clock();
+    const { call, provider, logs } = client(
+      a.origin,
+      {
+        ...LOGOUT,
+        secrets: { ...TOKEN.secrets, password: { keychain: "a/b" } },
+      },
+      {
+        now: time.now,
+        keychain: {
+          get: async () => {
+            if (++reads > 1)
+              await new Promise<void>((done) => (release = done));
+            return PASSWORD;
+          },
+        } as unknown as Keychain,
+      },
+    );
+    expect((await call()).status).toBe(200);
+    // The entry is read again once its cache has ended.
+    time.advance(31_000);
+    const late = call(write);
+    await expect.poll(() => reads).toBe(2);
+    await provider.close();
+    expect(a.logouts).toHaveLength(1);
+    release();
+    expect((await late).code).toBe("credential-unavailable");
+    expect(logs.filter(({ status }) => status !== undefined)).toHaveLength(1);
+    expect(a.logins).toBe(1);
+    expect(
+      await provider.invalidate({
+        refused: { headers: {} },
+        signal: AbortSignal.timeout(1_000),
+      }),
+    ).toBe(false);
   });
 
   it("is ignored when it fails, and is not redirected", async () => {

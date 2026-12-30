@@ -159,13 +159,20 @@ export class LoginProvider implements CredentialProvider {
   async resolve(
     context: CredentialRequest,
   ): Promise<AppliedCredential | CredentialUnavailable> {
+    // Asked again after each wait: the server may have stopped meanwhile, and
+    // a token that was logged out, or is about to be, is given to no call.
     if (this.#closing !== undefined) return { unavailable: "not-obtained" };
     const values = await this.#read(context);
+    if (this.#closing !== undefined) return { unavailable: "not-obtained" };
     if ("unavailable" in values) return values.unavailable;
-    return this.#keeper.resolve(values.read);
+    const answer = await this.#keeper.resolve(values.read);
+    return this.#closing === undefined
+      ? answer
+      : { unavailable: "not-obtained" };
   }
 
   async invalidate(context: RefusedCredentialRequest): Promise<boolean> {
+    if (this.#closing !== undefined) return false;
     const { refused, ...request } = context;
     const outcome = this.#keeper.refused(refused, (held) => {
       const now = this.#now();

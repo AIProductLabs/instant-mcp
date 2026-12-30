@@ -2999,10 +2999,12 @@ async function serve(
   // A client may stop the server with a signal alone, which would leave the
   // session at the API open.
   const { credentials } = config;
-  const off =
-    credentials?.type === LOGIN_CREDENTIALS && credentials.logout !== undefined
-      ? onStop(deps, () => void adapter.close())
-      : undefined;
+  const logsOut =
+    credentials?.type === LOGIN_CREDENTIALS && credentials.logout !== undefined;
+  // An adapter that does not serve yet has nothing to close, so a stop that
+  // came before would be lost.
+  if (logsOut && deps.signal?.aborted) return 0;
+  const off = logsOut ? onStop(deps, () => void adapter.close()) : undefined;
   try {
     await adapter.serve(server);
   } finally {

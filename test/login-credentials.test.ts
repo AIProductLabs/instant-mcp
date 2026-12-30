@@ -4,6 +4,7 @@
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
+import { PassThrough } from "node:stream";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { Ajv } from "ajv";
@@ -18,7 +19,10 @@ import {
   parseConfig,
 } from "../src/config/index.js";
 import { isLogin } from "../src/described/login.js";
-import type { TransportAdapter } from "../src/transport/index.js";
+import {
+  StdioTransportAdapter,
+  type TransportAdapter,
+} from "../src/transport/index.js";
 import { startServer, type TestServer } from "./executor/helpers.js";
 
 const PETSTORE = resolve(__dirname, "openapi/fixtures/petstore.yaml");
@@ -622,6 +626,19 @@ describe("serve with a logout", () => {
     expect(result.code).toBe(0);
     expect([a.logins, a.logouts]).toEqual([1, 1]);
   });
+});
+
+it("serve with a logout does not start when it was already told to stop", async () => {
+  const a = await api();
+  const path = config(a.origin, { ...LOGIN, logout: { path: "/logout" } });
+  // The adapter of the command itself, whose input never ends.
+  const result = await cli(
+    ["serve", "--config", path],
+    new StdioTransportAdapter(new PassThrough(), new PassThrough()),
+    AbortSignal.abort(),
+  );
+  expect(result.code).toBe(0);
+  expect(a.logins).toBe(0);
 });
 
 describe("validate with a login", () => {
