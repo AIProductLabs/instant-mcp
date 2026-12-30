@@ -76,7 +76,13 @@ export function unavailableMessage(reason: CredentialUnavailable): string {
       const { problem } = reason;
       const why =
         problem.kind === "status"
-          ? `the token endpoint answered ${problem.status}`
+          ? `the token endpoint answered ${problem.status}${problem.error === undefined ? "" : ` (${problem.error})`}${
+              problem.signed === true &&
+              (problem.error === "invalid_grant" ||
+                problem.error === "invalid_client")
+                ? "; check the audience, the issuer, the key and this machine's clock"
+                : ""
+            }`
           : problem.kind === "invalid-response"
             ? "the token endpoint's answer was not a bearer access token"
             : problem.kind === "expired"

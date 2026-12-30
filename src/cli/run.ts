@@ -14,6 +14,7 @@ import {
   MAX_PORT,
   LOGIN_CREDENTIALS,
   OAUTH_CLIENT_CREDENTIALS,
+  OAUTH_JWT_BEARER,
   PERSON_CREDENTIALS,
   SIGNED_JWT,
   TOGETHER_CREDENTIALS,
@@ -2338,7 +2339,6 @@ async function runCommand(
   if (command !== "serve")
     return validate(loaded, io, maxToolTokens, json, {
       check: values["check-credentials"] ?? false,
-      keychain: deps.keychain,
       env,
     });
 
@@ -2594,6 +2594,8 @@ interface Loaded {
   readonly runtime: Runtime;
   /** Only when the configuration signs tokens. */
   readonly signingKey?: CheckedKey;
+  /** Only when the configuration reads something from it. */
+  readonly keychain?: Keychain;
 }
 
 /** Load config, the API description, and the catalog; report failures on stderr. */
@@ -2720,6 +2722,7 @@ async function load(
       config,
       runtime,
       ...(signingKey !== undefined && { signingKey }),
+      ...(keychain !== undefined && { keychain }),
     };
   } catch (error) {
     if (error instanceof ConfigError || error instanceof CatalogError) {
@@ -2750,16 +2753,16 @@ async function load(
 
 /**
  * What `validate --check-credentials` found, as one line and as fields.
- * Three types have something to ask. With `login` one sign-in is made and
- * its tokens are dropped. With `oauth2-client-credentials` a token
- * is requested as a tool call would request it, and dropped. With
- * `oauth2-refresh-token` the sign-in is renewed, and the result stored.
+ * Four types have something to ask. With `login` one sign-in is made and
+ * its tokens are dropped. With `oauth2-client-credentials` and
+ * `oauth2-jwt-bearer` a token is requested as a tool call would request it,
+ * and dropped. With `oauth2-refresh-token` the sign-in is renewed, and the
+ * result stored.
  */
 async function checkCredentials(
-  { config, signingKey }: Loaded,
+  { config, signingKey, keychain }: Loaded,
   env: Readonly<Record<string, string | undefined>>,
   notify: (line: string) => void,
-  keychain: Keychain | undefined,
 ): Promise<
   | { readonly line: string; readonly fields: Record<string, unknown> }
   | { readonly failed: string }
@@ -2784,14 +2787,10 @@ async function checkCredentials(
     };
   }
   if (ref.type === LOGIN_CREDENTIALS) {
-    const answer = await credentialProviderFor(
-      ref,
-      env,
-      credentialKeychainPlaces(ref).length === 0
-        ? undefined
-        : (keychain ?? systemKeychain()),
-      { http: config.http, api: config.api },
-    ).resolve({ signal: AbortSignal.timeout(config.http.timeoutMs) });
+    const answer = await credentialProviderFor(ref, env, keychain, {
+      http: config.http,
+      api: config.api,
+    }).resolve({ signal: AbortSignal.timeout(config.http.timeoutMs) });
     if ("unavailable" in answer) return { failed: unavailableMessage(answer) };
     return {
       line: "Credentials: the login gave every token. It was one sign-in, and the tokens are dropped",
@@ -2820,7 +2819,7 @@ async function checkCredentials(
       line: `Credentials: all ${ref.all.length} are there. Their values are sent as they are, so there is nothing more to check without calling the API`,
       fields: { type: ref.type, checked: false },
     };
-  if (ref.type !== OAUTH_CLIENT_CREDENTIALS)
+  if (ref.type !== OAUTH_CLIENT_CREDENTIALS && ref.type !== OAUTH_JWT_BEARER)
     return {
       line:
         ref.keychain !== undefined
@@ -2830,7 +2829,7 @@ async function checkCredentials(
     };
   const endpoint = new URL(ref.tokenUrl);
   const where = `${endpoint.origin}${endpoint.pathname}`;
-  const answer = await credentialProviderFor(ref, env, undefined, {
+  const answer = await credentialProviderFor(ref, env, keychain, {
     http: config.http,
   }).resolve({ signal: AbortSignal.timeout(config.http.timeoutMs) });
   if ("unavailable" in answer) return { failed: unavailableMessage(answer) };
@@ -2848,7 +2847,6 @@ async function validate(
   credentials: {
     readonly check: boolean;
     readonly env: Readonly<Record<string, string | undefined>>;
-    readonly keychain: Keychain | undefined;
   },
 ): Promise<number> {
   const { config, runtime, signingKey } = loaded;
@@ -2879,11 +2877,8 @@ async function validate(
     out.set({ signingKey: signingKeyFields(signingKey) });
   let credentialLine: string | undefined;
   if (credentials.check) {
-    const checked = await checkCredentials(
-      loaded,
-      credentials.env,
-      (line) => io.stderr(`instant-mcp validate: ${line}\n`),
-      credentials.keychain,
+    const checked = await checkCredentials(loaded, credentials.env, (line) =>
+      io.stderr(`instant-mcp validate: ${line}\n`),
     );
     if ("failed" in checked)
       return out.fail("credential-unavailable", checked.failed);

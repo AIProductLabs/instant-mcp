@@ -137,7 +137,7 @@ store:
 | `operations.<id>.request.inputs.<id>.items` | no | With `type: array`: the JSON Schema of each entry. |
 | `operations.<id>.request.inputs.<id>.schema` | in place of `type` | A whole JSON Schema, in place of `type` and the limits above. `$ref` is refused. |
 | `credentials` | no | One credential, with the fields below, or a list of 2 to 8 that are all sent with every request. In a list each has `type: bearer`, `header`, `query`, `cookie` or `soap-header` and its own `env` or `keychain`. See [Several credentials together](#several-credentials-together). |
-| `credentials.type`         | no       | `bearer` (sends `Authorization: Bearer <value>`), `header` (sends the value in `credentials.header`), `query` (sends the value in the URL, as the query parameter `credentials.parameter`, where it can end up in logs; see [A key in the query](#a-key-in-the-query)), `cookie` (sends the value as the cookie `credentials.cookie`; see [A secret in a cookie](#a-secret-in-a-cookie)), `soap-header` (with `api.soap`: sends the value in the SOAP header `credentials.element`; see [SOAP headers of a service's own](#soap-headers-of-a-services-own)), `basic` (sends a username and a password as `Authorization: Basic`; see [Username and password](#username-and-password)), `digest` (answers an HTTP Digest challenge with a username and a password; see [HTTP Digest](#http-digest)), `login` (signs in with the API's own login call and sends the token or cookie it gives; see [A login call of the API's own](#a-login-call-of-the-apis-own)), `wss-username` (with `api.soap`: sends them in the SOAP envelope; see [A WS-Security username token](#a-ws-security-username-token)), `oauth2-client-credentials` (obtains a short-lived access token from `credentials.tokenUrl` and sends it as a bearer token; see [OAuth client credentials](#oauth-client-credentials)), `oauth2-refresh-token` (renews one account's sign-in and sends its access token as a bearer token; see [One account's refresh token](#one-accounts-refresh-token)), `signed-jwt` (signs a token with your private key and sends it as a bearer token; see [A signed token](#a-signed-token)), or `person` (the token of the person who signed in, with `server.auth.type: upstream` only, and with no other field; see [Per-person sign-in](#per-person-sign-in)). |
+| `credentials.type`         | no       | `bearer` (sends `Authorization: Bearer <value>`), `header` (sends the value in `credentials.header`), `query` (sends the value in the URL, as the query parameter `credentials.parameter`, where it can end up in logs; see [A key in the query](#a-key-in-the-query)), `cookie` (sends the value as the cookie `credentials.cookie`; see [A secret in a cookie](#a-secret-in-a-cookie)), `soap-header` (with `api.soap`: sends the value in the SOAP header `credentials.element`; see [SOAP headers of a service's own](#soap-headers-of-a-services-own)), `basic` (sends a username and a password as `Authorization: Basic`; see [Username and password](#username-and-password)), `digest` (answers an HTTP Digest challenge with a username and a password; see [HTTP Digest](#http-digest)), `login` (signs in with the API's own login call and sends the token or cookie it gives; see [A login call of the API's own](#a-login-call-of-the-apis-own)), `wss-username` (with `api.soap`: sends them in the SOAP envelope; see [A WS-Security username token](#a-ws-security-username-token)), `oauth2-client-credentials` (obtains a short-lived access token from `credentials.tokenUrl` and sends it as a bearer token; see [OAuth client credentials](#oauth-client-credentials)), `oauth2-jwt-bearer` (exchanges a token signed with your private key for a short-lived access token at `credentials.tokenUrl`; see [A signed token for an access token](#a-signed-token-for-an-access-token)), `oauth2-refresh-token` (renews one account's sign-in and sends its access token as a bearer token; see [One account's refresh token](#one-accounts-refresh-token)), `signed-jwt` (signs a token with your private key and sends it as a bearer token; see [A signed token](#a-signed-token)), or `person` (the token of the person who signed in, with `server.auth.type: upstream` only, and with no other field; see [Per-person sign-in](#per-person-sign-in)). |
 | `credentials.env`          | with `type: bearer`, `header`, `query`, `cookie`, `soap-header`, `basic`, `digest` or `wss-username`, unless `keychain` (or, for `basic`, `emptyPassword`) is given | Name of the environment variable holding the secret; for `basic`, `digest` and `wss-username`, the password. The variable must be set and non-empty when the configuration loads. Its value is read again when a request is made and never stored in the loaded configuration. |
 | `credentials.keychain`     | in place of `env` | Name of an entry in the operating system's keychain, as `<service>/<account>`, for example `instant-mcp/github`. `instant-mcp secret set` stores it. For a server on your own machine; see [The operating system's keychain](#the-operating-systems-keychain). Exactly one of `env` and `keychain` is given. Not with `type: oauth2-client-credentials`. |
 | `credentials.parameter`    | with `type: query` | Name of the query parameter the secret is sent in, for example `api_key`: 1 to 128 letters, digits or `_ . ~ $ : @ [ ] -`, without `?` or `=`. |
@@ -168,11 +168,11 @@ store:
 | `credentials.lifetimeSeconds` | no | With `type: login`: how long a token is used, from 60 seconds to 30 days. Default: what `credentials.expiresIn` or the cookie says, or until the API refuses it. |
 | `credentials.expiresIn` | no | With `type: login`: the path of a number of seconds in the JSON answer, such as `session.validity`. |
 | `credentials.refusedStatus` | no | With `type: login`: the statuses that say that a call is not signed in, of `401`, `403`, `419` and `440`. Default: `[401]`. |
-| `credentials.tokenUrl`     | with `type: oauth2-client-credentials` | The authorization server's token endpoint: an absolute `https` URL without user info or a fragment. Plain `http` is accepted only with `http.allowPrivateNetwork: true`, and a private, loopback or link-local address is refused without it. The client secret is sent there and nowhere else. |
+| `credentials.tokenUrl`     | with `type: oauth2-client-credentials` or `oauth2-jwt-bearer` | The authorization server's token endpoint: an absolute `https` URL without user info or a fragment. Plain `http` is accepted only with `http.allowPrivateNetwork: true`, and a private, loopback or link-local address is refused without it. The client secret or the signed token is sent there and nowhere else. |
 | `credentials.clientIdEnv`  | with `type: oauth2-client-credentials` | Name of the environment variable holding the client id. Must be set and non-empty when the configuration loads. |
-| `credentials.clientSecretEnv` | with `type: oauth2-client-credentials` | Name of the environment variable holding the client secret. Must be set and non-empty when the configuration loads. The secret itself never goes in the file. |
-| `credentials.scopes`       | no       | With `type: oauth2-client-credentials`: list of scopes to ask for, at most 64. Default: none, and the authorization server decides. |
-| `credentials.audience`     | no       | With `type: oauth2-client-credentials`: sent as the `audience` parameter of the token request, for an authorization server that needs one. |
+| `credentials.clientSecretEnv` | with `type: oauth2-client-credentials`, unless `jwt` is given | Name of the environment variable holding the client secret. Must be set and non-empty when the configuration loads. The secret itself never goes in the file. |
+| `credentials.scopes`       | no       | With `type: oauth2-client-credentials` or `oauth2-jwt-bearer`: list of scopes to ask for, at most 64. Default: none, and the authorization server decides. |
+| `credentials.audience`     | no       | With `type: oauth2-client-credentials`: sent as the `audience` parameter of the token request, for an authorization server that needs one. The audience of a signed token is `credentials.jwt.audience`. |
 | `credentials.refreshTokenEnv` | no | With `type: oauth2-refresh-token`: name of the environment variable holding the first refresh token. Leave it out to sign in with [`instant-mcp auth login`](#sign-in-with-auth-login). When named, it must be set and non-empty when the configuration loads. Once it was used, the tokens in the store are used in its place; a different value replaces them. |
 | `credentials.provider.name` | with `type: oauth2-refresh-token` | What messages call the provider, for example `GitHub`. The rules of `server.auth.provider.name`. |
 | `credentials.provider.issuer` | in place of the endpoints | With `type: oauth2-refresh-token`, for an OpenID provider: its issuer identifier, an `https` URL. The endpoints are read from its discovery document. |
@@ -189,15 +189,15 @@ store:
 | `credentials.provider.identity.endpoint` | in place of `identity.idToken` | An `https` URL that returns the account's identity as a JSON object when called with its new access token. |
 | `credentials.provider.identity.subject` | with `identity` | The claim of that identity that is the account's stable id: `sub` for an ID token, `id` at GitHub. |
 | `credentials.provider.redirectUri` | no | With `type: oauth2-refresh-token`: where `auth login` receives the answer, for a provider that compares the port or wants `localhost`: an `http` URL on `127.0.0.1`, `[::1]` or `localhost`, with a port and without a query. Default: `http://127.0.0.1:<free port>/oauth/callback`. |
-| `credentials.jwt.key.file` | one of `file`, `env` and `keychain` | With `type: signed-jwt`: path of a file that holds the private key, relative to the configuration file. See [A signed token](#a-signed-token) for the forms a key may have. |
+| `credentials.jwt.key.file` | one of `file`, `env` and `keychain` | With `type: signed-jwt` or `oauth2-jwt-bearer`, or with `oauth2-client-credentials` in place of `clientSecretEnv`: path of a file that holds the private key, relative to the configuration file. See [A signed token](#a-signed-token) for the forms a key may have. |
 | `credentials.jwt.key.env` | in place of `file` | Name of the environment variable holding the private key. Line breaks may be written as `\n`. Must be set, and hold a key that can be used, when the configuration loads. |
 | `credentials.jwt.key.keychain` | in place of `file` | Name of a keychain entry holding the private key as one line, as `<service>/<account>`. |
 | `credentials.jwt.key.id` | no | The token's `kid` header, which tells the server which public key to check with. Default: the id in a JWK or a Google key file, if there is one. |
 | `credentials.jwt.key.algorithm` | no | `RS256`, `RS384`, `RS512`, `PS256`, `PS384`, `PS512`, `ES256`, `ES384`, `ES512` or `EdDSA`. It must fit the key. Default: `RS256` for an RSA key, and the one that fits for any other. `none` and the shared-secret algorithms (`HS256` and so on) are refused. |
 | `credentials.jwt.key.certificateSha256` | no | The SHA-256 thumbprint of the key's certificate, in hexadecimal (with or without colons) or base64url, sent as the `x5t#S256` header, for a server that asks for it. It is not a secret. |
-| `credentials.jwt.issuer` | with `type: signed-jwt`, unless `subject` | The token's `iss` claim. |
-| `credentials.jwt.subject` | in place of `issuer`, or with it | The token's `sub` claim. |
-| `credentials.jwt.audience` | no | The token's `aud` claim, exactly as the API's documentation writes it. |
+| `credentials.jwt.issuer` | with `type: oauth2-jwt-bearer`, and with `signed-jwt` unless `subject` | The token's `iss` claim. Refused with `oauth2-client-credentials`, where it is the client id. |
+| `credentials.jwt.subject` | no | The token's `sub` claim. With `type: signed-jwt` it can stand in place of `issuer`. Refused with `oauth2-client-credentials`, where it is the client id. |
+| `credentials.jwt.audience` | with `type: oauth2-jwt-bearer` and `oauth2-client-credentials` | The token's `aud` claim, exactly as the documentation of the API or of the authorization server writes it. It has no default. |
 | `credentials.jwt.claims` | no | Map of further claims, at most 32. They are not secret. Default: none. |
 | `credentials.jwt.claims.<id>` | no | `<id>` is here the claim's name. A text, a number, `true`, `false` or a list of texts. Not `iss`, `sub`, `aud`, `iat`, `nbf`, `exp` or `jti`. |
 | `credentials.jwt.lifetimeSeconds` | no | How long a token lives, from `iat` to `exp`: 120 to 3600. Default 300. |
@@ -450,7 +450,7 @@ credentials:
     env: EXAMPLE_APP_KEY
 ```
 
-- **What can be in it.** 2 to 8 entries of type `bearer`, `header`, `query`, `cookie` or `soap-header`, in any combination, also two query parameters or two cookies. Each has the fields and the rules it has alone, and its own `env` or `keychain`. `basic`, `wss-username`, `login`, `oauth2-client-credentials`, `oauth2-refresh-token` and `person` are used alone.
+- **What can be in it.** 2 to 8 entries of type `bearer`, `header`, `query`, `cookie` or `soap-header`, in any combination, also two query parameters or two cookies. Each has the fields and the rules it has alone, and its own `env` or `keychain`. `basic`, `digest`, `wss-username`, `login`, `oauth2-client-credentials`, `oauth2-jwt-bearer`, `signed-jwt`, `oauth2-refresh-token` and `person` are used alone.
 - **What is sent.** All of them, with every request to `api.baseUrl`. When one has no value, nothing is sent and the error names it.
 - **What is refused at startup.** Two in the same place: the same header in any case, `bearer` beside a header named `Authorization`, or query parameters or cookies a server could read as the same name. Also a variable that is not set or a keychain entry that does not exist, named by its place in the list (`credentials[1].env`).
 - **What is never shown.** Each secret is redacted from results, errors and the log, and none goes to another origin after a redirect. [A key in the query](#a-key-in-the-query) can still end up in the logs of the API, and `validate` warns of each.
@@ -477,8 +477,8 @@ credentials:
 
 - **When a token is asked for.** On the first tool call, not at startup. It is kept in memory, used for every call and every caller, and replaced shortly before it expires (60 seconds before, or a tenth of its lifetime if that is less). Concurrent calls share one token request. The token is never written to disk.
 - **After a `401` from the API.** One new token is asked for. A read is sent once more with it; a write is never sent twice.
-- **The token request.** `POST` to `tokenUrl` with `grant_type=client_credentials`, `scope` and `audience` in the form body, and the client id and secret in an HTTP Basic `Authorization` header. It has the time limit of `http.timeoutMs` and the address rule of `http.allowPrivateNetwork`, and a redirect is not followed.
-- **What is never shown.** The client secret and the access token are not logged, and both are replaced with `[REDACTED]` in a tool result. A token request that fails is a `credential-unavailable` tool error with a fixed message: the token endpoint's status code, and nothing else it answered.
+- **The token request.** `POST` to `tokenUrl` with `grant_type=client_credentials`, `scope` and `audience` in the form body, and the client id and secret in an HTTP Basic `Authorization` header, or [a signed token in the body](#a-signed-token-for-an-access-token). It has the time limit of `http.timeoutMs` and the address rule of `http.allowPrivateNetwork`, and a redirect is not followed.
+- **What is never shown.** The client secret and the access token are not logged, and both are replaced with `[REDACTED]` in a tool result. A token request that fails is a `credential-unavailable` tool error with a fixed message: the token endpoint's status code, the error code when it is one of the six of RFC 6749 (such as `invalid_client`), and nothing else it answered.
 - **Checking it.** `validate` checks that both variables are set. `validate --check-credentials` also asks for a token; see [`validate`](#validate---check-credentials).
 
 [Call an API that issues short-lived tokens](how-to/use-oauth-client-credentials.md) is the guide. This is separate from [`server.auth`](#oauth), which decides who may call Instant MCP.
@@ -508,6 +508,51 @@ credentials:
 - **Where the token goes.** To the API's configured address only. A redirect that leaves it is refused.
 
 This type does not work with `instant-mcp env`, `serve --api`, a server configured from environment variables alone, or in a list of credentials.
+
+### A signed token for an access token
+
+Two ways to exchange a token signed with your private key for a short-lived access token. The section `jwt` is the one of [A signed token](#a-signed-token), and so are the forms of the key, the check at startup and the warning about its file.
+
+**The JWT bearer grant** (RFC 7523, section 2.1), as for a Google service account:
+
+```yaml
+credentials:
+  type: oauth2-jwt-bearer
+  tokenUrl: https://oauth2.googleapis.com/token
+  jwt:
+    key:
+      file: /run/secrets/google.json # or env, or keychain
+    issuer: reports@my-project.iam.gserviceaccount.com
+    audience: https://oauth2.googleapis.com/token
+    claims:
+      scope: https://www.googleapis.com/auth/drive.readonly
+```
+
+**Client credentials without a client secret** (`private_key_jwt`, RFC 7523, section 2.2), as with Okta and Microsoft Entra:
+
+```yaml
+credentials:
+  type: oauth2-client-credentials
+  tokenUrl: https://example.okta.com/oauth2/v1/token
+  clientIdEnv: OKTA_CLIENT_ID
+  scopes: [okta.users.read]
+  jwt: # in place of clientSecretEnv
+    key:
+      env: OKTA_PRIVATE_KEY
+      id: my-key-1
+    audience: https://example.okta.com/oauth2/v1/token
+```
+
+- **`audience` is required, and there is no default**, because providers differ: some want the address of the token endpoint, others the authorization server's issuer identifier. Take it from the provider's documentation.
+- **Who signs.** With `oauth2-jwt-bearer`, `issuer` is required, and `subject` is sent only when you give it. With `oauth2-client-credentials` both are the client id, and setting them is an error.
+- **Scopes.** `scopes` is a parameter of the token request. Google wants them in the signed token instead, as `jwt.claims.scope`.
+- **A signed token is used once.** Each token request has a new one, with its own `jti`, an `iat` and `nbf` 30 seconds in the past, and the lifetime `jwt.lifetimeSeconds`. The key is read again each time.
+- **Where it goes.** In the form body of the `POST` to `tokenUrl`, and nowhere else. The `token_uri` in a Google key file is not used, and neither is any address in the endpoint's answer.
+- **The access token** is kept, shared, renewed and replaced after a `401` as with [a client secret](#oauth-client-credentials).
+- **When the endpoint refuses it**, the message has the status and the error code, and for `invalid_grant` and `invalid_client` what to check: the audience, the issuer, the key and the clock.
+- **What is never shown.** The key, the signed token and the access token are not logged, and are replaced with `[REDACTED]` in a tool result.
+
+These do not work with `instant-mcp env`, `serve --api`, a server configured from environment variables alone, or in a list of credentials.
 
 ### One account's refresh token
 
@@ -574,7 +619,7 @@ npx instant-mcp auth login --config instant-mcp.yaml
 
 ### `validate --check-credentials`
 
-`validate` makes no network request by default. With `--check-credentials` and credentials of type `oauth2-client-credentials`, it asks the token endpoint for a token, as the first tool call would, prints `Credentials: the token endpoint <url> gave an access token`, and exits 1 with the reason when none is given. The token is dropped and never printed, and the API itself is not called. With `oauth2-refresh-token` it renews the sign-in once and keeps the new tokens in the store, because dropping them could end the sign-in; it needs the store's key, and may run beside a server. With `login` it signs in once, which counts as an attempt at the API, says whether every token was in the answer, and drops them; the session it opened is left to end by itself. With `signed-jwt` it signs a token and does not send it. For `bearer`, `header`, `query`, `basic`, `digest` and `wss-username` there is nothing to ask: the line says that the values are there.
+`validate` makes no network request by default. With `--check-credentials` and credentials of type `oauth2-client-credentials` or `oauth2-jwt-bearer`, it asks the token endpoint for a token, as the first tool call would, prints `Credentials: the token endpoint <url> gave an access token`, and exits 1 with the reason when none is given. The token is dropped and never printed, and the API itself is not called. With `oauth2-refresh-token` it renews the sign-in once and keeps the new tokens in the store, because dropping them could end the sign-in; it needs the store's key, and may run beside a server. With `login` it signs in once, which counts as an attempt at the API, says whether every token was in the answer, and drops them; the session it opened is left to end by itself. With `signed-jwt` it signs a token and does not send it. For `bearer`, `header`, `query`, `basic`, `digest` and `wss-username` there is nothing to ask: the line says that the values are there.
 
 
 ### Editor support
@@ -1837,7 +1882,7 @@ An AWS Lambda function (the package's `instant-mcp/lambda` entry, see [Deploy to
 
 Prints, as `NAME=value` lines on stdout, the variables that make `serve` from the environment expose what a read-only configuration exposes. `INSTANT_MCP_API` is `api.source.url`, or the path of the local document when the file records no URL; `INSTANT_MCP_API_SHA256` is the hash of the local document; `INSTANT_MCP_BASE_URL` is `api.baseUrl`. No secret is read or printed: stderr names the variables to set them in.
 
-A configuration that says something no variable can say is refused with exit status 1, and nothing is printed: operations with a `request`, an operation with `allowWrite: true`, an `access`, a `response` section or a `name` other than the one made from its operationId, `api.headers`, `http.maxCallsPerMinute`, `server.cors`, more than one `server.auth` token, OAuth `requiredScopes`, `writeScopes`, `impliedScopes`, `tokens` or `allow`, a `resource` that differs from the audience, or `allowPrivateNetwork`, a credential of type `oauth2-client-credentials` or `oauth2-refresh-token`, and a credential sent another way than the OpenAPI document declares for the selected operations. A write operation listed without `allowWrite` is not exposed by the file and is left out.
+A configuration that says something no variable can say is refused with exit status 1, and nothing is printed: operations with a `request`, an operation with `allowWrite: true`, an `access`, a `response` section or a `name` other than the one made from its operationId, `api.headers`, `http.maxCallsPerMinute`, `server.cors`, more than one `server.auth` token, OAuth `requiredScopes`, `writeScopes`, `impliedScopes`, `tokens` or `allow`, a `resource` that differs from the audience, or `allowPrivateNetwork`, a credential of type `oauth2-client-credentials`, `oauth2-jwt-bearer`, `signed-jwt` or `oauth2-refresh-token`, and a credential sent another way than the OpenAPI document declares for the selected operations. A write operation listed without `allowWrite` is not exposed by the file and is left out.
 
 ### `instant-mcp fetch <url>`
 
