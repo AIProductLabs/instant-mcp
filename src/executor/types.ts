@@ -189,12 +189,12 @@ export type CredentialUnavailable =
       readonly unavailable: "not-obtained";
     }
   | {
-      /** One account's sign-in ended, and an operator can give another. */
+      /** There is no sign-in of the account, and a person can make one. */
       readonly unavailable: "sign-in-ended";
       /** What the configuration calls the provider. */
       readonly provider: string;
-      /** The variable a new refresh token goes in. */
-      readonly env: string;
+      /** The variable a new refresh token goes in. Absent: `auth login`. */
+      readonly env?: string;
     }
   | {
       /** A token endpoint did not give a token. */

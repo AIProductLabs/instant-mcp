@@ -33,6 +33,8 @@ export const ACCOUNT_KINDS = {
   /** One for each token that ended. Kept until a person deletes it. */
   ended: "auth.account-ended",
   lease: "auth.account-renewal",
+  /** Written and deleted at once: it shows that the store can be written. */
+  probe: "auth.account-probe",
 } as const;
 
 /** The `subject` of the account's grant: every call is for this one. */
@@ -44,6 +46,8 @@ const SIGN_IN: RecordKey = {
   name: "1",
 };
 const LEASE: RecordKey = { ...SIGN_IN, kind: ACCOUNT_KINDS.lease };
+const PROBE: RecordKey = { ...SIGN_IN, kind: ACCOUNT_KINDS.probe };
+const PROBE_MS = 60_000;
 const VALUE_VERSION = 1;
 
 type Tokens = Pick<UpstreamGrant, "accessToken" | "refreshToken">;
@@ -76,6 +80,24 @@ interface StoredSignIn {
   readonly id?: string;
   /** The provider's stable id for the account, when `identity` is configured. */
   readonly account?: string;
+  /** When the sign-in began. Absent: a version that did not keep it wrote it. */
+  readonly since?: number;
+}
+
+/** What `auth status` says of the records. No token is in it. */
+export interface AccountStatus {
+  /** The sign-in that is stored, whether or not a call uses it now. */
+  readonly signIn?: {
+    readonly account?: string;
+    readonly since?: number;
+    readonly scopes: readonly string[];
+    readonly expiresAt?: number;
+  };
+  /**
+   * What a call does: use the stored sign-in, send the given token first,
+   * or fail, because the given token ended or because there is nothing.
+   */
+  readonly next: "stored" | "given" | "refused" | "logout" | "nothing";
 }
 
 /**
@@ -112,6 +134,8 @@ export interface EndedAccount {
   readonly refreshToken?: string;
   /** The given token, when the caller passed one. */
   readonly given?: string;
+  /** A sign-in for another provider or client was there, and is deleted too. */
+  readonly other?: true;
 }
 
 /** The records of one account's sign-in, in a {@link FileSecretStore}. */
@@ -152,6 +176,49 @@ export class AccountStore {
     );
   }
 
+  /** What is stored, and what a call would do with it. */
+  async status(): Promise<AccountStatus> {
+    const given = this.#given();
+    const value =
+      given === undefined
+        ? undefined
+        : await this.#store.get(this.#markKey("given", given.digest));
+    const mark = value === undefined ? undefined : this.#parseMark(value);
+    const signIn = this.#parseSignIn(await this.#store.get(SIGN_IN));
+    const grant = this.#choose(given, mark, signIn);
+    return {
+      ...(signIn !== undefined && {
+        signIn: {
+          ...(signIn.account !== undefined && { account: signIn.account }),
+          ...(signIn.since !== undefined && { since: signIn.since }),
+          scopes: signIn.grant.scopes,
+          ...(signIn.grant.expiresAt !== undefined && {
+            expiresAt: signIn.grant.expiresAt,
+          }),
+        },
+      }),
+      next:
+        grant !== undefined
+          ? grant.sendsGiven
+            ? "given"
+            : "stored"
+          : mark?.by === "refused" || mark?.by === "logout"
+            ? mark.by
+            : "nothing",
+    };
+  }
+
+  /**
+   * Rejects when the store cannot be written: asked before a person signs
+   * in, because what they get then has to be stored. Leaves nothing behind.
+   */
+  async checkWritable(): Promise<void> {
+    await this.#store.transact((tx) =>
+      tx.put(PROBE, "{}", { expiresAt: this.#now() + PROBE_MS }),
+    );
+    await this.#store.transact((tx) => tx.delete(PROBE));
+  }
+
   /** Stores the tokens of a person who has just signed in, in place of any kept. */
   async putSignIn(
     tokens: UpstreamTokens & { readonly refreshToken: string },
@@ -175,6 +242,7 @@ export class AccountStore {
       this.#putSignIn(tx, grant, {
         id: randomBytes(12).toString("base64url"),
         ...(account !== undefined && { account }),
+        since: this.#now(),
       });
       tx.delete(LEASE);
     });
@@ -188,6 +256,7 @@ export class AccountStore {
   async logout(given?: string): Promise<EndedAccount> {
     return this.#store.transact((tx) => {
       const signIn = this.#signInIn(tx);
+      const other = signIn === undefined && tx.get(SIGN_IN) !== undefined;
       // Of every mark: a process that still holds newer tokens of a grant
       // that was refused must find that a person ended it since.
       for (const record of tx.list({
@@ -209,6 +278,7 @@ export class AccountStore {
           refreshToken: signIn.grant.refreshToken,
         }),
         ...(given !== undefined && { given }),
+        ...(other && { other }),
       };
     });
   }
@@ -269,10 +339,13 @@ export class AccountStore {
       if (found.row === "logout" || found.row === "gone") return "removed";
       const { given, sendsGiven, signInId } = previous;
       const account = found.signIn?.account;
+      // A given token begins a sign-in of its own.
+      const since = sendsGiven ? this.#now() : found.signIn?.since;
       this.#putSignIn(tx, checked, {
         ...(given !== undefined && { given }),
         ...(!sendsGiven && signInId !== undefined && { id: signInId }),
-        ...(account !== undefined && { account }),
+        ...(account !== undefined && !sendsGiven && { account }),
+        ...(since !== undefined && { since }),
       });
       if (found.row === "refused") tx.delete(this.#refusedKey(previous));
       return "stored";
@@ -465,7 +538,7 @@ export class AccountStore {
   #parseSignIn(value: string | undefined): StoredSignIn | undefined {
     if (value === undefined) return undefined;
     const doc = this.#parse(value);
-    const { provider, clientId, given, id, account } = doc;
+    const { provider, clientId, given, id, account, since } = doc;
     // The refresh token is sent only to the provider and client it is from.
     if (provider !== this.#provider || clientId !== this.#clientId)
       return undefined;
@@ -480,7 +553,8 @@ export class AccountStore {
       refreshToken === undefined ||
       (given !== undefined && typeof given !== "string") ||
       (id !== undefined && typeof id !== "string") ||
-      (account !== undefined && typeof account !== "string")
+      (account !== undefined && typeof account !== "string") ||
+      (since !== undefined && typeof since !== "number")
     )
       throw this.#unreadable();
     return {
@@ -488,6 +562,7 @@ export class AccountStore {
       ...(given !== undefined && { given }),
       ...(id !== undefined && { id }),
       ...(account !== undefined && { account }),
+      ...(since !== undefined && { since }),
     };
   }
 

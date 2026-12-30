@@ -1106,7 +1106,12 @@
                       "description": "What messages call the provider, for example GitHub."
                     },
                     "issuer": {
-                      "description": "For an OpenID provider: its issuer identifier, an https URL, exactly as its ID tokens carry it in iss. The endpoints and keys are read from its discovery document. Give issuer or tokenEndpoint, not both.",
+                      "description": "For an OpenID provider: its issuer identifier, an https URL, exactly as its ID tokens carry it in iss. The endpoints and keys are read from its discovery document. Give issuer, or the endpoints, not both.",
+                      "type": "string",
+                      "maxLength": 2048
+                    },
+                    "authorizationEndpoint": {
+                      "description": "For a provider without a discovery document: the https URL 'instant-mcp auth login' opens to sign in. With tokenEndpoint, in place of issuer. It may be left out with refreshTokenEnv, where nobody signs in.",
                       "type": "string",
                       "maxLength": 2048
                     },
@@ -1138,6 +1143,89 @@
                         "basic",
                         "body"
                       ]
+                    },
+                    "scopes": {
+                      "default": [],
+                      "description": "Scopes 'instant-mcp auth login' asks for. Many providers give a refresh token only with one such as offline_access. Default: none.",
+                      "maxItems": 64,
+                      "type": "array",
+                      "items": {
+                        "type": "string",
+                        "pattern": "^[\\x21\\x23-\\x5b\\x5d-\\x7e]+$"
+                      },
+                      "uniqueItems": true
+                    },
+                    "authorizationParams": {
+                      "default": {},
+                      "description": "Further parameters added to the authorization request, for a provider that needs them (Google: access_type: offline, without which it gives no refresh token). Not the ones Instant MCP sets: client_id, redirect_uri, response_type, scope, state, nonce and the PKCE parameters. Default: none.",
+                      "type": "object",
+                      "propertyNames": {
+                        "type": "string",
+                        "maxLength": 256,
+                        "pattern": "^[A-Za-z0-9_.-]+$"
+                      },
+                      "additionalProperties": {
+                        "type": "string",
+                        "maxLength": 2048,
+                        "description": "The value sent for the parameter named by the key, as text."
+                      },
+                      "maxProperties": 16
+                    },
+                    "identity": {
+                      "type": "object",
+                      "properties": {
+                        "idToken": {
+                          "description": "true: the person's identity is the ID token the provider returns, verified against the provider's keys. Needs provider.issuer. Give idToken or endpoint, not both.",
+                          "type": "boolean",
+                          "const": true
+                        },
+                        "endpoint": {
+                          "description": "An https URL that returns the person's identity as a JSON object when called with their new upstream token, for a provider without OpenID Connect (GitHub: https://api.github.com/user). Give idToken or endpoint, not both.",
+                          "type": "string",
+                          "maxLength": 2048
+                        },
+                        "subject": {
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 256,
+                          "description": "The claim of that identity that is the account's stable id, taken as a string: sub for an ID token, id at GitHub. Never a login name or an email address, which can change hands."
+                        }
+                      },
+                      "required": [
+                        "subject"
+                      ],
+                      "additionalProperties": false,
+                      "title": "credentials.provider.identity",
+                      "description": "Where the identity of the account that signed in is read from, and which claim of it is its stable id. 'instant-mcp auth status' shows it. Default: it is not read.",
+                      "allOf": [
+                        {
+                          "oneOf": [
+                            {
+                              "type": "object",
+                              "properties": {
+                                "idToken": {}
+                              },
+                              "required": [
+                                "idToken"
+                              ]
+                            },
+                            {
+                              "type": "object",
+                              "properties": {
+                                "endpoint": {}
+                              },
+                              "required": [
+                                "endpoint"
+                              ]
+                            }
+                          ]
+                        }
+                      ]
+                    },
+                    "redirectUri": {
+                      "description": "Where 'instant-mcp auth login' receives the answer, for a provider that compares the port or wants localhost: an http URL on 127.0.0.1, [::1] or localhost, with a port. Default: http://127.0.0.1 with a free port and the path /oauth/callback.",
+                      "type": "string",
+                      "maxLength": 2048
                     }
                   },
                   "required": [
@@ -1149,15 +1237,14 @@
                   "description": "The API's authorization server, and the client you registered there."
                 },
                 "refreshTokenEnv": {
+                  "description": "Name of the environment variable that holds the first refresh token. The token itself never goes in this file. Once it was used, the tokens in the store are used in its place; a different value replaces them. Leave it out to sign in with 'instant-mcp auth login'.",
                   "type": "string",
-                  "pattern": "^[A-Za-z_][A-Za-z0-9_]*$",
-                  "description": "Name of the environment variable that holds the first refresh token. The token itself never goes in this file. Once it was used, the tokens in the store are used in its place; a different value replaces them."
+                  "pattern": "^[A-Za-z_][A-Za-z0-9_]*$"
                 }
               },
               "required": [
                 "type",
-                "provider",
-                "refreshTokenEnv"
+                "provider"
               ],
               "additionalProperties": false
             },

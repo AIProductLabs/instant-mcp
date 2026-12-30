@@ -149,14 +149,22 @@ store:
 | `credentials.clientSecretEnv` | with `type: oauth2-client-credentials` | Name of the environment variable holding the client secret. Must be set and non-empty when the configuration loads. The secret itself never goes in the file. |
 | `credentials.scopes`       | no       | With `type: oauth2-client-credentials`: list of scopes to ask for, at most 64. Default: none, and the authorization server decides. |
 | `credentials.audience`     | no       | With `type: oauth2-client-credentials`: sent as the `audience` parameter of the token request, for an authorization server that needs one. |
-| `credentials.refreshTokenEnv` | with `type: oauth2-refresh-token` | Name of the environment variable holding the first refresh token. Must be set and non-empty when the configuration loads. Once it was used, the tokens in the store are used in its place; a different value replaces them. |
+| `credentials.refreshTokenEnv` | no | With `type: oauth2-refresh-token`: name of the environment variable holding the first refresh token. Leave it out to sign in with [`instant-mcp auth login`](#sign-in-with-auth-login). When named, it must be set and non-empty when the configuration loads. Once it was used, the tokens in the store are used in its place; a different value replaces them. |
 | `credentials.provider.name` | with `type: oauth2-refresh-token` | What messages call the provider, for example `GitHub`. The rules of `server.auth.provider.name`. |
-| `credentials.provider.issuer` | in place of `tokenEndpoint` | With `type: oauth2-refresh-token`, for an OpenID provider: its issuer identifier, an `https` URL. The token endpoint is read from its discovery document. |
-| `credentials.provider.tokenEndpoint` | in place of `issuer` | With `type: oauth2-refresh-token`, for a provider without a discovery document: the `https` URL where a refresh token is exchanged. The refresh token and the client secret are sent there. No user info or fragment. |
-| `credentials.provider.revocationEndpoint` | no | With `type: oauth2-refresh-token`: the provider's RFC 7009 revocation endpoint, an `https` URL, when it has one. |
-| `credentials.provider.clientId` | with `type: oauth2-refresh-token` | The id of the client you registered at the provider, the one the refresh token was issued to. It is not a secret. |
+| `credentials.provider.issuer` | in place of the endpoints | With `type: oauth2-refresh-token`, for an OpenID provider: its issuer identifier, an `https` URL. The endpoints are read from its discovery document. |
+| `credentials.provider.authorizationEndpoint` | with `tokenEndpoint`, without `refreshTokenEnv` | With `type: oauth2-refresh-token`, for a provider without a discovery document: the `https` URL `auth login` opens to sign in. Not used, and not required, with `refreshTokenEnv`. |
+| `credentials.provider.tokenEndpoint` | in place of `issuer` | With `type: oauth2-refresh-token`, for a provider without a discovery document: the `https` URL where a code and a refresh token are exchanged. The code, the refresh token and the client secret are sent there. No user info or fragment. |
+| `credentials.provider.revocationEndpoint` | no | With `type: oauth2-refresh-token`: the provider's RFC 7009 revocation endpoint, an `https` URL, when it has one. `auth logout` revokes the refresh token there. |
+| `credentials.provider.clientId` | with `type: oauth2-refresh-token` | The id of the client you registered at the provider, with `refreshTokenEnv` the one the refresh token was issued to. It is not a secret. |
 | `credentials.provider.clientSecretEnv` | no | With `type: oauth2-refresh-token`: name of the environment variable holding that client's secret. Leave it out for a client that was registered without a secret. When named, it must be set and non-empty when the configuration loads. |
 | `credentials.provider.clientAuthentication` | no | With `type: oauth2-refresh-token` and `clientSecretEnv`: how the secret is sent to the token endpoint, `basic` (HTTP Basic) or `body` (in the form). Default: as the issuer's discovery document says, and `body` with `tokenEndpoint`. |
+| `credentials.provider.scopes` | no | With `type: oauth2-refresh-token`: list of scopes `auth login` asks for, at most 64 and none twice. Many providers give a refresh token only with one such as `offline_access`. Default: none. |
+| `credentials.provider.authorizationParams` | no | With `type: oauth2-refresh-token`: map of further parameters added to the sign-in address, at most 16, for a provider that needs them (Google: `access_type: offline` and `prompt: consent`). Default: none. |
+| `credentials.provider.authorizationParams.<id>` | no | `<id>` is here the parameter's name. The rules of `server.auth.provider.authorizationParams.<id>`. |
+| `credentials.provider.identity.idToken` | in place of `identity.endpoint` | `true`: the account's identity is the ID token the provider returns. Needs `provider.issuer`. `identity` as a whole is optional: with it, `auth login` and `auth status` show which account signed in. |
+| `credentials.provider.identity.endpoint` | in place of `identity.idToken` | An `https` URL that returns the account's identity as a JSON object when called with its new access token. |
+| `credentials.provider.identity.subject` | with `identity` | The claim of that identity that is the account's stable id: `sub` for an ID token, `id` at GitHub. |
+| `credentials.provider.redirectUri` | no | With `type: oauth2-refresh-token`: where `auth login` receives the answer, for a provider that compares the port or wants `localhost`: an `http` URL on `127.0.0.1`, `[::1]` or `localhost`, with a port and without a query. Default: `http://127.0.0.1:<free port>/oauth/callback`. |
 | `credentials.header`       | with `type: header` | Header name, for example `X-API-Key`. Headers the HTTP client manages (`Host`, `Content-Length`, `Connection`, `Cookie`, and similar) are rejected.                                                       |
 | `http.timeoutMs`           | no       | Integer from 1 to 300000. Default 30000.                                                                                                                                                                                    |
 | `http.maxResponseBytes`    | no       | Integer from 1 to 104857600 (100 MiB). Default 5242880 (5 MiB).                                                                                                                                                             |
@@ -342,7 +350,7 @@ credentials:
 
 ### One account's refresh token
 
-For an API that a person signs in to with OAuth, when every call may act as one account, such as your own on your own machine. You obtain a refresh token once, elsewhere, and Instant MCP renews the short-lived access tokens from it:
+For an API that a person signs in to with OAuth, when every call may act as one account, such as your own on your own machine. You sign in once, and Instant MCP renews the short-lived access tokens from then on. Either sign in with [`instant-mcp auth login`](#sign-in-with-auth-login), or give a refresh token you obtained elsewhere:
 
 ```yaml
 credentials:
@@ -362,10 +370,44 @@ store:
 - **Why a store is required.** Many providers replace the refresh token at each renewal, and the old one stops working. The new one is kept in the [encrypted store](#the-encrypted-store), so a restart goes on from it. The value in the variable is then no longer used.
 - **When it is renewed.** On the first call that needs a token, and shortly before an access token expires. Several servers on one computer can use the same store, for example one per MCP client: one of them renews, and the others use the result.
 - **After a `401` from the API.** The token is renewed once. A read is sent once more with it; a write is never sent twice.
-- **When the sign-in ends.** The provider can end it: it was revoked, or not used for too long. Calls then fail with `the sign-in at Example has ended`. Put a new refresh token in the variable and restart the server. The server starts without a usable sign-in too, and says so on stderr.
+- **When the sign-in ends.** The provider can end it: it was revoked, or not used for too long. Calls then fail and say what to do: run `instant-mcp auth login`, which a running server notices at its next call, or, with `refreshTokenEnv`, put a new refresh token in the variable and restart the server. The server starts without a usable sign-in too, and says so on stderr. `validate` warns when a configuration without `refreshTokenEnv` has no sign-in yet.
 - **Addresses.** The provider's URLs must be `https` and public, unless `http.allowPrivateNetwork: true` is set.
 - **What is never shown.** The refresh token, the access token and the client secret are not logged, and are replaced with `[REDACTED]` in a tool result.
 - **Where it does not work.** `serve --manage`, `serve` from the environment, `instant-mcp env`, the library and AWS Lambda refuse it: they have no store on disk to keep the renewed token in, or no way to state the provider.
+
+#### Sign in with `auth login`
+
+Leave `refreshTokenEnv` out, and give the address to sign in at (or `issuer`) and the scopes:
+
+```yaml
+credentials:
+  type: oauth2-refresh-token
+  provider:
+    name: Example
+    authorizationEndpoint: https://auth.example.com/oauth/authorize # or issuer, in place of both
+    tokenEndpoint: https://auth.example.com/oauth/token
+    clientId: my-client-id
+    scopes: [read, offline_access]
+store:
+  path: ./instant-mcp.store
+  keyEnv: INSTANT_MCP_STORE_KEY
+```
+
+```bash
+npx instant-mcp auth login --config instant-mcp.yaml
+```
+
+| Command | What it does |
+| --- | --- |
+| `auth login --config <path>` | Opens the provider's sign-in page in your browser, waits up to five minutes, and stores the sign-in in place of any there. The old one is not revoked. Refused while `refreshTokenEnv` is named. |
+| `auth login --no-browser --config <path>` | Prints the address instead. When the browser runs on another computer it ends at a page that does not load: copy that address from the browser, paste it into the terminal and press Enter. |
+| `auth status --config <path>` | Prints whether there is a sign-in, since when, for which account (with `provider.identity`) and scopes, and when the access token expires. It asks nothing of the provider and changes nothing. |
+| `auth logout --config <path>` | Deletes the sign-in, and revokes it at the provider when `provider.revocationEndpoint` is set. It says whether that was done, and what is left for you to do. With `refreshTokenEnv` the given token is not used again on this store either; the command then usually needs that variable set. |
+
+- **Register the redirect address.** The answer comes back to `http://127.0.0.1:<port>/oauth/callback` on your computer. The port is a free one each time, which providers that follow RFC 8252 accept. For one that compares the port, register an address such as `http://localhost:8765/callback` and set it as `provider.redirectUri`.
+- **What is accepted.** Only a request to that address, on this computer, with the random `state` of this sign-in. Anything else is refused, and the command goes on waiting.
+- **The store is tried first.** If it cannot be written the browser is not opened. If it cannot be written afterwards, the command tries for 30 seconds and then says that the sign-in is lost.
+- **Each command needs the store's key** in the environment, and works with or without a server running. None prints a token, a code or a secret.
 
 ### `validate --check-credentials`
 
@@ -1372,6 +1414,8 @@ In the [encrypted store](#the-encrypted-store) the mode keeps:
 - **`store.deleteUnusedAfterDays` applies.** A person whose tokens were not used for that long is forgotten, and signs in again.
 
 #### `instant-mcp auth <action>`
+
+`auth login`, `status` and `logout` are for [one account's sign-in](#sign-in-with-auth-login). These are for per-person sign-in:
 
 | Command | What it does |
 | --- | --- |
