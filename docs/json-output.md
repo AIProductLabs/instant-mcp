@@ -160,7 +160,9 @@ When nothing is selected, `init` writes the configuration with every operation a
 
 The fields `validate --json` has had since it was added (`configuration`, `api`, `upstream`, `tools`, `toolMode`, `searchable`, `modes`, `toolList`, `notExposed`) are unchanged and described in [Check a configuration](how-to/check-a-configuration.md#get-the-result-as-json). `ok`, `command`, `warnings` and `errors` were added, and an invalid configuration now prints `{"ok": false, ...}` with one error per problem where stdout used to be empty.
 
-With `--check-credentials` the document has `credentials`: `checked` is `true` when a token was asked for and given, with `type` and `tokenUrl` (without its query), or, for `oauth2-refresh-token`, `provider`, its name; `false` when there was nothing to ask, for a `bearer`, `header`, `query`, `cookie` or `basic` credential or none. A token that is not given is the error `credential-unavailable`. No token is in the output.
+With `--check-credentials` the document has `credentials`: `checked` is `true` when a token was asked for and given, with `type` and `tokenUrl` (without its query), or, for `oauth2-refresh-token`, `provider`, its name; `false` when there was nothing to ask, for a `bearer`, `header`, `query`, `cookie`, `basic` or `signed-jwt` credential or none. A token that is not given is the error `credential-unavailable`. No token is in the output.
+
+With `credentials.type: signed-jwt` the document has `signingKey`: `kind` (such as `RSA, 2048 bits`), `algorithm`, and `publicKeySha256`, the fingerprint of the public key in base64. None of them is secret.
 
 ## `fetch <url> --json`
 
@@ -410,6 +412,7 @@ The same commands, for a SOAP service ([configuration](configuration.md#a-soap-s
 | `response-path-unchecked` | `validate` | An operation described by hand, with `request`, has `response.select` or `response.omit`. Nothing describes its response, so the paths are not checked. |
 | `operation-not-described` | `validate` | An operation described by hand has no `description`, so the agent is told only its method and path. |
 | `header-not-configured` | `validate` | An exposed operation needs several headers together, as the description's `security` says, and the configuration does not send all of them. |
+| `key-file-exposed` | `validate` | With `credentials.jwt.key.file`: users other than its owner can read or change the private key's file. The message names the file and its mode. |
 | `credential-in-url` | `validate` | `credentials.type` is `query`: the key is in the URL of every request, and the API and any proxy in between may log it. |
 | `local-unreadable`, `local-invalid` | `refresh` | The local document cannot be read, or does not load, so operations were not compared. |
 | `unusable-tool` | `init --mcp`, `operations --mcp`, `validate` | A tool of the MCP server cannot be listed in a configuration, and is not. The message names the tool and the rule. |
