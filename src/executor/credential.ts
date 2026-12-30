@@ -7,7 +7,29 @@ import {
   sameCookieName,
   sameQueryName,
 } from "../openapi/query-name.js";
-import type { AppliedCredential } from "./types.js";
+import type {
+  AppliedCredential,
+  ChallengeOptions,
+  CredentialUnavailable,
+  HttpClient,
+  HttpRequest,
+  HttpResponse,
+} from "./types.js";
+
+/**
+ * Sends a request that already has what `credential` adds to it: as it is,
+ * or through the credential when that answers a challenge of the server.
+ */
+export function sendWith(
+  credential: AppliedCredential,
+  client: HttpClient,
+  request: HttpRequest,
+  options: ChallengeOptions,
+): Promise<HttpResponse | CredentialUnavailable> {
+  return credential.challenge === undefined
+    ? client.send(request)
+    : credential.challenge.send(client, request, options);
+}
 
 /**
  * Whether two credentials put the same headers, query parameters and cookies

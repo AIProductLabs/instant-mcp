@@ -6,6 +6,7 @@ import { ConfigError, type ConfigIssue } from "./errors.js";
 import { describeOperation } from "../described/describe.js";
 import {
   ACCOUNT_CREDENTIALS,
+  DIGEST_CREDENTIALS,
   configDocumentSchema,
   credentialEntries,
   credentialEnvPlaces,
@@ -639,6 +640,11 @@ function mcpUpstreamIssues(
       message: `${PERSON_CREDENTIALS} is not supported with api.mcp: an MCP server is called with one credential for the deployment`,
     });
   issues.push(...headerCredentialOnly(parsed.credentials, "api.mcp"));
+  if (parsed.credentials?.type === DIGEST_CREDENTIALS)
+    issues.push({
+      path: "credentials.type",
+      message: `${DIGEST_CREDENTIALS} is not supported with api.mcp: an MCP server takes a credential in a header, with bearer, header or basic`,
+    });
   if (parsed.server.auth?.type === UPSTREAM_AUTH)
     issues.push({
       path: "server.auth.type",

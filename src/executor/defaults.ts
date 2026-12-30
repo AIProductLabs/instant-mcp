@@ -1,6 +1,7 @@
 import {
   ACCOUNT_CREDENTIALS,
   BASIC_CREDENTIALS,
+  DIGEST_CREDENTIALS,
   COOKIE_CREDENTIALS,
   cookieValueProblem,
   DEFAULT_TIMEOUT_MS,
@@ -8,6 +9,7 @@ import {
   PERSON_CREDENTIALS,
   QUERY_CREDENTIALS,
   TOGETHER_CREDENTIALS,
+  type CredentialSource,
   type CredentialsRef,
   type HttpSettings,
   type ValueCredentialsRef,
@@ -17,7 +19,9 @@ import {
   type Keychain,
   type SecretName,
 } from "../keychain/index.js";
-import { BASIC_PART, BasicCredentialProvider } from "./basic-credentials.js";
+import { BasicCredentialProvider } from "./basic-credentials.js";
+import { DigestCredentialProvider } from "./digest-credentials.js";
+import { BASIC_PART } from "./username-password.js";
 import { OAuthClientCredentialsProvider } from "./client-credentials.js";
 import { sameCredential } from "./credential.js";
 import { TogetherCredentialProvider } from "./together-credentials.js";
@@ -269,10 +273,12 @@ export function credentialProviderFor(
         httpClient: options.httpClient,
       }),
     });
+  const partProviderFor = (source: CredentialSource) =>
+    valueProviderFor({ type: "header", header: BASIC_PART, ...source });
   if (ref.type === BASIC_CREDENTIALS)
-    return new BasicCredentialProvider(ref, (source) =>
-      valueProviderFor({ type: "header", header: BASIC_PART, ...source }),
-    );
+    return new BasicCredentialProvider(ref, partProviderFor);
+  if (ref.type === DIGEST_CREDENTIALS)
+    return new DigestCredentialProvider(ref, partProviderFor);
   if (ref.type === TOGETHER_CREDENTIALS)
     return new TogetherCredentialProvider(ref.all.map(valueProviderFor));
   return valueProviderFor(ref);

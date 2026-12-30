@@ -1044,6 +1044,105 @@
               "properties": {
                 "type": {
                   "type": "string",
+                  "const": "digest",
+                  "description": "Signs in with HTTP Digest (RFC 7616): a request without a credential first, then the request with a hash made from the password and the server's challenge. The password itself is never sent."
+                },
+                "username": {
+                  "description": "The username as it is, when it is not a secret. It must not contain ':'. Give username, usernameEnv or usernameKeychain, one of them.",
+                  "type": "string",
+                  "maxLength": 2048
+                },
+                "usernameEnv": {
+                  "description": "Name of the environment variable that holds the username. The value is treated as a secret.",
+                  "type": "string",
+                  "pattern": "^[A-Za-z_][A-Za-z0-9_]*$"
+                },
+                "usernameKeychain": {
+                  "description": "Name of an entry in the operating system's keychain that holds the username, as <service>/<account>. The value is treated as a secret.",
+                  "type": "string",
+                  "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,63}\\/[A-Za-z0-9][A-Za-z0-9._-]{0,63}$"
+                },
+                "env": {
+                  "description": "Name of the environment variable that holds the password. The password itself never goes in this file. Give env or keychain, not both.",
+                  "type": "string",
+                  "pattern": "^[A-Za-z_][A-Za-z0-9_]*$"
+                },
+                "keychain": {
+                  "description": "Name of an entry in the operating system's keychain that holds the password, as <service>/<account>, stored with 'instant-mcp secret set'.",
+                  "type": "string",
+                  "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,63}\\/[A-Za-z0-9][A-Za-z0-9._-]{0,63}$"
+                },
+                "allowMd5": {
+                  "description": "Set true for a server that offers HTTP Digest with MD5 only, as many devices do. MD5 is weak: whoever sees the exchange can try passwords against it quickly. SHA-256 is still used when the server offers it.",
+                  "type": "boolean",
+                  "const": true
+                }
+              },
+              "required": [
+                "type"
+              ],
+              "additionalProperties": false,
+              "allOf": [
+                {
+                  "oneOf": [
+                    {
+                      "type": "object",
+                      "properties": {
+                        "username": {}
+                      },
+                      "required": [
+                        "username"
+                      ]
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "usernameEnv": {}
+                      },
+                      "required": [
+                        "usernameEnv"
+                      ]
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "usernameKeychain": {}
+                      },
+                      "required": [
+                        "usernameKeychain"
+                      ]
+                    }
+                  ]
+                },
+                {
+                  "oneOf": [
+                    {
+                      "type": "object",
+                      "properties": {
+                        "env": {}
+                      },
+                      "required": [
+                        "env"
+                      ]
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "keychain": {}
+                      },
+                      "required": [
+                        "keychain"
+                      ]
+                    }
+                  ]
+                }
+              ]
+            },
+            {
+              "type": "object",
+              "properties": {
+                "type": {
+                  "type": "string",
                   "const": "oauth2-client-credentials",
                   "description": "Obtains a short-lived access token from tokenUrl with the OAuth 2.0 client credentials grant, and sends it as \"Authorization: Bearer <token>\". The token is kept in memory and replaced shortly before it expires."
                 },

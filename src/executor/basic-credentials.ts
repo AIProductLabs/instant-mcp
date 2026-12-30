@@ -1,8 +1,4 @@
-import {
-  basicValueProblem,
-  type BasicCredentialsRef,
-  type CredentialSource,
-} from "../config/index.js";
+import type { BasicCredentialsRef, CredentialSource } from "../config/index.js";
 import { sameCredential } from "./credential.js";
 import type {
   AppliedCredential,
@@ -11,27 +7,14 @@ import type {
   CredentialUnavailable,
   RefusedCredentialRequest,
 } from "./types.js";
-
-/**
- * The name under which the provider of one part gives its value. It is never
- * a header of a request: {@link BasicCredentialProvider} takes the value out.
- */
-export const BASIC_PART = "part";
-
-/** The username or the password: written in the file, or read from a place. */
-type Part =
-  | { readonly fixed: string }
-  | {
-      readonly source: CredentialSource;
-      readonly provider: CredentialProvider;
-    };
+import { UsernamePassword, type Pair } from "./username-password.js";
 
 /** `username:password` as UTF-8, in base64 (RFC 7617, section 2). */
 function encode(pair: string): string {
   return Buffer.from(pair, "utf8").toString("base64");
 }
 
-function headersFor(username: string, password: string): AppliedCredential {
+function headersFor({ username, password }: Pair): AppliedCredential {
   return {
     headers: { authorization: `Basic ${encode(`${username}:${password}`)}` },
   };
@@ -43,104 +26,43 @@ function headersFor(username: string, password: string): AppliedCredential {
  * short time), and sent together.
  */
 export class BasicCredentialProvider implements CredentialProvider {
-  readonly #username: Part;
-  readonly #password: Part;
+  readonly #values: UsernamePassword;
 
   constructor(
     ref: BasicCredentialsRef,
     providerFor: (source: CredentialSource) => CredentialProvider,
   ) {
-    const read = (source: CredentialSource): Part => ({
-      source,
-      provider: providerFor(source),
-    });
-    this.#username =
-      ref.usernameEnv !== undefined
-        ? read({ env: ref.usernameEnv })
-        : ref.usernameKeychain !== undefined
-          ? read({ keychain: ref.usernameKeychain })
-          : { fixed: ref.username };
-    this.#password =
-      ref.emptyPassword === true
-        ? { fixed: "" }
-        : ref.env !== undefined
-          ? read({ env: ref.env })
-          : read({ keychain: ref.keychain });
+    this.#values = new UsernamePassword(ref, providerFor);
   }
 
   async resolve(
     context: CredentialRequest,
   ): Promise<AppliedCredential | CredentialUnavailable> {
-    const [username, password] = await Promise.all([
-      valueOf(this.#username, "username", context),
-      valueOf(this.#password, "password", context),
-    ]);
-    if (typeof username !== "string") return username;
-    if (typeof password !== "string") return password;
-    return headersFor(username, password);
+    const pair = await this.#values.read(context);
+    return "unavailable" in pair ? pair : headersFor(pair);
   }
 
   /** Only a value from the keychain can have changed since it was read. */
   async invalidate(context: RefusedCredentialRequest): Promise<boolean> {
     const { refused, ...request } = context;
-    const username = current(this.#username);
-    const password = current(this.#password);
+    const pair = this.#values.current();
     // The pair in hand is not the one that was refused: a part of it was
     // read since the refused request was sent, and may work.
     if (
       refused !== undefined &&
-      username !== undefined &&
-      password !== undefined &&
-      !sameCredential(headersFor(username, password), refused)
+      pair !== undefined &&
+      !sameCredential(headersFor(pair), refused)
     )
       return true;
     // Without `refused`: a part cannot tell its own value in the pair.
-    const changed = await Promise.all(
-      [this.#username, this.#password].map((part) =>
-        "fixed" in part
-          ? false
-          : (part.provider.invalidate?.(request) ?? false),
-      ),
-    );
-    return changed.includes(true);
+    return this.#values.changed(request);
   }
 
-  /**
-   * The password, the pair and its base64 form. The username too when it
-   * comes from a variable or the keychain, since some APIs take the key
-   * there; one written in the file is no secret.
-   */
+  /** The values of the parts, the pair and its base64 form. */
   secrets(): readonly string[] {
-    const username = current(this.#username);
-    const password = current(this.#password);
-    const parts = [
-      ...("fixed" in this.#username ? [] : [username ?? ""]),
-      password ?? "",
-    ];
-    if (username !== undefined && password !== undefined) {
-      const pair = `${username}:${password}`;
-      parts.push(pair, encode(pair));
-    }
-    return parts.filter((value) => value !== "");
+    const pair = this.#values.current();
+    if (pair === undefined) return this.#values.secrets();
+    const joined = `${pair.username}:${pair.password}`;
+    return [...this.#values.secrets(), joined, encode(joined)];
   }
-}
-
-/** The value a part has now, without reading it again. */
-function current(part: Part): string | undefined {
-  return "fixed" in part ? part.fixed : part.provider.secrets({})[0];
-}
-
-async function valueOf(
-  part: Part,
-  name: "username" | "password",
-  context: CredentialRequest,
-): Promise<string | CredentialUnavailable> {
-  if ("fixed" in part) return part.fixed;
-  const answer = await part.provider.resolve(context);
-  if ("unavailable" in answer) return answer;
-  const value = answer.headers[BASIC_PART] ?? "";
-  if (basicValueProblem(name, value) === undefined) return value;
-  return part.source.env !== undefined
-    ? { unavailable: "env-invalid", env: part.source.env }
-    : { unavailable: "keychain-invalid", keychain: part.source.keychain };
 }

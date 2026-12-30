@@ -962,7 +962,7 @@ describe("init: credentials", () => {
     expect(code).toBe(0);
     expect(parsed(dir).credentials).toBeUndefined();
     expect(config(dir)).not.toContain("# credentials:");
-    expect(io.out).toContain("digest (HTTP authentication)");
+    expect(io.out).toContain("digest (HTTP Digest)");
   });
 
   it("reads schemes from the document", () => {

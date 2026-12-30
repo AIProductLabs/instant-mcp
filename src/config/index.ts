@@ -26,6 +26,7 @@ export {
 export {
   ACCOUNT_CREDENTIALS,
   BASIC_CREDENTIALS,
+  DIGEST_CREDENTIALS,
   basicValueProblem,
   importOrigin,
   MAX_IMPORT_ORIGINS,
@@ -76,6 +77,7 @@ export {
   type ApiSettings,
   type ApiSourcePin,
   type BasicCredentialsRef,
+  type DigestCredentialsRef,
   type BearerAuthRef,
   type ClaimValue,
   samePlace,

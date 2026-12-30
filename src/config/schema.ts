@@ -1083,18 +1083,23 @@ const operations = z.preprocess(
 /** The `credentials.type` that sends a username and a password (RFC 7617). */
 export const BASIC_CREDENTIALS = "basic";
 
+/** The `credentials.type` that answers an HTTP Digest challenge (RFC 7616). */
+export const DIGEST_CREDENTIALS = "digest";
+
 /**
- * Why HTTP Basic cannot carry a value, or undefined when it can. The first
+ * Why HTTP Basic or Digest cannot carry a value, or undefined when it can. The first
  * ":" ends the username, so a username cannot contain one, and neither value
- * may contain a control character (RFC 7617, section 2). The value is never
- * in the message.
+ * may contain a control character (RFC 7617, section 2). In HTTP Digest the
+ * ":" ends the username in the text that is hashed. The value is never in
+ * the message.
  */
 export function basicValueProblem(
   part: "username" | "password",
   value: string,
+  scheme: "Basic" | "Digest" = "Basic",
 ): string | undefined {
   if (part === "username" && value.includes(":"))
-    return "must not contain ':', which ends the username in HTTP Basic";
+    return `must not contain ':', which ends the username in HTTP ${scheme}`;
   // eslint-disable-next-line no-control-regex
   if (/[\u0000-\u001f\u007f]/.test(value))
     return "must not contain a line break or other control character";
@@ -1314,15 +1319,88 @@ const basicCredentials = z
   })
   .meta(BASIC_SOURCES);
 
-/** What is wrong with the places a `basic` section names, if anything. */
-function basicSourceIssues(
-  value: z.output<typeof basicCredentials>,
+// As for `basic`, without a password that is stated to be empty.
+const DIGEST_SOURCES = {
+  allOf: [
+    {
+      oneOf: [
+        oneSource("username"),
+        oneSource("usernameEnv"),
+        oneSource("usernameKeychain"),
+      ],
+    },
+    { oneOf: [oneSource("env"), oneSource("keychain")] },
+  ],
+};
+
+const digestCredentials = z
+  .strictObject({
+    type: z
+      .literal(DIGEST_CREDENTIALS)
+      .describe(
+        "Signs in with HTTP Digest (RFC 7616): a request without a credential first, then the request with a hash made from the password and the server's challenge. The password itself is never sent.",
+      ),
+    username: z
+      .string({ error: "must be a string" })
+      .max(MAX_AUTH_VALUE_LENGTH, { error: "is too long" })
+      .superRefine((value, ctx) => {
+        const problem = basicValueProblem("username", value, "Digest");
+        if (problem !== undefined)
+          ctx.addIssue({ code: "custom", message: problem });
+      })
+      .optional()
+      .describe(
+        "The username as it is, when it is not a secret. It must not contain ':'. Give username, usernameEnv or usernameKeychain, one of them.",
+      ),
+    usernameEnv: envVarName
+      .optional()
+      .describe(
+        "Name of the environment variable that holds the username. The value is treated as a secret.",
+      ),
+    usernameKeychain: keychainName
+      .optional()
+      .describe(
+        "Name of an entry in the operating system's keychain that holds the username, as <service>/<account>. The value is treated as a secret.",
+      ),
+    env: envVarName
+      .optional()
+      .describe(
+        "Name of the environment variable that holds the password. The password itself never goes in this file. Give env or keychain, not both.",
+      ),
+    keychain: keychainName
+      .optional()
+      .describe(
+        "Name of an entry in the operating system's keychain that holds the password, as <service>/<account>, stored with 'instant-mcp secret set'.",
+      ),
+    allowMd5: z
+      .literal(true, { error: "must be true, or left out" })
+      .optional()
+      .describe(
+        "Set true for a server that offers HTTP Digest with MD5 only, as many devices do. MD5 is weak: whoever sees the exchange can try passwords against it quickly. SHA-256 is still used when the server offers it.",
+      ),
+  })
+  .meta(DIGEST_SOURCES);
+
+/** What is wrong with the places a `digest` section names, if anything. */
+function digestSourceIssues(
+  value: z.output<typeof digestCredentials>,
 ): { path: string[]; message: string }[] {
+  const password = valueSourceIssue(value);
+  return [
+    ...usernameSourceIssues(value),
+    ...(password === undefined ? [] : [{ path: [], ...password }]),
+  ];
+}
+
+function usernameSourceIssues(value: {
+  readonly username?: string | undefined;
+  readonly usernameEnv?: string | undefined;
+  readonly usernameKeychain?: string | undefined;
+}): { path: string[]; message: string }[] {
   const issues: { path: string[]; message: string }[] = [];
-  const given = (keys: readonly (keyof typeof value)[]) =>
-    keys.filter((key) => value[key] !== undefined);
-  const username = given(["username", "usernameEnv", "usernameKeychain"]);
-  const password = given(["env", "keychain", "emptyPassword"]);
+  const username = (
+    ["username", "usernameEnv", "usernameKeychain"] as const
+  ).filter((key) => value[key] !== undefined);
   if (username.length === 0)
     issues.push({
       path: ["username"],
@@ -1333,6 +1411,17 @@ function basicSourceIssues(
       path: [],
       message: `must have one of username, usernameEnv and usernameKeychain, not ${username.join(" and ")}`,
     });
+  return issues;
+}
+
+/** What is wrong with the places a `basic` section names, if anything. */
+function basicSourceIssues(
+  value: z.output<typeof basicCredentials>,
+): { path: string[]; message: string }[] {
+  const issues = usernameSourceIssues(value);
+  const password = (["env", "keychain", "emptyPassword"] as const).filter(
+    (key) => value[key] !== undefined,
+  );
   if (password.length === 0)
     issues.push({
       path: ["env"],
@@ -1764,12 +1853,30 @@ function defined(value: z.output<typeof accountProvider>): AccountProvider {
   ) as unknown as AccountProvider;
 }
 
+/** Where the username comes from, without the keys that are undefined. */
+function usernameOf({
+  username,
+  usernameEnv,
+  usernameKeychain,
+}: {
+  readonly username?: string | undefined;
+  readonly usernameEnv?: string | undefined;
+  readonly usernameKeychain?: string | undefined;
+}): BasicUsername {
+  return usernameEnv !== undefined
+    ? { usernameEnv }
+    : usernameKeychain !== undefined
+      ? { usernameKeychain }
+      : { username: username ?? "" };
+}
+
 const oneCredential = z
   .discriminatedUnion(
     "type",
     [
       ...valueSections,
       basicCredentials,
+      digestCredentials,
       z.strictObject({
         type: z
           .literal(OAUTH_CLIENT_CREDENTIALS)
@@ -1834,7 +1941,7 @@ const oneCredential = z
       }),
     ],
     {
-      error: `type must be 'bearer', 'header', '${QUERY_CREDENTIALS}', '${COOKIE_CREDENTIALS}', '${BASIC_CREDENTIALS}', '${OAUTH_CLIENT_CREDENTIALS}', '${ACCOUNT_CREDENTIALS}' or '${PERSON_CREDENTIALS}'`,
+      error: `type must be 'bearer', 'header', '${QUERY_CREDENTIALS}', '${COOKIE_CREDENTIALS}', '${BASIC_CREDENTIALS}', '${DIGEST_CREDENTIALS}', '${OAUTH_CLIENT_CREDENTIALS}', '${ACCOUNT_CREDENTIALS}' or '${PERSON_CREDENTIALS}'`,
     },
   )
   .superRefine((value, ctx) => {
@@ -1861,6 +1968,11 @@ const oneCredential = z
         });
       return;
     }
+    if (value.type === DIGEST_CREDENTIALS) {
+      for (const issue of digestSourceIssues(value))
+        ctx.addIssue({ code: "custom", ...issue });
+      return;
+    }
     if (value.type === BASIC_CREDENTIALS) {
       for (const issue of basicSourceIssues(value))
         ctx.addIssue({ code: "custom", ...issue });
@@ -1884,14 +1996,18 @@ const oneCredential = z
       const { audience, ...rest } = value;
       return audience === undefined ? rest : { ...rest, audience };
     }
+    if (value.type === DIGEST_CREDENTIALS)
+      return {
+        type: value.type,
+        ...usernameOf(value),
+        ...(value.keychain !== undefined
+          ? { keychain: value.keychain }
+          : { env: value.env ?? "" }),
+        ...(value.allowMd5 === true && { allowMd5: true as const }),
+      };
     if (value.type === BASIC_CREDENTIALS) {
-      const { type, username, usernameEnv, usernameKeychain } = value;
-      const user =
-        usernameEnv !== undefined
-          ? { usernameEnv }
-          : usernameKeychain !== undefined
-            ? { usernameKeychain }
-            : { username: username ?? "" };
+      const { type } = value;
+      const user = usernameOf(value);
       return value.emptyPassword === true
         ? { type, ...user, emptyPassword: true }
         : value.keychain !== undefined
@@ -3244,6 +3360,17 @@ export type BasicCredentialsRef = {
       }
   );
 
+/**
+ * A username and a password that answer an HTTP Digest challenge (RFC 7616).
+ * `env` and `keychain` name the password.
+ */
+export type DigestCredentialsRef = {
+  readonly type: typeof DIGEST_CREDENTIALS;
+  /** Accept a server that offers MD5 only. */
+  readonly allowMd5?: true;
+} & BasicUsername &
+  CredentialSource;
+
 /** A token obtained with the OAuth 2.0 client credentials grant (RFC 6749, 4.4). */
 export interface OAuthClientCredentialsRef {
   readonly type: typeof OAUTH_CLIENT_CREDENTIALS;
@@ -3311,6 +3438,7 @@ export interface PersonCredentialsRef {
 export type CredentialsRef =
   | ValueCredentialsRef
   | BasicCredentialsRef
+  | DigestCredentialsRef
   | OAuthClientCredentialsRef
   | AccountCredentialsRef
   | PersonCredentialsRef
@@ -3436,7 +3564,7 @@ function places(
   source: "env" | "keychain",
 ): CredentialPlace[] {
   const name = ref[source];
-  if (ref.type !== BASIC_CREDENTIALS)
+  if (ref.type !== BASIC_CREDENTIALS && ref.type !== DIGEST_CREDENTIALS)
     return name === undefined
       ? []
       : [
@@ -3453,6 +3581,7 @@ function places(
         ];
   const field = source === "env" ? "usernameEnv" : "usernameKeychain";
   const username = ref[field];
+  const scheme = ref.type === DIGEST_CREDENTIALS ? "Digest" : "Basic";
   return [
     ...(username === undefined
       ? []
@@ -3460,7 +3589,8 @@ function places(
           {
             path: `${path}.${field}`,
             name: username,
-            problem: (value: string) => basicValueProblem("username", value),
+            problem: (value: string) =>
+              basicValueProblem("username", value, scheme),
           },
         ]),
     ...(name === undefined
@@ -3469,7 +3599,8 @@ function places(
           {
             path: `${path}.${source}`,
             name,
-            problem: (value: string) => basicValueProblem("password", value),
+            problem: (value: string) =>
+              basicValueProblem("password", value, scheme),
           },
         ]),
   ];
