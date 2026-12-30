@@ -1,0 +1,77 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- A made-up service with what a document/literal WSDL commonly has. -->
+<wsdl:definitions name="Employees"
+    targetNamespace="urn:example:hr"
+    xmlns:wsdl="http://schemas.xmlsoap.org/wsdl/"
+    xmlns:soap="http://schemas.xmlsoap.org/wsdl/soap/"
+    xmlns:soap12="http://schemas.xmlsoap.org/wsdl/soap12/"
+    xmlns:xsd="http://www.w3.org/2001/XMLSchema"
+    xmlns:tns="urn:example:hr"
+    xmlns:m="urn:example:hr:messages">
+  <wsdl:types>
+    <xsd:schema>
+      <xsd:import namespace="urn:example:hr:messages" schemaLocation="xsd/messages.xsd"/>
+    </xsd:schema>
+  </wsdl:types>
+  <wsdl:message name="GetEmployeeIn"><wsdl:part name="parameters" element="m:GetEmployee"/></wsdl:message>
+  <wsdl:message name="GetEmployeeOut"><wsdl:part name="parameters" element="m:GetEmployeeResponse"/></wsdl:message>
+  <wsdl:message name="UpdateAddressIn">
+    <wsdl:part name="parameters" element="m:UpdateAddress"/>
+    <wsdl:part name="session" element="m:Session"/>
+  </wsdl:message>
+  <wsdl:message name="UpdateAddressOut"><wsdl:part name="parameters" element="m:UpdateAddressResponse"/></wsdl:message>
+  <wsdl:message name="AttachIn"><wsdl:part name="parameters" element="m:Attach"/></wsdl:message>
+  <wsdl:portType name="EmployeesPort">
+    <wsdl:operation name="GetEmployee">
+      <wsdl:documentation>Read one employee.</wsdl:documentation>
+      <wsdl:input message="tns:GetEmployeeIn"/>
+      <wsdl:output message="tns:GetEmployeeOut"/>
+    </wsdl:operation>
+    <wsdl:operation name="UpdateAddress">
+      <wsdl:documentation>Replace the addresses of an employee.</wsdl:documentation>
+      <wsdl:input message="tns:UpdateAddressIn"/>
+      <wsdl:output message="tns:UpdateAddressOut"/>
+    </wsdl:operation>
+    <wsdl:operation name="Attach">
+      <wsdl:input message="tns:AttachIn"/>
+      <wsdl:output message="tns:UpdateAddressOut"/>
+    </wsdl:operation>
+  </wsdl:portType>
+  <wsdl:binding name="Soap11" type="tns:EmployeesPort">
+    <soap:binding transport="http://schemas.xmlsoap.org/soap/http"/>
+    <wsdl:operation name="GetEmployee">
+      <soap:operation soapAction="urn:example:hr/GetEmployee" style="document"/>
+      <wsdl:input><soap:body use="literal"/></wsdl:input>
+      <wsdl:output><soap:body use="literal"/></wsdl:output>
+    </wsdl:operation>
+    <wsdl:operation name="UpdateAddress">
+      <soap:operation soapAction="urn:example:hr/UpdateAddress"/>
+      <wsdl:input>
+        <soap:body parts="parameters" use="literal"/>
+        <soap:header message="tns:UpdateAddressIn" part="session" use="literal"/>
+      </wsdl:input>
+      <wsdl:output><soap:body use="literal"/></wsdl:output>
+    </wsdl:operation>
+    <wsdl:operation name="Attach">
+      <soap:operation/>
+      <wsdl:input><soap:body use="literal"/></wsdl:input>
+      <wsdl:output><soap:body use="literal"/></wsdl:output>
+    </wsdl:operation>
+  </wsdl:binding>
+  <wsdl:binding name="Soap12" type="tns:EmployeesPort">
+    <soap12:binding transport="http://schemas.xmlsoap.org/soap/http" style="document"/>
+    <wsdl:operation name="GetEmployee">
+      <soap12:operation soapAction="urn:example:hr/GetEmployee"/>
+      <wsdl:input><soap12:body use="literal"/></wsdl:input>
+      <wsdl:output><soap12:body use="literal"/></wsdl:output>
+    </wsdl:operation>
+  </wsdl:binding>
+  <wsdl:service name="Employees">
+    <wsdl:port name="EmployeesSoap" binding="tns:Soap11">
+      <soap:address location="https://hr.example.com/services/Employees/"/>
+    </wsdl:port>
+    <wsdl:port name="EmployeesSoap12" binding="tns:Soap12">
+      <soap12:address location="https://hr.example.com/services/Employees/"/>
+    </wsdl:port>
+  </wsdl:service>
+</wsdl:definitions>

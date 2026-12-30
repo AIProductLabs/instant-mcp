@@ -37,6 +37,7 @@ export {
   isGraphqlOperation,
   isHttpOperation,
   isMcpOperation,
+  isSoapOperation,
   OPERATION_KINDS,
   OpenApiLoadError,
   operationKind,
@@ -70,4 +71,7 @@ export {
   type ParameterStyle,
   type StandardMethod,
   type PinnedDefinition,
+  type SoapInputSchema,
+  type SoapOperation,
+  type SoapVersion,
 } from "./types.js";

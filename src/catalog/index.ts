@@ -9,6 +9,8 @@ import {
   type ApiDescription,
   type GraphqlInputSchema,
   type GraphqlOperation,
+  type SoapInputSchema,
+  type SoapOperation,
   type HttpMethod,
   type JsonSchema,
   type McpInputSchema,
@@ -135,6 +137,16 @@ export interface GraphqlCatalogTool extends CatalogToolBase {
 }
 
 /**
+ * The tool of an operation of a SOAP service. Its input schema is made from
+ * the WSDL when the snapshot is read, and it has no bindings.
+ */
+export interface SoapCatalogTool extends CatalogToolBase {
+  readonly inputSchema: SoapInputSchema;
+  /** The operation this tool invokes. */
+  readonly operation: SoapOperation;
+}
+
+/**
  * A tool of the catalog, for operations of kind `O`. The default is the tool
  * of an API operation, which is what a catalog built from an OpenAPI
  * description holds; `CatalogTool<Operation>` is a tool of any kind.
@@ -144,7 +156,9 @@ export type CatalogTool<O extends Operation = NormalizedOperation> =
     ? McpCatalogTool
     : O extends GraphqlOperation
       ? GraphqlCatalogTool
-      : HttpCatalogTool;
+      : O extends SoapOperation
+        ? SoapCatalogTool
+        : HttpCatalogTool;
 
 /**
  * True for the tool of an API operation only: it has bindings, a method and
@@ -463,6 +477,8 @@ function buildTool(
       return buildMcpTool(operation as McpOperation, name, issues);
     case "graphql":
       return buildGraphqlTool(operation as GraphqlOperation, name, issues);
+    case "soap":
+      return buildSoapTool(operation as SoapOperation, name);
     case "http":
       return buildHttpTool(operation as NormalizedOperation, name, issues);
     default:
@@ -566,6 +582,35 @@ function buildGraphqlTool(
     description:
       sanitizeText(operation.description, MAX_TOOL_DESCRIPTION_LENGTH) ??
       sanitizeText(fallback, MAX_TOOL_DESCRIPTION_LENGTH) ??
+      name,
+    inputSchema: deepFreeze(structuredClone(operation.inputSchema)),
+    annotations: Object.freeze({
+      readOnlyHint: !isWrite,
+      destructiveHint: isWrite,
+      idempotentHint: !isWrite,
+      openWorldHint: true,
+    }),
+    operation,
+  });
+}
+
+/**
+ * The tool of a `soap` operation. Its input schema is made from the WSDL,
+ * and only its entry's `access` says that it is a read.
+ */
+function buildSoapTool(
+  operation: SoapOperation,
+  name: string,
+): SoapCatalogTool {
+  const { isWrite } = operation;
+  return Object.freeze({
+    name,
+    description:
+      sanitizeText(operation.description, MAX_TOOL_DESCRIPTION_LENGTH) ??
+      sanitizeText(
+        `SOAP operation ${operation.operationId}`,
+        MAX_TOOL_DESCRIPTION_LENGTH,
+      ) ??
       name,
     inputSchema: deepFreeze(structuredClone(operation.inputSchema)),
     annotations: Object.freeze({

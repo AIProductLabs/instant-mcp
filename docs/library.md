@@ -15,6 +15,7 @@ Available after 0.5.0. The library needs Node.js 22.12 or later and is an ES mod
 | [`loadApiDescription(source, options)`](#loadapidescription) | Loads an OpenAPI or Swagger document from a file, a URL or a string. |
 | [`loadToolSnapshot(config)`](#loadtoolsnapshot) | For a configuration with `api.mcp`: the tools of the MCP server, from the pinned snapshot on disk. |
 | [`loadGraphqlOperations(config)`](#loadgraphqloperations) | For a configuration with `api.graphql`: the operations of your GraphQL document, validated against the pinned schema snapshot on disk. |
+| [`loadSoapOperations(config)`](#loadsoapoperations) | For a configuration with `api.soap`: the operations of the SOAP service, from the pinned snapshot of its WSDL on disk. |
 | [`loadDescribedOperations(config)`](#loaddescribedoperations) | For a configuration whose operations each have a `request`: those calls, from the configuration itself. |
 | [`buildCatalog(config, description)`](#buildcatalog) | The tools a configuration would expose, and what it leaves out. |
 | [`createRuntime(config, options)`](#createruntime) | The part of `serve` that runs tools. |
@@ -135,7 +136,7 @@ const catalog = buildCatalog(loaded.config, description);
 
 `createRuntime` reads the snapshot itself when it is given no description. A runtime for such a configuration lists the tools without a request, and a call sends one `tools/call` to `api.mcp.url` once the tool's definition there was found equal to the pinned one ([configuration](configuration.md#an-mcp-server-as-the-upstream)). Call `runtime.close()` when the runtime is no longer used: it ends the session the MCP server may have assigned.
 
-`config.api` is one of three shapes: `openapi` with `baseUrl`, `mcp`, or `graphql`. In TypeScript, `config.api.openapi` and `config.api.baseUrl` are therefore `string | undefined`; check `config.api.mcp === undefined && config.api.graphql === undefined` first.
+`config.api` is one of these shapes: `openapi` with `baseUrl`, `mcp`, `graphql`, `soap`, or, for operations with a `request`, `baseUrl` alone. In TypeScript, `config.api.openapi` and `config.api.baseUrl` are therefore `string | undefined`; check that `config.api.openapi` is not `undefined` first.
 
 ## `loadGraphqlOperations`
 
@@ -157,6 +158,25 @@ const catalog = buildCatalog(loaded.config, description);
 
 A runtime for such a configuration lists the tools, but does not call them yet: a call is refused with `request-rejected` and nothing is sent.
 
+## `loadSoapOperations`
+
+For a configuration whose upstream is a SOAP service ([`api.soap`](configuration.md#a-soap-service-as-the-upstream)): reads the snapshot of its WSDL and returns the operations of the port as operations of the `soap` kind, with the warnings about what is left out and what cannot be listed.
+
+```ts
+import { buildCatalog, loadConfig, loadSoapOperations } from "instant-mcp";
+
+const loaded = await loadConfig("instant-mcp.yaml");
+if (!loaded.ok) throw new Error("not valid");
+const description = await loadSoapOperations(loaded.config);
+const catalog = buildCatalog(loaded.config, description);
+```
+
+- Nothing is requested. The snapshot is the local file `api.soap.wsdl` names, and it must have the hash `api.soap.sha256` pins.
+- An operation is a write unless its entry says `access: read`.
+- It rejects with `OpenApiLoadError` when the file cannot be read, has another hash or is not a WSDL that can be used; with `CatalogError` when the configuration lists an operation that cannot be used; and with a `TypeError` for a configuration without `api.soap`.
+
+A runtime for such a configuration lists the tools, but does not call them yet: a call is refused with `request-rejected` and nothing is sent.
+
 ## `loadDescribedOperations`
 
 For a configuration whose operations each have a [`request`](configuration.md#a-call-described-by-hand): returns those calls as operations. No file is read and nothing is requested.
@@ -169,7 +189,7 @@ if (!loaded.ok) throw new Error("not valid");
 const catalog = buildCatalog(loaded.config, await loadDescribedOperations(loaded.config));
 ```
 
-It rejects with a `TypeError` for any other configuration. In such a configuration `api.openapi`, `api.mcp` and `api.graphql` are all undefined.
+It rejects with a `TypeError` for any other configuration. In such a configuration `api.openapi`, `api.mcp`, `api.graphql` and `api.soap` are all undefined.
 
 ## `buildCatalog`
 

@@ -36,7 +36,11 @@ export function missingHeaderWarnings(
   config: RuntimeConfig,
   catalog: ToolCatalog<Operation>,
 ): string[] {
-  if (config.api.mcp !== undefined || config.api.graphql !== undefined)
+  if (
+    config.api.mcp !== undefined ||
+    config.api.graphql !== undefined ||
+    config.api.soap !== undefined
+  )
     return [];
   const sent = new Set(
     Object.keys(config.api.headers ?? {}).map((name) => name.toLowerCase()),

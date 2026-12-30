@@ -16,7 +16,9 @@ import {
   UPSTREAM_AUTH,
   SERVER_TRANSPORTS,
   sharesStore,
+  importOrigin,
   isEnvVarName,
+  MAX_IMPORT_ORIGINS,
   type ConfigIssue,
   type RuntimeConfig,
   type ServerTransport,
@@ -222,17 +224,20 @@ Turn an API you already have into a small, safe set of tools for an AI agent.
 Commands:
   init             Create a configuration from an API URL, an OpenAPI document,
                    a preset (a ready-made configuration for a common API),
-                   an MCP server (--mcp), or a GraphQL endpoint (--graphql)
+                   an MCP server (--mcp), a GraphQL endpoint (--graphql),
+                   or a SOAP service (--wsdl)
   presets          List the presets "init <name>" takes
   serve            Run the MCP server for a configuration, straight from
                    an API URL (--api), or from environment variables alone
   operations       List every operation of an API, every tool of an MCP
-                   server (--mcp), or the operations of a GraphQL document
-                   (--graphql), to choose from; writes nothing
+                   server (--mcp), the operations of a GraphQL document
+                   (--graphql), or those of a SOAP service (--wsdl), to
+                   choose from; writes nothing
   validate         Check a configuration and list the tools it exposes
   fetch            Download an OpenAPI document, check it, and print its SHA-256
   refresh          Download api.source.url again, or read an MCP server's
-                   tool list or a GraphQL schema again, and show what changed
+                   tool list, a GraphQL schema or a WSDL again, and show
+                   what changed
   import           Write an OpenAPI document from a Postman or Bruno
                    collection, an Insomnia export or a curl command, with
                    schemas guessed from its examples, for you to review
@@ -392,7 +397,9 @@ Exits non-zero if anything is invalid. For a configuration with api.mcp, the
 snapshot of the MCP server's tools is read in place of an OpenAPI document,
 and the server is not contacted. For one with api.graphql, the schema
 snapshot and your document are read, each operation is validated against the
-snapshot, and the endpoint is not contacted. A configuration whose operations
+snapshot, and the endpoint is not contacted. For one with api.soap, the
+snapshot of the WSDL is read, and the service is not contacted; its tools are
+listed, but serve cannot call them yet. A configuration whose operations
 have a request has no other file: each request is checked, and the API is not
 contacted.
 
@@ -439,6 +446,11 @@ const INIT_HELP = `Usage: instant-mcp init <url-or-file> [--out <dir>] [--base-u
                         [--dry-run] [--json]
        instant-mcp init --graphql <url> [--schema-url <url>] [--out <dir>]
                         [--token-env <NAME>] [--force]
+                        [--allow-private-network] [--max-document-bytes <n>]
+                        [--dry-run] [--json]
+       instant-mcp init --wsdl <url-or-file> [--base-url <url>] [--out <dir>]
+                        [--import-origin <origin>]... [--soap-port <name>]
+                        [--token-env <NAME>] [--username-env <NAME>] [--force]
                         [--allow-private-network] [--max-document-bytes <n>]
                         [--dry-run] [--json]
 
@@ -489,6 +501,19 @@ and list its name under operations. A query is a read; a mutation is a write.
 With --graphql, init takes --schema-url, --out, --token-env, --keychain,
 --force, --allow-private-network, --max-document-bytes, --dry-run and --json.
 
+With --wsdl <url-or-file>, the upstream is a SOAP service, described by a WSDL
+1.1 (document/literal). init reads the WSDL and every file it loads, from its
+own origin and from each --import-origin, or, for a local WSDL, from its
+folder. No credential is sent. It saves them together as one snapshot, pins it
+by its SHA-256, and writes every operation as a comment. An operation is a
+write unless you give its entry "access: read": a WSDL cannot say it. Calls go
+to the address in the WSDL, when it can be used, or to --base-url, which is
+kept exactly as written. This version cannot call a SOAP service yet: validate
+lists the tools and serve refuses the configuration. With --wsdl, init takes
+--base-url, --import-origin, --soap-port, --out, --token-env, --username-env,
+--keychain, --force, --allow-private-network, --max-document-bytes, --dry-run
+and --json.
+
 Options:
   -o, --out <dir>                 Directory to write to (default: the current
                                   directory)
@@ -499,6 +524,12 @@ Options:
       --schema-url <url>          With --graphql: download the schema from
                                   this published file, without a credential,
                                   in place of introspection
+      --wsdl <url-or-file>        The WSDL of a SOAP service to use as the
+                                  upstream, in place of <url-or-file>
+      --import-origin <origin>    With --wsdl <url>: another origin its files
+                                  may be downloaded from (may be repeated)
+      --soap-port <name>          With --wsdl: the port to use, when the WSDL
+                                  has several
       --base-url <url>            Where the API is served. Default: the
                                   document's first absolute servers entry,
                                   then the URL argument
@@ -555,6 +586,10 @@ const OPERATIONS_HELP = `Usage: instant-mcp operations <url-or-file> [--json] [-
                               [--keychain <service>/<account>]
                               [--allow-private-network]
                               [--max-document-bytes <n>]
+       instant-mcp operations --wsdl <url-or-file> [--json]
+                              [--import-origin <origin>]...
+                              [--soap-port <name>] [--allow-private-network]
+                              [--max-document-bytes <n>]
 
 List every operation of an API, to choose which to expose. The argument is
 what init takes: a local OpenAPI file, the URL of an OpenAPI document, or an
@@ -583,6 +618,11 @@ is checked against the schema and listed: its name, read (a query) or write
 is shown with the reason. Without it, the root fields of the schema are
 listed, to write operations from.
 
+With --wsdl <url-or-file>, the WSDL of a SOAP service is read as init --wsdl
+reads it, and every operation of its port is listed: its name, the approximate
+number of tokens, and the first line of its documentation. One that cannot be
+listed in a configuration is shown with the reason.
+
 Options:
       --mcp <url>                 The address of an MCP server, in place of
                                   <url-or-file>
@@ -598,6 +638,12 @@ Options:
                                   to check and list
       --schema-url <url>          With --graphql: download the schema from
                                   this published file, without a credential
+      --wsdl <url-or-file>        The WSDL of a SOAP service, in place of
+                                  <url-or-file>
+      --import-origin <origin>    With --wsdl <url>: another origin its files
+                                  may be downloaded from (may be repeated)
+      --soap-port <name>          With --wsdl: the port to use, when the WSDL
+                                  has several
       --json                      Print the result as one JSON document
       --base-url <url>            Where the API is served. Default: the
                                   document's first absolute servers entry,
@@ -655,6 +701,12 @@ it selects became deprecated or changed type; other changes are counted.
 --write saves the new snapshot and sets api.graphql.sha256; your document
 and the operations are never changed.
 
+For a configuration with api.soap, the WSDL at api.soap.source and the files it
+loads are downloaded again, without a credential. Prints, for each listed
+operation, whether it can still be used, which fields are now required, and
+whether its input, its answer or its action changed; other changes are
+counted. --write saves the new snapshot and sets api.soap.sha256.
+
 A configuration whose operations have a request has no description, so there
 is nothing to download and refresh says so.
 
@@ -662,8 +714,8 @@ Options:
   -c, --config <path>             Configuration file (YAML or JSON)
       --write                     Save the new document and set
                                   api.source.sha256 in the configuration
-                                  (for api.mcp: the snapshot and
-                                  api.mcp.sha256)
+                                  (for api.mcp, api.graphql and api.soap:
+                                  the snapshot and its sha256)
       --allow-private-network     Allow plain http, and private, loopback and
                                   link-local addresses (for a local server)
       --max-document-bytes <n>    Largest document to download, in bytes
@@ -972,6 +1024,9 @@ type OptionName =
   | "graphql"
   | "schema-url"
   | "documents"
+  | "wsdl"
+  | "import-origin"
+  | "soap-port"
   | "token-env"
   | "username-env"
   | "keychain"
@@ -1029,6 +1084,16 @@ const GRAPHQL_REFUSED_OPTIONS = [
   "operations",
 ] as const satisfies readonly OptionName[];
 
+/**
+ * What `init` and `operations` take for an API and refuse with --wsdl: a WSDL
+ * has no tags, and cannot say which operations only read, so init lists none.
+ */
+const SOAP_REFUSED_OPTIONS = [
+  "tag",
+  "max-operations",
+  "operations",
+] as const satisfies readonly OptionName[];
+
 /** What `init` takes for a URL or a file and refuses for a preset. */
 const PRESET_REFUSED_OPTIONS = [
   "base-url",
@@ -1081,6 +1146,9 @@ const COMMANDS: Readonly<Record<string, CommandSpec>> = {
       "mcp",
       "graphql",
       "schema-url",
+      "wsdl",
+      "import-origin",
+      "soap-port",
     ],
     positional: "url-or-file",
   },
@@ -1098,6 +1166,9 @@ const COMMANDS: Readonly<Record<string, CommandSpec>> = {
       "graphql",
       "schema-url",
       "documents",
+      "wsdl",
+      "import-origin",
+      "soap-port",
     ],
     positional: "url-or-file",
   },
@@ -1267,6 +1338,9 @@ async function runCommand(
         graphql: { type: "string" },
         "schema-url": { type: "string" },
         documents: { type: "string" },
+        wsdl: { type: "string" },
+        "import-origin": { type: "string", multiple: true },
+        "soap-port": { type: "string" },
         "token-env": { type: "string" },
         "username-env": { type: "string" },
         keychain: { type: "string" },
@@ -1352,20 +1426,70 @@ async function runCommand(
     ];
   if (extra !== undefined) return usage(`unexpected argument '${extra}'`);
   const positional = rest[0];
-  // --mcp <url> and --graphql <url> stand in the place of the URL or the file.
+  // --mcp, --graphql and --wsdl stand in the place of the URL or the file.
   const mcpUrl = values.mcp;
   const graphqlUrl = values.graphql;
   if (mcpUrl !== undefined && graphqlUrl !== undefined)
     return usage(
       "--mcp and --graphql cannot be used together: each names the upstream",
     );
+  const { wsdl } = values;
+  if (wsdl !== undefined && (mcpUrl !== undefined || graphqlUrl !== undefined))
+    return usage(
+      `--wsdl and --${mcpUrl !== undefined ? "mcp" : "graphql"} cannot be used together: each names the upstream`,
+    );
+  if (wsdl === undefined) {
+    for (const name of ["import-origin", "soap-port"] as const) {
+      if (values[name] !== undefined)
+        return usage(`--${name} is only used with --wsdl`);
+    }
+  }
+  const importOrigins: string[] = [];
   if (graphqlUrl === undefined) {
     for (const name of ["schema-url", "documents"] as const) {
       if (values[name] !== undefined)
         return usage(`--${name} is only used with --graphql`);
     }
   }
-  if (graphqlUrl !== undefined) {
+  if (wsdl !== undefined) {
+    if (wsdl === "") return usage("--wsdl must not be empty");
+    if (positional !== undefined)
+      return usage(
+        `--wsdl names the upstream, so <${spec.positional ?? "argument"}> is not used with it`,
+      );
+    for (const name of SOAP_REFUSED_OPTIONS) {
+      if (values[name] !== undefined)
+        return usage(
+          `--${name} is not used with --wsdl: a WSDL has no tags and does not say which operations only read, so init lists none`,
+        );
+    }
+    if (command === "operations") {
+      for (const name of ["token-env", "keychain", "base-url"] as const) {
+        if (values[name] !== undefined)
+          return usage(
+            `--${name} is not used with operations --wsdl: the WSDL is read without a credential, and nothing is called`,
+          );
+      }
+    }
+    if (values["soap-port"] === "")
+      return usage("--soap-port must not be empty");
+    for (const value of values["import-origin"] ?? []) {
+      const origin = importOrigin(value);
+      if (origin === undefined)
+        return usage(
+          "--import-origin must be an origin, such as https://schemas.example.com: no path, no user info",
+        );
+      if (!importOrigins.includes(origin)) importOrigins.push(origin);
+    }
+    if (importOrigins.length > MAX_IMPORT_ORIGINS)
+      return usage(
+        `--import-origin can be given at most ${MAX_IMPORT_ORIGINS} times`,
+      );
+    if (importOrigins.length > 0 && !URL_SCHEME.test(wsdl))
+      return usage(
+        "--import-origin is only used when --wsdl is a URL: the files of a local WSDL are read from its folder",
+      );
+  } else if (graphqlUrl !== undefined) {
     if (graphqlUrl === "") return usage("--graphql must not be empty");
     if (positional !== undefined)
       return usage(
@@ -1407,6 +1531,7 @@ async function runCommand(
     positional === undefined &&
     mcpUrl === undefined &&
     graphqlUrl === undefined &&
+    wsdl === undefined &&
     !spec.checksOwnArguments
   )
     return usage(`<${spec.positional}> is required`);
@@ -1771,7 +1896,8 @@ async function runCommand(
   // The options that decide what a generated configuration contains: the
   // same for init and for serve --api.
   let baseUrl: string | undefined;
-  if (values["base-url"] !== undefined) {
+  // A SOAP service's address is kept as written, and checked with the WSDL.
+  if (values["base-url"] !== undefined && wsdl === undefined) {
     baseUrl = normalizeBaseUrl(values["base-url"]);
     if (baseUrl === undefined)
       return usage(
@@ -1842,6 +1968,37 @@ async function runCommand(
     tags,
     maxOperations,
   };
+  if (wsdl !== undefined) {
+    // Loaded here, with the XML parser: no other command reads a WSDL.
+    const { initSoapCommand, operationsSoapCommand } =
+      await import("./soap.js");
+    const port = values["soap-port"];
+    const source = {
+      wsdl,
+      importOrigins,
+      ...(port !== undefined && { port }),
+      allowPrivateNetwork,
+      ...(maxDocumentBytes !== undefined && { maxDocumentBytes }),
+    };
+    const url = values["base-url"];
+    return command === "init"
+      ? initSoapCommand(
+          {
+            ...source,
+            ...(url !== undefined && { url }),
+            ...(tokenEnv !== undefined && { tokenEnv }),
+            ...(usernameEnv !== undefined && { usernameEnv }),
+            ...(keychainEntry !== undefined && { keychain: keychainEntry }),
+            ...(values.out !== undefined && { out: values.out }),
+            force: values.force ?? false,
+            dryRun: values["dry-run"] ?? false,
+            json,
+          },
+          io,
+          deps,
+        )
+      : operationsSoapCommand({ ...source, json }, io, deps);
+  }
   if (graphqlUrl !== undefined) {
     // Loaded here, with the GraphQL library: no other command reads them.
     const { initGraphqlCommand, operationsGraphqlCommand } =
@@ -2375,12 +2532,14 @@ async function load(
 ): Promise<Loaded | { readonly failed: readonly OutputIssue[] }> {
   let mcpUpstream = false;
   let graphqlUpstream = false;
+  let soapUpstream = false;
   try {
     const read = await readConfig();
     if (!read.ok) throw new ConfigError(read.source, read.issues);
     const loaded = read.config;
     mcpUpstream = loaded.api.mcp !== undefined;
     graphqlUpstream = loaded.api.graphql !== undefined;
+    soapUpstream = loaded.api.soap !== undefined;
     // The command-line flag wins over the configuration file.
     const config: RuntimeConfig =
       maxDocumentBytes === undefined
@@ -2402,6 +2561,13 @@ async function load(
         "a configuration with api.graphql cannot be served with --manage: its operations are the document you wrote, which the manager does not write. Run it with serve --config";
       io.stderr(`instant-mcp ${command}: ${message}\n`);
       return { failed: [{ code: "graphql-upstream-not-managed", message }] };
+    }
+    // A server whose every call is refused is of no use: it does not start.
+    if (command === "serve" && config.api.soap !== undefined) {
+      const message =
+        "a configuration with api.soap cannot be served yet: this version reads a SOAP service and lists its tools (validate), and cannot call it";
+      io.stderr(`instant-mcp ${command}: ${message}\n`);
+      return { failed: [{ code: "soap-calls-not-supported", message }] };
     }
     // Nor calls described by hand: a builder must not write a request.
     if (
@@ -2477,9 +2643,11 @@ async function load(
       const message = `cannot load the ${
         graphqlUpstream
           ? "GraphQL schema snapshot or document"
-          : mcpUpstream
-            ? "snapshot of the MCP server's tools"
-            : "OpenAPI document"
+          : soapUpstream
+            ? "snapshot of the WSDL"
+            : mcpUpstream
+              ? "snapshot of the MCP server's tools"
+              : "OpenAPI document"
       }: ${error.message}`;
       io.stderr(`instant-mcp ${command}: ${message}\n`);
       return { failed: [{ code: error.code, message }] };
@@ -2567,11 +2735,13 @@ async function validate(
     source: config.source,
     description: runtime.description,
     baseUrl:
-      config.api.graphql !== undefined
-        ? config.api.graphql.url
-        : config.api.mcp !== undefined
-          ? config.api.mcp.url
-          : config.api.baseUrl,
+      config.api.soap !== undefined
+        ? config.api.soap.url
+        : config.api.graphql !== undefined
+          ? config.api.graphql.url
+          : config.api.mcp !== undefined
+            ? config.api.mcp.url
+            : config.api.baseUrl,
     catalog: runtime.catalog,
     size,
     exposure: runtime.exposure,

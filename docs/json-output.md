@@ -315,6 +315,34 @@ The same commands, for a GraphQL endpoint ([configuration](configuration.md#a-gr
 | `affected` | Their operationIds. |
 | `otherChanges` | `breaking` and `dangerous`: how many changes of the schema can break a client and how many may change what one gets. `null` when the schemas were not compared. |
 
+## A SOAP service as the upstream
+
+The same commands, for a SOAP service ([configuration](configuration.md#a-soap-service-as-the-upstream)). An operation is listed with `kind: "soap"` and without `method` and `path`; `validate --json` gives each tool `soapVersion` (`1.1` or `1.2`) and `action` as well.
+
+### `operations --wsdl <url-or-file> --json`
+
+| Field | Meaning |
+| ----- | ------- |
+| `soap` | `name` of the service, `port` (`null` for a WSDL without a service), `soapVersion`, and `address`, the one in the WSDL or `null`. |
+| `snapshot` | `sha256` and `bytes` of the snapshot `init --wsdl` would write; `files`, how many it holds; and `missing`, a list of `{ "address", "reason" }` for each file that was not read. |
+| `counts` | `operations`, and `unusable`: those among them that cannot be listed. |
+| `operations` | One entry per operation of the port, with the fields of `operations <url-or-file> --json`. `access` is always `write`: a WSDL does not say which only read. `exposable` is `false`, with `reason`, for one that cannot be listed. |
+
+### `init --wsdl <url-or-file> --json`
+
+`dryRun`, `soap` and `counts` as above, with `soap.url`, the address written to the configuration, and `soap.source` for a WSDL that was downloaded; `snapshot` with its `path` as well; `credential` (`state` is `none` or `written`, then `type`, and the names it was given); `files` (`kind` is `snapshot` or `configuration`); and `configuration`, the text of the file. No operation is listed, and that is not a failure: `ok` is `true`.
+
+### `refresh --config <file> --json`, with `api.soap`
+
+| Field | Meaning |
+| ----- | ------- |
+| `configuration`, `soap`, `local` | The configuration file, the service (as above), and the snapshot file. |
+| `changed`, `pinChanged`, `sha256`, `compared`, `written` | As for an API, for the snapshot and `api.soap.sha256`. |
+| `missing` | The files that were not read, as above. |
+| `operations` | One entry per listed operation that is affected: `operationId`; `usable`, with `problem` when it is `false`; `wasUsable`, absent when the local snapshot does not load (when it is `false` and `usable` is `true`, all of the operation is new); `newRequired`, the paths of the fields that must be given now, with `[]` after a list; and `inputChanged`, `answerChanged` and `actionChanged`. |
+| `affected` | Their operationIds. |
+| `otherChanges` | `added`, `removed` and `changed`: how many operations that are not listed. `null` when the two were not compared. |
+
 ## Error codes
 
 | Code | Commands | Meaning |
@@ -337,11 +365,11 @@ The same commands, for a GraphQL endpoint ([configuration](configuration.md#a-gr
 | `unsupported-option` | `import curl` | The command has `--request-target`, which asks for another path than the URL has, or `--no-head`. |
 | `request-in-file` | `import curl` | A part of the request is in another file (`@file`, `--config`), which is not opened. |
 | `output-is-input` | `import` | `--out` is the file that is imported, or one in the folder that is. |
-| `hash-mismatch` | `validate` | The local document is not the one `api.source.sha256` pins. |
+| `hash-mismatch` | `validate` | The local document, or snapshot, is not the one its `sha256` pins. |
 | `invalid-config` | `validate`, `refresh` | A problem in the configuration file. One error per problem, with `path`, the field. |
 | `credential-unavailable` | `validate --check-credentials` | The token endpoint gave no token, the sign-in of `oauth2-refresh-token` has ended, or its store could not be used. The message says which. |
 | `invalid-catalog` | `validate`, `init` | The allowlist cannot become tools: an operationId that is not in the document, two that get the same tool name, an operation no tool can be made from. |
-| `base-url-unknown` | `init` | Neither the document nor the argument says where the API is served. Pass `--base-url`. (A warning for `operations`.) |
+| `base-url-unknown` | `init` | Neither the document nor the argument says where the API is served, or the address in a WSDL cannot be used. Pass `--base-url`. (A warning for `operations`.) |
 | `unknown-operation`, `write-operation`, `unknown-tag` | `init` | `--operations` names an operationId the document does not have, or a write; `--tag` matches no read operation. |
 | `credential-conflict` | `init` | The selected operations need different credentials, and a configuration sends one. |
 | `no-operations-selected` | `init` | Nothing was selected, so the configuration is not usable yet. |
@@ -351,7 +379,7 @@ The same commands, for a GraphQL endpoint ([configuration](configuration.md#a-gr
 | `unknown-preset` | `init` | The argument is a plain name that is no preset, and no file has that name. The message lists the presets. |
 | `preset-out-of-date` | `init <preset>` | The description the preset names no longer has an operation the preset allowlists, or has it as a write. Nothing was written. |
 | `invalid-preset` | `init <preset>` | The preset itself cannot be used. A fault in the package; please report it. |
-| `no-source-url`, `cached-description`, `pin-update-failed` | `refresh` | `api.source.url` is not set; `api.openapi` is in the `serve --api` cache, which `refresh` does not rewrite; `api.source.sha256` (or `api.mcp.sha256`) could not be set in the configuration file. |
+| `no-source-url`, `cached-description`, `pin-update-failed` | `refresh` | `api.source.url` (or `api.soap.source`) is not set; `api.openapi` is in the `serve --api` cache, which `refresh` does not rewrite; `api.source.sha256` (or that of `api.mcp`, `api.graphql` or `api.soap`) could not be set in the configuration file. |
 | `nothing-to-download` | `refresh` | The operations are described in the configuration itself, with `request`. |
 | `credential-unavailable`, `upstream-refused`, `upstream-http`, `upstream-error`, `upstream-protocol`, `invalid-response`, `response-too-large`, `timeout`, `network`, `blocked-destination`, `redirect-refused`, `too-many-redirects` | `init --mcp`, `operations --mcp`, `refresh` with `api.mcp` | The tool list of the MCP server could not be read: no credential; a 401 or 403; another error status; a JSON-RPC error; no protocol revision in common; an answer that is not JSON-RPC, is too long or came too late; no connection; a private address; a redirect that was not followed. Nothing was written. |
 
@@ -366,6 +394,10 @@ The same commands, for a GraphQL endpoint ([configuration](configuration.md#a-gr
 | `preset-document-limit-raised` | `init <preset>` | The description is larger than the preset allows and was downloaded because `--max-document-bytes` allowed it. The configuration sets `api.maxDocumentBytes` to that value, so `validate` and `serve` load it. |
 | `tool-list-too-large` | `init`, `validate` | The tool list is estimated above the limit (`--max-tool-tokens` for `validate`). |
 | `shared-account` | `validate` | With `credentials.type: oauth2-refresh-token` and `server.transport: http`: every caller acts as the one account that signed in. |
+| `wsdl-file-not-read` | `init --wsdl`, `operations --wsdl`, `refresh` | A file the WSDL loads was not read, with `address`. The message has the reason; operations that need the file cannot be used. |
+| `unusable-soap-operation` | `operations --wsdl`, `validate` | An operation of the WSDL cannot be listed in a configuration, and is not. The message names the operation and the rule. |
+| `soap-part-left-out`, `soap-null-not-offered`, `soap-derived-types`, `soap-documentation-left-out` | `validate` | A listed SOAP operation is offered without some optional parts; takes no `null` where the schema allows nil; offers a type as itself though others extend it; or is offered without the text about its fields, which made its input schema too large. |
+| `soap-header-not-sent`, `soap-policy`, `soap-address-differs` | `validate` | The service asks for a SOAP header, which will not be sent; asks for signing, encryption or WS-Addressing, which are not supported; or gives another address in the WSDL than `api.soap.url`. |
 | `response-path-unmatched` | `validate` | A `response.select` or `response.omit` path matches nothing in the response the description documents, or in the output schema of a tool of an MCP server. |
 | `response-path-unchecked` | `validate` | An operation described by hand, with `request`, has `response.select` or `response.omit`. Nothing describes its response, so the paths are not checked. |
 | `operation-not-described` | `validate` | An operation described by hand has no `description`, so the agent is told only its method and path. |

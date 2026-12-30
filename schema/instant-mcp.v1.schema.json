@@ -14,7 +14,7 @@
       "type": "object",
       "properties": {
         "openapi": {
-          "description": "Path to a local OpenAPI document. URLs are rejected. A relative path resolves from the directory of the configuration file. Required unless api.mcp or api.graphql is set, or the operations are described with request.",
+          "description": "Path to a local OpenAPI document. URLs are rejected. A relative path resolves from the directory of the configuration file. Required unless api.mcp, api.graphql or api.soap is set, or the operations are described with request.",
           "type": "string",
           "minLength": 1,
           "not": {
@@ -147,11 +147,58 @@
             "documents"
           ],
           "additionalProperties": false
+        },
+        "soap": {
+          "title": "api.soap",
+          "description": "A SOAP service as the upstream, in place of an API: its address, and the snapshot of its WSDL with the hash it is pinned to. Written by 'instant-mcp init --wsdl'; the snapshot and its hash are updated by 'instant-mcp refresh --write'. validate lists the tools; serve cannot call them yet. Not with openapi, baseUrl, headers, source, mcp or graphql.",
+          "type": "object",
+          "properties": {
+            "url": {
+              "type": "string",
+              "description": "The SOAP service's address: the only address calls go to, used exactly as written, with its final '/' and its query. https; no user info or fragment. Plain http only with http.allowPrivateNetwork: true. The address in the WSDL has no effect."
+            },
+            "wsdl": {
+              "type": "string",
+              "minLength": 1,
+              "not": {
+                "pattern": "^[A-Za-z][A-Za-z0-9+.-]*:\\/\\/"
+              },
+              "description": "Path to the snapshot: the WSDL and every file it loads, in one JSON file, written by init and 'refresh --write'. A relative path resolves from the directory of the configuration file. serve and validate read it and contact nothing."
+            },
+            "sha256": {
+              "description": "The pin: SHA-256 of the snapshot file, as 64 hexadecimal characters. Required. serve and validate stop if the file has a different hash.",
+              "type": "string",
+              "pattern": "^[0-9a-fA-F]{64}$"
+            },
+            "source": {
+              "description": "The http or https URL the WSDL was downloaded from. Only 'instant-mcp refresh' contacts it, without a credential. Absent when the WSDL was a local file.",
+              "type": "string"
+            },
+            "port": {
+              "description": "The port of the WSDL to use, by its name, or as <service>/<port> when two services have one of that name. Without it: the only SOAP port or, when two differ only in the version of SOAP, the SOAP 1.1 one. The version of SOAP follows from the port.",
+              "type": "string",
+              "minLength": 1
+            },
+            "importOrigins": {
+              "description": "Origins, besides that of source, that refresh may download the files the WSDL loads from, such as https://schemas.example.com. A file at any other origin is not read, and the operations that need it cannot be used.",
+              "maxItems": 50,
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
+          },
+          "required": [
+            "url",
+            "wsdl",
+            "sha256"
+          ],
+          "additionalProperties": false
         }
       },
       "additionalProperties": false,
       "title": "api",
-      "description": "What is exposed: an API (its OpenAPI document and the one address requests go to), an MCP server (api.mcp), or a GraphQL endpoint (api.graphql).",
+      "description": "What is exposed: an API (its OpenAPI document and the one address requests go to), an MCP server (api.mcp), a GraphQL endpoint (api.graphql), or a SOAP service (api.soap).",
       "allOf": [
         {
           "oneOf": [
@@ -160,7 +207,8 @@
                 "openapi": {},
                 "baseUrl": {},
                 "mcp": false,
-                "graphql": false
+                "graphql": false,
+                "soap": false
               },
               "required": [
                 "openapi",
@@ -174,7 +222,8 @@
                 "maxDocumentBytes": false,
                 "source": false,
                 "mcp": false,
-                "graphql": false
+                "graphql": false,
+                "soap": false
               },
               "required": [
                 "baseUrl"
@@ -187,7 +236,8 @@
                 "baseUrl": false,
                 "headers": false,
                 "source": false,
-                "graphql": false
+                "graphql": false,
+                "soap": false
               },
               "required": [
                 "mcp"
@@ -196,6 +246,7 @@
             {
               "properties": {
                 "graphql": {},
+                "soap": false,
                 "openapi": false,
                 "baseUrl": false,
                 "headers": false,
@@ -205,6 +256,20 @@
               "required": [
                 "graphql"
               ]
+            },
+            {
+              "properties": {
+                "soap": {},
+                "openapi": false,
+                "baseUrl": false,
+                "headers": false,
+                "source": false,
+                "mcp": false,
+                "graphql": false
+              },
+              "required": [
+                "soap"
+              ]
             }
           ]
         }
@@ -212,7 +277,7 @@
     },
     "operations": {
       "title": "operations",
-      "description": "Allowlist keyed by operationId, exactly as the OpenAPI document writes it; at least one entry. Operations not listed here are never exposed. With api.mcp the keys are the names of the MCP server's tools; with api.graphql, the names of the operations in api.graphql.documents. With request, the key is the name you give the operation.",
+      "description": "Allowlist keyed by operationId, exactly as the OpenAPI document writes it; at least one entry. Operations not listed here are never exposed. With api.mcp the keys are the names of the MCP server's tools; with api.graphql, the names of the operations in api.graphql.documents; with api.soap, the names of the WSDL's operations. With request, the key is the name you give the operation.",
       "minProperties": 1,
       "type": "object",
       "propertyNames": {
@@ -330,7 +395,7 @@
                 "additionalProperties": false
               },
               "access": {
-                "description": "With api.mcp: whether the tool of the MCP server is a read or a write. Without it the tool is a write, whatever the server says of it, and needs allowWrite: true. With api.graphql: write makes a query a write; a mutation is always one, and read is refused for it. With request: write makes a GET or HEAD a write, for an API where one changes something. With api.openapi the HTTP method decides, and access is refused, except that read makes an operation from additionalOperations (OpenAPI 3.2) a read.",
+                "description": "With api.mcp: whether the tool of the MCP server is a read or a write. Without it the tool is a write, whatever the server says of it, and needs allowWrite: true. With api.graphql: write makes a query a write; a mutation is always one, and read is refused for it. With api.soap: an operation is a write unless this says read, because a WSDL cannot say it. With request: write makes a GET or HEAD a write, for an API where one changes something. With api.openapi the HTTP method decides, and access is refused, except that read makes an operation from additionalOperations (OpenAPI 3.2) a read.",
                 "type": "string",
                 "enum": [
                   "read",
