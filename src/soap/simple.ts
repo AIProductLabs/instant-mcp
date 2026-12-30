@@ -57,11 +57,16 @@ export interface SimpleType {
   readonly builtin: string;
   readonly family: Family;
   readonly collapse: boolean;
+  /** A tab or a line break is read as a space. For `refresh`. */
+  readonly replace?: true;
   /** Set for a list: the type of its items. The facets are then the list's. */
   readonly item?: SimpleType;
   readonly facets: Facets;
-  /** Each step's patterns, as XSD writes them. Never checked. */
-  readonly patterns: readonly string[];
+  /**
+   * The patterns of each step, as XSD writes them. A value matches one of
+   * each step. Never checked.
+   */
+  readonly patterns: readonly (readonly string[])[];
   /** The allowed values, as XSD writes them. */
   readonly values?: readonly string[];
 }
@@ -69,6 +74,7 @@ export interface SimpleType {
 interface Builtin {
   readonly family: Family;
   readonly collapse?: false;
+  readonly replace?: true;
   readonly facets?: Facets;
 }
 
@@ -82,7 +88,7 @@ const time: Builtin = { family: "time" };
 
 const BUILTINS: Readonly<Record<string, Builtin>> = {
   string: { family: "text", collapse: false },
-  normalizedString: { family: "text", collapse: false },
+  normalizedString: { family: "text", collapse: false, replace: true },
   // Any text is a value of it.
   anySimpleType: { family: "text", collapse: false },
   token: text,
@@ -167,6 +173,7 @@ function makeBuiltin(name: string): SimpleType | undefined {
         builtin: name,
         family: found.family,
         collapse: found.collapse ?? true,
+        ...(found.replace !== undefined && { replace: found.replace }),
         facets: found.facets ?? {},
         patterns: [],
       };
@@ -224,30 +231,79 @@ function isWithin(facets: Facets, written: string): boolean {
   );
 }
 
+/**
+ * The limits of a type and of one made from it. A limit that is wider than
+ * the one before does not count: the schema that states it is invalid, and
+ * the service holds a value against both. Limits of dates have no full order,
+ * so of those the last one counts.
+ */
+export function narrowed({ facets, family }: SimpleType, own: Facets): Facets {
+  const both: Record<string, string | number> = { ...facets, ...own };
+  for (const name of COUNTS) {
+    const [before, now] = [facets[name], own[name]];
+    if (before !== undefined && now !== undefined && name !== "length")
+      both[name] = (name === "minLength" ? Math.max : Math.min)(before, now);
+  }
+  for (const name of BOUNDS) {
+    const [before, now] = [facets[name], own[name]];
+    if (before === undefined || now === undefined) continue;
+    const order = compareBounds(family, now, before);
+    if (name.startsWith("min") ? order < 0 : order > 0) both[name] = before;
+  }
+  return both;
+}
+
+/** Below zero when `a` is the lower limit; 0 also when that is not known. */
+function compareBounds(family: Family, a: string, b: string): number {
+  if (family === "float") {
+    const [x, y] = [a, b].map((v) => Number(v.replace("INF", "Infinity")));
+    return x === undefined || y === undefined || x === y ? 0 : x < y ? -1 : 1;
+  }
+  const [x, y] = [digitsOf(a), digitsOf(b)];
+  return x === undefined || y === undefined ? 0 : compareDigits(x, y);
+}
+
+/**
+ * Whether a value is one of XSD that JSON has no number for: `INF`, `NaN`, or
+ * a list with one of them.
+ */
+function isBeyondJson(type: SimpleType, written: string): boolean {
+  return (
+    (type.item ?? type).family === "float" &&
+    collapsed(written)
+      .split(" ")
+      .every((v) => FLOAT.test(v) || /^(?:-?INF|NaN)$/.test(v)) &&
+    jsonValue(type, written) === undefined
+  );
+}
+
 /** A type with the limits a restriction states, or why it is refused. */
 export function restrict(
   base: SimpleType,
   facets: readonly XmlNode[],
   own: Pick<SimpleType, "order" | "name" | "doc">,
 ): SimpleType | { readonly refused: string } {
-  const next: Record<string, string | number> = { ...base.facets };
+  const next: Record<string, string | number> = {};
   const values: string[] = [];
   const patterns: string[] = [];
-  let { collapse } = base;
+  let { collapse, replace } = base;
   for (const node of facets) {
     const value = node.attributes.get("value") ?? "";
     const name = node.local;
     if (name === "enumeration") values.push(value);
     else if (name === "pattern") patterns.push(value);
-    else if (name === "whiteSpace") collapse ||= value === "collapse";
-    else if ((COUNTS as readonly string[]).includes(name)) {
+    else if (name === "whiteSpace") {
+      collapse ||= value === "collapse";
+      if (value === "replace") replace = true;
+    } else if ((COUNTS as readonly string[]).includes(name)) {
       if (!/^\s*\+?\d{1,15}\s*$/.test(value))
         return { refused: `an xs:${name} that is not a number` };
-      // A whole number stays one, whatever a type made from it says.
-      next[name] =
-        name === "fractionDigits" && base.facets.fractionDigits === 0
-          ? 0
-          : Number(value);
+      next[name] = Number(value);
+      if (
+        name === "length" &&
+        (base.facets.length ?? next[name]) !== next[name]
+      )
+        return { refused: "an xs:length other than that of its base" };
     } else if ((BOUNDS as readonly string[]).includes(name)) {
       const bound = value.trim();
       const { family } = base;
@@ -276,21 +332,24 @@ export function restrict(
     ...(own.name !== undefined && { name: own.name }),
     ...(own.doc !== undefined && { doc: own.doc }),
     collapse,
-    facets: next as Facets,
+    ...(replace !== undefined && !collapse && { replace }),
+    facets: narrowed(base, next),
     patterns:
-      patterns.length === 0
-        ? base.patterns
-        : [...base.patterns, patterns.join(" or ")],
+      patterns.length === 0 ? base.patterns : [...base.patterns, patterns],
     ...(values.length > 0
       ? { values }
       : base.values !== undefined && { values: base.values }),
   };
-  if (values.some((value) => jsonValue(type, value) === undefined))
+  const cannot = values.filter((v) => jsonValue(type, v) === undefined);
+  if (
+    cannot.some((value) => !isBeyondJson(type, value)) ||
+    (cannot.length > 0 && cannot.length === values.length)
+  )
     return { refused: "an xs:enumeration with a value that cannot be given" };
   if (type.builtin !== "float" || type.item !== undefined || !type.values)
     return type;
   const within = type.values.filter((value) => isWithin(type.facets, value));
-  return within.length === 0
+  return within.every((value) => jsonValue(type, value) === undefined)
     ? { refused: "an xs:enumeration with no value within its limits" }
     : { ...type, values: within };
 }
@@ -333,9 +392,12 @@ export function simpleSchema(type: SimpleType): Record<string, unknown> {
       ? undefined
       : [
           ...new Map(
-            type.values.map((written) => {
+            type.values.flatMap((written) => {
+              // `INF` in a list of values is one that cannot be given.
               const value = jsonValue(type, written);
-              return [JSON.stringify(value), value] as const;
+              return value === undefined
+                ? []
+                : [[JSON.stringify(value), value] as const];
             }),
           ).values(),
         ];
@@ -395,6 +457,97 @@ const FORMS: Readonly<Record<string, string>> = {
   hexBinary: "Bytes, as hexadecimal digits.",
 };
 
+// The characters of a name (XML 1.0, 2.3), without the colon.
+const NAME_START =
+  "A-Z_a-z\\u00C0-\\u00D6\\u00D8-\\u00F6\\u00F8-\\u02FF\\u0370-\\u037D\\u037F-\\u1FFF" +
+  "\\u200C\\u200D\\u2070-\\u218F\\u2C00-\\u2FEF\\u3001-\\uD7FF\\uF900-\\uFDCF" +
+  "\\uFDF0-\\uFFFD\\u{10000}-\\u{EFFFF}";
+const NAME_CHAR = `${NAME_START}\\-.0-9\\u00B7\\u0300-\\u036F\\u203F\\u2040`;
+const named = (form: string) => new RegExp(form, "u");
+const NCNAME = {
+  form: named(`^[${NAME_START}][${NAME_CHAR}]*$`),
+  text: "A name: a letter or _ first, then also digits, . and -, with no space or colon.",
+};
+
+/** The types of XSD that are text of one form, and what the agent is told. */
+const NAMES: Readonly<
+  Record<string, { readonly form: RegExp; readonly text: string }>
+> = {
+  NMTOKEN: {
+    form: named(`^[:${NAME_CHAR}]+$`),
+    text: "A word of letters, digits, . - _ and :, with no space.",
+  },
+  Name: {
+    form: named(`^[:${NAME_START}][:${NAME_CHAR}]*$`),
+    text: "A name: a letter, _ or : first, then also digits, . and -, with no space.",
+  },
+  NCName: NCNAME,
+  ID: NCNAME,
+  IDREF: NCNAME,
+  ENTITY: NCNAME,
+  language: {
+    form: /^[a-zA-Z]{1,8}(?:-[a-zA-Z0-9]{1,8})*$/,
+    text: "A language code, such as en or en-US.",
+  },
+};
+
+const YEAR = "(?<year>-?(?:[1-9]\\d{3,}|0\\d{3}))";
+const MONTH = "(?<month>0[1-9]|1[0-2])";
+const DAY = "(?<day>0[1-9]|[12]\\d|3[01])";
+const CLOCK =
+  "(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?|24:00:00(?:\\.0+)?)";
+const dated = (form: string) =>
+  new RegExp(`^${form}(?:Z|[+-](?:(?:0\\d|1[0-3]):[0-5]\\d|14:00))?$`);
+
+const TIMES: Readonly<Record<string, RegExp>> = {
+  dateTime: dated(`${YEAR}-${MONTH}-${DAY}T${CLOCK}`),
+  date: dated(`${YEAR}-${MONTH}-${DAY}`),
+  time: dated(CLOCK),
+  gYear: dated(YEAR),
+  gYearMonth: dated(`${YEAR}-${MONTH}`),
+  gMonth: dated(`--${MONTH}`),
+  gMonthDay: dated(`--${MONTH}-${DAY}`),
+  gDay: dated(`---${DAY}`),
+  duration:
+    /^-?P(?=[\dT])(?:\d+Y)?(?:\d+M)?(?:\d+D)?(?:T(?=[\d.])(?:\d+H)?(?:\d+M)?(?:(?:\d+(?:\.\d*)?|\.\d+)S)?)?$/,
+};
+
+/**
+ * Whether a text is a date, a time or a duration as XSD writes it, on a day
+ * its month has. The versions of XSD do not agree on the years before 1, so
+ * there every February may have 29 days.
+ */
+function isTime(builtin: string, written: string): boolean {
+  const found = TIMES[builtin]?.exec(written);
+  if (found == null) return false;
+  const { year, month, day } = found.groups ?? {};
+  if (month === undefined || day === undefined) return true;
+  // The last digits decide, and a year can have any number of them.
+  const last = Number(year?.slice(-4) ?? 0);
+  const isLeap =
+    year === undefined ||
+    year.startsWith("-") ||
+    (last % 4 === 0 && (last % 100 !== 0 || last % 400 === 0));
+  const days =
+    month === "02" ? (isLeap ? 29 : 28) : /0[469]|11/.test(month) ? 30 : 31;
+  return Number(day) <= days;
+}
+
+/** Why a text does not have the form of its type. Listed values have it. */
+function formProblem(type: SimpleType, value: unknown): string | undefined {
+  const { builtin, family, values } = type;
+  if (typeof value !== "string" || values !== undefined) return undefined;
+  const written = collapsed(value);
+  if (family === "time")
+    return isTime(builtin, written)
+      ? undefined
+      : `is not in the form of its type. ${FORMS[builtin] ?? ""}`.trimEnd();
+  const name = Object.hasOwn(NAMES, builtin) ? NAMES[builtin] : undefined;
+  return name === undefined || name.form.test(written)
+    ? undefined
+    : `is not in the form of its type. ${name.text}`;
+}
+
 /** The least length of a value; 0 for none. */
 const leastLength = ({ length, minLength }: Facets) => length ?? minLength ?? 0;
 
@@ -427,6 +580,9 @@ export function limitText(type: SimpleType): string[] {
   else {
     const form = Object.hasOwn(FORMS, builtin) ? FORMS[builtin] : undefined;
     if (form !== undefined) lines.push(form);
+    // Values that are listed show their form themselves.
+    if (type.values === undefined && Object.hasOwn(NAMES, builtin))
+      lines.push(NAMES[builtin]?.text ?? "");
   }
   if (item === undefined && (family === "digits" || family === "time")) {
     const unchecked = family === "time" ? " (not checked before the call)" : "";
@@ -467,7 +623,7 @@ export function limitText(type: SimpleType): string[] {
     lines.push("INF and NaN cannot be given.");
   for (const pattern of type.patterns)
     lines.push(
-      `Must match the XSD pattern ${pattern} (not checked before the call).`,
+      `Must match the XSD pattern ${pattern.join(" or ")} (not checked before the call).`,
     );
   return lines;
 }
@@ -576,8 +732,9 @@ function byteProblem(type: SimpleType, value: string): string | undefined {
  * Why a value that fits {@link simpleSchema} breaks a limit no keyword can
  * carry: a range or a number of digits on a number held as text, a length in
  * bytes or without the spaces XSD takes out, and an item of a list that would
- * be none or several. Undefined when it does not. Patterns and ranges of dates are the
- * service's to check.
+ * be none or several. Also the form of a name, a date, a time or a duration,
+ * and the range of an `xs:float` in single precision. Undefined when it does
+ * not. Patterns and ranges of dates are the service's to check.
  */
 export function limitProblem(
   type: SimpleType,
@@ -598,6 +755,12 @@ export function limitProblem(
     }
     return undefined;
   }
+  const form = formProblem(type, value);
+  if (form !== undefined) return form;
+  if (builtin === "float" && typeof value === "number")
+    return isWithin(facets, String(value))
+      ? undefined
+      : "is outside the limits of its type, in the single precision of xs:float";
   if (spacesCount(type) && typeof value === "string") {
     const least = leastLength(facets);
     return Array.from(collapsed(value)).length < least

@@ -343,9 +343,12 @@ The same commands, for a SOAP service ([configuration](configuration.md#a-soap-s
 | `configuration`, `soap`, `local` | The configuration file, the service (as above), and the snapshot file. |
 | `changed`, `pinChanged`, `sha256`, `compared`, `written` | As for an API, for the snapshot and `api.soap.sha256`. |
 | `missing` | The files that were not read, as above. |
-| `operations` | One entry per listed operation that is affected: `operationId`; `usable`, with `problem` when it is `false`; `wasUsable`, absent when the local snapshot does not load (when it is `false` and `usable` is `true`, all of the operation is new); `newRequired`, the paths of the fields that must be given now, with `[]` after a list; and `inputChanged`, `answerChanged` and `actionChanged`. |
+| `operations` | One entry per listed operation that is affected: `operationId`; `usable`, with `problem` when it is `false`; `wasUsable`, absent when the local snapshot does not load (when it is `false` and `usable` is `true`, all of the operation is new); `newRequired`, the paths of the fields that must be given now, also those that must be given only with others of their group, with `[]` after a list; `inputChanged`, `answerChanged`, `actionChanged` and `headersChanged`; and `newHeaders`, the names of the SOAP headers it asks for now and did not before, which are not sent. |
 | `affected` | Their operationIds. |
 | `otherChanges` | `added`, `removed` and `changed`: how many operations that are not listed. `null` when the two were not compared. |
+| `addressChange` | `old` and `new`, the address in the WSDL, each `null` when it has none. `null` when it did not change or the two were not compared. Calls go to `api.soap.url` all the same. |
+| `policiesChange` | `old` and `new`, what the policies ask for that is not supported (`signing`, `encryption`, `signing or encryption`, `WS-Addressing`). The two are equal when something else in the policies changed, or where one is attached. A policy of an operation that was added or removed counts only when it changes this list. `null` when nothing did or the two were not compared. |
+| `newSubstitutes` | For information: `operationId` and `names`, such as `Dog in place of Pet`, for each listed operation with new types or elements that may stand in place of an offered one. They are not offered, and the operation is not in `affected` for them. |
 
 ## Error codes
 

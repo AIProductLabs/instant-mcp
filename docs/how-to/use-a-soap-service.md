@@ -174,8 +174,8 @@ trace of the server, goes to the agent and not to the log.
 npx instant-mcp refresh --config instant-mcp.yaml
 ```
 
-It downloads the WSDL again and says, for each listed operation, whether its input, its answer or its
-action changed. `--write` pins the new one. Until then the agent keeps the tools you approved.
+It downloads the WSDL again and says, for each listed operation, whether its input, its answer, its
+action or the headers it asks for changed. It also says when the service's address or its policies did. `--write` pins the new one. Until then the agent keeps the tools you approved.
 
 ## What it does not do
 

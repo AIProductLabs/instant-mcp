@@ -2,6 +2,7 @@
 // each row of its table and for each refusal, the names, and the limits.
 import { Ajv2020 } from "ajv/dist/2020.js";
 import { describe, expect, it } from "vitest";
+import { validateXML } from "xmllint-wasm";
 import {
   builtinType,
   limitProblem,
@@ -1120,7 +1121,8 @@ describe("a number JSON does not have", () => {
 
   it.each([
     ["double", facet("enumeration", "1e400")],
-    ["float", facet("enumeration", "1.5") + facet("enumeration", "-1e400")],
+    ["float", facet("enumeration", "1.5") + facet("enumeration", "abc")],
+    ["double", facet("enumeration", "NaN") + facet("enumeration", "-INF")],
     ["double", facet("enumeration", "INF")],
     ["int", facet("enumeration", HUGE)],
     ["double", facet("minInclusive", "1e400")],
@@ -1133,6 +1135,26 @@ describe("a number JSON does not have", () => {
     const made = usable(limited(base, facets));
     expect(Object.keys(made.inputSchema.properties)).toEqual(["a"]);
     expect(made.notes.leftOut.join()).toMatch(/^x: .*xs:(enum|min|max)/);
+  });
+
+  it("leaves INF and NaN out of a list of values with others", () => {
+    const x = (facets: string, base = "double") =>
+      input(limited(base, facets)).properties["x"];
+    const values = ["INF", "1.5", "NaN", "-INF"]
+      .map((value) => facet("enumeration", value))
+      .join("");
+    for (const base of ["double", "float"])
+      expect(x(values, base)).toMatchObject({
+        enum: [1.5],
+        description: "INF and NaN cannot be given.",
+      });
+    const list = input(
+      seq(
+        el("x", "t:T"),
+        `<xs:simpleType name="L"><xs:list itemType="xs:double"/></xs:simpleType><xs:simpleType name="T"><xs:restriction base="t:L">${facet("enumeration", "1 INF")}${facet("enumeration", "1 2")}</xs:restriction></xs:simpleType>`,
+      ),
+    );
+    expect(list.properties["x"]).toMatchObject({ enum: [[1, 2]] });
   });
 
   it("keeps the values and limits that JSON has", () => {
@@ -1591,6 +1613,212 @@ describe("limits on a value", () => {
       expect(limitProblem(type, value), value).toBeUndefined();
     for (const value of bad)
       expect(limitProblem(type, value), value).toEqual(expect.any(String));
+  });
+
+  it("judges an xs:float in single precision, beside the keywords", () => {
+    const type = limited("float", '<xs:minExclusive value="0.1"/>');
+    expect(limitProblem(type, 0.2)).toBeUndefined();
+    // More than 0.1 as JSON has it, and the same number to the service.
+    expect(limitProblem(type, 0.100000001)).toContain("single precision");
+    expect(
+      limitProblem(
+        limited("double", '<xs:minExclusive value="0.1"/>'),
+        0.100000001,
+      ),
+    ).toBeUndefined();
+  });
+
+  it("keeps the narrower limit of a type and of its base", () => {
+    const f = (name: string, value: string) => `<xs:${name} value="${value}"/>`;
+    expect(
+      limited("unsignedByte", f("minInclusive", "-5") + f("maxInclusive", "9"))
+        .facets,
+    ).toMatchObject({ minInclusive: "0", maxInclusive: "9" });
+    const made = (base: string, first: string, second: string) =>
+      input(
+        seq(
+          el("x", "t:T") + el("a"),
+          `<xs:simpleType name="B"><xs:restriction base="xs:${base}">${first}</xs:restriction></xs:simpleType><xs:simpleType name="T"><xs:restriction base="t:B">${second}</xs:restriction></xs:simpleType>`,
+        ),
+      ).properties["x"];
+    expect(
+      made(
+        "string",
+        f("minLength", "2") + f("maxLength", "5"),
+        f("minLength", "1") + f("maxLength", "9"),
+      ),
+    ).toMatchObject({ minLength: 2, maxLength: 5 });
+    expect(
+      made("double", f("maxExclusive", "5"), f("maxExclusive", "INF")),
+    ).toMatchObject({ exclusiveMaximum: 5 });
+    expect(
+      made("long", f("maxInclusive", "10"), f("maxInclusive", "9")),
+    ).toMatchObject({
+      description: expect.stringContaining("At most 9.") as string,
+    });
+    expect(
+      rule(
+        seq(
+          el("x", "t:T"),
+          `<xs:simpleType name="B"><xs:restriction base="xs:string">${f("length", "2")}</xs:restriction></xs:simpleType><xs:simpleType name="T"><xs:restriction base="t:B">${f("length", "3")}</xs:restriction></xs:simpleType>`,
+        ),
+      ),
+    ).toContain("xs:length");
+  });
+
+  it("checks the form of names, dates and times as libxml2 does", async () => {
+    const names = [
+      "a",
+      "a b",
+      " a ",
+      "",
+      "1a",
+      "-a",
+      ".a",
+      "_a",
+      "a:b",
+      ":a",
+      "a.b-c_1",
+      "\u00e9t\u00e9",
+      "a\u00b7",
+      "\u00b7a",
+      "a/b",
+      "en",
+      "en-US",
+      "en_US",
+      "abcdefghi",
+      "i-klingon",
+      "e1",
+    ];
+    const times = [
+      "",
+      "x",
+      "2026-12-28",
+      "2026-12-28Z",
+      "2026-12-28+14:00",
+      "2026-12-28+14:01",
+      "2026-12-28-05:30",
+      "2026-2-8",
+      "26-12-28",
+      "2026-13-01",
+      "2026-04-31",
+      "2026-02-29",
+      "2024-02-29",
+      "1900-02-29",
+      "2000-02-29",
+      "12026-01-01",
+      "02026-01-01",
+      "-0044-03-15",
+      "2026-12-28T09:30:00",
+      "2026-12-28T09:30:00.123Z",
+      "2026-12-28T09:30",
+      "2026-12-28 09:30:00",
+      "2026-12-28T24:00:00",
+      "2026-12-28T24:00:01",
+      "2026-12-28T25:00:00",
+      "2026-12-28T09:60:00",
+      "2026-12-28T09:30:60",
+      "09:30:00",
+      "09:30:00Z",
+      "9:30:00",
+      "09:30:00.",
+      "2026",
+      "2026Z",
+      "2026-12",
+      "2026-00",
+      "--12",
+      "--13",
+      "--12-28",
+      "--02-29",
+      "--02-30",
+      "--04-31",
+      "---28",
+      "---32",
+      "---31Z",
+      "P1DT2H",
+      "P",
+      "PT",
+      "P1Y2M3DT4H5M6.7S",
+      "-P1D",
+      "P-1D",
+      "P1H",
+      "PT1D",
+      "P1.5D",
+      "PT1.5S",
+      "PT.5S",
+      "PT1.S",
+      "PT1H.5S",
+      "PT.S",
+      "PT.",
+      "PT1.5M",
+      "P1DT",
+      "1D",
+      "P1M2Y",
+    ];
+    const cases = [
+      ...["NMTOKEN", "Name", "NCName", "ID", "language"].map(
+        (type) => [type, names] as const,
+      ),
+      ...[
+        "dateTime",
+        "date",
+        "time",
+        "gYear",
+        "gYearMonth",
+        "gMonth",
+        "gMonthDay",
+        "gDay",
+        "duration",
+      ].map((type) => [type, times] as const),
+    ];
+    for (const [name, values] of cases) {
+      const type = limited(name, "");
+      const { errors } = await validateXML({
+        xml: values.map((value, i) => ({
+          fileName: `v${i}.xml`,
+          contents: `<v>${value}</v>`,
+        })),
+        schema: [
+          {
+            fileName: "v.xsd",
+            contents: `<xs:schema xmlns:xs="http://www.w3.org/2001/XMLSchema"><xs:element name="v" type="xs:${name}"/></xs:schema>`,
+          },
+        ],
+      });
+      const refused = new Set(errors.map((e) => e.loc?.fileName));
+      expect(refused.size, name).toBeGreaterThan(0);
+      for (const [i, value] of values.entries())
+        expect(
+          limitProblem(type, value) !== undefined,
+          `${name} ${JSON.stringify(value)}`,
+        ).toBe(refused.has(`v${i}.xml`));
+    }
+  });
+
+  it("takes the spaces around a date out, as XSD does", () => {
+    // libxml2 does not, so this is not in the table above.
+    expect(limitProblem(limited("date", ""), " 2026-12-28 ")).toBeUndefined();
+    // The versions of XSD disagree on it, so the service decides.
+    expect(limitProblem(limited("gYear", ""), "0000")).toBeUndefined();
+  });
+
+  it("says the form of a name, and not beside its values", () => {
+    const made = (type: string, beside = "") =>
+      input(seq(el("a", type), beside)).properties["a"];
+    expect(made("xs:NMTOKEN")).toEqual({
+      type: "string",
+      description: "A word of letters, digits, . - _ and :, with no space.",
+    });
+    expect(made("xs:IDREFS")).toMatchObject({
+      type: "array",
+      description: expect.stringMatching(/^Each: A name: /) as string,
+    });
+    expect(
+      made(
+        "t:T",
+        '<xs:simpleType name="T"><xs:restriction base="xs:NMTOKEN"><xs:enumeration value="a"/></xs:restriction></xs:simpleType>',
+      ),
+    ).toEqual({ type: "string", enum: ["a"] });
   });
 
   it("uses keywords where they mean the same", () => {

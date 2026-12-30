@@ -198,6 +198,7 @@ the input schema and before anything is sent. A value that breaks one is `invali
 | The same on `long`, `integer`, `decimal` and the types made from them | The executor. It compares the digits as text, never as a floating-point number, so nothing is rounded. |
 | The range of a built-in type, such as `unsignedLong` or `nonNegativeInteger` | As the two rows above |
 | `totalDigits`, `fractionDigits` | The executor |
+| The form of a name, a date, a time or a duration, and an `xs:float` in single precision ([328](../328-soap-limits-refresh/spec.md)) | The executor |
 | `pattern`, and a range on a date, a time or a duration | **Not checked.** The service decides. XSD's expressions are not JavaScript's, and dates without a time zone have no full order. |
 
 Every limit that the input schema does not carry is in the field's description, also when the executor

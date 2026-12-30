@@ -11,7 +11,10 @@ interface Scope {
   readonly outer: Scope | undefined;
 }
 
-/** One element. Text is kept only for `documentation`, all of it as one string. */
+/**
+ * One element. Text is kept only for `documentation`, all of it as one string,
+ * and for each element of a policy, where it can be what is asked for.
+ */
 export interface XmlNode {
   /** The namespace, or "" for none. */
   readonly ns: string;
@@ -59,6 +62,29 @@ export function resolveQName(node: XmlNode, value: string): QName | undefined {
   return ns === undefined ? undefined : { ns, local: text.slice(colon + 1) };
 }
 
+/**
+ * The text of an element, such as an XPath, with the namespace in place of
+ * each prefix, so that it is the same for every way to write its names. What
+ * stands in quotes is a value, and is kept as it is.
+ */
+export const textIn = (node: XmlNode): string =>
+  node.text
+    .trim()
+    // Each word is taken whole, so a long one is read once.
+    .replace(
+      /"[^"]*"|'[^']*'|\s+|([\p{L}\p{N}_.-]+)(:(?=[\p{L}_*]))?/gu,
+      (
+        written: string,
+        prefix: string | undefined,
+        colon: string | undefined,
+      ) => {
+        if (/^\s/.test(written)) return " ";
+        if (prefix === undefined || colon === undefined) return written;
+        const ns = lookup(node.scope, prefix);
+        return ns === undefined ? written : `{${ns}}`;
+      },
+    );
+
 /** Parse one file. Throws {@link XmlTreeError}. */
 export function parseTree(text: string): XmlNode {
   const parser = new SaxesParser({ xmlns: true, position: false });
@@ -66,6 +92,8 @@ export function parseTree(text: string): XmlNode {
   let root: XmlNode | undefined;
   /** Above zero inside a `documentation`, whose markup is dropped. */
   let inText = 0;
+  /** How many of the open elements are a `Policy`. */
+  let policies = 0;
 
   parser.on("doctype", () => {
     throw new XmlTreeError("it has a DOCTYPE, which is refused");
@@ -114,10 +142,11 @@ export function parseTree(text: string): XmlNode {
     else parent.children.push(node);
     open.push(node);
     if (node.local === "documentation") inText = 1;
+    if (node.local === "Policy") policies++;
   });
   const addText = (part: string) => {
     const node = open.at(-1);
-    if (inText > 0 && node !== undefined) node.text += part;
+    if ((inText > 0 || policies > 0) && node !== undefined) node.text += part;
   };
   parser.on("text", addText);
   parser.on("cdata", addText);
@@ -127,7 +156,7 @@ export function parseTree(text: string): XmlNode {
       return;
     }
     inText = 0;
-    open.pop();
+    if (open.pop()?.local === "Policy") policies--;
   });
 
   try {
