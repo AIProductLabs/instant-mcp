@@ -1008,6 +1008,11 @@ describe("env --config", () => {
       '"listPets" has a wait section',
     ],
     [
+      "an operation with its own Accept header",
+      ["operations:", "  listPets:", "    accept: application/json"],
+      '"listPets" has accept',
+    ],
+    [
       "an operation with a name",
       ["operations:", "  listPets:", "    name: all_pets"],
       '"listPets" has the name "all_pets"',

@@ -527,6 +527,11 @@ export async function createRuntime(options: RuntimeOptions): Promise<Runtime> {
       policy.wait === undefined ? [] : [[id, policy.wait] as const],
     ),
   );
+  const accepts = new Map(
+    [...config.operations].flatMap(([id, { accept }]) =>
+      accept === undefined ? [] : [[id, accept] as const],
+    ),
+  );
   const credentialProvider =
     options.credentialProvider ??
     (config.credentials === undefined
@@ -579,6 +584,10 @@ export async function createRuntime(options: RuntimeOptions): Promise<Runtime> {
                   ...(config.api.headers !== undefined && {
                     headers: config.api.headers,
                   }),
+                  ...(config.api.accept !== undefined && {
+                    accept: config.api.accept,
+                  }),
+                  ...(accepts.size > 0 && { accepts }),
                   credentialParameters: credentialParameters(
                     config.credentials,
                   ),

@@ -255,6 +255,7 @@ export interface CredentialProviderOptions {
   readonly api?: {
     readonly baseUrl?: string | undefined;
     readonly headers?: Readonly<Record<string, string>> | undefined;
+    readonly accept?: string | undefined;
   };
   /** Sends token requests and logins. Default: a client honoring `http.allowPrivateNetwork`. */
   readonly httpClient?: HttpClient;
@@ -304,13 +305,14 @@ export function credentialProviderFor(
   const partProviderFor = (source: CredentialSource) =>
     valueProviderFor({ type: "header", header: PAIR_PART, ...source });
   if (ref.type === LOGIN_CREDENTIALS) {
-    const { baseUrl, headers } = options.api ?? {};
+    const { baseUrl, headers, accept } = options.api ?? {};
     // Whoever makes the provider without the API's address has no login.
     if (baseUrl === undefined) return NO_STORED_CREDENTIAL;
     return new LoginProvider(ref, partProviderFor, {
       ...requests,
       baseUrl,
       ...(headers !== undefined && { headers }),
+      ...(accept !== undefined && { accept }),
     });
   }
   if (ref.type === BASIC_CREDENTIALS || ref.type === WSS_USERNAME_CREDENTIALS)

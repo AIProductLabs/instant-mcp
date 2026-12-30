@@ -38,6 +38,7 @@ import type {
   HttpResponse,
 } from "./types.js";
 import { decodeXml } from "../xml/decode.js";
+import { DEFAULT_ACCEPT } from "./accept.js";
 import { emptyRecord, setOwn } from "./own.js";
 import { acceptFiles, fileRule, type FileRule } from "./file.js";
 import { DEFAULT_MAX_REDIRECTS, exchange, type Exchange } from "./exchange.js";
@@ -61,6 +62,13 @@ export interface ApiExecutorOptions {
    * of a header parameter of the same name. Not secret, so not redacted.
    */
   readonly headers?: Readonly<Record<string, string>>;
+  /** Validated `api.accept`: the `Accept` header in place of the default. */
+  readonly accept?: string;
+  /**
+   * The `accept` of each operation that has one, by operationId. It wins
+   * over `accept` and over what `responses` would ask for.
+   */
+  readonly accepts?: ReadonlyMap<string, string>;
   /**
    * The query parameters credentials are sent in. A call whose arguments
    * would set one is refused.
@@ -198,6 +206,24 @@ export class ApiExecutor {
     await this.credentialProvider?.close?.();
   }
 
+  /**
+   * The operator's value for this operation, else what its files or stream
+   * need, else the operator's value for the API, else the default. A file or
+   * a stream is asked for by name, so `api.accept` does not undo it.
+   */
+  private acceptFor(
+    operationId: string,
+    files: FileRule | undefined,
+    stream: StreamRule | undefined,
+  ): string {
+    const own = this.options.accepts?.get(operationId);
+    if (own !== undefined) return own;
+    if (files === undefined && stream === undefined)
+      return this.options.accept ?? DEFAULT_ACCEPT;
+    const accept = files === undefined ? DEFAULT_ACCEPT : acceptFiles(files);
+    return stream === undefined ? accept : `${ACCEPT_STREAM}, ${accept}`;
+  }
+
   private async run(
     operation: NormalizedOperation,
     args: unknown,
@@ -272,12 +298,10 @@ export class ApiExecutor {
 
     const files = this.files.get(operation.operationId);
     const stream = this.streams.get(operation.operationId);
-    const accept =
-      files === undefined ? "application/json, */*;q=0.5" : acceptFiles(files);
     // No prototype, so no header name can shadow an Object.prototype member.
     const headers = Object.assign(emptyRecord<string>(), prepared.headers, {
       "user-agent": this.userAgent,
-      accept: stream === undefined ? accept : `${ACCEPT_STREAM}, ${accept}`,
+      accept: this.acceptFor(operation.operationId, files, stream),
     });
     if (prepared.contentType !== undefined)
       headers["content-type"] = prepared.contentType;

@@ -111,6 +111,31 @@ describe.concurrent("a call that waits", () => {
     expect(entries[0]).toMatchObject({ outcome: "ok", status: 200, checks: 2 });
   });
 
+  it.each([
+    ["the operation's", `${STATE}\naccept: application/vnd.example.v2+json`],
+    ["the API's", STATE],
+  ])("sends %s Accept header with each check", async (whose, lines) => {
+    const upstream = await api([running, running, done]);
+    const runtime = await createRuntime(
+      load(
+        doc(lines, upstream.origin).replace(
+          "api: {",
+          "api: { accept: application/json,",
+        ),
+      ),
+    );
+    expect((await runtime.callTool("getExport", { id: "42" })).ok).toBe(true);
+    const accept =
+      whose === "the API's"
+        ? "application/json"
+        : "application/vnd.example.v2+json";
+    expect(upstream.requests.map((r) => r.headers.accept)).toEqual([
+      accept,
+      accept,
+      accept,
+    ]);
+  });
+
   it("returns a failed state as an error with the whole answer", async () => {
     const { runtime, entries } = await setup(
       [{ body: { status: "failed", reason: "disk" } }],
