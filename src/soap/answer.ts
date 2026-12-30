@@ -19,8 +19,11 @@ export interface SoapFault {
   /** The code, with the subcodes of SOAP 1.2 after it. */
   readonly code?: string;
   readonly reason?: string;
-  /** Text as it is, or JSON when it has elements. */
-  readonly detail?: string;
+  /**
+   * Text, or the value of a detail with elements. Not made into JSON here:
+   * secrets are looked for in its strings before they are escaped.
+   */
+  readonly detail?: unknown;
 }
 
 export type EnvelopeProblem =
@@ -67,9 +70,9 @@ function textOf(value: unknown): string | undefined {
     : undefined;
 }
 
-function detailOf(value: unknown): string | undefined {
+function detailOf(value: unknown): unknown {
   if (value === undefined || value === null) return undefined;
-  if (typeof value !== "string") return JSON.stringify(value, null, 2);
+  if (typeof value !== "string") return value;
   return value.trim() === "" ? undefined : value.trim();
 }
 
@@ -77,7 +80,7 @@ function detailOf(value: unknown): string | undefined {
 function faultOf(value: unknown, version: SoapVersion): SoapFault {
   let code: string | undefined;
   let reason: string | undefined;
-  let detail: string | undefined;
+  let detail: unknown;
   if (version === "1.1") {
     code = textOf(member(value, "faultcode"));
     reason = textOf(member(value, "faultstring"));

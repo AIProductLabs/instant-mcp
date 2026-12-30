@@ -940,12 +940,14 @@ describe("a fault", () => {
 
 describe("the credential", () => {
   const secret = 'pa<ss>&"word';
-  const provider = (): CredentialProvider & { renewed: number } => {
+  const provider = (
+    secret_ = secret,
+  ): CredentialProvider & { renewed: number } => {
     const made = {
       renewed: 0,
       resolve: () =>
-        Promise.resolve({ headers: { authorization: `Bearer ${secret}` } }),
-      secrets: () => [secret],
+        Promise.resolve({ headers: { authorization: `Bearer ${secret_}` } }),
+      secrets: () => [secret_],
       invalidate: () => {
         made.renewed += 1;
         return Promise.resolve(true);
@@ -975,6 +977,53 @@ describe("the credential", () => {
       expect(body).not.toMatch(/ss(?:>|&gt;)/);
     }
   });
+
+  // XML references and JSON escapes in one text: neither form alone matches.
+  const xml = "pa&amp;quot;ss\\word";
+  const detail = `<detail><a>${xml}</a></detail>`;
+  it.each([
+    ["a result", ans(xml), 200, "1.1"],
+    [
+      "the detail of a fault",
+      envelope(`<e:Fault><faultstring>x</faultstring>${detail}</e:Fault>`),
+      200,
+      "1.1",
+    ],
+    [
+      "the detail of a SOAP 1.2 fault",
+      envelope(
+        `<e:Fault><e:Detail><a b="${xml}"/></e:Detail></e:Fault>`,
+        "1.2",
+      ),
+      500,
+      "1.2",
+    ],
+    [
+      "a JSON page with XML in it",
+      JSON.stringify({ message: "<p>pa&quot;ss\\word</p>" }),
+      500,
+      "1.1",
+    ],
+  ] as const)(
+    "with a quote and a backslash is redacted from XML inside %s",
+    async (_where, text, status, version) => {
+      for (const responses of [
+        undefined,
+        new Map([["Op", { select: ["value"] }]]),
+      ]) {
+        const { executor } = setup(answered(text, status), {
+          credentialProvider: provider('pa"ss\\word'),
+          ...(responses && { responses }),
+        });
+        const { body } = await executor.execute(
+          op(EMPTY, undefined, { version }),
+          {},
+        );
+        expect(body).toContain("[REDACTED]");
+        expect(body).not.toContain("word");
+      }
+    },
+  );
 
   it("a read is sent once more after a 401, a write never", async () => {
     for (const [access, sent] of [

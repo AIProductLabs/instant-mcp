@@ -18,6 +18,7 @@ import {
   exchange,
   postRedirect,
 } from "../executor/exchange.js";
+import { setOwn } from "../executor/own.js";
 import { NodeHttpClient } from "../executor/node-http-client.js";
 import {
   encodedForms,
@@ -113,11 +114,51 @@ function soapHeaders({
   };
 }
 
-function faultText({ code, reason, detail }: SoapFault): string {
+/**
+ * A copy of a value read from XML with `clean` applied to every string, the
+ * names of members included. It comes before `JSON.stringify`: a string can
+ * hold a piece of XML, and a secret written partly with XML references and
+ * partly with JSON escapes has none of the forms that are looked for.
+ */
+function cleanStrings(
+  value: unknown,
+  clean: (text: string) => string,
+): unknown {
+  if (typeof value === "string") return clean(value);
+  if (Array.isArray(value)) return value.map((v) => cleanStrings(v, clean));
+  if (typeof value !== "object" || value === null) return value;
+  const out: Record<string, unknown> = {};
+  for (const [name, inner] of Object.entries(value))
+    setOwn(out, clean(name), cleanStrings(inner, clean));
+  return out;
+}
+
+/**
+ * Each secret as a JSON string whose quotes are written as something else,
+ * such as `&quot;`: how XML inside a JSON body has it, once its references
+ * are read.
+ */
+const xmlInJson = (secrets: readonly string[]): string[] =>
+  secrets.map((secret) =>
+    secret
+      .split('"')
+      .map((part) => JSON.stringify(part).slice(1, -1))
+      .join('"'),
+  );
+
+function faultText(
+  { code, reason, detail }: SoapFault,
+  clean: (text: string) => string,
+): string {
+  const shown = cleanStrings(detail, clean);
   return [
     ...(code !== undefined ? [`Code: ${code}`] : []),
     `Reason: ${reason ?? "(none given)"}`,
-    ...(detail !== undefined ? [`Detail: ${detail}`] : []),
+    ...(shown !== undefined
+      ? [
+          `Detail: ${typeof shown === "string" ? shown : JSON.stringify(shown, null, 2)}`,
+        ]
+      : []),
   ].join("\n");
 }
 
@@ -308,7 +349,7 @@ export class SoapExecutor {
     log: (entry: LogEntry) => void,
   ): OperationResult {
     const { maxResponseBytes } = this.#options.http;
-    const forms = encodedForms(secrets);
+    const forms = [...encodedForms(secrets), ...xmlInJson(secrets)];
     // Also as XML writes them: a value can hold a piece of XML as its text.
     const clean = (text: string) => redactXml(text, forms);
     const sizes = {
@@ -369,7 +410,7 @@ export class SoapExecutor {
       return failed(
         "soap-fault",
         "the SOAP service answered with a fault",
-        `\n\n${clean(faultText(answer.fault))}`,
+        `\n\n${clean(faultText(answer.fault, clean))}`,
       );
     if (!ok) {
       // As for an API: the status, and what the service said, unshaped.
@@ -384,7 +425,7 @@ export class SoapExecutor {
       );
     if ("accepted" in answer) return succeeded(ACCEPTED);
 
-    const text = clean(JSON.stringify(answer.value));
+    const text = clean(JSON.stringify(cleanStrings(answer.value, clean)));
     const shaper = this.#shapers.get(operation.operationId);
     if (shaper === undefined) return succeeded(text, "application/json");
     const shaped = shaper.shape(text, clean);
