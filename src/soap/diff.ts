@@ -120,6 +120,25 @@ function substitutesOf({
   return names;
 }
 
+/**
+ * Whether a policy says something else or is attached elsewhere. Of the
+ * operations only those in both count, unless one asks for something new.
+ */
+function policiesDiffer(before: WsdlService, now: WsdlService): boolean {
+  const [a, b] = [before.policyShape, now.policyShape];
+  const names = ({ operations, unusable }: WsdlService) =>
+    [...operations, ...unusable].map(({ name }) => name);
+  const had = new Set(names(before));
+  return (
+    a.service !== b.service ||
+    before.policies.join() !== now.policies.join() ||
+    names(now).some(
+      (name) =>
+        had.has(name) && a.operations.get(name) !== b.operations.get(name),
+    )
+  );
+}
+
 /** The headers of an operation that another reading of it does not ask for. */
 const headersBeside = (
   is: UsableSoapOperation,
@@ -225,7 +244,7 @@ export function compareServices(
         ? null
         : { old: before.address ?? null, new: now.address ?? null },
     policies:
-      before === undefined || before.policyShape === now.policyShape
+      before === undefined || !policiesDiffer(before, now)
         ? null
         : { old: before.policies, new: now.policies },
     newSubstitutes,

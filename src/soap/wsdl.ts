@@ -77,8 +77,18 @@ export interface WsdlService {
   readonly unusable: readonly UnusableSoapOperation[];
   /** What a policy of the port asks for that is not supported. */
   readonly policies: readonly string[];
-  /** All its policies say, as a hash; empty without one. For `refresh`. */
-  readonly policyShape: string;
+  readonly policyShape: PolicyShape;
+}
+
+/**
+ * What the policies say and where each is attached, for `refresh`. Those of
+ * an operation are apart, so that a new operation is no change of the others.
+ */
+export interface PolicyShape {
+  /** Of the port and the binding as a whole. */
+  readonly service: string;
+  /** By the name of the operation; absent for one without a policy. */
+  readonly operations: ReadonlyMap<string, string>;
 }
 
 export function unusableMessage({ name, rule }: UnusableSoapOperation): string {
@@ -274,20 +284,39 @@ function policiesOf(
     hashes.set(node, made);
     return made;
   };
-  const stated = new Set<string>();
-  const collect = (node: XmlNode) => {
+  // By operation, "" for none. An operation has a name, so no other is "".
+  const stated = new Map<string, Set<string>>();
+  const collect = (node: XmlNode, operation: string, place: string) => {
     if (
       node.local === "Policy" ||
       node.local === "PolicyReference" ||
       node.local === "UsingAddressing"
-    )
-      stated.add(hashOf(node));
-    else node.children.forEach(collect);
+    ) {
+      const here = stated.get(operation) ?? new Set();
+      stated.set(operation, here.add(`${place} ${hashOf(node)}`));
+      return;
+    }
+    const name = node.attributes.get("name") ?? "";
+    const isOperation = node.ns === WSDL_NS && node.local === "operation";
+    // The names of a port, a binding or an input say nothing of the place.
+    // A hash, so that it does not grow with each level.
+    const at = createHash("sha256")
+      .update(
+        JSON.stringify([place, node.local, node.local === "fault" ? name : ""]),
+      )
+      .digest("hex");
+    for (const child of node.children)
+      collect(child, isOperation ? name : operation, at);
   };
-  port.forEach(collect);
+  for (const node of port) collect(node, "", "");
+  const shapes = new Map(
+    [...stated].map(([name, all]) => [name, [...all].sort().join("\n")]),
+  );
+  const service = shapes.get("") ?? "";
+  shapes.delete("");
   return {
     policies: [...asks].sort(),
-    policyShape: [...stated].sort().join(),
+    policyShape: { service, operations: shapes },
   };
 }
 

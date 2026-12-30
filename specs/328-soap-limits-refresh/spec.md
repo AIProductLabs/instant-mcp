@@ -35,7 +35,9 @@ told, and changes that `refresh` missed or reported for nothing.
 - **`xs:whiteSpace`** `replace` is told from `preserve`, and **patterns** are compared by step and alternative.
 - **Headers** are compared by name and namespace. A change affects the operation.
 - **The address and the policies** are of the service, and affect no operation. Policies are compared whole,
-  also the text of an assertion, such as an XPath, but without their own names, prefixes and documentation.
+  also the text of an assertion, such as an XPath, but without their own names, prefixes and documentation,
+  and by where each is attached. Those of an operation count when it is in both WSDLs, so that a new operation
+  with the policy of the others is not a change of policy.
 - **New types and elements that may stand in place of an offered one** are mentioned, and affect no operation.
 
 ## Not done, with the reason

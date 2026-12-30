@@ -870,6 +870,69 @@ describe("what changed", () => {
     expect(performance.now() - started).toBeLessThan(5000);
   });
 
+  it("sees where a policy is attached", () => {
+    const ref = '<wsp:PolicyReference xmlns:wsp="urn:wsp" URI="#P1"/>';
+    const operation = (name: string, on = "", input = "", output = "") =>
+      `<wsdl:operation name="${name}">${on}<soap:operation soapAction="urn:t/${name}"/><wsdl:input>${input}<soap:body use="literal"/></wsdl:input><wsdl:output>${output}<soap:body use="literal"/></wsdl:output></wsdl:operation>`;
+    const service = (names: string[], bound: string) =>
+      of(a, {
+        extra:
+          '<wsp:Policy xmlns:wsp="urn:wsp" xmlns:wsu="urn:wsu" xmlns:sp="http://docs.oasis-open.org/ws-sx/ws-securitypolicy/200702" wsu:Id="P1"><sp:SignedParts/></wsp:Policy>',
+        portType: names
+          .map(
+            (n) =>
+              `<wsdl:operation name="${n}"><wsdl:input message="t:In"/><wsdl:output message="t:In"/></wsdl:operation>`,
+          )
+          .join(""),
+        bound,
+      });
+    const policies = (x: typeof was, y: typeof was) =>
+      compareServices(x, y, new Set(["Op"])).policies;
+    const signing = { old: ["signing"], new: ["signing"] };
+    const two = ["Op", "B"];
+    const one = service(two, operation("Op", ref) + operation("B"));
+    for (const other of [
+      operation("Op", ref) + operation("B", ref),
+      operation("Op") + operation("B", ref),
+      operation("Op", "", ref) + operation("B"),
+      ref + operation("Op", ref) + operation("B"),
+    ])
+      expect(policies(one, service(two, other)), other).toEqual(signing);
+    expect(
+      policies(
+        service(two, operation("Op", "", ref) + operation("B")),
+        service(two, operation("Op", "", "", ref) + operation("B")),
+      ),
+    ).toEqual(signing);
+    // However deep, a place takes no more room.
+    const deep = (n: number) =>
+      service(
+        two,
+        operation("Op", `${"<x>".repeat(n)}${ref}${"</x>".repeat(n)}`) +
+          operation("B"),
+      );
+    expect(policies(deep(50), deep(50))).toBeNull();
+    expect(policies(deep(50), deep(49))).toEqual(signing);
+    // The order of operations is none, and a new one is no change of a policy,
+    expect(
+      policies(one, service(two, operation("B") + operation("Op", ref))),
+    ).toBeNull();
+    const three = [...two, "C"];
+    const more = service(
+      three,
+      operation("Op", ref) + operation("B") + operation("C", ref),
+    );
+    expect(policies(one, more)).toBeNull();
+    expect(policies(more, one)).toBeNull();
+    // unless it asks for what none did.
+    expect(
+      policies(
+        service(two, operation("Op") + operation("B")),
+        service(three, operation("Op") + operation("B") + operation("C", ref)),
+      ),
+    ).toEqual({ old: [], new: ["signing"] });
+  });
+
   it("counts what is not listed", () => {
     expect(diff(of("<xs:any/>"), []).other).toEqual({
       added: 0,
