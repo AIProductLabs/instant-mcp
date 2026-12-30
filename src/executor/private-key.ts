@@ -110,6 +110,45 @@ export function readSigningKey(
   };
 }
 
+/** A key as one line, and what the line no longer says. */
+export interface KeyLine {
+  readonly key: SigningKey;
+  /** The PKCS#8 key in base64, without the PEM lines. */
+  readonly line: string;
+  /** The algorithm a JWK states, when it is not the key's usual one. */
+  readonly algorithm?: SigningAlgorithm;
+}
+
+/**
+ * The key as the one line a keychain entry can hold. A key id and an
+ * algorithm that its text states are not part of that line, so they are
+ * given beside it.
+ */
+export function signingKeyLineOf(
+  source: string,
+):
+  | { readonly ok: true; readonly value: KeyLine }
+  | Extract<ReadKey, { ok: false }> {
+  let read = readSigningKey(source);
+  let algorithm: SigningAlgorithm | undefined;
+  if (!read.ok) {
+    // A JWK whose alg is another one that its key can sign with.
+    algorithm = RSA_ALGORITHMS.find((one) => readSigningKey(source, one).ok);
+    if (algorithm === undefined) return read;
+    read = readSigningKey(source, algorithm);
+    if (!read.ok) return read;
+  }
+  const { key } = read.value;
+  return {
+    ok: true,
+    value: {
+      key: read.value,
+      line: key.export({ type: "pkcs8", format: "der" }).toString("base64"),
+      ...(algorithm !== undefined && { algorithm }),
+    },
+  };
+}
+
 function parse(text: string): Parsed {
   if (text.startsWith("{")) return parseJson(text);
   if (text.includes("-----BEGIN ")) return parsePem(text);

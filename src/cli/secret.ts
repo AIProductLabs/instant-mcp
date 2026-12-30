@@ -2,8 +2,10 @@
 // keychain, take it out, and list what is there (see specs/049-os-keychain).
 // A value is read from a hidden prompt or from standard input, never from
 // an argument, and is never printed.
+import { readKeyFile, signingKeyLineOf } from "../executor/index.js";
 import {
   KeychainError,
+  MAX_SECRET_LENGTH,
   parseSecretName,
   secretValueProblem,
   systemKeychain,
@@ -22,6 +24,8 @@ export interface SecretArgs {
   readonly action: SecretAction;
   /** `set` and `delete`: the entry, as `<service>/<account>`. */
   readonly name?: string;
+  /** `set`: the file with a private key to store, in place of a value. */
+  readonly keyFile?: string;
 }
 
 export const SECRET_NAME_RULE =
@@ -109,6 +113,51 @@ export function keychainFailure(error: KeychainError): string {
   return `${error.message}. ${NO_KEYCHAIN_ADVICE}`;
 }
 
+/** What `secret set` stores, and what it says once that is done. */
+interface ToStore {
+  readonly value: string;
+  /** Follows "Stored <name> in <keychain>". */
+  readonly stored: string;
+}
+
+/** Text from a file as a quoted YAML text that a terminal shows as it is. */
+function quoted(text: string): string {
+  return JSON.stringify(text).replace(
+    /[^\x20-\x7e]/g,
+    (char) => `\\u${char.charCodeAt(0).toString(16).padStart(4, "0")}`,
+  );
+}
+
+/**
+ * A private key as the one line a keychain entry holds. Every problem is
+ * fixed text about the file: no part of the key is in it.
+ */
+async function keyToStore(
+  file: string,
+  name: string,
+): Promise<ToStore | { readonly problem: string }> {
+  const text = await readKeyFile(file);
+  if (!text.ok) return { problem: `${file} ${text.problem}` };
+  const read = signingKeyLineOf(text.text);
+  if (!read.ok) return { problem: `${file} ${read.problem}` };
+  const { key, line, algorithm } = read.value;
+  if (line.length > MAX_SECRET_LENGTH)
+    return {
+      problem: `${file} holds a key (${key.kind}) that is too long for a keychain entry: ${line.length} characters, and ${MAX_SECRET_LENGTH} fit. Keep it in the file and name that with credentials.jwt.key.file`,
+    };
+  return {
+    value: line,
+    stored:
+      `: ${key.kind}, public key SHA256:${key.fingerprint}\n` +
+      "To sign with it, name it in the configuration in place of file:\n\n" +
+      `  jwt:\n    key:\n      keychain: ${name}\n` +
+      // What the file says beside the key, which the entry does not keep.
+      (key.id === undefined ? "" : `      id: ${quoted(key.id)}\n`) +
+      (algorithm === undefined ? "" : `      algorithm: ${algorithm}\n`) +
+      `\n${file} was not changed and still holds the key.\n`,
+  };
+}
+
 /**
  * Why a server whose configuration names `credentials.keychain` cannot
  * start, or undefined when the entry is there. The value is read and
@@ -168,30 +217,50 @@ export async function secretCommand(
       );
       return 0;
     }
+    const { keyFile } = args;
+    const key =
+      keyFile === undefined ? undefined : await keyToStore(keyFile, text);
+    if (key !== undefined && "problem" in key)
+      return fail(`${key.problem}; nothing was stored`);
     // Before anything is asked for: a keychain that cannot be used says so
     // now, not after the value was typed.
     const replaces = (await keychain.get(name)) !== undefined;
-    const value = await (deps.readSecret ?? defaultReadSecret)(
-      `Value for ${text} (what you type is not shown): `,
-    );
+    const value =
+      key?.value ??
+      (await (deps.readSecret ?? defaultReadSecret)(
+        `Value for ${text} (what you type is not shown): `,
+      ));
     if (value === undefined) return fail("cancelled; nothing was stored");
     const problem = secretValueProblem(value);
-    if (problem !== undefined) return fail(`${problem}; nothing was stored`);
+    if (problem !== undefined)
+      return fail(
+        `${problem}; nothing was stored${
+          value.includes("PRIVATE KEY-----")
+            ? ". For a private key, name its file with --key"
+            : ""
+        }`,
+      );
     await keychain.set(name, value);
     // Read back, so "stored" is said of what the keychain now returns.
     if ((await keychain.get(name)) !== value)
       return fail(
-        `${keychain.label} did not return the value that was stored. Run the command again; if it repeats, use credentials.env`,
+        `${keychain.label} did not return the value that was stored. Run the command again; if it repeats, use ${key === undefined ? "credentials.env" : "credentials.jwt.key.file"}`,
       );
     io.stdout(
-      `${replaces ? "Replaced" : "Stored"} ${text} in ${keychain.label}.\n` +
-        "To send it to the API, name it in the configuration in place of env:\n\n" +
-        `  credentials:\n    type: bearer\n    keychain: ${text}\n`,
+      `${replaces ? "Replaced" : "Stored"} ${text} in ${keychain.label}` +
+        (key?.stored ??
+          ".\n" +
+            "To send it to the API, name it in the configuration in place of env:\n\n" +
+            `  credentials:\n    type: bearer\n    keychain: ${text}\n`),
     );
     return 0;
   } catch (error) {
     if (!(error instanceof KeychainError)) throw error;
-    return fail(keychainFailure(error));
+    return fail(
+      args.keyFile === undefined
+        ? keychainFailure(error)
+        : `${error.message}. Where there is no keychain, keep the key in its file and name that with credentials.jwt.key.file`,
+    );
   }
 }
 

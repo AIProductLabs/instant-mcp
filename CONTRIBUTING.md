@@ -114,7 +114,8 @@ command is started with, and that a secret is only ever on its standard input.
 `npm run smoke:keychain` is the check that the commands themselves do what the code expects. It
 builds, then runs the CLI against the keychain of the machine it is on: it stores a random value
 under `instant-mcp-smoke/run-<random>`, starts `serve` over stdio with no credential variable and
-calls a tool against an API on loopback, replaces the value, and deletes it. The entry is deleted
+calls a tool against an API on loopback, replaces the value, stores a private key in its place and
+checks a token signed with it, and deletes it. The entry is deleted
 whatever happens. On a machine with no keychain, `npm run smoke:keychain -- --unavailable` checks
 that every command fails and names `credentials.env`.
 

@@ -54,6 +54,8 @@ while you type.
   command, give it on standard input: `npx instant-mcp secret set instant-mcp/petstore < token.txt`.
 - **A value is printable ASCII**, without a space at either end and at most 2048 characters: what
   an HTTP header can carry. Store only the token, without a `Bearer` prefix.
+- **A private key** that signs tokens is stored with `--key <file>`: see
+  [Keep the key in the keychain](sign-in-with-a-private-key.md#keep-the-key-in-the-keychain).
 - The last line names the keychain that was used: `the macOS Keychain`,
   `Windows Credential Manager`, or `the Secret Service keyring`.
 

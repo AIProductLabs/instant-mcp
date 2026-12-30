@@ -70,7 +70,7 @@ document at `www.googleapis.com`. That is expected for Google.
 Google's APIs that read your own data (Calendar, Gmail, Drive) want an OAuth access token for
 your account with the right scope. Google gives each one for about an hour. Instant MCP does not
 renew a token in `GOOGLE_ACCESS_TOKEN`: when it expires, calls answer `401` until you set a new
-one. A service account key is not supported.
+one.
 
 Pick one:
 
@@ -101,6 +101,10 @@ Pick one:
 - **To sign in once and have the token renewed**, for your own account on your own machine: see
   [Call the API as one account that signs in](sign-in-as-one-account.md#worked-example-google). Use
   its `credentials` section in place of `GOOGLE_ACCESS_TOKEN`.
+
+- **For a program with an account of its own**, a service account and its key: see
+  [Google: a service account](sign-in-with-a-private-key.md#google-a-service-account). It sees only what is shared with
+  it. Use that `credentials` section in place of `GOOGLE_ACCESS_TOKEN`.
 
 - **For several people, each with their own account**, on a server: Instant MCP signs each person
   in at Google and keeps and renews their token. See

@@ -87,7 +87,7 @@ This is the only network request `validate` makes. The API itself is not called.
   header (`client_secret_basic`, which every authorization server must support). A redirect is not
   followed, so the secret goes to `tokenUrl` and nowhere else. A provider that wants a token signed
   with your private key in place of the secret gets it with `jwt`: see
-  [A signed token for an access token](../configuration.md#a-signed-token-for-an-access-token).
+  [Call an API that wants a token signed with a private key](sign-in-with-a-private-key.md#okta-a-service-app).
 
 ## What is refused
 
@@ -120,14 +120,15 @@ repeats the token in a response, the result shows `[REDACTED]` in its place.
 
 - One credential per deployment: every caller uses the same token. For each person's own access see
   [Let each person call the API as themselves](call-the-api-as-each-person.md).
-- The client authenticates with HTTP Basic only. A token endpoint that takes the secret only in
-  the form body, mutual TLS, and signed client assertions are not supported.
+- A client secret is sent with HTTP Basic only. A token endpoint that takes the secret only in the
+  form body, and mutual TLS, are not supported.
 - `instant-mcp env`, `serve --api` and a server configured from environment variables alone cannot
   state a token endpoint. Use a configuration file.
 
 ## Related
 
 - [Add an API key or token](add-credentials.md): for an API that gives you a long-lived secret
+- [Call an API that wants a token signed with a private key](sign-in-with-a-private-key.md)
 - [Call the API as one account that signs in](sign-in-as-one-account.md)
 - [`credentials` fields](../configuration.md#fields)
 - [Use an API on your own network](private-network.md)

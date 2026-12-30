@@ -191,7 +191,7 @@ store:
 | `credentials.provider.redirectUri` | no | With `type: oauth2-refresh-token`: where `auth login` receives the answer, for a provider that compares the port or wants `localhost`: an `http` URL on `127.0.0.1`, `[::1]` or `localhost`, with a port and without a query. Default: `http://127.0.0.1:<free port>/oauth/callback`. |
 | `credentials.jwt.key.file` | one of `file`, `env` and `keychain` | With `type: signed-jwt` or `oauth2-jwt-bearer`, or with `oauth2-client-credentials` in place of `clientSecretEnv`: path of a file that holds the private key, relative to the configuration file. See [A signed token](#a-signed-token) for the forms a key may have. |
 | `credentials.jwt.key.env` | in place of `file` | Name of the environment variable holding the private key. Line breaks may be written as `\n`. Must be set, and hold a key that can be used, when the configuration loads. |
-| `credentials.jwt.key.keychain` | in place of `file` | Name of a keychain entry holding the private key as one line, as `<service>/<account>`. |
+| `credentials.jwt.key.keychain` | in place of `file` | Name of a keychain entry holding the private key as one line, as `<service>/<account>`. `instant-mcp secret set <service>/<account> --key <file>` stores it. |
 | `credentials.jwt.key.id` | no | The token's `kid` header, which tells the server which public key to check with. Default: the id in a JWK or a Google key file, if there is one. |
 | `credentials.jwt.key.algorithm` | no | `RS256`, `RS384`, `RS512`, `PS256`, `PS384`, `PS512`, `ES256`, `ES384`, `ES512` or `EdDSA`. It must fit the key. Default: `RS256` for an RSA key, and the one that fits for any other. `none` and the shared-secret algorithms (`HS256` and so on) are refused. |
 | `credentials.jwt.key.certificateSha256` | no | The SHA-256 thumbprint of the key's certificate, in hexadecimal (with or without colons) or base64url, sent as the `x5t#S256` header, for a server that asks for it. It is not a secret. |
@@ -485,7 +485,7 @@ credentials:
 
 ### A signed token
 
-For an API that takes a token (JWT) you sign with your own private key as the bearer token, such as App Store Connect, Snowflake, or GitHub for the calls about an app. The API has the public half of the key.
+For an API that takes a token (JWT) you sign with your own private key as the bearer token, such as App Store Connect, Snowflake, or GitHub for the calls about an app. The API has the public half of the key. [Call an API that wants a token signed with a private key](how-to/sign-in-with-a-private-key.md) is the guide, with Google, Okta and App Store Connect.
 
 ```yaml
 credentials:
@@ -1713,6 +1713,7 @@ credentials:
 | Command | What it does |
 | --- | --- |
 | `secret set <service>/<account>` | Stores a value under the name, in place of any it had. On a terminal the value is typed at a prompt that does not show it; otherwise it is read from standard input, less one line break at the end. It is never an argument. The value is read back from the keychain before the command says it was stored. |
+| `secret set <service>/<account> --key <file>` | Stores the private key in the file (a PEM, a JWK or a Google key file) as one line of base64, for `credentials.jwt.key.keychain`. The key is checked first, and its kind and the fingerprint of its public key are printed, never the key. The entry does not keep a key id or an algorithm the file states, so the command prints them for the configuration. An RSA key of 3072 bits or more is too long for an entry and is refused. The file is not changed. |
 | `secret delete <service>/<account>` | Removes the entry. Exit status 0 also when there was none. |
 | `secret list` | Prints the names `secret set` stored, one per line. Never a value. An entry made another way is used by `credentials.keychain` but not listed. |
 
