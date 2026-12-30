@@ -268,6 +268,12 @@ export class ApiExecutor {
         const toGet =
           (status === 303 && method !== "GET" && method !== "HEAD") ||
           ((status === 301 || status === 302) && method === "POST");
+        // The method it is sent with decides whether it is the login.
+        if (login !== undefined && isLogin(login, toGet ? "GET" : method, next))
+          return {
+            refuse:
+              "the upstream redirected to the login that the server makes itself, which is not a tool",
+          };
         return toGet
           ? { method: "GET", dropBody: true }
           : { method, dropBody: false };

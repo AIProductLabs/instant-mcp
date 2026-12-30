@@ -664,6 +664,48 @@ describe("a login that is refused or not answered", () => {
     expect(a.logins).toHaveLength(2);
   });
 
+  it.each([
+    ["malformed JSON", { body: '{"data":{"token":"tok' }],
+    ["a cut-off answer", { body: `{"a":"${"x".repeat(300 * 1024)}"}` }],
+  ])("tries again after a pause when it reads %s", async (_name, reply) => {
+    const a = await answering((n) =>
+      n === 1 ? reply : { body: { data: { token: "t" } } },
+    );
+    const time = clock();
+    const { call } = client(a.origin, TOKEN, { now: time.now });
+    const { text } = await call();
+    expect(text).toContain("the login's answer could not be read");
+    expect(text).not.toContain('tok"');
+    time.advance(4_999);
+    await call();
+    expect(a.logins).toHaveLength(1);
+    time.advance(1);
+    await call();
+    expect(a.logins).toHaveLength(2);
+    expect(a.calls).toHaveLength(1);
+  });
+
+  it.each([
+    [
+      "a page in place of JSON",
+      { headers: { "content-type": "text/html" }, body: "<p>Wrong</p>" },
+      TOKEN.tokens,
+    ],
+    [
+      "broken JSON beside a missing cookie",
+      { body: "{" },
+      [...TOKEN.tokens, { from: { cookie: "SID" } }],
+    ],
+  ])("is refused by %s", async (_name, reply, tokens) => {
+    const a = await answering(() => reply);
+    const time = clock();
+    const { call } = client(a.origin, { ...TOKEN, tokens }, { now: time.now });
+    expect((await call()).text).toContain("It is not tried again");
+    time.advance(24 * 3_600_000);
+    await call();
+    expect(a.logins).toHaveLength(1);
+  });
+
   it("waits twice as long after each 503, up to five minutes", async () => {
     const a = await answering(() => ({ status: 503 }));
     const time = clock();
@@ -776,6 +818,32 @@ describe("what is never shown", () => {
       /ZZZZ|tok\/|tok%2F|agent-315/i,
     );
   });
+
+  it.each([
+    [307, "POST", "POST"],
+    [308, "POST", "POST"],
+    [302, "GET", "GET"],
+    [303, "POST", "GET"],
+  ] as const)(
+    "does not follow a %i of a %s to a %s login",
+    async (status, method, loginMethod) => {
+      const a = await api(
+        () => ({ body: { data: { token: "leaked-315" } } }),
+        () => "",
+        () => ({ status, headers: { location: "/login/" } }),
+      );
+      const executor = new ApiExecutor({
+        baseUrl: a.origin,
+        http: httpSettings(),
+        login: { method: loginMethod, url: new URL(`${a.origin}/login`) },
+      });
+      const result = await executor.execute(operation({ method }), {});
+      expect(result.errorCode).toBe("redirect-refused");
+      expect(textOf(result)).not.toContain("leaked-315");
+      expect(a.logins).toHaveLength(0);
+      expect(a.calls).toHaveLength(1);
+    },
+  );
 
   it("refuses a call that would be the login", async () => {
     const a = await tokenApi();

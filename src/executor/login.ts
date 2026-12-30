@@ -16,6 +16,7 @@ import {
   type DescribedLogin,
   type LoginText,
 } from "../described/login.js";
+import { isJsonType } from "../openapi/media-type.js";
 import { parsePath } from "../response/path.js";
 import { readSetCookie, type SetCookie } from "./set-cookie.js";
 import { statedLifetimeMs, tokenTimes } from "./credential.js";
@@ -279,13 +280,21 @@ export class LoginProvider implements CredentialProvider {
 
     const answer = new Answer(response, this.#now());
     const found: { to: LoginDestination; value: string }[] = [];
+    let isUnreadable = false;
     for (const { from, to } of this.#ref.tokens) {
       const value = answer.token(from);
+      if (value === undefined && answer.isUnreadable(from)) {
+        isUnreadable = true;
+        continue;
+      }
       // Many APIs answer a wrong password with a 200 that has no token.
       if (value === undefined || !canCarry(to, value))
         return this.#refused({ kind: "no-token", status, what: nameOf(from) });
       found.push({ to, value });
     }
+    // Nothing in it says that the password is wrong. A token that is missing
+    // from what could be read does, and has returned above.
+    if (isUnreadable) return this.#pause({ kind: "unreadable" });
 
     const lifetimeMs = this.#lifetimeMs(answer);
     const obtainedAt = this.#now();
@@ -364,7 +373,10 @@ export class LoginProvider implements CredentialProvider {
   #pause(
     problem:
       | { readonly kind: "wait"; readonly status: number }
-      | Extract<LoginProblem, { kind: "unreachable" | "expired" }>,
+      | Extract<
+          LoginProblem,
+          { kind: "unreachable" | "unreadable" | "expired" }
+        >,
   ): NotObtained {
     const pause = Math.min(
       FIRST_PAUSE_MS * 2 ** this.#unanswered,
@@ -377,7 +389,10 @@ export class LoginProvider implements CredentialProvider {
   #until(
     problem:
       | { readonly kind: "wait"; readonly status: number }
-      | Extract<LoginProblem, { kind: "unreachable" | "expired" }>,
+      | Extract<
+          LoginProblem,
+          { kind: "unreachable" | "unreadable" | "expired" }
+        >,
     pauseMs: number,
   ): NotObtained {
     const retryAt = this.#now() + pauseMs;
@@ -451,6 +466,25 @@ class Answer {
       return typeof value === "string" ? value : undefined;
     }
     return this.#whole();
+  }
+
+  /**
+   * Whether the part a token is in could not be read: it was cut off, is not
+   * UTF-8, or says it is JSON and is not, for a token that is in the JSON. A page in place of JSON was read:
+   * it is what a login form answers to a wrong password.
+   */
+  isUnreadable(from: LoginSource): boolean {
+    if ("cookie" in from || "header" in from) return false;
+    const text = this.#text();
+    if (text === undefined) return true;
+    // Plain text is an answer too, whatever type it is given.
+    if ("body" in from) return false;
+    const type = this.response.headers["content-type"]?.split(";")[0]?.trim();
+    return (
+      text.trim() !== "" &&
+      isJsonType((type ?? "").toLowerCase()) &&
+      this.#json() === undefined
+    );
   }
 
   /** The whole answer: one JSON text, or plain text that is no other JSON. */
@@ -586,6 +620,8 @@ export function loginMessage(problem: LoginProblem): string {
         : `the API accepts no login for now (${problem.status}). ${next(problem.seconds)}`;
     case "expired":
       return "the token had already expired when the login's answer arrived";
+    case "unreadable":
+      return "the login's answer could not be read: it was cut off, or is not valid JSON or UTF-8";
     case "unreachable":
       return problem.code === "blocked-destination"
         ? "the login's address is private, loopback, link-local, or reserved; set http.allowPrivateNetwork to allow it"

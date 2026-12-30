@@ -85,6 +85,14 @@ export function describeLogin(
     problem([where], "is not a valid address");
   }
 
+  // What the address has of its own, before `query` is added to it.
+  for (const [name, value] of url?.searchParams ?? [])
+    if (SECRET_FIELD.test(name) && value !== "")
+      problem(
+        [where],
+        `must not have a secret in the query parameter ${name}: an address is written to logs`,
+      );
+
   for (const [name, text] of Object.entries(request.query ?? {})) {
     const path = ["query", name];
     const value = readText(text);

@@ -301,6 +301,8 @@ export type LoginProblem =
       readonly seconds: number;
     }
   | { readonly kind: "unreachable"; readonly code: HttpClientErrorCode }
+  /** It succeeded, and its answer was cut off or is broken. */
+  | { readonly kind: "unreadable" }
   | { readonly kind: "expired" };
 
 /**

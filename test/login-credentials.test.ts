@@ -146,6 +146,17 @@ describe("the configuration of a login", () => {
       "credentials.request.query.p: must be fixed text",
     ],
     [
+      "a password in the query of the address",
+      {
+        ...LOGIN,
+        request: {
+          url: "https://a.example/login?Password=hunter2-315",
+          body: LOGIN.request.body,
+        },
+      },
+      "credentials.request.url: must not have a secret in the query parameter Password",
+    ],
+    [
       "a password in the query",
       request({ query: { password: "hunter2-315" } }),
       "credentials.request.query.password: must not be a secret",
