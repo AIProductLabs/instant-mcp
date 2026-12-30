@@ -98,6 +98,10 @@ Pick one:
       x-goog-user-project: my-project
   ```
 
+- **To sign in once and have the token renewed**, for your own account on your own machine: see
+  [Call the API as one account that signs in](sign-in-as-one-account.md#worked-example-google). Use
+  its `credentials` section in place of `GOOGLE_ACCESS_TOKEN`.
+
 - **For several people, each with their own account**, on a server: Instant MCP signs each person
   in at Google and keeps and renews their token. See
   [Let each person call the API as themselves](call-the-api-as-each-person.md#worked-example-google).

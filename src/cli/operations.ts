@@ -154,6 +154,13 @@ function credentialFields(located: Located): Record<string, unknown> | null {
       choice.clientCredentials !== undefined && {
         clientCredentials: { tokenUrl: choice.clientCredentials.tokenUrl },
       }),
+    ...(choice.ok &&
+      choice.authorizationCode !== undefined && {
+        authorizationCode: {
+          authorizationUrl: choice.authorizationCode.authorizationUrl,
+          tokenUrl: choice.authorizationCode.tokenUrl,
+        },
+      }),
     // Known only when one scheme serves every read operation.
     required: choice.ok ? choice.required : null,
     // A read operation asks for several in one request.

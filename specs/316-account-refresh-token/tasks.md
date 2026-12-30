@@ -40,6 +40,6 @@ fields a renewal uses. T014 made the first optional and added
 
 ## Phase 5: Guide
 
-- [ ] T016 `docs/how-to/`: the guide, when to choose which, and links from the two neighbouring guides
-- [ ] T017 `init`, `install` and `connect`
-- [ ] T018 A run by hand against a provider that replaces refresh tokens, on two operating systems
+- [x] T016 `docs/how-to/`: the guide, when to choose which, and links from the two neighbouring guides
+- [x] T017 `init`, `install` and `connect`
+- [ ] T018 A run by hand against a provider that replaces refresh tokens, on two operating systems (#351)

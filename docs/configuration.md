@@ -375,6 +375,8 @@ store:
 - **What is never shown.** The refresh token, the access token and the client secret are not logged, and are replaced with `[REDACTED]` in a tool result.
 - **Where it does not work.** `serve --manage`, `serve` from the environment, `instant-mcp env`, the library and AWS Lambda refuse it: they have no store on disk to keep the renewed token in, or no way to state the provider.
 
+[Call the API as one account that signs in](how-to/sign-in-as-one-account.md) is the guide, and says [when to choose which](how-to/sign-in-as-one-account.md#when-to-choose-which).
+
 #### Sign in with `auth login`
 
 Leave `refreshTokenEnv` out, and give the address to sign in at (or `issuer`) and the scopes:

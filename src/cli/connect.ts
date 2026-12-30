@@ -10,7 +10,7 @@ import {
   UPSTREAM_AUTH,
   type RuntimeConfig,
   type ServerTransport,
-  credentialEnvNames,
+  stdioEnvNames,
 } from "../config/index.js";
 import {
   commandLine,
@@ -32,6 +32,7 @@ import {
 } from "../install/index.js";
 import { OpenApiLoadError } from "../openapi/index.js";
 import { createRuntime } from "../runtime/index.js";
+import { signInCommand } from "./account.js";
 import type { CliDeps, CliIo } from "./run.js";
 import { readVersion } from "./version.js";
 
@@ -212,10 +213,8 @@ export async function connectCommand(
         "--url is the address of a server over http; it is not used with --transport stdio",
       );
     const { source } = config;
-    const credentialEnvs =
-      config.credentials === undefined
-        ? []
-        : credentialEnvNames(config.credentials);
+    const { names: credentialEnvs } = stdioEnvNames(config);
+    const signIn = signInCommand(config, where.platform);
     const command = (value: (name: string) => string) =>
       serveCommand({
         version: readVersion(),
@@ -241,6 +240,7 @@ export async function connectCommand(
       name,
       command,
       credentialEnvs,
+      ...(signIn !== undefined && { signIn }),
       install: (client) =>
         commandLine(
           [
