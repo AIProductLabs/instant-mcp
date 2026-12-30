@@ -6,6 +6,7 @@ import {
   cookieValueProblem,
   DEFAULT_TIMEOUT_MS,
   OAUTH_CLIENT_CREDENTIALS,
+  OAUTH_JWT_BEARER,
   PERSON_CREDENTIALS,
   QUERY_CREDENTIALS,
   SIGNED_JWT,
@@ -266,7 +267,7 @@ export function credentialProviderFor(
   // reaching the API without one.
   if (ref.type === PERSON_CREDENTIALS || ref.type === ACCOUNT_CREDENTIALS)
     return NO_STORED_CREDENTIAL;
-  if (ref.type === OAUTH_CLIENT_CREDENTIALS)
+  if (ref.type === OAUTH_CLIENT_CREDENTIALS || ref.type === OAUTH_JWT_BEARER)
     return new OAuthClientCredentialsProvider(ref, env, {
       http: options.http ?? {
         timeoutMs: DEFAULT_TIMEOUT_MS,
@@ -275,6 +276,7 @@ export function credentialProviderFor(
       ...(options.httpClient !== undefined && {
         httpClient: options.httpClient,
       }),
+      ...(keychain !== undefined && { keychain }),
     });
   if (ref.type === SIGNED_JWT)
     return new SignedJwtProvider(ref.jwt, env, keychain);

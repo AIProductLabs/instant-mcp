@@ -1183,6 +1183,12 @@ export function cookieValueProblem(value: string): string | undefined {
 export const OAUTH_CLIENT_CREDENTIALS = "oauth2-client-credentials";
 
 /**
+ * The `credentials.type` that exchanges a token signed with a private key
+ * for an access token (RFC 7523, 2.1). See specs/314-signed-tokens.
+ */
+export const OAUTH_JWT_BEARER = "oauth2-jwt-bearer";
+
+/**
  * The `credentials.type` that sends the upstream token of the person who
  * signed in. It goes with `server.auth.type: upstream` and names no secret.
  */
@@ -1478,6 +1484,61 @@ const signedToken = z.strictObject(
   },
   { error: "must be a mapping with key and the token's claims" },
 );
+
+const AUDIENCE_REQUIRED =
+  "is required: usually the authorization server's issuer identifier, or the address of its token endpoint, as the provider's documentation says";
+
+/**
+ * A signed token that is exchanged for an access token. Its audience is
+ * never guessed: providers differ, and RFC 10070 changed what is right.
+ */
+const assertion = signedToken.superRefine((value, ctx) => {
+  if (value.audience === undefined)
+    ctx.addIssue({
+      code: "custom",
+      path: ["audience"],
+      message: AUDIENCE_REQUIRED,
+    });
+});
+
+/** `private_key_jwt`: its issuer and subject are the client id. */
+const clientAssertion = assertion
+  .superRefine((value, ctx) => {
+    for (const field of ["issuer", "subject"] as const)
+      if (value[field] !== undefined)
+        ctx.addIssue({
+          code: "custom",
+          path: [field],
+          message: `must not be set with ${OAUTH_CLIENT_CREDENTIALS}: the issuer and the subject are the client id, from clientIdEnv`,
+        });
+  })
+  .meta({
+    title: "credentials.jwt",
+    description:
+      "In place of clientSecretEnv: the key, and what the token says that is signed with it for each token request (private_key_jwt). audience is required.",
+    allOf: [
+      oneSource("audience"),
+      { not: { anyOf: [oneSource("issuer"), oneSource("subject")] } },
+    ],
+  });
+
+/** The assertion of the JWT bearer grant. */
+const grantAssertion = assertion
+  .superRefine((value, ctx) => {
+    if (value.issuer === undefined)
+      ctx.addIssue({
+        code: "custom",
+        path: ["issuer"],
+        message:
+          "is required: who signs the token, such as a service account's address or a client id",
+      });
+  })
+  .meta({
+    title: "credentials.jwt",
+    description:
+      "The key, and what the token says that is signed with it for each token request. issuer and audience are required.",
+    allOf: [oneSource("audience"), oneSource("issuer")],
+  });
 
 function signedTokenRef(value: z.output<typeof signedToken>): SignedTokenRef {
   const { key, issuer, subject, audience, ...rest } = value;
@@ -2131,6 +2192,21 @@ function defined(value: z.output<typeof accountProvider>): AccountProvider {
   ) as unknown as AccountProvider;
 }
 
+const TOKEN_URL =
+  "The authorization server's token endpoint, an https URL. What proves who you are (the client secret, or the signed token) is sent there, and nowhere else. Plain http is accepted only with http.allowPrivateNetwork: true, and a private, loopback or link-local address is refused without it.";
+
+const tokenScopes = z
+  .array(scopeName, { error: "must be a list of scope names" })
+  .max(MAX_CREDENTIAL_SCOPES, {
+    error: `must not list more than ${MAX_CREDENTIAL_SCOPES} scopes`,
+  })
+  .refine((v) => new Set(v).size === v.length, {
+    error: "must not name the same scope twice",
+  })
+  .meta({ uniqueItems: true })
+  .optional()
+  .default([]);
+
 const oneCredential = z
   .discriminatedUnion(
     "type",
@@ -2139,43 +2215,49 @@ const oneCredential = z
       basicCredentials,
       digestCredentials,
       wssUsernameCredentials,
-      z.strictObject({
-        type: z
-          .literal(OAUTH_CLIENT_CREDENTIALS)
-          .describe(
-            'Obtains a short-lived access token from tokenUrl with the OAuth 2.0 client credentials grant, and sends it as "Authorization: Bearer <token>". The token is kept in memory and replaced shortly before it expires.',
+      z
+        .strictObject({
+          type: z
+            .literal(OAUTH_CLIENT_CREDENTIALS)
+            .describe(
+              'Obtains a short-lived access token from tokenUrl with the OAuth 2.0 client credentials grant, and sends it as "Authorization: Bearer <token>". The token is kept in memory and replaced shortly before it expires. The client proves who it is with clientSecretEnv or with jwt.',
+            ),
+          tokenUrl: tokenUrl.describe(TOKEN_URL),
+          clientIdEnv: envVarName.describe(
+            "Name of the environment variable that holds the client id.",
           ),
-        tokenUrl: tokenUrl.describe(
-          "The authorization server's token endpoint, an https URL. The client secret is sent there, and nowhere else. Plain http is accepted only with http.allowPrivateNetwork: true, and a private, loopback or link-local address is refused without it.",
-        ),
-        clientIdEnv: envVarName.describe(
-          "Name of the environment variable that holds the client id.",
-        ),
-        clientSecretEnv: envVarName.describe(
-          "Name of the environment variable that holds the client secret. The secret itself never goes in this file.",
-        ),
-        scopes: z
-          .array(scopeName, { error: "must be a list of scope names" })
-          .max(MAX_CREDENTIAL_SCOPES, {
-            error: `must not list more than ${MAX_CREDENTIAL_SCOPES} scopes`,
-          })
-          .refine((v) => new Set(v).size === v.length, {
-            error: "must not name the same scope twice",
-          })
-          .meta({ uniqueItems: true })
-          .optional()
-          .default([])
-          .describe(
+          clientSecretEnv: envVarName
+            .optional()
+            .describe(
+              "Name of the environment variable that holds the client secret. The secret itself never goes in this file. Give clientSecretEnv or jwt, not both.",
+            ),
+          jwt: clientAssertion.optional(),
+          scopes: tokenScopes.describe(
             "Scopes to ask for. Default: none, and the authorization server decides.",
           ),
-        audience: z
-          .string({ error: "must be a string" })
-          .min(1, { error: "must not be empty" })
-          .max(MAX_AUTH_VALUE_LENGTH, { error: "is too long" })
-          .optional()
+          audience: z
+            .string({ error: "must be a string" })
+            .min(1, { error: "must not be empty" })
+            .max(MAX_AUTH_VALUE_LENGTH, { error: "is too long" })
+            .optional()
+            .describe(
+              "Sent as the audience parameter of the token request, for an authorization server that needs one (Auth0, for example). It is not the audience of a signed token, which is jwt.audience.",
+            ),
+        })
+        .meta({
+          allOf: [{ oneOf: [oneSource("clientSecretEnv"), oneSource("jwt")] }],
+        }),
+      z.strictObject({
+        type: z
+          .literal(OAUTH_JWT_BEARER)
           .describe(
-            "Sent as the audience parameter of the token request, for an authorization server that needs one (Auth0, for example).",
+            'Signs a token (JWT) with your private key, exchanges it at tokenUrl for a short-lived access token (the OAuth 2.0 JWT bearer grant), and sends that as "Authorization: Bearer <token>". For a Google service account, for example.',
           ),
+        tokenUrl: tokenUrl.describe(TOKEN_URL),
+        jwt: grantAssertion,
+        scopes: tokenScopes.describe(
+          "Sent as the scope parameter of the token request. Google wants the scopes in the signed token instead, as jwt.claims.scope. Default: none.",
+        ),
       }),
       z.strictObject({
         type: z
@@ -2215,16 +2297,30 @@ const oneCredential = z
       }),
     ],
     {
-      error: `type must be 'bearer', 'header', '${QUERY_CREDENTIALS}', '${COOKIE_CREDENTIALS}', '${BASIC_CREDENTIALS}', '${DIGEST_CREDENTIALS}', '${WSS_USERNAME_CREDENTIALS}', '${OAUTH_CLIENT_CREDENTIALS}', '${ACCOUNT_CREDENTIALS}', '${SIGNED_JWT}' or '${PERSON_CREDENTIALS}'`,
+      error: `type must be 'bearer', 'header', '${QUERY_CREDENTIALS}', '${COOKIE_CREDENTIALS}', '${BASIC_CREDENTIALS}', '${DIGEST_CREDENTIALS}', '${WSS_USERNAME_CREDENTIALS}', '${OAUTH_CLIENT_CREDENTIALS}', '${OAUTH_JWT_BEARER}', '${ACCOUNT_CREDENTIALS}', '${SIGNED_JWT}' or '${PERSON_CREDENTIALS}'`,
     },
   )
   .superRefine((value, ctx) => {
-    // The credentials of a token endpoint name their variables themselves,
-    // and a person's token comes from their sign-in.
-    if (
-      value.type === OAUTH_CLIENT_CREDENTIALS ||
-      value.type === PERSON_CREDENTIALS
-    )
+    if (value.type === OAUTH_CLIENT_CREDENTIALS) {
+      const { clientSecretEnv, jwt } = value;
+      if (clientSecretEnv === undefined && jwt === undefined)
+        ctx.addIssue({
+          code: "custom",
+          path: ["clientSecretEnv"],
+          message: "is required, unless jwt is given",
+        });
+      else if (clientSecretEnv !== undefined && jwt !== undefined)
+        ctx.addIssue({
+          code: "custom",
+          path: ["jwt"],
+          message:
+            "must not be given with clientSecretEnv: the client proves who it is with one of them",
+        });
+      return;
+    }
+    // The key's place is checked with it, and a person's token comes from
+    // their sign-in.
+    if (value.type === OAUTH_JWT_BEARER || value.type === PERSON_CREDENTIALS)
       return;
     if (value.type === SIGNED_JWT) {
       if (value.jwt.issuer === undefined && value.jwt.subject === undefined)
@@ -2277,9 +2373,17 @@ const oneCredential = z
       };
     if (value.type === OAUTH_CLIENT_CREDENTIALS) {
       // No key that is present but undefined.
-      const { audience, ...rest } = value;
-      return audience === undefined ? rest : { ...rest, audience };
+      const { audience, clientSecretEnv, jwt, ...rest } = value;
+      return {
+        ...rest,
+        ...(jwt === undefined
+          ? { clientSecretEnv: clientSecretEnv ?? "" }
+          : { jwt: signedTokenRef(jwt) }),
+        ...(audience !== undefined && { audience }),
+      };
     }
+    if (value.type === OAUTH_JWT_BEARER)
+      return { ...value, jwt: signedTokenRef(value.jwt) };
     if (value.type === BASIC_CREDENTIALS) {
       const { type } = value;
       const user = usernameOf(value);
@@ -3673,17 +3777,35 @@ export type WssUsernameCredentialsRef = {
   CredentialSource;
 
 /** A token obtained with the OAuth 2.0 client credentials grant (RFC 6749, 4.4). */
-export interface OAuthClientCredentialsRef {
+export type OAuthClientCredentialsRef = {
   readonly type: typeof OAUTH_CLIENT_CREDENTIALS;
-  /** The token endpoint, as written. */
+  /** The token endpoint, as written in the file. */
   readonly tokenUrl: string;
   readonly clientIdEnv: string;
-  readonly clientSecretEnv: string;
-  /** Scopes to ask for. May be empty. */
+  /** Scopes to ask for. Empty: the authorization server decides. */
   readonly scopes: readonly string[];
-  /** The `audience` parameter, for an authorization server that needs it. */
+  /** The `audience` parameter of the token request, not that of `jwt`. */
   readonly audience?: string;
   /** Never set: its secret is not one value from a variable or the keychain. */
+  readonly env?: undefined;
+  readonly keychain?: undefined;
+} & (
+  | { readonly clientSecretEnv: string; readonly jwt?: undefined }
+  | {
+      /** Signed for each token request in place of a secret, without issuer and subject. */
+      readonly jwt: SignedTokenRef;
+      readonly clientSecretEnv?: undefined;
+    }
+);
+
+/** A signed token exchanged for an access token (RFC 7523, 2.1). */
+export interface OAuthJwtBearerCredentialsRef {
+  readonly type: typeof OAUTH_JWT_BEARER;
+  readonly tokenUrl: string;
+  readonly jwt: SignedTokenRef;
+  /** The `scope` parameter of the token request. Empty: none is sent. */
+  readonly scopes: readonly string[];
+  /** Never set: the key's place is in `jwt.key`. */
   readonly env?: undefined;
   readonly keychain?: undefined;
 }
@@ -3793,10 +3915,18 @@ export type CredentialsRef =
   | DigestCredentialsRef
   | WssUsernameCredentialsRef
   | OAuthClientCredentialsRef
+  | OAuthJwtBearerCredentialsRef
   | AccountCredentialsRef
   | SignedJwtCredentialsRef
   | PersonCredentialsRef
   | TogetherCredentialsRef;
+
+/** The token a credential signs, whatever is done with it. Usually none. */
+export function signedTokenOf(
+  ref: CredentialsRef | undefined,
+): SignedTokenRef | undefined {
+  return ref !== undefined && "jwt" in ref ? ref.jwt : undefined;
+}
 
 /** One credential of a `credentials` section, and where the file has it. */
 export interface CredentialEntry {
@@ -3885,7 +4015,9 @@ export function credentialEnvPlaces(
   if (ref.type === OAUTH_CLIENT_CREDENTIALS)
     return [
       { path: "credentials.clientIdEnv", name: ref.clientIdEnv },
-      { path: "credentials.clientSecretEnv", name: ref.clientSecretEnv },
+      ...(ref.jwt === undefined
+        ? [{ path: "credentials.clientSecretEnv", name: ref.clientSecretEnv }]
+        : places({ path: "credentials", ref }, "env")),
     ];
   if (ref.type === ACCOUNT_CREDENTIALS) {
     const { clientSecretEnv } = ref.provider;
@@ -3917,8 +4049,9 @@ function places(
   { path, ref }: CredentialEntry,
   source: "env" | "keychain",
 ): CredentialPlace[] {
-  if (ref.type === SIGNED_JWT) {
-    const { key } = ref.jwt;
+  const jwt = signedTokenOf(ref);
+  if (jwt !== undefined) {
+    const { key } = jwt;
     const held = key[source];
     return held === undefined
       ? []

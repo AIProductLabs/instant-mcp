@@ -123,7 +123,8 @@ oauth2-client-credentials", "init with a client credentials flow".
   ago, no new request is made for five seconds.
 - **FR-007**: The client secret and the access token MUST NOT appear in a log line, a tool
   result, an error message, or the output of any command, and MUST NOT be written to disk.
-  Nothing the token endpoint answers is passed on except the token and the status code.
+  Nothing the token endpoint answers is passed on except the token and the status code, and since
+  [#314](../314-signed-tokens/spec.md) an error code from the list of RFC 6749, section 5.2.
 - **FR-008**: An answer MUST be refused unless it is a JSON object whose own `access_token` is a
   non-empty string of visible ASCII and whose `token_type`, when present, is `Bearer` in any case.
 - **FR-009**: `validate` and `serve` MUST fail at startup when either variable is unset or empty.

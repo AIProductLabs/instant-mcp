@@ -13,6 +13,7 @@ import {
   MAX_DOCUMENT_BYTES_LIMIT,
   MAX_PORT,
   OAUTH_CLIENT_CREDENTIALS,
+  OAUTH_JWT_BEARER,
   PERSON_CREDENTIALS,
   SIGNED_JWT,
   TOGETHER_CREDENTIALS,
@@ -2592,6 +2593,8 @@ interface Loaded {
   readonly runtime: Runtime;
   /** Only when the configuration signs tokens. */
   readonly signingKey?: CheckedKey;
+  /** Only when the configuration reads something from it. */
+  readonly keychain?: Keychain;
 }
 
 /** Load config, the API description, and the catalog; report failures on stderr. */
@@ -2712,6 +2715,7 @@ async function load(
       config,
       runtime,
       ...(signingKey !== undefined && { signingKey }),
+      ...(keychain !== undefined && { keychain }),
     };
   } catch (error) {
     if (error instanceof ConfigError || error instanceof CatalogError) {
@@ -2742,12 +2746,13 @@ async function load(
 
 /**
  * What `validate --check-credentials` found, as one line and as fields.
- * Two types have something to ask. With `oauth2-client-credentials` a token
- * is requested as a tool call would request it, and dropped. With
- * `oauth2-refresh-token` the sign-in is renewed, and the result stored.
+ * Three types have something to ask. With `oauth2-client-credentials` and
+ * `oauth2-jwt-bearer` a token is requested as a tool call would request it,
+ * and dropped. With `oauth2-refresh-token` the sign-in is renewed, and the
+ * result stored.
  */
 async function checkCredentials(
-  { config, signingKey }: Loaded,
+  { config, signingKey, keychain }: Loaded,
   env: Readonly<Record<string, string | undefined>>,
   notify: (line: string) => void,
 ): Promise<
@@ -2795,7 +2800,7 @@ async function checkCredentials(
       line: `Credentials: all ${ref.all.length} are there. Their values are sent as they are, so there is nothing more to check without calling the API`,
       fields: { type: ref.type, checked: false },
     };
-  if (ref.type !== OAUTH_CLIENT_CREDENTIALS)
+  if (ref.type !== OAUTH_CLIENT_CREDENTIALS && ref.type !== OAUTH_JWT_BEARER)
     return {
       line:
         ref.keychain !== undefined
@@ -2805,7 +2810,7 @@ async function checkCredentials(
     };
   const endpoint = new URL(ref.tokenUrl);
   const where = `${endpoint.origin}${endpoint.pathname}`;
-  const answer = await credentialProviderFor(ref, env, undefined, {
+  const answer = await credentialProviderFor(ref, env, keychain, {
     http: config.http,
   }).resolve({ signal: AbortSignal.timeout(config.http.timeoutMs) });
   if ("unavailable" in answer) return { failed: unavailableMessage(answer) };

@@ -23,6 +23,7 @@ import {
   DEFAULT_MAX_DOCUMENT_BYTES,
   DEFAULT_TIMEOUT_MS,
   OAUTH_CLIENT_CREDENTIALS,
+  OAUTH_JWT_BEARER,
   PERSON_CREDENTIALS,
   SIGNED_JWT,
   COOKIE_CREDENTIALS,
@@ -142,6 +143,7 @@ function credentialFields(
     return { state: "written", together: ref.all.map(valueFields) };
   if (
     ref.type === OAUTH_CLIENT_CREDENTIALS ||
+    ref.type === OAUTH_JWT_BEARER ||
     ref.type === ACCOUNT_CREDENTIALS ||
     ref.type === PERSON_CREDENTIALS ||
     ref.type === SIGNED_JWT ||
@@ -176,7 +178,13 @@ function describeValue(ref: ValueCredentialsRef): string {
 function describeCredentials(ref: CredentialsRef | undefined): string {
   if (ref === undefined) return "Credentials: none (the preset needs none)";
   if (ref.type === OAUTH_CLIENT_CREDENTIALS)
-    return `Credentials: a token from ${ref.tokenUrl}, with the client id and secret in the environment variables ${ref.clientIdEnv} and ${ref.clientSecretEnv}`;
+    return `Credentials: a token from ${ref.tokenUrl}, with ${
+      ref.jwt === undefined
+        ? `the client id and secret in the environment variables ${ref.clientIdEnv} and ${ref.clientSecretEnv}`
+        : `the client id in the environment variable ${ref.clientIdEnv} and a token signed with your private key (credentials.jwt.key says where the key is)`
+    }`;
+  if (ref.type === OAUTH_JWT_BEARER)
+    return `Credentials: a token from ${ref.tokenUrl}, for one signed with your private key (credentials.jwt.key says where the key is)`;
   if (ref.type === ACCOUNT_CREDENTIALS)
     return `Credentials: one account's sign-in at ${ref.provider.name}, ${ref.refreshTokenEnv === undefined ? "made with instant-mcp auth login" : `renewed with the refresh token in the environment variable ${ref.refreshTokenEnv}`}`;
   if (ref.type === PERSON_CREDENTIALS)

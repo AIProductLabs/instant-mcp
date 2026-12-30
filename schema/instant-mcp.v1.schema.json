@@ -1248,12 +1248,12 @@
                 "type": {
                   "type": "string",
                   "const": "oauth2-client-credentials",
-                  "description": "Obtains a short-lived access token from tokenUrl with the OAuth 2.0 client credentials grant, and sends it as \"Authorization: Bearer <token>\". The token is kept in memory and replaced shortly before it expires."
+                  "description": "Obtains a short-lived access token from tokenUrl with the OAuth 2.0 client credentials grant, and sends it as \"Authorization: Bearer <token>\". The token is kept in memory and replaced shortly before it expires. The client proves who it is with clientSecretEnv or with jwt."
                 },
                 "tokenUrl": {
                   "type": "string",
                   "maxLength": 2048,
-                  "description": "The authorization server's token endpoint, an https URL. The client secret is sent there, and nowhere else. Plain http is accepted only with http.allowPrivateNetwork: true, and a private, loopback or link-local address is refused without it."
+                  "description": "The authorization server's token endpoint, an https URL. What proves who you are (the client secret, or the signed token) is sent there, and nowhere else. Plain http is accepted only with http.allowPrivateNetwork: true, and a private, loopback or link-local address is refused without it."
                 },
                 "clientIdEnv": {
                   "type": "string",
@@ -1261,9 +1261,204 @@
                   "description": "Name of the environment variable that holds the client id."
                 },
                 "clientSecretEnv": {
+                  "description": "Name of the environment variable that holds the client secret. The secret itself never goes in this file. Give clientSecretEnv or jwt, not both.",
                   "type": "string",
-                  "pattern": "^[A-Za-z_][A-Za-z0-9_]*$",
-                  "description": "Name of the environment variable that holds the client secret. The secret itself never goes in this file."
+                  "pattern": "^[A-Za-z_][A-Za-z0-9_]*$"
+                },
+                "jwt": {
+                  "type": "object",
+                  "properties": {
+                    "key": {
+                      "type": "object",
+                      "properties": {
+                        "file": {
+                          "description": "Path of a file that holds the private key, relative to this file. Give file, env or keychain, one of them.",
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 2048
+                        },
+                        "env": {
+                          "description": "Name of the environment variable that holds the private key. Line breaks may be written as \\n. The key itself never goes in this file.",
+                          "type": "string",
+                          "pattern": "^[A-Za-z_][A-Za-z0-9_]*$"
+                        },
+                        "keychain": {
+                          "description": "Name of an entry in the operating system's keychain that holds the private key as one line, as <service>/<account>.",
+                          "type": "string",
+                          "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,63}\\/[A-Za-z0-9][A-Za-z0-9._-]{0,63}$"
+                        },
+                        "id": {
+                          "description": "The token's kid header, which tells the server which public key to check with. Default: the id in a JWK or a Google key file, if there is one.",
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 2048
+                        },
+                        "algorithm": {
+                          "description": "The signing algorithm. Default: RS256 for an RSA key, and for the others the one that fits.",
+                          "type": "string",
+                          "enum": [
+                            "RS256",
+                            "RS384",
+                            "RS512",
+                            "PS256",
+                            "PS384",
+                            "PS512",
+                            "ES256",
+                            "ES384",
+                            "ES512",
+                            "EdDSA"
+                          ]
+                        },
+                        "certificateSha256": {
+                          "description": "The SHA-256 thumbprint of the certificate that belongs to the key, sent as the x5t#S256 header, for a server that asks for it (Microsoft Entra). It is not a secret.",
+                          "type": "string",
+                          "pattern": "^(?:[A-Za-z0-9_-]{43}|(?:[0-9A-Fa-f]{2}:?){31}[0-9A-Fa-f]{2})$"
+                        }
+                      },
+                      "additionalProperties": false,
+                      "allOf": [
+                        {
+                          "oneOf": [
+                            {
+                              "type": "object",
+                              "properties": {
+                                "file": {}
+                              },
+                              "required": [
+                                "file"
+                              ]
+                            },
+                            {
+                              "type": "object",
+                              "properties": {
+                                "env": {}
+                              },
+                              "required": [
+                                "env"
+                              ]
+                            },
+                            {
+                              "type": "object",
+                              "properties": {
+                                "keychain": {}
+                              },
+                              "required": [
+                                "keychain"
+                              ]
+                            }
+                          ]
+                        }
+                      ],
+                      "title": "credentials.jwt.key",
+                      "description": "Where the private key is."
+                    },
+                    "issuer": {
+                      "description": "The token's iss claim.",
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 2048
+                    },
+                    "subject": {
+                      "description": "The token's sub claim.",
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 2048
+                    },
+                    "audience": {
+                      "description": "The token's aud claim: who the token is for, exactly as the API's documentation writes it.",
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 2048
+                    },
+                    "claims": {
+                      "default": {},
+                      "description": "Further claims, as they are. They are not secret, and no tool argument changes them.",
+                      "type": "object",
+                      "propertyNames": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 2048
+                      },
+                      "additionalProperties": {
+                        "anyOf": [
+                          {
+                            "type": "string",
+                            "maxLength": 2048
+                          },
+                          {
+                            "type": "number"
+                          },
+                          {
+                            "type": "boolean"
+                          },
+                          {
+                            "maxItems": 64,
+                            "type": "array",
+                            "items": {
+                              "type": "string",
+                              "maxLength": 2048
+                            }
+                          }
+                        ],
+                        "description": "The value of the claim named by the key."
+                      }
+                    },
+                    "lifetimeSeconds": {
+                      "default": 300,
+                      "description": "How long a token lives, from its iat claim to its exp claim. Default 300.",
+                      "type": "integer",
+                      "minimum": 120,
+                      "maximum": 3600
+                    },
+                    "type": {
+                      "default": "JWT",
+                      "description": "The token's typ header. Default JWT.",
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 2048
+                    }
+                  },
+                  "required": [
+                    "key"
+                  ],
+                  "additionalProperties": false,
+                  "title": "credentials.jwt",
+                  "description": "In place of clientSecretEnv: the key, and what the token says that is signed with it for each token request (private_key_jwt). audience is required.",
+                  "allOf": [
+                    {
+                      "type": "object",
+                      "properties": {
+                        "audience": {}
+                      },
+                      "required": [
+                        "audience"
+                      ]
+                    },
+                    {
+                      "not": {
+                        "anyOf": [
+                          {
+                            "type": "object",
+                            "properties": {
+                              "issuer": {}
+                            },
+                            "required": [
+                              "issuer"
+                            ]
+                          },
+                          {
+                            "type": "object",
+                            "properties": {
+                              "subject": {}
+                            },
+                            "required": [
+                              "subject"
+                            ]
+                          }
+                        ]
+                      }
+                    }
+                  ]
                 },
                 "scopes": {
                   "default": [],
@@ -1277,7 +1472,7 @@
                   "uniqueItems": true
                 },
                 "audience": {
-                  "description": "Sent as the audience parameter of the token request, for an authorization server that needs one (Auth0, for example).",
+                  "description": "Sent as the audience parameter of the token request, for an authorization server that needs one (Auth0, for example). It is not the audience of a signed token, which is jwt.audience.",
                   "type": "string",
                   "minLength": 1,
                   "maxLength": 2048
@@ -1286,8 +1481,243 @@
               "required": [
                 "type",
                 "tokenUrl",
-                "clientIdEnv",
-                "clientSecretEnv"
+                "clientIdEnv"
+              ],
+              "additionalProperties": false,
+              "allOf": [
+                {
+                  "oneOf": [
+                    {
+                      "type": "object",
+                      "properties": {
+                        "clientSecretEnv": {}
+                      },
+                      "required": [
+                        "clientSecretEnv"
+                      ]
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "jwt": {}
+                      },
+                      "required": [
+                        "jwt"
+                      ]
+                    }
+                  ]
+                }
+              ]
+            },
+            {
+              "type": "object",
+              "properties": {
+                "type": {
+                  "type": "string",
+                  "const": "oauth2-jwt-bearer",
+                  "description": "Signs a token (JWT) with your private key, exchanges it at tokenUrl for a short-lived access token (the OAuth 2.0 JWT bearer grant), and sends that as \"Authorization: Bearer <token>\". For a Google service account, for example."
+                },
+                "tokenUrl": {
+                  "type": "string",
+                  "maxLength": 2048,
+                  "description": "The authorization server's token endpoint, an https URL. What proves who you are (the client secret, or the signed token) is sent there, and nowhere else. Plain http is accepted only with http.allowPrivateNetwork: true, and a private, loopback or link-local address is refused without it."
+                },
+                "jwt": {
+                  "type": "object",
+                  "properties": {
+                    "key": {
+                      "type": "object",
+                      "properties": {
+                        "file": {
+                          "description": "Path of a file that holds the private key, relative to this file. Give file, env or keychain, one of them.",
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 2048
+                        },
+                        "env": {
+                          "description": "Name of the environment variable that holds the private key. Line breaks may be written as \\n. The key itself never goes in this file.",
+                          "type": "string",
+                          "pattern": "^[A-Za-z_][A-Za-z0-9_]*$"
+                        },
+                        "keychain": {
+                          "description": "Name of an entry in the operating system's keychain that holds the private key as one line, as <service>/<account>.",
+                          "type": "string",
+                          "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,63}\\/[A-Za-z0-9][A-Za-z0-9._-]{0,63}$"
+                        },
+                        "id": {
+                          "description": "The token's kid header, which tells the server which public key to check with. Default: the id in a JWK or a Google key file, if there is one.",
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 2048
+                        },
+                        "algorithm": {
+                          "description": "The signing algorithm. Default: RS256 for an RSA key, and for the others the one that fits.",
+                          "type": "string",
+                          "enum": [
+                            "RS256",
+                            "RS384",
+                            "RS512",
+                            "PS256",
+                            "PS384",
+                            "PS512",
+                            "ES256",
+                            "ES384",
+                            "ES512",
+                            "EdDSA"
+                          ]
+                        },
+                        "certificateSha256": {
+                          "description": "The SHA-256 thumbprint of the certificate that belongs to the key, sent as the x5t#S256 header, for a server that asks for it (Microsoft Entra). It is not a secret.",
+                          "type": "string",
+                          "pattern": "^(?:[A-Za-z0-9_-]{43}|(?:[0-9A-Fa-f]{2}:?){31}[0-9A-Fa-f]{2})$"
+                        }
+                      },
+                      "additionalProperties": false,
+                      "allOf": [
+                        {
+                          "oneOf": [
+                            {
+                              "type": "object",
+                              "properties": {
+                                "file": {}
+                              },
+                              "required": [
+                                "file"
+                              ]
+                            },
+                            {
+                              "type": "object",
+                              "properties": {
+                                "env": {}
+                              },
+                              "required": [
+                                "env"
+                              ]
+                            },
+                            {
+                              "type": "object",
+                              "properties": {
+                                "keychain": {}
+                              },
+                              "required": [
+                                "keychain"
+                              ]
+                            }
+                          ]
+                        }
+                      ],
+                      "title": "credentials.jwt.key",
+                      "description": "Where the private key is."
+                    },
+                    "issuer": {
+                      "description": "The token's iss claim.",
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 2048
+                    },
+                    "subject": {
+                      "description": "The token's sub claim.",
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 2048
+                    },
+                    "audience": {
+                      "description": "The token's aud claim: who the token is for, exactly as the API's documentation writes it.",
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 2048
+                    },
+                    "claims": {
+                      "default": {},
+                      "description": "Further claims, as they are. They are not secret, and no tool argument changes them.",
+                      "type": "object",
+                      "propertyNames": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 2048
+                      },
+                      "additionalProperties": {
+                        "anyOf": [
+                          {
+                            "type": "string",
+                            "maxLength": 2048
+                          },
+                          {
+                            "type": "number"
+                          },
+                          {
+                            "type": "boolean"
+                          },
+                          {
+                            "maxItems": 64,
+                            "type": "array",
+                            "items": {
+                              "type": "string",
+                              "maxLength": 2048
+                            }
+                          }
+                        ],
+                        "description": "The value of the claim named by the key."
+                      }
+                    },
+                    "lifetimeSeconds": {
+                      "default": 300,
+                      "description": "How long a token lives, from its iat claim to its exp claim. Default 300.",
+                      "type": "integer",
+                      "minimum": 120,
+                      "maximum": 3600
+                    },
+                    "type": {
+                      "default": "JWT",
+                      "description": "The token's typ header. Default JWT.",
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 2048
+                    }
+                  },
+                  "required": [
+                    "key"
+                  ],
+                  "additionalProperties": false,
+                  "title": "credentials.jwt",
+                  "description": "The key, and what the token says that is signed with it for each token request. issuer and audience are required.",
+                  "allOf": [
+                    {
+                      "type": "object",
+                      "properties": {
+                        "audience": {}
+                      },
+                      "required": [
+                        "audience"
+                      ]
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "issuer": {}
+                      },
+                      "required": [
+                        "issuer"
+                      ]
+                    }
+                  ]
+                },
+                "scopes": {
+                  "default": [],
+                  "description": "Sent as the scope parameter of the token request. Google wants the scopes in the signed token instead, as jwt.claims.scope. Default: none.",
+                  "maxItems": 64,
+                  "type": "array",
+                  "items": {
+                    "type": "string",
+                    "pattern": "^[\\x21\\x23-\\x5b\\x5d-\\x7e]+$"
+                  },
+                  "uniqueItems": true
+                }
+              },
+              "required": [
+                "type",
+                "tokenUrl",
+                "jwt"
               ],
               "additionalProperties": false
             },

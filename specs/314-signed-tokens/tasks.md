@@ -22,10 +22,10 @@ Each phase after the first is one pull request. Phases 2 to 4 start after the sp
 
 ## Phase 3: The token endpoint
 
-- [ ] T011 How the client says who it is, as a part of the token request; no change with a secret
-- [ ] T012 `private_key_jwt`, tested against `oidc-provider`: accepted, wrong key, wrong audience, expired
-- [ ] T013 `oauth2-jwt-bearer`, tested against a local endpoint: the same four, and Google's key file
-- [ ] T014 The endpoint's error code, and `docs/how-to/fix-common-errors.md`
+- [x] T011 How the client says who it is, as a part of the token request; no change with a secret
+- [x] T012 `private_key_jwt`, tested against `oidc-provider`: accepted, wrong key, wrong audience, expired
+- [x] T013 `oauth2-jwt-bearer`, tested against a local endpoint: the same four, and Google's key file
+- [x] T014 The endpoint's error code, and `docs/how-to/fix-common-errors.md`
 
 ## Phase 4: Guide
 

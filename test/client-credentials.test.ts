@@ -242,7 +242,7 @@ describe("configuration: credentials of type oauth2-client-credentials", () => {
         }),
       )[0]?.message,
     ).toBe(
-      "type must be 'bearer', 'header', 'query', 'cookie', 'basic', 'digest', 'wss-username', 'oauth2-client-credentials', 'oauth2-refresh-token', 'signed-jwt' or 'person'",
+      "type must be 'bearer', 'header', 'query', 'cookie', 'basic', 'digest', 'wss-username', 'oauth2-client-credentials', 'oauth2-jwt-bearer', 'oauth2-refresh-token', 'signed-jwt' or 'person'",
     );
   });
 });
@@ -383,13 +383,13 @@ describe("validate with oauth2-client-credentials", () => {
     ]);
     expect(code).toBe(1);
     expect(io.err).toContain(
-      "instant-mcp validate: the upstream credential could not be obtained: the token endpoint answered 401\n",
+      "instant-mcp validate: the upstream credential could not be obtained: the token endpoint answered 401 (invalid_client)\n",
     );
     expect(JSON.parse(io.out)).toMatchObject({
       ok: false,
       errors: [{ code: "credential-unavailable" }],
     });
-    expect(io.out + io.err).not.toMatch(/invalid_client|cli-client-secret/);
+    expect(io.out + io.err).not.toMatch(/hint|cli-client-secret/);
   });
 
   it("says there is nothing to ask for a bearer credential", async () => {

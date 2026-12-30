@@ -1,12 +1,18 @@
-import type {
-  HttpSettings,
-  OAuthClientCredentialsRef,
+import {
+  OAUTH_JWT_BEARER,
+  type HttpSettings,
+  type OAuthClientCredentialsRef,
+  type OAuthJwtBearerCredentialsRef,
+  type SignedTokenRef,
 } from "../config/index.js";
+import type { Keychain } from "../keychain/index.js";
 import { readVersion } from "../cli/version.js";
 import { sameCredential, statedLifetimeMs, tokenTimes } from "./credential.js";
 import { NodeHttpClient } from "./node-http-client.js";
+import { readKeyFrom, signToken } from "./signed-token.js";
 import {
   HttpClientError,
+  TOKEN_ERROR_CODES,
   type AppliedCredential,
   type CredentialProvider,
   type CredentialUnavailable,
@@ -39,17 +45,35 @@ export interface OAuthClientCredentialsOptions {
   readonly httpClient?: HttpClient;
   /** Default: the clock. */
   readonly now?: () => number;
+  /** Where a private key named by `jwt.key.keychain` is read from. */
+  readonly keychain?: Keychain;
 }
 
+/** Who asks for a token, as far as the environment says it. */
 interface Client {
+  /** Empty with the JWT bearer grant: the signed token names who asks. */
   readonly id: string;
-  readonly secret: string;
+  /** Absent when a signed token stands in for it. */
+  readonly secret?: string;
 }
+
+/** How one token request says what it asks for, and who asks. */
+interface Identified {
+  readonly form: Readonly<Record<string, string>>;
+  readonly headers: Readonly<Record<string, string>>;
+}
+
+const CLIENT_CREDENTIALS_GRANT = "client_credentials";
+const JWT_BEARER_GRANT = "urn:ietf:params:oauth:grant-type:jwt-bearer";
+const JWT_BEARER_ASSERTION =
+  "urn:ietf:params:oauth:client-assertion-type:jwt-bearer";
 
 interface Token {
   readonly value: string;
   /** The client it was issued to, so a changed variable is not served an old token. */
   readonly client: Client;
+  /** What it was asked for with: the client secret, or the key and the signed token. */
+  readonly secrets: readonly string[];
   /** When the answer arrived. Its life is counted from when it was asked for. */
   readonly obtainedAt: number;
   /** From here on a new token is asked for. */
@@ -70,31 +94,48 @@ function formEncode(value: string): string {
 }
 
 /**
- * An `oauth2-client-credentials` credential: an access token obtained from
- * the token endpoint with the client id and secret (RFC 6749, 4.4), sent as
- * a bearer token. The client authenticates with HTTP Basic.
+ * An `oauth2-client-credentials` or `oauth2-jwt-bearer` credential: an access
+ * token obtained from the token endpoint, sent as a bearer token. What the
+ * token request carries differs, and `#identify` makes it; all else is the
+ * same for:
+ *
+ * - client credentials with a secret, in HTTP Basic (RFC 6749, 4.4);
+ * - client credentials with a token signed in place of the secret,
+ *   `private_key_jwt` (RFC 7523, 2.2);
+ * - the JWT bearer grant (RFC 7523, 2.1).
+ *
+ * A signed token is made for each token request, with the key as it is then.
+ * A replaced key is noticed there, and not on every call.
  *
  * The token is kept in memory only, is the same for every caller, and is
  * asked for on first use and again shortly before it expires. Concurrent
  * calls share one token request. Nothing the token endpoint answers leaves
- * this class except the token, a status code, or a fixed reason.
+ * this class except the token, a status code, an error code from a fixed
+ * list, or a fixed reason.
  */
 export class OAuthClientCredentialsProvider implements CredentialProvider {
-  readonly #ref: OAuthClientCredentialsRef;
+  readonly #ref: OAuthClientCredentialsRef | OAuthJwtBearerCredentialsRef;
   readonly #env: Env;
   readonly #timeoutMs: number;
   readonly #httpClient: HttpClient;
   readonly #now: () => number;
+  readonly #keychain: Keychain | undefined;
   readonly #userAgent = `instant-mcp/${readVersion()}`;
   #token: Token | undefined;
   #pending:
-    { readonly client: Client; readonly answer: Promise<Obtained> } | undefined;
+    | {
+        readonly client: Client;
+        /** Filled as the request is made. */
+        readonly secrets: readonly string[];
+        readonly answer: Promise<Obtained>;
+      }
+    | undefined;
   #failed:
     | { readonly at: number; readonly client: Client; readonly why: Obtained }
     | undefined;
 
   constructor(
-    ref: OAuthClientCredentialsRef,
+    ref: OAuthClientCredentialsRef | OAuthJwtBearerCredentialsRef,
     env: Env,
     options: OAuthClientCredentialsOptions,
   ) {
@@ -107,6 +148,7 @@ export class OAuthClientCredentialsProvider implements CredentialProvider {
         allowPrivateNetwork: options.http.allowPrivateNetwork,
       });
     this.#now = options.now ?? Date.now;
+    this.#keychain = options.keychain;
   }
 
   #read(name: string): string | undefined {
@@ -116,9 +158,11 @@ export class OAuthClientCredentialsProvider implements CredentialProvider {
   }
 
   #client(): Client | CredentialUnavailable {
+    if (this.#ref.type === OAUTH_JWT_BEARER) return { id: "" };
     const id = this.#read(this.#ref.clientIdEnv);
     if (id === undefined)
       return { unavailable: "env-unset", env: this.#ref.clientIdEnv };
+    if (this.#ref.jwt !== undefined) return { id };
     const secret = this.#read(this.#ref.clientSecretEnv);
     if (secret === undefined)
       return { unavailable: "env-unset", env: this.#ref.clientSecretEnv };
@@ -177,20 +221,23 @@ export class OAuthClientCredentialsProvider implements CredentialProvider {
 
   /**
    * The client secret as the environment has it now, the token that is
-   * served, and the secret each of them was asked for with: of the token,
+   * served, and what each of them was asked for with (the secret, or the
+   * private key and the signed token): of the token,
    * for as long as it is served, and of a request that is on its way. When
    * the variable changes during a token request, `resolve()` still answers
    * with the token of the old secret, so that secret is listed with it.
    */
   secrets(): readonly string[] {
     const listed = new Set<string>();
-    const secret = this.#read(this.#ref.clientSecretEnv);
+    const ref = this.#ref;
+    const secret =
+      ref.jwt === undefined ? this.#read(ref.clientSecretEnv) : undefined;
     if (secret !== undefined) listed.add(secret);
     if (this.#token !== undefined) {
       listed.add(this.#token.value);
-      listed.add(this.#token.client.secret);
+      for (const secret of this.#token.secrets) listed.add(secret);
     }
-    if (this.#pending !== undefined) listed.add(this.#pending.client.secret);
+    for (const secret of this.#pending?.secrets ?? []) listed.add(secret);
     return [...listed];
   }
 
@@ -213,34 +260,89 @@ export class OAuthClientCredentialsProvider implements CredentialProvider {
       this.#now() - failed.at < MIN_REQUEST_INTERVAL_MS
     )
       return Promise.resolve(failed.why);
-    const answer = this.#request(client).then((obtained) => {
+    const secrets = client.secret === undefined ? [] : [client.secret];
+    const answer = this.#request(client, secrets).then((obtained) => {
       this.#pending = undefined;
       if ("unavailable" in obtained) {
-        this.#failed = { at: this.#now(), client, why: obtained };
+        // A key that cannot be read caused no request, so there is nothing
+        // to hold back, and the next call finds it once it is there again.
+        if (obtained.unavailable === "token-endpoint")
+          this.#failed = { at: this.#now(), client, why: obtained };
       } else {
         this.#failed = undefined;
         this.#token = obtained;
       }
       return obtained;
     });
-    this.#pending = { client, answer };
+    this.#pending = { client, secrets, answer };
     return answer;
   }
 
-  /** Never rejects, and never passes on what the endpoint said. */
-  async #request(client: Client): Promise<Obtained> {
+  /**
+   * The grant, and what proves who asks. A signed token is new for each
+   * request. What must not be shown is added to `secrets`.
+   */
+  async #identify(
+    client: Client,
+    secrets: string[],
+  ): Promise<Identified | Extract<Obtained, { unavailable: string }>> {
+    const ref = this.#ref;
+    if (ref.jwt === undefined) {
+      const basic = Buffer.from(
+        `${formEncode(client.id)}:${formEncode(client.secret ?? "")}`,
+      ).toString("base64");
+      return {
+        form: { grant_type: CLIENT_CREDENTIALS_GRANT },
+        headers: { authorization: `Basic ${basic}` },
+      };
+    }
+    const isGrant = ref.type === OAUTH_JWT_BEARER;
+    const token: SignedTokenRef = isGrant
+      ? ref.jwt
+      : { ...ref.jwt, issuer: client.id, subject: client.id };
+    const read = await readKeyFrom(token.key, this.#env, this.#keychain);
+    if ("unavailable" in read) return read;
+    secrets.push(...read.key.secrets);
+    let value: string;
+    try {
+      ({ value } = await signToken(token, read.key, this.#now(), {
+        once: true,
+      }));
+    } catch {
+      // The key was checked, so this is not expected. A rejection would
+      // leave the request pending for every later call.
+      return { unavailable: "not-obtained" };
+    }
+    secrets.push(value);
+    return {
+      form: isGrant
+        ? { grant_type: JWT_BEARER_GRANT, assertion: value }
+        : {
+            grant_type: CLIENT_CREDENTIALS_GRANT,
+            client_id: client.id,
+            client_assertion_type: JWT_BEARER_ASSERTION,
+            client_assertion: value,
+          },
+      headers: {},
+    };
+  }
+
+  /**
+   * Never rejects, and passes on nothing the endpoint said but a status and
+   * a listed error code.
+   */
+  async #request(client: Client, secrets: string[]): Promise<Obtained> {
     const problem = (problem: TokenEndpointProblem): Obtained => ({
       unavailable: "token-endpoint",
       problem,
     });
-    const form = new URLSearchParams({ grant_type: "client_credentials" });
-    if (this.#ref.scopes.length > 0)
-      form.set("scope", this.#ref.scopes.join(" "));
-    if (this.#ref.audience !== undefined)
-      form.set("audience", this.#ref.audience);
-    const basic = Buffer.from(
-      `${formEncode(client.id)}:${formEncode(client.secret)}`,
-    ).toString("base64");
+    const ref = this.#ref;
+    const identified = await this.#identify(client, secrets);
+    if ("unavailable" in identified) return identified;
+    const form = new URLSearchParams(identified.form);
+    if (ref.scopes.length > 0) form.set("scope", ref.scopes.join(" "));
+    if (ref.type !== OAUTH_JWT_BEARER && ref.audience !== undefined)
+      form.set("audience", ref.audience);
     // The token's life is counted from here, not from when the answer
     // arrives: the authorization server counted from when it issued the
     // token, which is no earlier than this. A slow answer then shortens the
@@ -252,12 +354,12 @@ export class OAuthClientCredentialsProvider implements CredentialProvider {
       // same answer, and each stops waiting on its own.
       response = await this.#httpClient.send({
         method: "POST",
-        url: new URL(this.#ref.tokenUrl),
+        url: new URL(ref.tokenUrl),
         headers: {
           "user-agent": this.#userAgent,
           accept: "application/json",
           "content-type": "application/x-www-form-urlencoded",
-          authorization: `Basic ${basic}`,
+          ...identified.headers,
         },
         body: new TextEncoder().encode(form.toString()),
         timeoutMs: this.#timeoutMs,
@@ -269,24 +371,20 @@ export class OAuthClientCredentialsProvider implements CredentialProvider {
         code: error instanceof HttpClientError ? error.code : "network",
       });
     }
-    // A redirect is not followed: the secret goes to the configured URL only.
-    if (response.status !== 200)
-      return problem({ kind: "status", status: response.status });
-    if (response.truncated) return problem({ kind: "invalid-response" });
-    let answer: unknown;
-    try {
-      answer = JSON.parse(
-        new TextDecoder("utf-8", { fatal: true }).decode(response.body),
-      );
-    } catch {
-      return problem({ kind: "invalid-response" });
+    const own = response.truncated ? undefined : membersOf(response.body);
+    // A redirect is not followed: what proves who asks goes to the
+    // configured URL only.
+    if (response.status !== 200) {
+      const stated = own?.("error");
+      const error = TOKEN_ERROR_CODES.find((code) => code === stated);
+      return problem({
+        kind: "status",
+        status: response.status,
+        ...(error !== undefined && { error }),
+        ...(ref.jwt !== undefined && { signed: true }),
+      });
     }
-    if (typeof answer !== "object" || answer === null || Array.isArray(answer))
-      return problem({ kind: "invalid-response" });
-    const own = (key: string): unknown =>
-      Object.hasOwn(answer, key)
-        ? (answer as Record<string, unknown>)[key]
-        : undefined;
+    if (own === undefined) return problem({ kind: "invalid-response" });
     const value = own("access_token");
     const type = own("token_type");
     if (
@@ -307,10 +405,25 @@ export class OAuthClientCredentialsProvider implements CredentialProvider {
     return {
       value,
       client,
+      secrets,
       obtainedAt,
       ...tokenTimes(askedAt, lifetimeMs),
     };
   }
+}
+
+/** The members of a JSON object, by name; undefined when it is not one. */
+function membersOf(body: Uint8Array): ((key: string) => unknown) | undefined {
+  let answer: unknown;
+  try {
+    answer = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(body));
+  } catch {
+    return undefined;
+  }
+  if (typeof answer !== "object" || answer === null || Array.isArray(answer))
+    return undefined;
+  const members = answer as Record<string, unknown>;
+  return (key) => (Object.hasOwn(members, key) ? members[key] : undefined);
 }
 
 function applied(token: Token): AppliedCredential {

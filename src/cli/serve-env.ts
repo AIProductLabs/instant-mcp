@@ -26,6 +26,7 @@ import {
   type RuntimeConfig,
   type ServerSettings,
   OAUTH_CLIENT_CREDENTIALS,
+  OAUTH_JWT_BEARER,
   PERSON_CREDENTIALS,
   SIGNED_JWT,
   COOKIE_CREDENTIALS,
@@ -437,7 +438,10 @@ export async function envCommand(
   // declares, so the same code decides, and the result is compared with what
   // the file says.
   const fileCredentials = config.credentials;
-  if (fileCredentials?.type === OAUTH_CLIENT_CREDENTIALS) {
+  if (
+    fileCredentials?.type === OAUTH_CLIENT_CREDENTIALS ||
+    fileCredentials?.type === OAUTH_JWT_BEARER
+  ) {
     problems.push(
       "credentials: no variable states a token endpoint; from the environment the credential is a value that is sent as it is",
     );
@@ -575,6 +579,7 @@ export async function envCommand(
   if (
     fileCredentials !== undefined &&
     fileCredentials.type !== OAUTH_CLIENT_CREDENTIALS &&
+    fileCredentials.type !== OAUTH_JWT_BEARER &&
     fileCredentials.type !== TOGETHER_CREDENTIALS &&
     fileCredentials.type !== SIGNED_JWT &&
     fileCredentials.type !== PERSON_CREDENTIALS

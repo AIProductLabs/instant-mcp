@@ -162,7 +162,7 @@ The fields `validate --json` has had since it was added (`configuration`, `api`,
 
 With `--check-credentials` the document has `credentials`: `checked` is `true` when a token was asked for and given, with `type` and `tokenUrl` (without its query), or, for `oauth2-refresh-token`, `provider`, its name; `false` when there was nothing to ask, for a `bearer`, `header`, `query`, `cookie`, `basic`, `digest`, `wss-username` or `signed-jwt` credential or none. A token that is not given is the error `credential-unavailable`. No token is in the output.
 
-With `credentials.type: signed-jwt` the document has `signingKey`: `kind` (such as `RSA, 2048 bits`), `algorithm`, and `publicKeySha256`, the fingerprint of the public key in base64. None of them is secret.
+With a private key in `credentials.jwt` the document has `signingKey`: `kind` (such as `RSA, 2048 bits`), `algorithm`, and `publicKeySha256`, the fingerprint of the public key in base64. None of them is secret.
 
 ## `fetch <url> --json`
 

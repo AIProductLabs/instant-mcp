@@ -204,6 +204,22 @@ describe("the schema and the loader agree", () => {
     "bearer credentials": base({
       credentials: { type: "bearer", env: "API_TOKEN" },
     }),
+    "client credentials with a signed token": base({
+      credentials: {
+        type: "oauth2-client-credentials",
+        tokenUrl: "https://auth.example.com/token",
+        clientIdEnv: "ID",
+        jwt: { key: { env: "KEY" }, audience: "https://auth.example.com" },
+      },
+    }),
+    "the JWT bearer grant": base({
+      credentials: {
+        type: "oauth2-jwt-bearer",
+        tokenUrl: "https://auth.example.com/token",
+        jwt: { key: { env: "KEY" }, issuer: "a", audience: "b" },
+        scopes: ["x"],
+      },
+    }),
     "a signed token": base({
       credentials: {
         type: "signed-jwt",
@@ -423,6 +439,56 @@ describe("the schema and the loader agree", () => {
     "an inline secret": base({
       credentials: { type: "bearer", env: "API_TOKEN", value: "x" },
     }),
+    ...Object.fromEntries(
+      (
+        [
+          ["neither a secret nor a signed token", {}],
+          [
+            "a secret and a signed token",
+            {
+              clientSecretEnv: "S",
+              jwt: { key: { env: "KEY" }, audience: "b" },
+            },
+          ],
+          ["no audience", { jwt: { key: { env: "KEY" } } }],
+          [
+            "an issuer of its own",
+            { jwt: { key: { env: "KEY" }, audience: "b", issuer: "a" } },
+          ],
+          [
+            "a subject of its own",
+            { jwt: { key: { env: "KEY" }, audience: "b", subject: "a" } },
+          ],
+        ] as const
+      ).map(([name, more]) => [
+        `client credentials with ${name}`,
+        base({
+          credentials: {
+            type: "oauth2-client-credentials",
+            tokenUrl: "https://auth.example.com/token",
+            clientIdEnv: "ID",
+            ...more,
+          },
+        }),
+      ]),
+    ),
+    ...Object.fromEntries(
+      (
+        [
+          ["no audience", { issuer: "a" }],
+          ["no issuer", { audience: "b" }],
+        ] as const
+      ).map(([name, jwt]) => [
+        `the JWT bearer grant with ${name}`,
+        base({
+          credentials: {
+            type: "oauth2-jwt-bearer",
+            tokenUrl: "https://auth.example.com/token",
+            jwt: { key: { env: "KEY" }, ...jwt },
+          },
+        }),
+      ]),
+    ),
     "a signed token without a key": base({
       credentials: { type: "signed-jwt", jwt: { issuer: "a" } },
     }),
