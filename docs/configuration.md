@@ -71,8 +71,8 @@ store:
 | Field                      | Required | Rules                                                                                                                                                                                                                       |
 | -------------------------- | -------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `version`                  | yes      | Must be `1`.                                                                                                                                                                                                                |
-| `api.openapi`              | unless `api.mcp`, `api.graphql`, or operations with a `request` | Path to a local OpenAPI 3.0, 3.1 or [3.2](#openapi-32-descriptions), [Swagger 2.0](#swagger-20-descriptions) or [Google Discovery](#google-discovery-documents) document. URLs are rejected. Relative paths resolve from the directory of the configuration file.                                                                                                   |
-| `api.baseUrl`              | unless `api.mcp` or `api.graphql` | Absolute `http` or `https` URL: scheme, host, optional port, optional base path. No user info, query, or fragment. A trailing slash is removed.                                                                              |
+| `api.openapi`              | unless `api.mcp`, `api.graphql`, `api.soap`, or operations with a `request` | Path to a local OpenAPI 3.0, 3.1 or [3.2](#openapi-32-descriptions), [Swagger 2.0](#swagger-20-descriptions) or [Google Discovery](#google-discovery-documents) document. URLs are rejected. Relative paths resolve from the directory of the configuration file.                                                                                                   |
+| `api.baseUrl`              | unless `api.mcp`, `api.graphql` or `api.soap` | Absolute `http` or `https` URL: scheme, host, optional port, optional base path. No user info, query, or fragment. A trailing slash is removed.                                                                              |
 | `api.headers` | no | Map of headers sent with every request to `api.baseUrl`, next to the credential. The values are **not secret**: use `credentials` for a secret. Not with `api.mcp`. See [Fixed headers](#fixed-headers). |
 | `api.headers.<id>` | no | `<id>` is here the header's name. The value is a string of 1 to 2048 printable ASCII characters, without a line break and without a space at either end; write a number in quotes. Rejected: `Authorization`, the header `credentials` uses, the headers the HTTP client manages (`Host`, `Content-Length`, `Connection`, `Cookie`, `Content-Type`, `Accept`, `Accept-Encoding`, `User-Agent`, and similar), and a name given twice. |
 | `api.maxDocumentBytes`     | no       | Largest OpenAPI document to load, in bytes. Integer from 1 to 67108864 (64 MiB). Default 5242880 (5 MiB). Raise it for large descriptions such as GitHub's or Stripe's. The `--max-document-bytes` option of `serve` and `validate` overrides it. |
@@ -87,19 +87,25 @@ store:
 | `api.graphql.sha256` | with `api.graphql` | The pin: SHA-256 of the snapshot file, as 64 hexadecimal characters. `serve` and `validate` stop if the file has a different hash. |
 | `api.graphql.documents` | with `api.graphql` | Path to your document of named queries and mutations, and the fragments they use. It is your own file: it is not pinned, and `refresh` never writes it. URLs are rejected. |
 | `api.graphql.schemaUrl` | no | An `http` or `https` URL of a published schema (SDL, or an introspection result in JSON). `init` and `refresh` download it without a credential, in place of sending the introspection query to `api.graphql.url`. |
+| `api.soap.url` | with `api.soap` | The address of the SOAP service to use as the upstream, in place of an API. `https`, no user info or fragment; used exactly as written, with a final `/` and a query. Plain `http` only with `http.allowPrivateNetwork: true`. The address in the WSDL has no effect. Not with `api.openapi`, `api.baseUrl`, `api.headers`, `api.source`, `api.mcp` or `api.graphql`. See [A SOAP service as the upstream](#a-soap-service-as-the-upstream). |
+| `api.soap.wsdl` | with `api.soap` | Path to the snapshot: the WSDL and every file it loads, in one JSON file, as `init --wsdl` or `refresh --write` saved it. URLs are rejected. Relative paths resolve from the directory of the configuration file. |
+| `api.soap.sha256` | with `api.soap` | The pin: SHA-256 of the snapshot file, as 64 hexadecimal characters. `validate` stops if the file has a different hash. |
+| `api.soap.source` | no | The `http` or `https` URL the WSDL was downloaded from. Only `instant-mcp refresh` contacts it, without a credential. Absent when the WSDL was a local file. |
+| `api.soap.port` | no | The port of the WSDL to use, by its name, or as `<service>/<port>`. Without it: the only SOAP port or, when two differ only in the version of SOAP, the SOAP 1.1 one. |
+| `api.soap.importOrigins` | no | List of at most 50 origins, such as `https://schemas.example.com`, that `refresh` may download the WSDL's files from, besides the origin of `api.soap.source`. |
 | `operations`               | yes      | Mapping of operationId to options; at least one entry. An empty entry (`listPets:`) or `{}` means read access only.                                                                                                         |
 | `operations.<id>.allowWrite` | no     | `true` lets the operation use non-safe methods. Default `false`.                                                                                                                                                            |
-| `operations.<id>.access` | no | With a `request`: `write` makes a `GET` or `HEAD` a write, for an API where one changes something; `read` is refused for the other methods. With `api.mcp`: `read` or `write`. Without it the tool is a write, whatever the MCP server says of it. With `api.graphql`: `write` makes a query a write; a mutation is always one, and `read` is refused for it. With `api.openapi` the HTTP method decides, and the field is refused, except that `read` makes an operation from [`additionalOperations`](#openapi-32-descriptions) a read. |
+| `operations.<id>.access` | no | With a `request`: `write` makes a `GET` or `HEAD` a write, for an API where one changes something; `read` is refused for the other methods. With `api.mcp`: `read` or `write`. Without it the tool is a write, whatever the MCP server says of it. With `api.graphql`: `write` makes a query a write; a mutation is always one, and `read` is refused for it. With `api.soap`: an operation is a write unless this says `read`, because a WSDL cannot say it. With `api.openapi` the HTTP method decides, and the field is refused, except that `read` makes an operation from [`additionalOperations`](#openapi-32-descriptions) a read. |
 | `operations.<id>.name` | no | The name a client is given for the tool, in place of the one made from the operationId. 1 to 128 characters of `A-Z a-z 0-9 _ - .`. See [Choosing a tool's name](#choosing-a-tools-name). |
 | `operations.<id>.description` | no | The description a client is given for the tool, in place of the one from the API description or the MCP server. At most 4096 characters. |
 | `operations.<id>.response.select` | no | List of paths to keep in a successful JSON result; everything else is left out. See [Response shaping](#response-shaping). |
 | `operations.<id>.response.omit` | no  | List of paths to leave out of a successful JSON result. With `select` as well, `select` applies first. |
 | `operations.<id>.response.maxBytes` | no | Cut the operation's successful JSON result to its first `maxBytes` bytes, after `select` and `omit`. Integer from 1 to 104857600. |
-| `operations.<id>.response.xmlToJson` | no | `true` turns a successful XML answer into JSON, before `select`, `omit` and `maxBytes`. Default `false`: XML is returned as text. Not with `api.mcp` or `api.graphql`. See [An XML answer as JSON](#an-xml-answer-as-json). |
-| `operations.<id>.response.files` | no | List of media types (`application/pdf`) and ranges (`image/*`) that are returned to the agent as a file. Default: none, and a file is replaced with a line that gives its size. At most 50. Not with `api.mcp` or `api.graphql`. See [A file as the answer](#a-file-as-the-answer). |
+| `operations.<id>.response.xmlToJson` | no | `true` turns a successful XML answer into JSON, before `select`, `omit` and `maxBytes`. Default `false`: XML is returned as text. Not with `api.mcp`, `api.graphql` or `api.soap`. See [An XML answer as JSON](#an-xml-answer-as-json). |
+| `operations.<id>.response.files` | no | List of media types (`application/pdf`) and ranges (`image/*`) that are returned to the agent as a file. Default: none, and a file is replaced with a line that gives its size. At most 50. Not with `api.mcp`, `api.graphql` or `api.soap`. See [A file as the answer](#a-file-as-the-answer). |
 | `operations.<id>.response.maxFileBytes` | no | The largest file that `files` returns, counted as base64. Integer from 1 to 104857600. Default 1048576 (1 MiB). Only with `files`. |
-| `operations.<id>.response.headers` | no | List of response headers to return to the agent, of an error response too. Default: none, and only `Content-Type` is returned. At most 20. Not `Set-Cookie` or a header that carries a credential. Not with `api.mcp` or `api.graphql`. See [Response headers](#response-headers). |
-| `operations.<id>.response.stream.maxItems` | no | `response.stream` reads a successful answer that arrives as a stream, and returns its items as a JSON list; `stream: {}` takes the defaults. Stop after this many items. Integer from 1 to 100000. Default 1000. Not with `api.mcp` or `api.graphql`, like the three rows below. See [An answer that arrives as a stream](#an-answer-that-arrives-as-a-stream). |
+| `operations.<id>.response.headers` | no | List of response headers to return to the agent, of an error response too. Default: none, and only `Content-Type` is returned. At most 20. Not `Set-Cookie` or a header that carries a credential. Not with `api.mcp`, `api.graphql` or `api.soap`. See [Response headers](#response-headers). |
+| `operations.<id>.response.stream.maxItems` | no | `response.stream` reads a successful answer that arrives as a stream, and returns its items as a JSON list; `stream: {}` takes the defaults. Stop after this many items. Integer from 1 to 100000. Default 1000. Not with `api.mcp`, `api.graphql` or `api.soap`, like the three rows below. See [An answer that arrives as a stream](#an-answer-that-arrives-as-a-stream). |
 | `operations.<id>.response.stream.maxMs` | no | Stop this many milliseconds after the answer began. Integer from 1 to 300000. Default: none, and `http.timeoutMs` alone applies. |
 | `operations.<id>.response.stream.endEvent` | no | The name of the server-sent event that is the last one. Its data is returned. At most 200 characters. |
 | `operations.<id>.response.stream.endData` | no | The text of the item that marks the end, such as `[DONE]`. It is not returned. At most 200 characters. |
@@ -257,7 +263,7 @@ credentials:
 - **What is never shown.** The key is in no URL that Instant MCP logs, reports in an error or returns. A result that repeats it, as it is or percent-encoded, has `[REDACTED]` in its place.
 - **What is refused at startup.** A value with a line break or other control character. The error names the variable or keychain entry, never the value.
 - **From a description.** `init` and `serve --api` propose this type only when the operations offer no bearer token, OAuth, API key in a header, or HTTP Basic. When they do, that is proposed, and the output says why it is better. If only some operations take nothing but the query parameter, the others decide, and the API refuses the calls of those.
-- **Not with** `api.mcp` or `api.graphql`.
+- **Not with** `api.mcp`, `api.graphql` or `api.soap`.
 
 ### A secret in a cookie
 
@@ -276,7 +282,7 @@ credentials:
 - **What is never shown.** A result that repeats the value, as it is or percent-decoded, has `[REDACTED]` in its place.
 - **Cookies that the API sets are not kept.** A `Set-Cookie` in an answer is ignored. When a session ends, or the API replaces its cookie, set the variable or the keychain entry again.
 - **From a description.** `init` and `serve --api` propose this type only when the operations take nothing else: a cookie is most often the session of a person's browser, which ends.
-- **Not with** `api.mcp` or `api.graphql`.
+- **Not with** `api.mcp`, `api.graphql` or `api.soap`.
 
 ### Several credentials together
 
@@ -299,7 +305,7 @@ credentials:
 - **After a `401` from the API.** Every entry kept in the keychain is read again. If one changed, a read is sent once more.
 - **From a description.** When an operation's `security` names schemes that apply together, `init` writes the list as a comment, with a variable name to fill in for each; `--token-env` or `--keychain` names one secret and does not say which it is, so it is not used. `--username-env` still asks for HTTP Basic: that section is written, with a comment that names what else the operation needs. When one of the schemes cannot be sent beside the others, `init` names it and writes no section. When only some operations need several and they cannot all be sent, the credential of the others is written, with a comment that says what is missing.
 - **Not from arguments or variables.** `serve --api`, `serve` from the environment and `serve --manage` send one credential, and say when an operation needs more. `env` refuses a file that has a list.
-- **With `api.mcp` and `api.graphql`** a list can have `bearer` and `header`, not `query` or `cookie`.
+- **With `api.mcp`, `api.graphql` and `api.soap`** a list can have `bearer` and `header`, not `query` or `cookie`.
 
 A value that is not a secret, such as the name of the client, goes under [`api.headers`](#fixed-headers) instead.
 
@@ -493,7 +499,7 @@ The agent gets two tools. `listInvoices` takes `customer` and `limit`; `addNote`
 - **Several entries can have the same method and path**, for an API where every call is `POST /rpc`.
 - **A mistake stops startup** and names its place, such as `operations.addNote.request.body.json.note.text`. This includes an input that is not declared, not used, or used twice.
 - **`validate`** checks every call and contacts nothing. It warns about a call without a `description`, and about `response` paths, which it cannot check.
-- **Not with** `api.openapi`, `api.mcp` or `api.graphql`: then every entry needs a `request`. `api.source` and `api.maxDocumentBytes` are refused.
+- **Not with** `api.openapi`, `api.mcp`, `api.graphql` or `api.soap`: then every entry needs a `request`. `api.source` and `api.maxDocumentBytes` are refused.
 - **An XML answer** is text, or JSON with [`response.xmlToJson`](#an-xml-answer-as-json).
 - **Not supported**: multipart bodies, `serve --manage`, and `serve` from the environment (`env` refuses the file). `refresh` says that there is nothing to download.
 
@@ -885,6 +891,42 @@ mutation CreateIssue($input: IssueCreateInput!) {
 - **The call.** A call is one `POST` to `api.graphql.url` with `{ "query", "operationName", "variables" }`: `query` is the listed operation and the fragments it uses, printed from your document when the configuration was loaded, without comments, and the agent's arguments are only ever the `variables`, checked against the input schema first (invalid arguments send nothing). It asks for `application/graphql-response+json, application/json;q=0.9`. Never `GET`, also for a query. A redirect is followed only when it is a 307 or 308 on the same origin; a 301, 302 or 303 would turn the `POST` into a `GET` without its body, and is refused with `redirect-refused`. After a 401 a query may be sent once more with a renewed credential; a mutation, or a query with `access: write`, is never sent twice. `http.timeoutMs`, `http.maxCallsPerMinute` and the credential work as for an API.
 - **Results and errors.** An answer with `data` and no `errors` gives the agent the value of `data`, as JSON; `response.select`, `omit` and `maxBytes` apply to it, with paths that start inside `data` (`team.issues.nodes[].title`), and `validate` warns of a path that matches nothing the operation selects. An answer with `errors`, with or without `data`, whatever its status, is an error, `graphql-error`, with the `errors` (their `extensions` included) and the `data` as text, redacted and not shaped; for a mutation a line says that part of it may have taken effect. A status that is not a success is an API error, as for an API. An answer over `http.maxResponseBytes` is `response-too-large`, and is not cut: half of the JSON could not show whether it held `errors`. An answer that is not a GraphQL response is `invalid-response`. The log has the operation name, the outcome and the sizes, never the query text or the variables, and `stats` counts `graphql-error` in a column of its own.
 - **Not available with `api.graphql`.** `serve --api`, `serve --manage`, a configuration from environment variables alone, `api.headers`, `credentials.type: person` and `server.auth.type: upstream`.
+
+### A SOAP service as the upstream
+
+**This version reads a SOAP service and lists its tools. It cannot call it yet**: `validate` works, and `serve` refuses the configuration.
+
+`api.soap` names a SOAP service in place of an API. Its operations come from a WSDL 1.1 file; the keys under `operations` are their names, and the same allowlist applies.
+
+```yaml
+version: 1
+api:
+  soap:
+    url: https://hr.example.com/services/Employees # the only address calls go to
+    wsdl: ./Employees.wsdl.json # the WSDL and its files, written by init and refresh
+    sha256: 9ab1c3d5e7f9a1b3c5d7e9f1a3b5c7d9e1f3a5b7c9d1e3f5a7b9c1d3e5f7a9b1 # the pin
+    source: https://hr.example.com/services/Employees?wsdl # for refresh
+operations:
+  GetEmployee: { access: read } # a WSDL cannot say this, so you do
+  UpdateAddress: { allowWrite: true } # a write, allowed
+credentials:
+  type: basic
+  usernameEnv: HR_USER
+  env: HR_PASSWORD
+```
+
+- **The snapshot and the pin.** `instant-mcp init --wsdl <url-or-file>` reads the WSDL and every file it loads, saves them as one JSON file with each file's text line by line, and writes its SHA-256 as `api.soap.sha256`. `validate` reads that file and contacts nothing. `init` writes every operation as a comment, and each that cannot be used with the reason. `instant-mcp operations --wsdl <url-or-file>` lists the same without writing anything.
+- **Which files are read.** Those at the WSDL's own origin. A file at another origin is not downloaded unless you name it, with `--import-origin <origin>` or `api.soap.importOrigins`; a redirect to one is refused. No credential is sent. For a WSDL behind a sign-in, save it and its files, and give `init --wsdl` the local file: the others are read from its folder and never from outside it. A file that is not read is a warning, and the operations that need it cannot be used. At most 200 files, together at most `api.maxDocumentBytes` (5 MiB by default). A file with a `DOCTYPE` is refused.
+- **The address.** Calls will go to `api.soap.url` and nowhere else. `init` writes the WSDL's address there when it can be used, or `--base-url`. `validate` says when the two differ.
+- **Reads and writes.** Every operation is a write. Give one that only reads `access: read`; give one that changes something `allowWrite: true`. An entry with neither is not a tool. Nothing is concluded from a name such as `GetEmployee`.
+- **What can be used.** WSDL 1.1, document/literal, SOAP 1.1 and 1.2 over HTTP. Not WSDL 2.0, rpc/encoded, rpc/literal, attachments, two operations of one name, or an operation where the service sends the request (its `output` comes before its `input`, or it has no `input`). A listed operation that cannot be used stops startup with the reason; one that is not listed is a warning.
+- **The input schema** is made from the XSD of the request: an object with the fields of the body element. An element that may repeat is an array, an attribute is a field (`<name>_attribute` when an element has its name), the text beside attributes is `value`, and `nillable` accepts `null`. A body that is a plain value or a list is `{ "value": … }`. **`long`, `integer` and `decimal` are strings of digits**, so that no id or amount is rounded. A type used more than once, or recursively, is placed in `$defs`.
+- **What is left out.** `any`, `anyType`, an abstract type or element, mixed content, a union, a repeated group of several elements, two elements of one name, and a type that `redefine` or `override` changes. When such a part is optional the tool works without it, and `validate` lists it; when it is required the operation cannot be used, and the message names the part. A required `nillable` element whose fields cannot be given takes only `null`, and `validate` says so. A type that others extend is offered as itself. A choice is described in words: "Give exactly one of: …".
+- **Limits.** Where a JSON Schema keyword means the same as the XSD limit, it is in the schema. Every other limit is in the field's description. A `pattern`, and a range of dates, is never checked before a call: the service decides.
+- **Descriptions** come from the WSDL's documentation, cleaned. Those of fields are cut at 300 characters, and left out, with a warning, when they would take an input schema over 256 KiB.
+- **What `validate` warns of**, besides the parts left out: a SOAP header the service asks for, which will not be sent; and a policy that asks for signing, encryption or WS-Addressing, which are not supported.
+- **Seeing what changed.** `instant-mcp refresh --config <file>` downloads the files again and prints, for each listed operation, whether it can still be used, which fields are now required, and whether its input, its answer or its SOAP action changed. Changes to words alone are not reported as changes of an operation. `--write` saves the new snapshot and sets `api.soap.sha256`; `operations` is never changed.
+- **Not available with `api.soap`.** Calls; and `serve --api`, `serve --manage`, a configuration from environment variables alone, `api.headers`, a `request`, `response.xmlToJson` (the answer will always be JSON), `response.files`, `response.headers`, `response.stream`, `credentials.type: person`, `query` or `cookie`, and `server.auth.type: upstream`.
 
 ## OpenAPI 3.2 descriptions
 

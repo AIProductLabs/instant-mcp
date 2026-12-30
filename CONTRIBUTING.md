@@ -189,6 +189,7 @@ Locally the report is `coverage/index.html`. Coverage is measured by V8 over eve
 | `src/discovery` | 94 | 88 | 99 | 97 |
 | `src/described` | 97 | 96 | 99 | 98 |
 | `src/postman` | 98 | 95 | 99 | 99 |
+| `src/soap` | 94 | 87 | 98 | 96 |
 | `src/curl` | 99 | 94 | 99 | 99 |
 | `src/insomnia` | 98 | 95 | 99 | 98 |
 | `src/bruno` | 97 | 92 | 99 | 98 |
@@ -207,7 +208,8 @@ Locally the report is `coverage/index.html`. Coverage is measured by V8 over eve
   paths to one segment per variable and its credential parameters out of the arguments), `src/described`
   (what a call written in the configuration may be), `src/postman` (what keeps a collection's secrets
   out of the document), `src/curl` (which words of a curl command are values), `src/insomnia`
-  and `src/bruno` (where a collection keeps its values), and `src/mcp-upstream` with `src/transport/upstream` (the
+  and `src/bruno` (where a collection keeps its values), `src/soap` (which files a WSDL may make a command read, and what of its schema can
+  be a tool's input), and `src/mcp-upstream` with `src/transport/upstream` (the
   connection to an MCP server as the upstream: one destination, redirects, limits, redaction), and
   `src/store` with `src/auth-server` (the encryption of stored credentials, and what per-person
   sign-in keeps in it). The floor of a directory applies to its files taken

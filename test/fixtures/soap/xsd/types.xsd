@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Imports the file that imports it, and includes one with no namespace of its own. -->
+<xsd:schema targetNamespace="urn:example:hr:types" elementFormDefault="qualified"
+    xmlns:xsd="http://www.w3.org/2001/XMLSchema"
+    xmlns="urn:example:hr:types">
+  <xsd:import namespace="urn:example:hr:messages" schemaLocation="messages.xsd"/>
+  <xsd:include schemaLocation="./common.xsd"/>
+  <xsd:complexType name="Address">
+    <xsd:annotation><xsd:documentation>Where someone lives.</xsd:documentation></xsd:annotation>
+    <xsd:sequence>
+      <xsd:element name="street" type="xsd:string"/>
+      <xsd:element name="country" type="Country"/>
+    </xsd:sequence>
+  </xsd:complexType>
+</xsd:schema>

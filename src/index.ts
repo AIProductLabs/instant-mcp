@@ -40,6 +40,8 @@ export type {
   ServerCors,
   ServerSettings,
   ServerTransport,
+  SoapApiSettings,
+  SoapUpstreamSettings,
   ToolMode,
   ToolSettings,
   UpstreamAllow,
@@ -50,6 +52,7 @@ export {
   loadApiDescription,
   loadDescribedOperations,
   loadGraphqlOperations,
+  loadSoapOperations,
   loadToolSnapshot,
   type DescriptionSource,
   type DescriptionText,
@@ -83,6 +86,9 @@ export type {
   ParameterLocation,
   ParameterStyle,
   PinnedDefinition,
+  SoapInputSchema,
+  SoapOperation,
+  SoapVersion,
 } from "./openapi/index.js";
 
 // The tool catalog.

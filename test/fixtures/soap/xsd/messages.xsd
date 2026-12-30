@@ -1,0 +1,44 @@
+<?xml version="1.0" encoding="utf-8"?>
+<xsd:schema targetNamespace="urn:example:hr:messages" elementFormDefault="qualified"
+    xmlns:xsd="http://www.w3.org/2001/XMLSchema"
+    xmlns="urn:example:hr:messages"
+    xmlns:t="urn:example:hr:types">
+  <xsd:import namespace="urn:example:hr:types" schemaLocation="types.xsd"/>
+  <xsd:element name="Session" type="xsd:string"/>
+  <xsd:element name="GetEmployee">
+    <xsd:complexType>
+      <xsd:sequence>
+        <xsd:element name="employeeId" type="t:EmployeeId"/>
+        <xsd:element name="at" type="xsd:date" minOccurs="0"/>
+      </xsd:sequence>
+    </xsd:complexType>
+  </xsd:element>
+  <xsd:element name="GetEmployeeResponse">
+    <xsd:complexType>
+      <xsd:sequence>
+        <xsd:element name="name" type="xsd:string"/>
+        <xsd:element name="address" type="t:Address" minOccurs="0" maxOccurs="unbounded"/>
+      </xsd:sequence>
+    </xsd:complexType>
+  </xsd:element>
+  <xsd:element name="UpdateAddress">
+    <xsd:complexType>
+      <xsd:sequence>
+        <xsd:element name="employeeId" type="t:EmployeeId"/>
+        <xsd:element name="address" type="t:Address" maxOccurs="3"/>
+        <xsd:element name="former" type="t:Address" minOccurs="0"/>
+        <xsd:element name="extension" minOccurs="0">
+          <xsd:complexType><xsd:sequence><xsd:any/></xsd:sequence></xsd:complexType>
+        </xsd:element>
+      </xsd:sequence>
+    </xsd:complexType>
+  </xsd:element>
+  <xsd:element name="UpdateAddressResponse"><xsd:complexType/></xsd:element>
+  <xsd:element name="Attach">
+    <xsd:complexType>
+      <xsd:sequence>
+        <xsd:element name="content"><xsd:complexType mixed="true"/></xsd:element>
+      </xsd:sequence>
+    </xsd:complexType>
+  </xsd:element>
+</xsd:schema>

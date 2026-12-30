@@ -267,54 +267,75 @@ export function parseConfig(
     version: parsed.version,
     source,
     api:
-      parsed.api.graphql !== undefined
+      parsed.api.soap !== undefined
         ? {
-            graphql: {
-              url: parsed.api.graphql.url,
-              schema: resolve(dirname(source), parsed.api.graphql.schema),
-              sha256: parsed.api.graphql.sha256,
-              documents: resolve(dirname(source), parsed.api.graphql.documents),
-              ...(parsed.api.graphql.schemaUrl !== undefined && {
-                schemaUrl: parsed.api.graphql.schemaUrl,
+            soap: {
+              url: parsed.api.soap.url,
+              wsdl: resolve(dirname(source), parsed.api.soap.wsdl),
+              sha256: parsed.api.soap.sha256,
+              ...(parsed.api.soap.source !== undefined && {
+                source: parsed.api.soap.source,
+              }),
+              ...(parsed.api.soap.port !== undefined && {
+                port: parsed.api.soap.port,
+              }),
+              ...(parsed.api.soap.importOrigins !== undefined && {
+                importOrigins: parsed.api.soap.importOrigins,
               }),
             },
             maxDocumentBytes: parsed.api.maxDocumentBytes,
           }
-        : parsed.api.mcp !== undefined
+        : parsed.api.graphql !== undefined
           ? {
-              mcp: {
-                url: parsed.api.mcp.url,
-                tools: resolve(dirname(source), parsed.api.mcp.tools),
-                sha256: parsed.api.mcp.sha256,
-                verifySeconds: parsed.api.mcp.verifySeconds,
+              graphql: {
+                url: parsed.api.graphql.url,
+                schema: resolve(dirname(source), parsed.api.graphql.schema),
+                sha256: parsed.api.graphql.sha256,
+                documents: resolve(
+                  dirname(source),
+                  parsed.api.graphql.documents,
+                ),
+                ...(parsed.api.graphql.schemaUrl !== undefined && {
+                  schemaUrl: parsed.api.graphql.schemaUrl,
+                }),
               },
               maxDocumentBytes: parsed.api.maxDocumentBytes,
             }
-          : parsed.api.openapi === undefined
+          : parsed.api.mcp !== undefined
             ? {
-                // The operations have a `request`: apiShapeIssues stopped a
-                // document that has neither, or no base URL.
-                baseUrl: parsed.api.baseUrl ?? "",
-                ...(parsed.api.headers !== undefined && {
-                  headers: parsed.api.headers,
-                }),
-              }
-            : {
-                openapi: resolve(dirname(source), parsed.api.openapi),
-                baseUrl: parsed.api.baseUrl ?? "",
-                ...(parsed.api.headers !== undefined && {
-                  headers: parsed.api.headers,
-                }),
+                mcp: {
+                  url: parsed.api.mcp.url,
+                  tools: resolve(dirname(source), parsed.api.mcp.tools),
+                  sha256: parsed.api.mcp.sha256,
+                  verifySeconds: parsed.api.mcp.verifySeconds,
+                },
                 maxDocumentBytes: parsed.api.maxDocumentBytes,
-                ...(parsed.api.source !== undefined && {
-                  source: {
-                    url: parsed.api.source.url,
-                    ...(parsed.api.source.sha256 !== undefined && {
-                      sha256: parsed.api.source.sha256,
-                    }),
-                  },
-                }),
-              },
+              }
+            : parsed.api.openapi === undefined
+              ? {
+                  // The operations have a `request`: apiShapeIssues stopped a
+                  // document that has neither, or no base URL.
+                  baseUrl: parsed.api.baseUrl ?? "",
+                  ...(parsed.api.headers !== undefined && {
+                    headers: parsed.api.headers,
+                  }),
+                }
+              : {
+                  openapi: resolve(dirname(source), parsed.api.openapi),
+                  baseUrl: parsed.api.baseUrl ?? "",
+                  ...(parsed.api.headers !== undefined && {
+                    headers: parsed.api.headers,
+                  }),
+                  maxDocumentBytes: parsed.api.maxDocumentBytes,
+                  ...(parsed.api.source !== undefined && {
+                    source: {
+                      url: parsed.api.source.url,
+                      ...(parsed.api.source.sha256 !== undefined && {
+                        sha256: parsed.api.source.sha256,
+                      }),
+                    },
+                  }),
+                },
     operations: parsed.operations,
     http: parsed.http,
     server: parsed.server,
@@ -409,8 +430,8 @@ function requestNameIssues(doc: unknown): ConfigIssue[] {
 }
 
 /**
- * `api` names an API (`openapi` with `baseUrl`), an MCP server (`mcp`) or a
- * GraphQL endpoint (`graphql`): one of them. Read from the document as it
+ * `api` names an API (`openapi` with `baseUrl`), an MCP server (`mcp`), a
+ * GraphQL endpoint (`graphql`) or a SOAP service (`soap`): one of them. Read from the document as it
  * was written, so that a missing field is reported whatever else is wrong
  * with the section.
  */
@@ -422,7 +443,7 @@ function apiShapeIssues(doc: unknown): ConfigIssue[] {
   const entries = isPlainObject(operations) ? Object.entries(operations) : [];
   const described = entries.filter(([, entry]) => hasRequest(entry));
   if (described.length > 0) {
-    const other = ["openapi", "mcp", "graphql"].find((key) => has(key));
+    const other = ["openapi", "mcp", "graphql", "soap"].find((key) => has(key));
     if (other !== undefined)
       return described.map(([id]) => ({
         path: formatPath(["operations", id, "request"]),
@@ -446,6 +467,14 @@ function apiShapeIssues(doc: unknown): ConfigIssue[] {
         })),
     ];
   }
+  if (has("soap"))
+    return ["openapi", "baseUrl", "headers", "source", "mcp", "graphql"]
+      .filter((key) => has(key))
+      .map((key) => ({
+        path: `api.${key}`,
+        message:
+          "is not used with api.soap: a configuration names an API, an MCP server, a GraphQL endpoint or a SOAP service, one of them",
+      }));
   if (has("graphql"))
     return ["openapi", "baseUrl", "headers", "source", "mcp"]
       .filter((key) => has(key))
@@ -491,7 +520,8 @@ function mcpUpstreamIssues(
   parsed: z.output<typeof configDocumentSchema>,
 ): ConfigIssue[] {
   const issues: ConfigIssue[] = [];
-  const graphql = parsed.api.graphql;
+  const { graphql, soap } = parsed.api;
+  if (soap !== undefined) return soapIssues(parsed, soap);
   // Neither answers in XML or with a file of its own, and the headers of
   // either belong to its protocol, so the keys would say what never happens.
   if (graphql !== undefined || parsed.api.mcp !== undefined)
@@ -552,7 +582,7 @@ function mcpUpstreamIssues(
         issues.push({
           path: `${formatPath(["operations", id])}.access`,
           message:
-            "is only used with api.mcp, api.graphql or a request; for an API the HTTP method decides what is a write",
+            "is only used with api.mcp, api.graphql, api.soap or a request; for an API the HTTP method decides what is a write",
         });
     return issues;
   }
@@ -577,6 +607,61 @@ function mcpUpstreamIssues(
     issues.push({
       path: "server.auth.type",
       message: `${UPSTREAM_AUTH} is not supported with api.mcp: an MCP server is called with one credential for the deployment`,
+    });
+  return issues;
+}
+
+/** The rules of a configuration whose upstream is a SOAP service. */
+function soapIssues(
+  parsed: z.output<typeof configDocumentSchema>,
+  soap: NonNullable<z.output<typeof configDocumentSchema>["api"]["soap"]>,
+): ConfigIssue[] {
+  const issues: ConfigIssue[] = [];
+  for (const [id, policy] of parsed.operations) {
+    if (policy.response?.xmlToJson !== undefined)
+      issues.push({
+        path: `${formatPath(["operations", id])}.response.xmlToJson`,
+        message:
+          "is not used with api.soap: the answer of a SOAP service is always given as JSON",
+      });
+    if (policy.response?.files !== undefined)
+      issues.push({
+        path: `${formatPath(["operations", id])}.response.files`,
+        message:
+          "is not used with api.soap: only the files of an HTTP API are returned",
+      });
+    if (policy.response?.headers !== undefined)
+      issues.push({
+        path: `${formatPath(["operations", id])}.response.headers`,
+        message:
+          "is not used with api.soap: only the headers of an HTTP API are returned",
+      });
+    if (policy.response?.stream !== undefined)
+      issues.push({
+        path: `${formatPath(["operations", id])}.response.stream`,
+        message:
+          "is not used with api.soap: only an HTTP API's answer is read as a stream",
+      });
+  }
+  if (
+    new URL(soap.url).protocol !== "https:" &&
+    !parsed.http.allowPrivateNetwork
+  )
+    issues.push({
+      path: "api.soap.url",
+      message:
+        "must use https; plain http is accepted only with http.allowPrivateNetwork: true",
+    });
+  if (parsed.credentials?.type === PERSON_CREDENTIALS)
+    issues.push({
+      path: "credentials.type",
+      message: `${PERSON_CREDENTIALS} is not supported with api.soap: a SOAP service is called with one credential for the deployment`,
+    });
+  issues.push(...headerCredentialOnly(parsed.credentials, "api.soap"));
+  if (parsed.server.auth?.type === UPSTREAM_AUTH)
+    issues.push({
+      path: "server.auth.type",
+      message: `${UPSTREAM_AUTH} is not supported with api.soap: a SOAP service is called with one credential for the deployment`,
     });
   return issues;
 }
@@ -641,6 +726,18 @@ function applyEnvOverrides(raw: unknown, env: Env, issues: ConfigIssue[]) {
         continue;
       }
       parsed = Number(value);
+    }
+    if (
+      name === "INSTANT_MCP_BASE_URL" &&
+      isPlainObject(doc["api"]) &&
+      doc["api"]["soap"] != null
+    ) {
+      issues.push({
+        path: name,
+        message:
+          "is not used with api.soap: the service's address is api.soap.url. Unset it",
+      });
+      continue;
     }
     // The address of an MCP server is api.mcp.url, which no variable
     // changes: said, so that the variable is not taken to have moved it.

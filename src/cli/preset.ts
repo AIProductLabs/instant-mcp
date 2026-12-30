@@ -305,6 +305,8 @@ export async function initPresetCommand(
     return broken("it names an MCP server, which a preset does not");
   if (config.api.graphql !== undefined)
     return broken("it names a GraphQL endpoint, which a preset does not");
+  if (config.api.soap !== undefined)
+    return broken("it names a SOAP service, which a preset does not");
   if (config.api.openapi === undefined)
     return broken(
       "it describes its operations by hand, which a preset does not",
