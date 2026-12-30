@@ -52,6 +52,7 @@ import {
   type SoapFault,
 } from "./answer.js";
 import { writeBody, writeEnvelope } from "./envelope.js";
+import { SoapHeaderError } from "./headers.js";
 import { messagesOf } from "./source.js";
 import { writeUsernameToken } from "./username-token.js";
 import type { SoapMessages } from "./wsdl.js";
@@ -279,19 +280,27 @@ export class SoapExecutor {
     }
 
     // Written for each request: a username token is never sent twice.
-    const body = ({ usernameToken }: AppliedCredential): Uint8Array => {
-      let header: string | undefined;
+    const body = ({
+      usernameToken,
+      soapHeaders = {},
+    }: AppliedCredential): Uint8Array => {
+      let header = "";
       if (usernameToken !== undefined) {
         const token = writeUsernameToken(usernameToken);
         secrets.push(...token.secrets);
         header = token.header;
+      }
+      for (const block of messages.headers) {
+        const written = block.write(soapHeaders);
+        secrets.push(...written.secrets);
+        header += written.xml;
       }
       return new TextEncoder().encode(
         writeEnvelope(operation.soapVersion, content, header),
       );
     };
 
-    const exchanged = await exchange({
+    const sending = exchange({
       request: {
         method: "POST",
         url: this.#endpoint,
@@ -321,6 +330,17 @@ export class SoapExecutor {
         ),
       reject,
     });
+    let exchanged: Awaited<typeof sending>;
+    try {
+      exchanged = await sending;
+    } catch (error) {
+      // Thrown while a request was written, so that one was not sent.
+      if (!(error instanceof SoapHeaderError)) throw error;
+      return reject(
+        "credential-unavailable",
+        `the upstream credential cannot be sent (${error.message})`,
+      );
+    }
     if ("refused" in exchanged) return exchanged.refused;
     return this.#answer(
       operation,

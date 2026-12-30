@@ -10,9 +10,11 @@ import {
   PERSON_CREDENTIALS,
   QUERY_CREDENTIALS,
   SIGNED_JWT,
+  SOAP_HEADER_CREDENTIALS,
   TOGETHER_CREDENTIALS,
   type CredentialSource,
   WSS_USERNAME_CREDENTIALS,
+  wssValueProblem,
   type CredentialsRef,
   type HttpSettings,
   type ValueCredentialsRef,
@@ -57,18 +59,25 @@ function appliedFor(
       return { headers: {}, query: { [ref.parameter]: value } };
     case COOKIE_CREDENTIALS:
       return { headers: {}, cookies: { [ref.cookie]: value } };
+    case SOAP_HEADER_CREDENTIALS:
+      return { headers: {}, soapHeaders: { [ref.element]: value } };
   }
 }
 
 /**
- * True for a value that would be sent as something else. It is read again
- * for every call, so the check at startup is not enough: a ";" in a cookie
- * starts another one.
+ * The place that cannot carry a value as it is, or undefined. It is read
+ * again for every call, so the check at startup is not enough: a ";" in a
+ * cookie starts another one.
  */
-function cannotBeSent(ref: ValueCredentialsRef, value: string): boolean {
-  return (
-    ref.type === COOKIE_CREDENTIALS && cookieValueProblem(value) !== undefined
-  );
+function cannotBeSent(
+  ref: ValueCredentialsRef,
+  value: string,
+): "cookie" | "soap-header" | undefined {
+  if (ref.type === COOKIE_CREDENTIALS)
+    return cookieValueProblem(value) === undefined ? undefined : "cookie";
+  if (ref.type === SOAP_HEADER_CREDENTIALS)
+    return wssValueProblem(value) === undefined ? undefined : "soap-header";
+  return undefined;
 }
 
 /**
@@ -96,11 +105,12 @@ export class EnvCredentialProvider implements CredentialProvider {
     const value = this.#value();
     if (value === undefined)
       return Promise.resolve({ unavailable: "env-unset", env: this.ref.env });
-    if (cannotBeSent(this.ref, value))
+    const place = cannotBeSent(this.ref, value);
+    if (place !== undefined)
       return Promise.resolve({
         unavailable: "env-invalid",
         env: this.ref.env,
-        place: "cookie",
+        place,
       });
     return Promise.resolve(appliedFor(this.ref, value));
   }
@@ -193,8 +203,9 @@ export class KeychainCredentialProvider implements CredentialProvider {
     const { keychain } = this.ref;
     if (value === undefined)
       return { unavailable: "keychain-missing", keychain };
-    return cannotBeSent(this.ref, value)
-      ? { unavailable: "keychain-invalid", keychain, place: "cookie" }
+    const place = cannotBeSent(this.ref, value);
+    return place !== undefined
+      ? { unavailable: "keychain-invalid", keychain, place }
       : appliedFor(this.ref, value);
   }
 

@@ -2,7 +2,12 @@
 // snapshot of its WSDL, checked against its pin, and the operations of one
 // port. It reads one local file and makes no request.
 import { CatalogError } from "../catalog/index.js";
-import type { OperationPolicy, SoapUpstreamSettings } from "../config/index.js";
+import {
+  NO_SOAP_HEADERS,
+  type OperationPolicy,
+  type SentSoapHeaders,
+  type SoapUpstreamSettings,
+} from "../config/index.js";
 import {
   DEFAULT_MAX_DOCUMENT_BYTES,
   readBoundedBytes,
@@ -18,6 +23,7 @@ import {
 } from "../openapi/types.js";
 import type { PathStep } from "../response/index.js";
 import { canMatch } from "./answer-shape.js";
+import { HeaderPlanner, isSent, type HeaderBlock } from "./headers.js";
 import { parseSnapshot, snapshotLimit, WsdlError } from "./snapshot.js";
 import {
   readWsdl,
@@ -37,12 +43,17 @@ const MAX_NAMED = 20;
 
 // Beside the operation and not in it: the operation is part of the library's
 // interface, and what its messages are made of is not.
-const messages = new WeakMap<SoapOperation, SoapMessages>();
+const messages = new WeakMap<SoapOperation, SoapCall>();
+
+/** What the executor needs of an operation. */
+export interface SoapCall extends SoapMessages {
+  /** The service's own headers that are sent with it. */
+  readonly headers: readonly HeaderBlock[];
+}
 
 /** What an operation sends and gets; undefined for one not made here. */
-export const messagesOf = (
-  operation: SoapOperation,
-): SoapMessages | undefined => messages.get(operation);
+export const messagesOf = (operation: SoapOperation): SoapCall | undefined =>
+  messages.get(operation);
 
 /** Whether a path of its `response` section can match in its answer. */
 export function answerCanMatch(
@@ -58,6 +69,7 @@ export function soapOperation(
   operation: UsableSoapOperation,
   soapVersion: WsdlService["version"],
   access: OperationPolicy["access"],
+  headers: readonly HeaderBlock[] = [],
 ): SoapOperation {
   const made: SoapOperation = Object.freeze({
     kind: "soap",
@@ -69,7 +81,7 @@ export function soapOperation(
     inputSchema: operation.inputSchema,
     isWrite: access !== "read",
   });
-  messages.set(made, operation.messages);
+  messages.set(made, { ...operation.messages, headers });
   return made;
 }
 
@@ -82,10 +94,9 @@ const some = (names: readonly string[], separator = ", ") =>
 /** What the operator should know of an operation that is listed. */
 function operationWarnings(
   { name, notes, headers: asked }: UsableSoapOperation,
-  usernameToken: boolean,
+  sent: SentSoapHeaders,
 ): LoadWarning[] {
-  // The one header this server can write.
-  const headers = asked.filter((h) => !(usernameToken && h.security));
+  const headers = asked.filter((h) => !isSent(sent, h));
   const the = `the SOAP operation ${quote(name)}`;
   return [
     ...(notes.leftOut.length > 0
@@ -142,19 +153,27 @@ const sameAddress = (a: string, b: string): boolean => {
 /**
  * The description a WSDL gives for a configuration's entries. A listed
  * operation that cannot be used is a `CatalogError` that names the rule; one
- * that is not listed is a warning. `usernameToken`: a WS-Security header is
- * sent.
+ * that is not listed is a warning. A header in `sent` that cannot be sent as
+ * configured is a `CatalogError` too.
  */
 export function describeSoap(
   url: string,
   service: WsdlService,
   entries: Entries,
-  usernameToken = false,
+  sent: SentSoapHeaders = NO_SOAP_HEADERS,
 ): ApiDescription<SoapOperation> {
   const issues = service.unusable
     .filter(({ name }) => entries.has(name))
     .map(unusableMessage);
   if (issues.length > 0) throw new CatalogError(issues);
+  const planner = new HeaderPlanner(sent);
+  const blocks = new Map(
+    service.operations
+      .filter(({ name }) => entries.has(name))
+      .map(({ name, headers }) => [name, planner.plan(headers)]),
+  );
+  const problems = planner.problems();
+  if (problems.length > 0) throw new CatalogError(problems);
   const warnings: LoadWarning[] = [
     ...(service.address !== undefined && !sameAddress(service.address, url)
       ? [
@@ -174,7 +193,7 @@ export function describeSoap(
       : []),
     ...service.operations
       .filter(({ name }) => entries.has(name))
-      .flatMap((operation) => operationWarnings(operation, usernameToken)),
+      .flatMap((operation) => operationWarnings(operation, sent)),
     ...service.unusable.map((operation) => ({
       code: "unusable-soap-operation" as const,
       message: unusableMessage(operation),
@@ -189,6 +208,7 @@ export function describeSoap(
         operation,
         service.version,
         entries.get(operation.name)?.access,
+        blocks.get(operation.name),
       ),
     ),
     warnings,
@@ -198,8 +218,8 @@ export function describeSoap(
 export interface SoapSourceOptions {
   /** The allowlist: whether an operation is a read is said by its entry. */
   readonly operations: Entries;
-  /** Whether the credential is a WS-Security username token. */
-  readonly usernameToken?: boolean;
+  /** The SOAP headers the configuration sends. Default: none. */
+  readonly sent?: SentSoapHeaders;
   /** Reject files larger than this together. Defaults to 5 MiB. */
   readonly maxBytes?: number;
 }
@@ -246,7 +266,7 @@ export class SoapSource implements ApiDescriptionSource {
       url,
       service,
       this.options.operations,
-      this.options.usernameToken,
+      this.options.sent,
     );
   }
 }

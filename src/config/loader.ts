@@ -18,6 +18,7 @@ import {
   SIGNED_JWT,
   COOKIE_CREDENTIALS,
   QUERY_CREDENTIALS,
+  SOAP_HEADER_CREDENTIALS,
   WSS_USERNAME_CREDENTIALS,
   UPSTREAM_AUTH,
   type CredentialsRef,
@@ -295,6 +296,9 @@ export function parseConfig(
               }),
               ...(parsed.api.soap.importOrigins !== undefined && {
                 importOrigins: parsed.api.soap.importOrigins,
+              }),
+              ...(parsed.api.soap.headers !== undefined && {
+                headers: parsed.api.soap.headers,
               }),
             },
             maxDocumentBytes: parsed.api.maxDocumentBytes,
@@ -631,6 +635,12 @@ function mcpUpstreamIssues(
       path: "credentials.type",
       message: `${WSS_USERNAME_CREDENTIALS} is only used with api.soap: the username token is written in the header of a SOAP envelope`,
     });
+  for (const { path, ref } of credentialEntries(parsed.credentials))
+    if (ref.type === SOAP_HEADER_CREDENTIALS)
+      issues.push({
+        path: `${path}.type`,
+        message: `${SOAP_HEADER_CREDENTIALS} is only used with api.soap: use header for a header of an HTTP request`,
+      });
   // Neither answers in XML or with a file of its own, and the headers of
   // either belong to its protocol, so the keys would say what never happens.
   if (graphql !== undefined || parsed.api.mcp !== undefined)
@@ -772,6 +782,15 @@ function soapIssues(
       message: `${PERSON_CREDENTIALS} is not supported with api.soap: a SOAP service is called with one credential for the deployment`,
     });
   issues.push(...headerCredentialOnly(parsed.credentials, "api.soap"));
+  for (const { path, ref } of credentialEntries(parsed.credentials))
+    if (
+      ref.type === SOAP_HEADER_CREDENTIALS &&
+      Object.hasOwn(soap.headers ?? {}, ref.element)
+    )
+      issues.push({
+        path: formatPath(["api", "soap", "headers", ref.element]),
+        message: `must not be the element named by ${path}.element, which carries the credential`,
+      });
   // Also with http.allowPrivateNetwork: the digest is there for such a service.
   if (
     parsed.credentials?.type === WSS_USERNAME_CREDENTIALS &&

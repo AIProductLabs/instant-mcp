@@ -328,6 +328,47 @@ export function importOrigin(value: string): string | undefined {
     : undefined;
 }
 
+const MAX_SOAP_HEADER_PATH_LENGTH = 512;
+const SOAP_HEADER_PATH_PROBLEM =
+  "must be the name of a SOAP header, or a path in it such as Credentials/Username, without prefixes and at most 512 characters";
+/** Most values in `api.soap.headers`. */
+export const MAX_SOAP_HEADERS = 50;
+
+// Whether the WSDL has the element is known once the snapshot is read.
+const soapHeaderPath = z
+  .string({ error: "must be the name of a SOAP header, or a path in it" })
+  .regex(/^[^\s/:{}@]+(?:\/[^\s/:{}@]+)*$/, {
+    error: SOAP_HEADER_PATH_PROBLEM,
+  })
+  .max(MAX_SOAP_HEADER_PATH_LENGTH, { error: SOAP_HEADER_PATH_PROBLEM });
+
+const soapHeaders = z
+  .record(
+    soapHeaderPath,
+    z
+      .string({ error: "must be a string; write a number or a date in quotes" })
+      .min(1, { error: "must not be empty" })
+      .max(2048, { error: "is too long" })
+      .superRefine((value, ctx) => {
+        const problem = wssValueProblem(value);
+        if (problem !== undefined)
+          ctx.addIssue({ code: "custom", message: problem });
+      })
+      .describe(
+        "The value of the element named by the key. It is not a secret: use credentials.type: soap-header for one.",
+      ),
+    {
+      error: (issue) =>
+        issue.code === "invalid_key"
+          ? SOAP_HEADER_PATH_PROBLEM
+          : "must be a mapping of SOAP header names to strings",
+    },
+  )
+  .refine((v) => Object.keys(v).length <= MAX_SOAP_HEADERS, {
+    error: `must not have more than ${MAX_SOAP_HEADERS} entries`,
+  })
+  .meta({ maxProperties: MAX_SOAP_HEADERS });
+
 const apiSoap = z.strictObject(
   {
     url: soapUrl.describe(
@@ -371,6 +412,11 @@ const apiSoap = z.strictObject(
       .optional()
       .describe(
         "Origins, besides that of source, that refresh may download the files the WSDL loads from, such as https://schemas.example.com. A file at any other origin is not read, and the operations that need it cannot be used.",
+      ),
+    headers: soapHeaders
+      .optional()
+      .describe(
+        "SOAP headers with a fixed value, for the operations whose binding in the WSDL asks for them. The key is the header's element, or a path to an element in it, such as RequesterCredentials/Credentials/Subject; the value is not a secret. The agent does not see them and cannot change them. A secret goes in credentials with type: soap-header.",
       ),
   },
   { error: "must be a mapping with url, wsdl and sha256" },
@@ -1140,6 +1186,12 @@ export function wssValueProblem(value: string): string | undefined {
     : "must not contain a character that XML cannot carry";
 }
 
+/**
+ * The `credentials.type` that writes the secret in a SOAP header the WSDL
+ * declares. Only with `api.soap`.
+ */
+export const SOAP_HEADER_CREDENTIALS = "soap-header";
+
 /** The `credentials.type` that sends the secret in the URL's query. */
 export const QUERY_CREDENTIALS = "query";
 
@@ -1741,7 +1793,7 @@ function pairSourceIssues(
   return issues;
 }
 
-// The four types whose secret is one value, sent as it is: alone, or
+// The types whose secret is one value, sent as it is: alone, or
 // several together in a list.
 const valueSections = [
   z
@@ -1803,6 +1855,19 @@ const valueSections = [
         ),
     })
     .meta(ONE_SOURCE),
+  z
+    .strictObject({
+      type: z
+        .literal(SOAP_HEADER_CREDENTIALS)
+        .describe(
+          "Sends the secret in the SOAP header named by credentials.element. Only with api.soap.",
+        ),
+      ...credentialSource,
+      element: soapHeaderPath.describe(
+        "The SOAP header's element as the WSDL names it, or a path to an element in it, for example DeveloperToken or RequesterCredentials/Credentials/Password. It is sent with the operations whose binding asks for the header.",
+      ),
+    })
+    .meta(ONE_SOURCE),
 ] as const;
 
 /** What is wrong with where a single value comes from, if anything. */
@@ -1827,7 +1892,9 @@ function valueRef(
         ? { type: value.type, header: value.header }
         : value.type === COOKIE_CREDENTIALS
           ? { type: value.type, cookie: value.cookie }
-          : { type: value.type, parameter: value.parameter };
+          : value.type === SOAP_HEADER_CREDENTIALS
+            ? { type: value.type, element: value.element }
+            : { type: value.type, parameter: value.parameter };
   return value.keychain !== undefined
     ? { ...how, keychain: value.keychain }
     : { ...how, env: value.env ?? "" };
@@ -2575,7 +2642,7 @@ const oneCredential = z
       }),
     ],
     {
-      error: `type must be 'bearer', 'header', '${QUERY_CREDENTIALS}', '${COOKIE_CREDENTIALS}', '${BASIC_CREDENTIALS}', '${DIGEST_CREDENTIALS}', '${WSS_USERNAME_CREDENTIALS}', '${LOGIN_CREDENTIALS}', '${OAUTH_CLIENT_CREDENTIALS}', '${ACCOUNT_CREDENTIALS}', '${SIGNED_JWT}' or '${PERSON_CREDENTIALS}'`,
+      error: `type must be 'bearer', 'header', '${QUERY_CREDENTIALS}', '${COOKIE_CREDENTIALS}', '${SOAP_HEADER_CREDENTIALS}', '${BASIC_CREDENTIALS}', '${DIGEST_CREDENTIALS}', '${WSS_USERNAME_CREDENTIALS}', '${LOGIN_CREDENTIALS}', '${OAUTH_CLIENT_CREDENTIALS}', '${ACCOUNT_CREDENTIALS}', '${SIGNED_JWT}' or '${PERSON_CREDENTIALS}'`,
     },
   )
   .superRefine((value, ctx) => {
@@ -2710,6 +2777,8 @@ export const TOGETHER_CREDENTIALS = "together";
 /** Where on a request a credential goes, for an error message. */
 function placeOf(ref: CredentialDestination): string {
   if (ref.type === COOKIE_CREDENTIALS) return `the cookie ${ref.cookie}`;
+  if (ref.type === SOAP_HEADER_CREDENTIALS)
+    return `the SOAP header ${ref.element}`;
   return ref.type === QUERY_CREDENTIALS
     ? `the query parameter ${ref.parameter}`
     : `the ${ref.type === "bearer" ? "Authorization" : ref.header} header`;
@@ -2732,6 +2801,12 @@ export function samePlace(
       b.type === COOKIE_CREDENTIALS &&
       sameCookieName(a.cookie, b.cookie)
     );
+  if (a.type === SOAP_HEADER_CREDENTIALS || b.type === SOAP_HEADER_CREDENTIALS)
+    return (
+      a.type === SOAP_HEADER_CREDENTIALS &&
+      b.type === SOAP_HEADER_CREDENTIALS &&
+      a.element === b.element
+    );
   const header = (ref: typeof a | typeof b) =>
     ref.type === "bearer" ? "authorization" : ref.header.toLowerCase();
   return header(a) === header(b);
@@ -2741,7 +2816,7 @@ const credentialList = z
   .array(
     z
       .discriminatedUnion("type", valueSections, {
-        error: `type must be 'bearer', 'header', '${QUERY_CREDENTIALS}' or '${COOKIE_CREDENTIALS}' in a list of credentials`,
+        error: `type must be 'bearer', 'header', '${QUERY_CREDENTIALS}', '${COOKIE_CREDENTIALS}' or '${SOAP_HEADER_CREDENTIALS}' in a list of credentials`,
       })
       .superRefine((value, ctx) => {
         const issue = valueSourceIssue(value);
@@ -2772,7 +2847,7 @@ const credentialList = z
     all,
   }))
   .describe(
-    "Several credentials that are all sent with every request, for an API that asks for two together. Each is 'bearer', 'header', 'query' or 'cookie', with its own env or keychain, and no two go in the same header, query parameter or cookie.",
+    "Several credentials that are all sent with every request, for an API that asks for two together. Each is 'bearer', 'header', 'query', 'cookie' or 'soap-header', with its own env or keychain, and no two go in the same place.",
   );
 
 const credentials = z.union([oneCredential, credentialList]);
@@ -3991,7 +4066,12 @@ export type CredentialDestination =
   | { readonly type: "bearer" }
   | { readonly type: "header"; readonly header: string }
   | { readonly type: typeof QUERY_CREDENTIALS; readonly parameter: string }
-  | { readonly type: typeof COOKIE_CREDENTIALS; readonly cookie: string };
+  | { readonly type: typeof COOKIE_CREDENTIALS; readonly cookie: string }
+  | {
+      readonly type: typeof SOAP_HEADER_CREDENTIALS;
+      /** The header's element, or a path to one in it. */
+      readonly element: string;
+    };
 
 /** A credential that is one value, sent as it is. */
 export type ValueCredentialsRef = CredentialDestination & CredentialSource;
@@ -4189,7 +4269,10 @@ export type LoginSource =
 
 /** Where calls carry a token of a login. */
 export type LoginDestination =
-  | Exclude<CredentialDestination, { readonly type: "header" }>
+  | Exclude<
+      CredentialDestination,
+      { readonly type: "header" | typeof SOAP_HEADER_CREDENTIALS }
+    >
   | {
       readonly type: "header";
       readonly header: string;
@@ -4298,6 +4381,34 @@ export function credentialCookies(
   return credentialTargets(ref).flatMap(({ to }) =>
     to.type === COOKIE_CREDENTIALS ? [to.cookie] : [],
   );
+}
+
+/** The SOAP headers a configuration sends, each by the path of its element. */
+export interface SentSoapHeaders {
+  /** The credential is a WS-Security username token. */
+  readonly usernameToken: boolean;
+  /** `api.soap.headers`. */
+  readonly fixed: Readonly<Record<string, string>>;
+  /** The paths of the `soap-header` credentials. */
+  readonly secret: readonly string[];
+}
+
+export const NO_SOAP_HEADERS: SentSoapHeaders = {
+  usernameToken: false,
+  fixed: {},
+  secret: [],
+};
+
+export function sentSoapHeaders(
+  config: Pick<RuntimeConfig, "api" | "credentials">,
+): SentSoapHeaders {
+  return {
+    usernameToken: config.credentials?.type === WSS_USERNAME_CREDENTIALS,
+    fixed: config.api.soap?.headers ?? {},
+    secret: credentialEntries(config.credentials).flatMap(({ ref }) =>
+      ref.type === SOAP_HEADER_CREDENTIALS ? [ref.element] : [],
+    ),
+  };
 }
 
 /** One place a `credentials` section reads a value from. */
@@ -4463,6 +4574,9 @@ function places(
             }),
             ...(ref.type === COOKIE_CREDENTIALS && {
               problem: cookieValueProblem,
+            }),
+            ...(ref.type === SOAP_HEADER_CREDENTIALS && {
+              problem: wssValueProblem,
             }),
           },
         ];
@@ -4783,6 +4897,8 @@ export interface SoapUpstreamSettings {
   readonly port?: string;
   /** Origins besides that of `source` that files may come from. */
   readonly importOrigins?: readonly string[];
+  /** SOAP headers with a fixed value, by the path of the element. */
+  readonly headers?: Readonly<Record<string, string>>;
 }
 
 /** `api` for a SOAP service. It has no OpenAPI document and no base URL. */

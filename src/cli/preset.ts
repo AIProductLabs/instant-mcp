@@ -15,6 +15,7 @@ import {
   ACCOUNT_CREDENTIALS,
   BASIC_CREDENTIALS,
   DIGEST_CREDENTIALS,
+  SOAP_HEADER_CREDENTIALS,
   WSS_USERNAME_CREDENTIALS,
   ConfigError,
   credentialEnvNames,
@@ -164,11 +165,12 @@ function valueFields(ref: ValueCredentialsRef): Record<string, unknown> {
     ...(ref.type === "header" && { header: ref.header }),
     ...(ref.type === QUERY_CREDENTIALS && { parameter: ref.parameter }),
     ...(ref.type === COOKIE_CREDENTIALS && { cookie: ref.cookie }),
+    ...(ref.type === SOAP_HEADER_CREDENTIALS && { element: ref.element }),
   };
 }
 
 function describeValue(ref: ValueCredentialsRef): string {
-  return `${describeProposal(ref)} from ${
+  return `${ref.type === SOAP_HEADER_CREDENTIALS ? `${ref.element} SOAP header` : describeProposal(ref)} from ${
     ref.keychain !== undefined
       ? `the keychain entry ${ref.keychain}`
       : `the environment variable ${ref.env}`

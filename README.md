@@ -259,6 +259,7 @@ Until 1.0 the configuration schema may still change, in a minor version and with
 | HTTP Digest credentials, for devices and older services                  | Available after 0.21.0; see [HTTP Digest](docs/configuration.md#http-digest) |
 | Sign-in through an API's own login call, for a token or a session cookie | Available after 0.21.0; see [A login call of the API's own](docs/configuration.md#a-login-call-of-the-apis-own) |
 | A WS-Security username token, for a SOAP service that takes the password inside the envelope | Available after 0.21.0; see [A WS-Security username token](docs/configuration.md#a-ws-security-username-token) |
+| The SOAP headers a service defines itself, with fixed values and with secrets | Available after 0.21.0; see [SOAP headers of a service's own](docs/configuration.md#soap-headers-of-a-services-own) |
 | An API key in the query, for APIs that accept it nowhere else            | Available after 0.14.1; see [A key in the query](docs/configuration.md#a-key-in-the-query) |
 | Cookie parameters, every OpenAPI parameter style, and an API key in a cookie | Available after 0.17.0; see [Parameters](docs/configuration.md#parameters) |
 | `fetch` and `refresh`: download a description and pin it by hash         | Available                                                               |

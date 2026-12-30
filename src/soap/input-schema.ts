@@ -178,6 +178,13 @@ export class Usability {
     }
   }
 
+  /** Why a particle does not fit: the part it requires, and what is wrong with it. */
+  whyNot(particle: Particle): string {
+    const part = this.#blocking(particle);
+    if (part === undefined) return "it cannot be used";
+    return `${part.name}: ${part.kind === "refused" ? part.reason : this.why(part.type())}`;
+  }
+
   #blocking(part: Particle): ElementPart | RefusedPart | undefined {
     if (part.kind !== "group") return part;
     for (const item of part.items)

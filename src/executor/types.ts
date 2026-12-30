@@ -169,6 +169,12 @@ export interface AppliedCredential {
    * executor is given one.
    */
   readonly usernameToken?: UsernameToken;
+  /**
+   * Values for the SOAP headers of a service, by the path of the element.
+   * Written in the envelope by the executor of SOAP operations, as
+   * `usernameToken` is.
+   */
+  readonly soapHeaders?: Readonly<Record<string, string>>;
 }
 
 /** A credential that answers a challenge, for each request anew. */
@@ -222,14 +228,16 @@ export type CredentialUnavailable =
       readonly unavailable: "env-invalid";
       readonly env: string;
       /** Absent for HTTP Basic. */
-      readonly place?: "cookie" | "digest" | "envelope" | "header";
+      readonly place?:
+        "cookie" | "digest" | "envelope" | "header" | "soap-header";
     }
   | {
       /** The keychain entry's value is one HTTP Basic, HTTP Digest, a cookie, a header or an envelope cannot carry. */
       readonly unavailable: "keychain-invalid";
       readonly keychain: string;
       /** Absent for HTTP Basic. */
-      readonly place?: "cookie" | "digest" | "envelope" | "header";
+      readonly place?:
+        "cookie" | "digest" | "envelope" | "header" | "soap-header";
     }
   | {
       /** The private key a token is signed with cannot be used. */
