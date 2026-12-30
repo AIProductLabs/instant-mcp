@@ -10,7 +10,7 @@ import { setOwn } from "../executor/own.js";
 import { quote } from "../openapi/sanitize.js";
 import { UNKNOWN_VALUE, writeBody } from "./envelope.js";
 import { Usability } from "./input-schema.js";
-import { elementsOf, type ElementPart, type TypeModel } from "./schemas.js";
+import type { ElementPart, Particle, TypeModel } from "./schemas.js";
 import {
   jsonValue,
   limitProblem,
@@ -69,12 +69,28 @@ const some = (names: readonly string[]) =>
   names.slice(0, MAX_NAMED).map(quote).join(", ") +
   (names.length > MAX_NAMED ? ` and ${names.length - MAX_NAMED} more` : "");
 
+/**
+ * The elements of a particle, each with the group around it that cannot be
+ * given, if there is one. The input of an operation leaves such a group out;
+ * the writer of a body would write it without the part that has no form.
+ */
+function placesIn(
+  part: Particle | undefined,
+  usability: Usability,
+  blocked?: Particle,
+): { part: ElementPart; blocked: Particle | undefined }[] {
+  if (part === undefined || part.kind === "refused") return [];
+  if (part.kind === "element") return [{ part, blocked }];
+  const around = blocked ?? (usability.fits(part) ? undefined : part);
+  return part.items.flatMap((item) => placesIn(item, usability, around));
+}
+
 /** What can be named inside a type. */
-function insideOf(type: TypeModel): string[] {
+function insideOf(type: TypeModel, usability: Usability): string[] {
   if (type.kind !== "complex") return [];
   return [
-    ...elementsOf(type.content).flatMap((part) =>
-      part.kind === "element" && part.field !== undefined ? [part.field] : [],
+    ...placesIn(type.content, usability).flatMap(({ part, blocked }) =>
+      part.field !== undefined && blocked === undefined ? [part.field] : [],
     ),
     ...(type.text !== undefined ? ["value"] : []),
     ...type.attributes.flatMap((a) =>
@@ -105,11 +121,15 @@ function locate(root: ElementPart, path: string, usability: Usability): Place {
   for (const [index, name] of names.entries()) {
     const last = index === names.length - 1;
     if (type.kind === "complex") {
-      const inner = elementsOf(type.content).find(
-        (p) => p.kind === "element" && p.field === name && p.max > 0,
+      const inner = placesIn(type.content, usability).find(
+        (p) => p.part.field === name && p.part.max > 0,
       );
-      if (inner?.kind === "element") {
-        part = inner;
+      if (inner !== undefined) {
+        if (inner.blocked !== undefined)
+          throw new SoapHeaderError(
+            `${quote(path)} cannot be sent: ${quote(name)} comes only with a part that cannot be given: ${usability.whyNot(inner.blocked)}`,
+          );
+        part = inner.part;
         type = part.type();
         usable();
         // The writer of a body leaves this to the input schema.
@@ -132,7 +152,7 @@ function locate(root: ElementPart, path: string, usability: Usability): Place {
         return found(attribute.type, attribute.fixed);
       }
     }
-    const inside = insideOf(type);
+    const inside = insideOf(type, usability);
     throw new SoapHeaderError(
       `${quote(path)}: ${quote(part.name)} has no ${quote(name)} that can be given${inside.length === 0 ? "" : `; it has ${some(inside)}`}`,
     );
@@ -142,7 +162,7 @@ function locate(root: ElementPart, path: string, usability: Usability): Place {
     if (names.length === 0) steps.push({ field: "value", list: false });
     return found(type, part.fixed);
   }
-  const inside = insideOf(type);
+  const inside = insideOf(type, usability);
   throw new SoapHeaderError(
     `${quote(path)} is not one value${inside.length === 0 ? "" : `; add a part of it to the path, one of ${some(inside)}`}`,
   );

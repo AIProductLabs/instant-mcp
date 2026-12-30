@@ -43,6 +43,16 @@ const SCHEMAS = schema(`
     <xs:element name="One" type="xs:string"/>
   </xs:sequence></xs:complexType></xs:element>
 </xs:sequence></xs:complexType></xs:element>
+<xs:element name="Optional"><xs:complexType><xs:sequence>
+  <xs:element name="Plain" type="xs:string" minOccurs="0"/>
+  <xs:sequence minOccurs="0"><xs:element name="With" type="xs:string"/><xs:any/></xs:sequence>
+  <xs:sequence minOccurs="0"><xs:element name="Deep" type="xs:string"/><xs:sequence><xs:any/></xs:sequence></xs:sequence>
+  <xs:choice minOccurs="0">
+    <xs:element name="Free" type="xs:string"/>
+    <xs:sequence><xs:element name="Bound" type="xs:string"/><xs:any/></xs:sequence>
+  </xs:choice>
+  <xs:sequence minOccurs="0"><xs:element name="Beside" type="xs:string"/><xs:any minOccurs="0"/></xs:sequence>
+</xs:sequence></xs:complexType></xs:element>
 <xs:element name="Requester"><xs:complexType><xs:sequence>
   <xs:element name="Site" type="xs:string" fixed="US"/>
   <xs:element name="Credentials"><xs:complexType><xs:sequence>
@@ -52,7 +62,15 @@ const SCHEMAS = schema(`
   </xs:sequence><xs:attribute name="level" type="xs:int"/></xs:complexType></xs:element>
 </xs:sequence></xs:complexType></xs:element>`);
 
-const PARTS = ["Token", "Account", "Requester", "Anything", "Pairs", "Groups"];
+const PARTS = [
+  "Token",
+  "Account",
+  "Requester",
+  "Anything",
+  "Pairs",
+  "Groups",
+  "Optional",
+];
 const operation = (name: string, headers: readonly string[]) =>
   `<wsdl:operation name="${name}"><soap:operation soapAction=""/><wsdl:input>${headers
     .map((h) => `<soap:header message="t:H" part="${h}" use="literal"/>`)
@@ -245,6 +263,23 @@ describe("the headers a service is sent", () => {
     });
   });
 
+  it("has the parts of optional groups that need nothing without a safe form", async () => {
+    const server = await service();
+    const { runtime } = await start(server.origin, {
+      headers: {
+        "Optional/Plain": "a",
+        "Optional/Free": "b",
+        "Optional/Beside": "c",
+      },
+    });
+    expect(await runtime.callTool("Op", ARGS)).toMatchObject({ ok: true });
+    expect(headersOf(server.requests[0]?.body ?? "")).toEqual({
+      "Optional/Plain": "a",
+      "Optional/Free": "b",
+      "Optional/Beside": "c",
+    });
+  });
+
   it("goes beside a username token", async () => {
     const server = await service();
     const { runtime } = await start(
@@ -409,6 +444,16 @@ describe("a header that cannot be sent as configured", () => {
       { headers: { "Groups/Group/One": "x" } },
       'the SOAP header "Groups" cannot be written: it must have Twice',
     ],
+    ...["With", "Deep", "Bound"].map((name): [string, Given, string] => [
+      `is in an optional group with a part with no safe form (${name})`,
+      { headers: { [`Optional/${name}`]: "x" } },
+      `"Optional/${name}" cannot be sent: "${name}" comes only with a part that cannot be given: `,
+    ]),
+    [
+      "names nothing, and lists only what can be sent",
+      { headers: { "Optional/Nope": "x" } },
+      '; it has "Plain", "Free", "Beside"',
+    ],
     [
       "is that of WS-Security",
       { headers: { Security: "x" } },
@@ -490,7 +535,7 @@ describe("the commands", () => {
     });
     expect(status, text).toBe(0);
     expect(text).toContain(
-      'asks for the SOAP headers "Requester", "Anything", "Pairs", "Groups", "Security", which will not be sent',
+      'asks for the SOAP headers "Requester", "Anything", "Pairs", "Groups", "Optional", "Security", which will not be sent',
     );
     expect(text).not.toContain("to<k>");
   });
