@@ -9,12 +9,14 @@
 // It stores a random value under a name of its own, serves a small API on
 // this machine that asks for that value as a bearer token, starts
 // `instant-mcp serve` over stdio with no credential variable set, and calls
-// a tool. Then it replaces the value, deletes it, and checks that a server
+// a tool. Then it replaces the value, stores a private key in its place and
+// checks the token signed with it, deletes the entry, and checks that a server
 // no longer starts. The entry is deleted whatever happens. With
 // --unavailable it checks instead that every command fails and names
 // credentials.env. Nothing leaves this machine.
+import { Buffer } from "node:buffer";
 import { spawn } from "node:child_process";
-import { randomBytes } from "node:crypto";
+import { generateKeyPairSync, randomBytes, verify } from "node:crypto";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import http from "node:http";
 import { tmpdir } from "node:os";
@@ -89,7 +91,11 @@ function startApi(seen) {
   );
 }
 
-function writeConfig(dir, origin) {
+function writeConfig(
+  dir,
+  origin,
+  credentials = ["  type: bearer", `  keychain: ${NAME}`],
+) {
   writeFileSync(
     join(dir, "openapi.json"),
     JSON.stringify({
@@ -116,8 +122,7 @@ function writeConfig(dir, origin) {
       "operations:",
       "  whoami:",
       "credentials:",
-      "  type: bearer",
-      `  keychain: ${NAME}`,
+      ...credentials,
       "http:",
       "  allowPrivateNetwork: true",
       "",
@@ -211,6 +216,44 @@ async function unavailable() {
   }
 }
 
+/** A private key: the longest value an entry is given. */
+async function signingKey(dir, api, seen) {
+  const { privateKey, publicKey } = generateKeyPairSync("rsa", {
+    modulusLength: 2048,
+  });
+  const file = join(dir, "key.pem");
+  const pem = privateKey.export({ type: "pkcs8", format: "pem" });
+  writeFileSync(file, pem, { mode: 0o600 });
+  expect(
+    "secret set --key stores a private key",
+    await cli(["secret", "set", NAME, "--key", file]),
+    0,
+    `Replaced ${NAME} in `,
+    "RSA, 2048 bits",
+  );
+  rmSync(file);
+  const config = writeConfig(dir, `http://127.0.0.1:${api.address().port}`, [
+    "  type: signed-jwt",
+    "  jwt:",
+    `    key: { keychain: ${NAME} }`,
+    "    issuer: smoke",
+  ]);
+  await callTool(config);
+  const [head, claims, signature = ""] = (seen.at(-1) ?? "")
+    .replace("Bearer ", "")
+    .split(".");
+  if (
+    !verify(
+      "sha256",
+      Buffer.from(`${head}.${claims}`),
+      publicKey,
+      Buffer.from(signature, "base64url"),
+    )
+  )
+    fail("the API did not get a token signed with the stored key");
+  say("ok   a tool call sends a token signed with the stored key");
+}
+
 async function available() {
   const seen = [];
   const api = await startApi(seen);
@@ -257,6 +300,8 @@ async function available() {
     if (seen.at(-1) !== `Bearer ${NEXT}`)
       fail("the API did not get the replaced value");
     say("ok   a new server sends the replaced value");
+
+    await signingKey(dir, api, seen);
 
     expect(
       "secret delete removes it",

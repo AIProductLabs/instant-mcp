@@ -29,6 +29,9 @@ Each phase after the first is one pull request. Phases 2 to 4 start after the sp
 
 ## Phase 4: Guide
 
-- [ ] T015 `secret set --key`
-- [ ] T016 `docs/how-to/`: the guide, with Google, Okta and App Store Connect, and links from the neighbouring guides
-- [ ] T017 A run by hand against a real provider, or the reason it was not done
+- [x] T015 `secret set --key`
+- [x] T016 `docs/how-to/`: the guide, with Google, Okta and App Store Connect, and links from the neighbouring guides
+- [x] T017 A run by hand against a real provider, or the reason it was not done: **not done with a real account**,
+      because none was available. On 2026-12-30, with a new key and a made-up account, Google's token endpoint answered
+      `400 invalid_grant` and App Store Connect `401 NOT_AUTHORIZED`. That does not show that a signature is accepted.
+      The guide says so under "What has been run"

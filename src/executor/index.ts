@@ -11,7 +11,7 @@ export {
   type OAuthClientCredentialsOptions,
 } from "./client-credentials.js";
 export { LoginProvider, type LoginOptions } from "./login.js";
-export type { SigningKey } from "./private-key.js";
+export { signingKeyLineOf, type SigningKey } from "./private-key.js";
 export {
   readKeyFile,
   readKeyFrom,

@@ -4,8 +4,8 @@
 
 **Created**: 2026-12-29
 
-**Status**: Accepted on 2026-12-29 (pull request #355) with the recommendations as they were. Being built in the
-steps of [plan.md](plan.md).
+**Status**: Accepted on 2026-12-29 (pull request #355) with the recommendations as they were. Built in the
+steps of [plan.md](plan.md). Not yet run with a real account: see T017 in [tasks.md](tasks.md).
 
 **Input**: "Client credentials with a secret are supported. Some APIs want a token signed with a private key
 instead: Google service accounts and Salesforce's server-to-server flow are examples. Others accept a signed

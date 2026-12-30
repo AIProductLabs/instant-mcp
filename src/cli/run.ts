@@ -1030,7 +1030,7 @@ Options:
   -h, --help                      Show help
 `;
 
-const SECRET_HELP = `Usage: instant-mcp secret set <service>/<account>
+const SECRET_HELP = `Usage: instant-mcp secret set <service>/<account> [--key <file>]
        instant-mcp secret delete <service>/<account>
        instant-mcp secret list
 
@@ -1051,6 +1051,8 @@ and the MCP client's entry needs no "env" with the token in it.
               instant-mcp secret set instant-mcp/github < token.txt
             It is never taken from an argument, which the shell would keep
             in its history. Printable ASCII, at most 2048 characters.
+            With --key, a private key that signs tokens is stored instead,
+            for credentials.jwt.key.keychain.
   delete    Remove the entry.
   list      Print the names that set stored. Never a value.
 
@@ -1059,6 +1061,10 @@ CI, a server without a desktop session) every action fails and says so: use
 credentials.env there.
 
 Options:
+      --key <file>                set: store the private key in this file (a
+                                  PEM, a JWK or a Google key file) as one
+                                  line. An RSA key of 3072 bits or more is
+                                  too long for a keychain entry
   -h, --help                      Show help
 `;
 
@@ -1106,7 +1112,8 @@ type OptionName =
   | "log-file"
   | "log-max-bytes"
   | "manage"
-  | "now";
+  | "now"
+  | "key";
 
 /** What `serve` takes with --api and refuses with --config. */
 const API_ONLY_OPTIONS = [
@@ -1315,7 +1322,7 @@ const COMMANDS: Readonly<Record<string, CommandSpec>> = {
   },
   secret: {
     help: SECRET_HELP,
-    options: [],
+    options: ["key"],
     positional: "action",
     secondPositional: true,
     checksOwnArguments: true,
@@ -1424,6 +1431,7 @@ async function runCommand(
         manage: { type: "boolean" },
         now: { type: "boolean" },
         "no-browser": { type: "boolean" },
+        key: { type: "string" },
       },
     });
   } catch (err) {
@@ -1836,6 +1844,10 @@ async function runCommand(
         `unknown action '${positional}'; the actions are ${SECRET_ACTIONS.join(", ")}`,
       );
     const name = rest[1];
+    const keyFile = values.key;
+    if (keyFile !== undefined && positional !== "set")
+      return usage("--key is only used with secret set");
+    if (keyFile === "") return usage("--key must name a file");
     if (positional === "list") {
       if (name !== undefined) return usage("secret list takes no <name>");
     } else if (name === undefined) {
@@ -1845,7 +1857,11 @@ async function runCommand(
       return usage(SECRET_NAME_RULE);
     }
     return secretCommand(
-      { action: positional, ...(name !== undefined && { name }) },
+      {
+        action: positional,
+        ...(name !== undefined && { name }),
+        ...(keyFile !== undefined && { keyFile }),
+      },
       io,
       deps,
     );
