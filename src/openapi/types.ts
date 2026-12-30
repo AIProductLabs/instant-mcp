@@ -416,8 +416,10 @@ export interface SoapInputSchema {
 
 /**
  * An operation of a SOAP service, from the snapshot of its WSDL. It is the
- * `soap` kind of {@link Operation}. Calls are not built yet: such an
- * operation is refused and nothing is sent.
+ * `soap` kind of {@link Operation}. A call is one `POST` of an envelope made
+ * from the WSDL's schemas and the arguments. Only the object that was read
+ * from the snapshot can be called: a copy of it does not say how its request
+ * is written.
  */
 export interface SoapOperation {
   readonly kind: "soap";

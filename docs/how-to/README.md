@@ -15,6 +15,7 @@ with [Getting started](../getting-started.md). Every field is described in the
 | Pick the operations an agent may use                | [Choose which operations to expose](choose-operations.md) |
 | Give an agent hundreds of operations without filling its context | [Serve a large API through three tools](serve-a-large-api.md) |
 | Use Google Calendar, Drive, Gmail or another Google API | [Use a Google API](use-a-google-api.md) |
+| Use a SOAP service                                  | [Use a SOAP service](use-a-soap-service.md) |
 | Use a gRPC service                                  | [Use a gRPC service](use-a-grpc-service.md) |
 | Use an API that has only a Postman collection       | [Import a Postman collection](import-a-postman-collection.md) |
 | Use an API that I have only as requests in Insomnia | [Import an Insomnia export](import-an-insomnia-export.md) |

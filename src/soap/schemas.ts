@@ -62,6 +62,8 @@ export interface ElementPart extends Occurs {
   readonly constraints: readonly string[];
   /** The head of a substitution group, which is offered as itself. */
   readonly head: boolean;
+  /** What an answer can have in its place: the members of its group. */
+  readonly instead?: () => readonly Particle[];
   readonly type: () => TypeModel;
 }
 
@@ -77,6 +79,11 @@ export interface RefusedPart extends Occurs {
   /** What it is called in a message. */
   readonly name: string;
   readonly reason: string;
+  /**
+   * What an answer can have there, when that is known: the parts of a group
+   * the input has no form for, or the members of an abstract element's group.
+   */
+  readonly instead?: () => readonly Particle[];
 }
 
 export type Particle = ElementPart | GroupPart | RefusedPart;
@@ -107,6 +114,8 @@ export interface ComplexType extends Content {
   readonly abstract: boolean;
   /** Another type of the files is made from it. */
   readonly derived: boolean;
+  /** The types made from it directly. An answer can have one in its place. */
+  readonly derivations: () => readonly TypeModel[];
   /** The text beside the attributes: the field `value`. */
   readonly text?: SimpleType;
   /** As written, before fields are named: what a type made from it starts from. */
@@ -116,6 +125,13 @@ export interface ComplexType extends Content {
 export interface RefusedType {
   readonly kind: "refused";
   readonly reason: string;
+  /** What the files say it holds all the same. Only an answer is read by it. */
+  readonly inside?: () => {
+    readonly content?: Particle | undefined;
+    /** The type it extends. */
+    readonly base?: TypeModel;
+  };
+  readonly derivations?: () => readonly TypeModel[];
 }
 
 export type TypeModel = SimpleType | ComplexType | RefusedType;
@@ -284,8 +300,10 @@ export class Schemas {
     attribute: new Map(),
     attributeGroup: new Map(),
   };
-  readonly #bases = new Set<string>();
-  readonly #heads = new Set<string>();
+  /** By the name of a type, the types made from it. */
+  readonly #bases = new Map<string, Map<string, QName>>();
+  /** By the name of an element, those that can stand in its place. */
+  readonly #heads = new Map<string, Map<string, QName>>();
   readonly #types = new Made<TypeModel | "open">();
   readonly #groups = new Made<Particle | "open">();
   readonly #attributeGroups = new Made<readonly AttributePart[] | "open">();
@@ -435,7 +453,8 @@ export class Schemas {
       const head = node.attributes.get("substitutionGroup");
       for (const name of head?.trim().split(/\s+/) ?? []) {
         const qname = this.#name(node, doc, name);
-        if (qname !== undefined) this.#heads.add(keyOf(qname));
+        if (qname !== undefined)
+          relate(this.#heads, qname, { ns: doc.ns, local });
       }
     }
     if (node.local === "complexType")
@@ -444,7 +463,8 @@ export class Schemas {
           const from = step.attributes.get("base");
           if (step.ns !== XSD_NS || from === undefined) continue;
           const qname = this.#name(step, doc, from);
-          if (qname !== undefined) this.#bases.add(keyOf(qname));
+          if (qname !== undefined)
+            relate(this.#bases, qname, { ns: doc.ns, local });
         }
   }
 
@@ -495,7 +515,14 @@ export class Schemas {
     const { node, doc } = found;
     let part = this.#elements.get(doc, node);
     if (part === undefined) {
-      part = this.#readElement(node, doc, doc.ns, this.#heads.has(found.key));
+      const members = this.#heads.get(found.key);
+      part = this.#readElement(node, doc, doc.ns, members !== undefined);
+      if (members !== undefined)
+        part = {
+          ...part,
+          instead: () =>
+            [...members.values()].map((name) => this.element(name)),
+        };
       this.#elements.set(doc, node, part);
     }
     return part;
@@ -622,9 +649,50 @@ export class Schemas {
           ? this.#simple(node, doc, own)
           : this.#complex(node, doc, own);
     }
+    if (type.kind === "refused" && node.local === "complexType")
+      type = {
+        ...type,
+        inside: () => this.#inside(node, doc),
+        ...(named !== undefined && {
+          derivations: () => this.#derivations(node, doc),
+        }),
+      };
     this.#chain--;
     this.#types.set(doc, node, type);
     return type;
+  }
+
+  #derivations(node: XmlNode, doc: SchemaDoc): readonly TypeModel[] {
+    const local = node.attributes.get("name") ?? "";
+    const names = this.#bases.get(keyOf({ ns: doc.ns, local }));
+    return [...(names?.values() ?? [])].flatMap((name) => {
+      const found = this.find("type", name);
+      return "why" in found ? [] : [this.#type(found.node, found.doc, found)];
+    });
+  }
+
+  /** What a refused complex type holds, for reading an answer. */
+  #inside(
+    node: XmlNode,
+    doc: SchemaDoc,
+  ): { readonly content?: Particle | undefined; readonly base?: TypeModel } {
+    const step = node.children
+      .find((c) => c.ns === XSD_NS && c.local === "complexContent")
+      ?.children.find(
+        (c) =>
+          c.ns === XSD_NS &&
+          (c.local === "extension" || c.local === "restriction"),
+      );
+    const group = (step ?? node).children.find(
+      (c) => c.ns === XSD_NS && GROUPS.includes(c.local),
+    );
+    const base = step?.attributes.get("base");
+    return {
+      ...(group !== undefined && { content: this.#particle(group, doc) }),
+      // A restriction states again what it keeps.
+      ...(step?.local === "extension" &&
+        base !== undefined && { base: this.#typeNamed(step, doc, base) }),
+    };
   }
 
   #simple(
@@ -701,6 +769,8 @@ export class Schemas {
       derived:
         own.name !== undefined &&
         this.#bases.has(keyOf({ ns: doc.ns, local: own.name })),
+      derivations: () =>
+        own.name === undefined ? [] : this.#derivations(node, doc),
       ...(text !== undefined && { text }),
       get content() {
         return withNames().content;
@@ -804,8 +874,7 @@ export class Schemas {
     let content: Particle | undefined;
     for (const child of node.children) {
       if (child.ns !== XSD_NS) continue;
-      if (["sequence", "all", "choice", "group"].includes(child.local))
-        content = this.#particle(child, doc);
+      if (GROUPS.includes(child.local)) content = this.#particle(child, doc);
       else if (
         child.local === "assert" ||
         child.local === "openContent" ||
@@ -830,7 +899,7 @@ export class Schemas {
     if (occurs.max === 0) return undefined;
     if (node.local === "any")
       return {
-        ...refused("(any element)", "it is xs:any, which has no known content"),
+        ...refused(ANY_ELEMENT, "it is xs:any, which has no known content"),
         ...occurs,
       };
     if (node.local === "element") {
@@ -1036,8 +1105,21 @@ export class Schemas {
   }
 }
 
+const GROUPS = ["sequence", "all", "choice", "group"];
 const ATTRIBUTES = ["attribute", "attributeGroup", "anyAttribute"];
-const ANY_ATTRIBUTE = "(any attribute)";
+export const ANY_ATTRIBUTE = "(any attribute)";
+export const ANY_ELEMENT = "(any element)";
+
+function relate(
+  names: Map<string, Map<string, QName>>,
+  to: QName,
+  name: QName,
+): void {
+  const key = keyOf(to);
+  const known = names.get(key);
+  if (known === undefined) names.set(key, new Map([[keyOf(name), name]]));
+  else known.set(keyOf(name), name);
+}
 
 /** Not one a restriction prohibits. */
 const isUsed = ({ type, refused: why }: AttributePart) =>
@@ -1102,6 +1184,7 @@ function repeated(part: Particle): Particle {
     ),
     min: part.min,
     max: part.max,
+    instead: () => [part],
   };
 }
 

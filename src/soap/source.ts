@@ -16,10 +16,13 @@ import {
   type LoadWarning,
   type SoapOperation,
 } from "../openapi/types.js";
+import type { PathStep } from "../response/index.js";
+import { canMatch } from "./answer-shape.js";
 import { parseSnapshot, snapshotLimit, WsdlError } from "./snapshot.js";
 import {
   readWsdl,
   unusableMessage,
+  type SoapMessages,
   type UsableSoapOperation,
   type WsdlService,
 } from "./wsdl.js";
@@ -32,13 +35,31 @@ type Entries = ReadonlyMap<string, Pick<OperationPolicy, "access">>;
 /** Most parts one warning names. */
 const MAX_NAMED = 20;
 
+// Beside the operation and not in it: the operation is part of the library's
+// interface, and what its messages are made of is not.
+const messages = new WeakMap<SoapOperation, SoapMessages>();
+
+/** What an operation sends and gets; undefined for one not made here. */
+export const messagesOf = (
+  operation: SoapOperation,
+): SoapMessages | undefined => messages.get(operation);
+
+/** Whether a path of its `response` section can match in its answer. */
+export function answerCanMatch(
+  operation: SoapOperation,
+  steps: readonly PathStep[],
+): boolean {
+  const answer = messagesOf(operation)?.answer;
+  return answer === undefined || canMatch(answer, steps);
+}
+
 /** An operation, for its entry: a write unless that says `access: read`. */
 export function soapOperation(
   operation: UsableSoapOperation,
   soapVersion: WsdlService["version"],
   access: OperationPolicy["access"],
 ): SoapOperation {
-  return Object.freeze({
+  const made: SoapOperation = Object.freeze({
     kind: "soap",
     operationId: operation.name,
     ...(operation.doc !== undefined && { description: operation.doc }),
@@ -48,6 +69,8 @@ export function soapOperation(
     inputSchema: operation.inputSchema,
     isWrite: access !== "read",
   });
+  messages.set(made, operation.messages);
+  return made;
 }
 
 const some = (names: readonly string[], separator = ", ") =>

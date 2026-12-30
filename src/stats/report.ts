@@ -120,6 +120,8 @@ export interface OperationUsage {
     readonly toolError: number;
     /** A GraphQL endpoint answered with `errors` (`graphql-error`). */
     readonly graphqlError: number;
+    /** A SOAP service answered with a fault (`soap-fault`). */
+    readonly soapFault: number;
     readonly invalidArguments: number;
     readonly timeout: number;
     /** Refused by `http.maxCallsPerMinute`. */
@@ -186,6 +188,7 @@ interface Tally {
   httpError: number;
   toolError: number;
   graphqlError: number;
+  soapFault: number;
   invalidArguments: number;
   timeout: number;
   callLimit: number;
@@ -206,6 +209,7 @@ function emptyTally(medians: boolean): Tally {
     httpError: 0,
     toolError: 0,
     graphqlError: 0,
+    soapFault: 0,
     invalidArguments: 0,
     timeout: 0,
     callLimit: 0,
@@ -239,6 +243,7 @@ function usage(operationId: string, tally: Tally): OperationUsage {
       httpError: tally.httpError,
       toolError: tally.toolError,
       graphqlError: tally.graphqlError,
+      soapFault: tally.soapFault,
       invalidArguments: tally.invalidArguments,
       timeout: tally.timeout,
       callLimit: tally.callLimit,
@@ -411,6 +416,7 @@ function count(tally: Tally, record: ToolCallRecord): void {
   else if (outcome === "http-error") tally.httpError += 1;
   else if (outcome === "tool-error") tally.toolError += 1;
   else if (errorCode === "graphql-error") tally.graphqlError += 1;
+  else if (errorCode === "soap-fault") tally.soapFault += 1;
   else if (errorCode === "invalid-arguments") tally.invalidArguments += 1;
   else if (errorCode === "timeout") tally.timeout += 1;
   else if (errorCode === "call-limit") tally.callLimit += 1;

@@ -138,7 +138,7 @@ function withCounters(
   };
 }
 
-function nestsDeeperThan(value: unknown, max: number): boolean {
+export function nestsDeeperThan(value: unknown, max: number): boolean {
   const pending = [{ value, depth: 0 }];
   for (let at = pending.pop(); at !== undefined; at = pending.pop()) {
     if (typeof at.value !== "object" || at.value === null) continue;

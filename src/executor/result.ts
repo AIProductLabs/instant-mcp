@@ -53,7 +53,10 @@ export type ExecutorErrorCode =
   | "upstream-unsupported"
   // Calls to a GraphQL operation (`api.graphql`) only.
   /** The GraphQL endpoint answered with `errors`, with or without `data`. */
-  | "graphql-error";
+  | "graphql-error"
+  // Calls to an operation of a SOAP service (`api.soap`) only.
+  /** The service answered with a SOAP fault, whatever the HTTP status. */
+  | "soap-fault";
 
 /**
  * What a call gave, in no protocol's terms. A front end (the MCP transport

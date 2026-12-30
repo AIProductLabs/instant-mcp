@@ -400,10 +400,9 @@ snapshot of the MCP server's tools is read in place of an OpenAPI document,
 and the server is not contacted. For one with api.graphql, the schema
 snapshot and your document are read, each operation is validated against the
 snapshot, and the endpoint is not contacted. For one with api.soap, the
-snapshot of the WSDL is read, and the service is not contacted; its tools are
-listed, but serve cannot call them yet. A configuration whose operations
-have a request has no other file: each request is checked, and the API is not
-contacted.
+snapshot of the WSDL is read, and the service is not contacted. A
+configuration whose operations have a request has no other file: each request
+is checked, and the API is not contacted.
 
 Each tool is listed with the size of its entry in the tools/list result an MCP
 client receives, in bytes, and the approximate number of tokens that takes in
@@ -510,8 +509,7 @@ folder. No credential is sent. It saves them together as one snapshot, pins it
 by its SHA-256, and writes every operation as a comment. An operation is a
 write unless you give its entry "access: read": a WSDL cannot say it. Calls go
 to the address in the WSDL, when it can be used, or to --base-url, which is
-kept exactly as written. This version cannot call a SOAP service yet: validate
-lists the tools and serve refuses the configuration. With --wsdl, init takes
+kept exactly as written. With --wsdl, init takes
 --base-url, --import-origin, --soap-port, --out, --token-env, --username-env,
 --keychain, --force, --allow-private-network, --max-document-bytes, --dry-run
 and --json.
@@ -2583,12 +2581,11 @@ async function load(
       io.stderr(`instant-mcp ${command}: ${message}\n`);
       return { failed: [{ code: "graphql-upstream-not-managed", message }] };
     }
-    // A server whose every call is refused is of no use: it does not start.
-    if (command === "serve" && config.api.soap !== undefined) {
+    if (manage && config.api.soap !== undefined) {
       const message =
-        "a configuration with api.soap cannot be served yet: this version reads a SOAP service and lists its tools (validate), and cannot call it";
+        "a configuration with api.soap cannot be served with --manage: the manager sets up an API from its description. Run it with serve --config";
       io.stderr(`instant-mcp ${command}: ${message}\n`);
-      return { failed: [{ code: "soap-calls-not-supported", message }] };
+      return { failed: [{ code: "soap-upstream-not-managed", message }] };
     }
     // Nor calls described by hand: a builder must not write a request.
     if (
@@ -2798,7 +2795,16 @@ async function validate(
         `instant-mcp validate: with tools.mode: search the list would be ${search.tools} tool(s), about ${search.approxTokens} tokens\n`,
       );
   }
-  for (const line of responsePathWarnings(config, runtime.description)) {
+  // Loaded with the XML parser, so only for such a configuration.
+  const soapPaths =
+    config.api.soap === undefined
+      ? undefined
+      : (await import("../soap/source.js")).answerCanMatch;
+  for (const line of responsePathWarnings(
+    config,
+    runtime.description,
+    soapPaths,
+  )) {
     out.warn({ code: "response-path-unmatched", message: line });
     io.stderr(`instant-mcp validate: warning: ${line}\n`);
   }

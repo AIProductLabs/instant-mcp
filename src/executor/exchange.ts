@@ -1,5 +1,5 @@
 // One upstream exchange, shared by the executors that send HTTP requests
-// (`http` and `graphql` operations): the credential, the call limit, the
+// (`http`, `graphql` and `soap` operations): the credential, the call limit, the
 // time budget, the redirects, and the one retry after a 401. The request
 // itself, what a redirect may do, and what the answer means are the
 // executor's.
@@ -100,6 +100,32 @@ export interface FirstRequest {
 export type RedirectStep =
   | { readonly method: HttpMethod; readonly dropBody: boolean }
   | { readonly refuse: string };
+
+/**
+ * What a redirect of a `POST` to one configured endpoint may do: be followed
+ * when it keeps the method and the body (307, 308) and stays on the
+ * endpoint's origin. A 301, 302 or 303 would send it again as a `GET` without
+ * its body. `what` names the endpoint and `setting` its key in a message.
+ */
+export function postRedirect(
+  endpoint: URL,
+  status: number,
+  method: HttpMethod,
+  to: URL,
+  what: string,
+  setting: string,
+): RedirectStep {
+  if (status !== 307 && status !== 308)
+    return {
+      refuse: `${what} redirected with ${status}, which would send the request again without its body; write the address it redirects to in ${setting}`,
+    };
+  // Userinfo would become an Authorization header in node:http.
+  if (to.origin !== endpoint.origin || to.username !== "" || to.password !== "")
+    return {
+      refuse: `${what} redirected to another origin; write the address it redirects to in ${setting}`,
+    };
+  return { method, dropBody: false };
+}
 
 export interface ExchangeOptions {
   readonly request: FirstRequest;

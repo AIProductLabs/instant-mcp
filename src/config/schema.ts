@@ -2944,7 +2944,7 @@ export const configDocumentSchema = z.strictObject({
         soap: apiSoap.optional().meta({
           title: "api.soap",
           description:
-            "A SOAP service as the upstream, in place of an API: its address, and the snapshot of its WSDL with the hash it is pinned to. Written by 'instant-mcp init --wsdl'; the snapshot and its hash are updated by 'instant-mcp refresh --write'. validate lists the tools; serve cannot call them yet. Not with openapi, baseUrl, headers, source, mcp or graphql.",
+            "A SOAP service as the upstream, in place of an API: its address, and the snapshot of its WSDL with the hash it is pinned to. Written by 'instant-mcp init --wsdl'; the snapshot and its hash are updated by 'instant-mcp refresh --write'. Not with openapi, baseUrl, headers, source, mcp or graphql.",
         }),
       },
       {

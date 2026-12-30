@@ -26,7 +26,7 @@ class Refused extends Error {
 }
 
 /** One open element. Maps, because a name can be `__proto__`. */
-interface Frame {
+export interface Frame {
   readonly name: string;
   readonly attributes: Map<string, string[]>;
   readonly children: Map<string, unknown[]>;
@@ -54,16 +54,16 @@ function openFrame(
   };
 }
 
-function append<T>(into: Map<string, T[]>, key: string, value: T): void {
+export function append<T>(into: Map<string, T[]>, key: string, value: T): void {
   const values = into.get(key);
   if (values === undefined) into.set(key, [value]);
   else values.push(value);
 }
 
-function valueOf(
-  frame: Frame,
-  path: readonly string[],
-  isList: XmlListRule,
+/** The value of a closed element. `isList` is asked for each child's name. */
+export function valueOf(
+  frame: Omit<Frame, "name">,
+  isList: (name: string) => boolean,
 ): unknown {
   const { attributes, children, text } = frame;
   if (attributes.size === 0 && children.size === 0) return text;
@@ -73,7 +73,7 @@ function valueOf(
   for (const [key, values] of children)
     members.push([
       key,
-      values.length === 1 && !isList([...path, key]) ? values[0] : values,
+      values.length === 1 && !isList(key) ? values[0] : values,
     ]);
   // Between child elements, white space alone is only the layout.
   if (children.size === 0 ? text !== "" : /[^ \t\r\n]/.test(text))
@@ -113,7 +113,7 @@ export function xmlToJson(
     const path = open.map((frame) => frame.name);
     const frame = open.pop();
     if (frame === undefined) return;
-    const value = valueOf(frame, path, isList);
+    const value = valueOf(frame, (key) => isList([...path, key]));
     const parent = open.at(-1);
     if (parent !== undefined) append(parent.children, frame.name, value);
     else

@@ -40,6 +40,8 @@ export interface UsableSoapOperation {
   readonly action: string;
   /** The element the body of the request has. */
   readonly element: { readonly namespace: string; readonly name: string };
+  /** That element, and the one the body of the answer has, if it has one. */
+  readonly messages: SoapMessages;
   readonly inputSchema: SoapInputSchema;
   readonly notes: InputNotes;
   /** Headers the binding asks for, by name. None is sent. */
@@ -47,6 +49,12 @@ export interface UsableSoapOperation {
   /** What the request and the answer are, for `refresh`: a hash of each. */
   readonly inputShape: string;
   readonly answerShape: string;
+}
+
+/** What is sent and what comes back, as the schemas describe them. */
+export interface SoapMessages {
+  readonly request: ElementPart;
+  readonly answer?: ElementPart;
 }
 
 export interface UnusableSoapOperation {
@@ -471,6 +479,7 @@ function readOperations(
       ...(doc !== undefined && { doc }),
       action,
       element: { namespace: body.ns, name: body.name },
+      messages: { request: body, ...(answer !== undefined && { answer }) },
       inputSchema: input.schema,
       notes: input.notes,
       headers,

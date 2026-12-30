@@ -11,11 +11,18 @@ interface Shown {
   readonly toolErrors: boolean;
   /** A GraphQL endpoint answered with errors. Never in a report on an API. */
   readonly graphqlErrors: boolean;
+  /** A SOAP service answered with a fault. Never in a report on an API. */
+  readonly soapFaults: boolean;
   /** `http.maxCallsPerMinute` refused a call. */
   readonly callLimit: boolean;
 }
 
-function columns({ toolErrors, graphqlErrors, callLimit }: Shown): string[] {
+function columns({
+  toolErrors,
+  graphqlErrors,
+  soapFaults,
+  callLimit,
+}: Shown): string[] {
   return [
     "Operation",
     "Calls",
@@ -23,6 +30,7 @@ function columns({ toolErrors, graphqlErrors, callLimit }: Shown): string[] {
     "HTTP error",
     ...(toolErrors ? ["Tool error"] : []),
     ...(graphqlErrors ? ["GraphQL error"] : []),
+    ...(soapFaults ? ["SOAP fault"] : []),
     "Invalid arguments",
     "Timeout",
     ...(callLimit ? ["Call limit"] : []),
@@ -34,7 +42,7 @@ function columns({ toolErrors, graphqlErrors, callLimit }: Shown): string[] {
 
 function row(
   op: OperationUsage,
-  { toolErrors, graphqlErrors, callLimit }: Shown,
+  { toolErrors, graphqlErrors, soapFaults, callLimit }: Shown,
 ): string[] {
   return [
     op.operationId,
@@ -43,6 +51,7 @@ function row(
     `${op.errors.httpError}`,
     ...(toolErrors ? [`${op.errors.toolError}`] : []),
     ...(graphqlErrors ? [`${op.errors.graphqlError}`] : []),
+    ...(soapFaults ? [`${op.errors.soapFault}`] : []),
     `${op.errors.invalidArguments}`,
     `${op.errors.timeout}`,
     ...(callLimit ? [`${op.errors.callLimit}`] : []),
@@ -57,6 +66,7 @@ function table(operations: readonly OperationUsage[]): string[] {
   const shown: Shown = {
     toolErrors: operations.some((op) => op.errors.toolError > 0),
     graphqlErrors: operations.some((op) => op.errors.graphqlError > 0),
+    soapFaults: operations.some((op) => op.errors.soapFault > 0),
     callLimit: operations.some((op) => op.errors.callLimit > 0),
   };
   const head = columns(shown);
