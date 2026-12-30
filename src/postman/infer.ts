@@ -86,6 +86,31 @@ export function jsonSchema(
   return schemaOf(shape);
 }
 
+/** What two guesses have in common, as if both examples had been one list. */
+export function joinSchemas(one: JsonObject, other: JsonObject): JsonObject {
+  const { type } = one;
+  if (type === undefined || type !== other["type"]) return {};
+  const part = (schema: JsonObject, name: string): JsonObject =>
+    (schema[name] ?? {}) as JsonObject;
+  if (type === "array")
+    return {
+      type,
+      items: joinSchemas(part(one, "items"), part(other, "items")),
+    };
+  if (type !== "object") return one;
+  const properties = new Map(Object.entries(part(one, "properties")));
+  for (const [name, schema] of Object.entries(part(other, "properties"))) {
+    const known = properties.get(name);
+    properties.set(
+      name,
+      known === undefined
+        ? schema
+        : joinSchemas(known as JsonObject, schema as JsonObject),
+    );
+  }
+  return { ...one, properties: Object.fromEntries(properties) };
+}
+
 /**
  * An example body as Postman lets one be written: JSON with comments, and
  * with `{{variables}}` where a value goes. Undefined when it is not that.

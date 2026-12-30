@@ -95,6 +95,14 @@ export default defineConfig({
           functions: 99,
           lines: 98,
         },
+        // The HAR import: what in a recorded session is a value, and that
+        // only one origin of it is imported.
+        "src/har/**": {
+          statements: 98,
+          branches: 94,
+          functions: 99,
+          lines: 99,
+        },
         // The connection to an MCP upstream: the one place a request to it
         // is made, and the client that keeps its session.
         "src/mcp-upstream/**": {

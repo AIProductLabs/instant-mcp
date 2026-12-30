@@ -8,4 +8,4 @@
 - [x] T004 The guide, `docs/json-output.md`, `docs/configuration.md` and the lists that name the command
 - [x] T005 `import insomnia`, with a fixture with secrets and a guide
 - [x] T006 `import bruno`, with a fixture with secrets and a guide
-- [ ] T007 `import har`, one stated origin, with a fixture with secrets and a guide
+- [x] T007 `import har`, one stated origin, with a fixture with secrets and a guide
