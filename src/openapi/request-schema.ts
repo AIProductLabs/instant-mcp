@@ -22,22 +22,17 @@ const SUBSCHEMA_MAP_KEYWORDS = [
   "definitions",
 ];
 
-/** Bounds definitions that only refer to another one. */
-const MAX_HOPS = 32;
-
-function isReadOnly(schema: unknown, definitions: unknown, hops = 0): boolean {
-  const definition = definitionOf(schema, definitions);
-  if (
-    definition !== undefined &&
-    hops < MAX_HOPS &&
-    isReadOnly(definition, definitions, hops + 1)
-  )
-    return true;
-  return (
-    typeof schema === "object" &&
-    schema !== null &&
-    (schema as Record<string, unknown>)["readOnly"] === true
-  );
+/** True for a schema marked `readOnly`, or one that only refers to such a one. */
+function isReadOnly(schema: unknown, definitions: unknown): boolean {
+  const seen = new Set<unknown>();
+  let at = schema;
+  while (typeof at === "object" && at !== null && !seen.has(at)) {
+    if ((at as Record<string, unknown>)["readOnly"] === true) return true;
+    // A chain of references can be of any length, and can end where it began.
+    seen.add(at);
+    at = definitionOf(at, definitions);
+  }
+  return false;
 }
 
 /**

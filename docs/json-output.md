@@ -394,6 +394,7 @@ The same commands, for a SOAP service ([configuration](configuration.md#a-soap-s
 | Code | Commands | Meaning |
 | ---- | -------- | ------- |
 | `invalid-operation-id`, `duplicate-operation-id`, `unsupported-construct`, `invalid-operation`, `ignored-parameter`, `ignored-request-body`, `unsupported-parameter-style` | all | From the loader: an operation was skipped, or part of one was left out. With `operation`, the method and path, where there is one. (`missing-operation-id` is no longer given: an operation without an operationId gets a made one.) |
+| `schema-simplified` | all | Parts of a [very large input schema](configuration.md#very-large-schemas) accept any value. The message names them. |
 | `base-url-unknown` | `operations` | See above. |
 | `base-url-other-origin` | `init` | The base URL is on another origin than the URL given. Check it before adding a credential. |
 | `preset-description-changed` | `init <preset>` | The downloaded description is not the one the preset was checked against. Every allowlisted operation is still in it, and the configuration pins the downloaded one. |

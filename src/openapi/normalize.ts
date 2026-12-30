@@ -275,6 +275,13 @@ export function normalizeOpenApiDocument(
             rawOperation,
             warnings,
             label,
+            onSimplified: (parts) => {
+              warnings.push({
+                code: "schema-simplified",
+                message: `${label}: the input schema is too large, so these parts accept any value and only the API checks them: ${partList(parts)}`,
+                operation: label,
+              });
+            },
           }),
         );
       } catch (error) {
@@ -462,6 +469,16 @@ interface OperationContext {
   readonly rawOperation: Json;
   readonly warnings: LoadWarning[];
   readonly label: string;
+  readonly onSimplified: (parts: readonly string[]) => void;
+}
+
+/** How many simplified parts a warning names. */
+const MAX_PARTS_NAMED = 10;
+
+function partList(parts: readonly string[]): string {
+  const named = parts.slice(0, MAX_PARTS_NAMED).map(quote).join(", ");
+  const more = parts.length - MAX_PARTS_NAMED;
+  return more > 0 ? `${named} and ${more} more` : named;
 }
 
 function normalizeOperation(ctx: OperationContext): NormalizedOperation {
@@ -1120,7 +1137,7 @@ function normalizeRequestBody(
   const types = bodyMediaTypes(content);
   const [first, second] = types;
   const description = sanitizeText(body["description"], MAX_DESCRIPTION_LENGTH);
-  const read = (type: BodyType) => {
+  const read = (type: BodyType, rewrite = true) => {
     const media = derefObject(ctx.root, content[type.key] as Json);
     if (!isObject(media))
       throw new OperationSkip(
@@ -1138,7 +1155,7 @@ function normalizeRequestBody(
     const schema =
       media["schema"] === undefined
         ? {}
-        : inlineSchema(media["schema"], ctx, isForm ? 2 : 0);
+        : inlineSchema(media["schema"], { ...ctx, rewrite }, isForm ? 2 : 0);
     return { schema, encoding: media["encoding"] };
   };
   if (first === undefined) {
@@ -1197,7 +1214,8 @@ function normalizeRequestBody(
   // one is used before it.
   if (first.contentType === FORM && second !== undefined) {
     try {
-      const form = readForm(second, read(second));
+      // One that is too large leaves the first form, which can be sent.
+      const form = readForm(second, read(second, false));
       if (form.fields.some((field) => field.part?.file !== undefined))
         return finish(second, form);
     } catch (error) {
