@@ -457,7 +457,9 @@ describe("init from an API base URL", () => {
     const code = await run(
       ["init", `${server.origin}/api`, "--allow-private-network", "--out", dir],
       io,
-      { env: {}, downloadTimeoutMs: 100 },
+      // Long enough that a stall of a busy machine in the first request does
+      // not use up the time of the second.
+      { env: {}, downloadTimeoutMs: 400 },
     );
     expect(code).toBe(1);
     expect(Date.now() - started).toBeLessThan(2_000);

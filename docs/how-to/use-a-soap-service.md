@@ -8,9 +8,10 @@ each call it writes the envelope, reads the answer as JSON, and reports a fault 
 never sees XML.
 
 Calls need version 0.21.0 or later. The [username token](#a-service-that-takes-a-ws-security-username-token)
-is in the repository and in no release yet. To try it before the next release, clone the repository,
-run `npm ci` and `npm run build` in it, and write `node <clone>/dist/cli/main.js` where this guide
-writes `npx instant-mcp`.
+and the [headers of a service's own](#a-service-with-headers-of-its-own) are in the repository and in
+no release yet. To try them before the next release, clone the repository, run `npm ci` and
+`npm run build` in it, and write `node <clone>/dist/cli/main.js` where this guide writes
+`npx instant-mcp`.
 
 The example is a public service with facts about countries. It needs no account, only reads, and
 answers over plain `http` only, which is why the commands here have `--allow-private-network`. Leave
@@ -22,8 +23,8 @@ that option out for a service with `https`. Every output on this page was printe
 - The WSDL: version 1.1, with document/literal messages, over SOAP 1.1 or 1.2. Most services have one
   at their address with `?wsdl` at the end.
 - If the service needs a credential: HTTP Basic, a bearer token, a key in an HTTP header, OAuth
-  client credentials, or a WS-Security username token inside the envelope. A SOAP header of the
-  service's own cannot be sent.
+  client credentials, a WS-Security username token inside the envelope, or a value in a SOAP
+  header that the WSDL declares.
 
 ## Steps
 
@@ -129,6 +130,45 @@ credentials:
 The agent never sees the username or the password, and cannot give them: they are not arguments. Every
 field is in [A WS-Security username token](../configuration.md#a-ws-security-username-token).
 
+#### A service with headers of its own
+
+Some large services, such as Bing Ads, PayPal and eBay, sign in with a SOAP header they define
+themselves. `validate` names the headers an operation asks for:
+
+```text
+the SOAP operation "GetCampaignsByAccountId" asks for the SOAP headers "ApplicationToken", "AuthenticationToken", "CustomerAccountId", "CustomerId", "DeveloperToken", "Password", "UserName", which will not be sent
+```
+
+The service's documentation says which of them you need. Put what is not secret under `api.soap.headers`
+and each secret in `credentials`:
+
+```yaml
+api:
+  soap:
+    # url, wsdl and sha256, as init wrote them
+    headers:
+      CustomerId: "1234567"
+      CustomerAccountId: "7654321"
+credentials:
+  - type: soap-header
+    element: DeveloperToken
+    env: ADS_DEVELOPER_TOKEN
+  - type: soap-header
+    element: AuthenticationToken
+    env: ADS_ACCESS_TOKEN
+```
+
+- For a value inside a header, write the way to it: PayPal's password is
+  `RequesterCredentials/Credentials/Password`.
+- With one secret, `credentials` is that one section, without the list.
+- A name the WSDL does not have stops `validate`, which then lists the ones it has.
+- A token here is sent as it is and never renewed. An access token that lasts an hour, as that of Bing
+  Ads does, must be replaced by something else.
+- NetSuite's `tokenPassport` has a signature made for each call, which cannot be sent.
+
+The agent never sees these headers and cannot change them. Every rule is in
+[SOAP headers of a service's own](../configuration.md#soap-headers-of-a-services-own).
+
 ### 4. Check it
 
 ```sh
@@ -147,7 +187,7 @@ Tools (2):                                 bytes  approx. tokens
 ```
 
 It contacts nothing. Read its warnings: they name the optional parts the agent cannot give, a SOAP
-header the service asks for, and a `response` path that matches nothing in the answer. A large service
+header the service asks for and you do not send, and a `response` path that matches nothing in the answer. A large service
 makes large tools; the figures show it, and [search mode](serve-a-large-api.md) helps.
 
 ### 5. Add the server to your client
@@ -204,8 +244,8 @@ action or the headers it asks for changed. It also says when the service's addre
 ## What it does not do
 
 - rpc/encoded and rpc/literal messages, WSDL 2.0, attachments (MIME, MTOM) and WS-Addressing.
-- Signed or encrypted messages, SAML, the `Timestamp` of WS-Security, and SOAP headers of the service's
-  own.
+- Signed or encrypted messages, SAML, the `Timestamp` of WS-Security, and SOAP headers the
+  WSDL does not declare.
 - A type that others extend is sent as itself: the agent cannot choose a derived one.
 
 For one call of a service without a usable WSDL,
@@ -224,7 +264,12 @@ the commands of this page, and a script that played the MCP client over stdio.
 | `serve`, and calls to `Add` and `Divide` | A calculator (`http://www.dneonline.com/calculator.asmx?WSDL`) | 19 and 23 gave 42. A division by zero gave a fault with status 500, with the server's stack trace as the reason. |
 | `serve`, and `checkVat` with the invalid number `0` of the country `XX` | VIES (`https://ec.europa.eu/taxation_customs/vies/checkVatService.wsdl`, with `--base-url` for its `https` address) | A fault with status 200, given as `soap-fault`. |
 
-Not run: a service with a credential, a service on a private network, a write that changes something,
+On 2026-12-30, with the CLI built from the repository after 0.21.0 and placeholder tokens, without an
+account: `init --wsdl`, `validate` with the headers above, and a call to `GetCampaignsByAccountId` of
+Bing Ads. It answered with the fault `InvalidCredentials`, and with the same one when no header was
+sent, so this does not show that it read them.
+
+Not run: a service with a credential it accepts, a service on a private network, a write that changes something,
 and a client such as Claude in front.
 
 ## Related

@@ -11,7 +11,7 @@ import {
   Usability,
   type InputNotes,
 } from "./input-schema.js";
-import { Schemas, type ElementPart } from "./schemas.js";
+import { Schemas, type ElementPart, type RefusedPart } from "./schemas.js";
 import { WsdlError, type WsdlFiles } from "./snapshot.js";
 import {
   childOf,
@@ -581,6 +581,7 @@ function readOperations(
       headers: headers.map(({ ns, local }) => ({
         name: local,
         security: ns === WSSE_NS && local === "Security",
+        part: () => schemas.element({ ns, local }),
       })),
       headerNames: [...new Set(headers.map(keyOf))].sort(),
       inputShape,
@@ -595,6 +596,8 @@ export interface SoapHeader {
   readonly name: string;
   /** True for the header of WS-Security. */
   readonly security: boolean;
+  /** Read only when the configuration sends it. */
+  readonly part: () => ElementPart | RefusedPart;
 }
 
 /** The headers a binding asks for, by the element each has. */
