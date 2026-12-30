@@ -1,4 +1,4 @@
-import { catalogLogin, loginAddress } from "../described/login.js";
+import { catalogLogin, loginAddresses } from "../described/login.js";
 import {
   buildToolCatalog,
   isHttpTool,
@@ -477,8 +477,10 @@ export class Runtime {
   /**
    * Release what the runtime holds at the upstream: with an MCP server, the
    * session it assigned, which is ended within a second. Calls that are
-   * under way are dropped. With an API there is nothing to release. Call it
-   * when the runtime is no longer used; it never rejects.
+   * under way are dropped. With an API and `credentials.logout`, the logout
+   * is sent, for five seconds at most, and no call is answered after it.
+   * Otherwise there is nothing to release. Call it when the runtime is no
+   * longer used; it never rejects.
    */
   async close(): Promise<void> {
     await this.#executor.close?.();
@@ -528,7 +530,7 @@ export async function createRuntime(options: RuntimeOptions): Promise<Runtime> {
             httpClient: options.httpClient,
           }),
         }));
-  const login = loginAddress(config.credentials, config.api.baseUrl);
+  const login = loginAddresses(config.credentials, config.api.baseUrl);
   // One for the runtime, and so for every caller of the process.
   const callLimiter =
     config.http.maxCallsPerMinute === undefined

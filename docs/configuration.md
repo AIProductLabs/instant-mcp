@@ -168,6 +168,15 @@ store:
 | `credentials.lifetimeSeconds` | no | With `type: login`: how long a token is used, from 60 seconds to 30 days. Default: what `credentials.expiresIn` or the cookie says, or until the API refuses it. |
 | `credentials.expiresIn` | no | With `type: login`: the path of a number of seconds in the JSON answer, such as `session.validity`. |
 | `credentials.refusedStatus` | no | With `type: login`: the statuses that say that a call is not signed in, of `401`, `403`, `419` and `440`. Default: `[401]`. |
+| `credentials.logout.path` | with `logout` | With `type: login`: the path under `api.baseUrl` of the call that ends a session. The logout is sent with the tokens when the server stops and after a token was replaced. Default: no logout. |
+| `credentials.logout.method` | no | `POST`, `GET`, `PUT` or `DELETE`. Default: `POST`. |
+| `credentials.logout.query` | no | Query parameters of the logout. |
+| `credentials.logout.query.<id>` | no | Fixed text. |
+| `credentials.logout.headers` | no | Headers of the logout, by name, beside those of `api.headers`. |
+| `credentials.logout.headers.<id>` | no | Fixed text. Not `Authorization`, nor the header of a token. |
+| `credentials.logout.body.json` | no | A JSON body. It is fixed. Not with `GET`. |
+| `credentials.logout.body.form` | in place of `json` | A form body, by field name. |
+| `credentials.logout.body.form.<id>` | no | Fixed text. |
 | `credentials.tokenUrl`     | with `type: oauth2-client-credentials` or `oauth2-jwt-bearer` | The authorization server's token endpoint: an absolute `https` URL without user info or a fragment. Plain `http` is accepted only with `http.allowPrivateNetwork: true`, and a private, loopback or link-local address is refused without it. The client secret or the signed token is sent there and nowhere else. |
 | `credentials.clientIdEnv`  | with `type: oauth2-client-credentials` | Name of the environment variable holding the client id. Must be set and non-empty when the configuration loads. |
 | `credentials.clientSecretEnv` | with `type: oauth2-client-credentials`, unless `jwt` is given | Name of the environment variable holding the client secret. Must be set and non-empty when the configuration loads. The secret itself never goes in the file. |
@@ -421,9 +430,10 @@ credentials:
   tokens:
     - from: { json: data.token }
       to: { header: X-Session-Token }
+  logout: { path: /api/logout } # optional: ends the session
 ```
 
-For a session cookie, `tokens` is `[{ from: { cookie: SID } }]`: the cookie is sent back under its own name.
+[Call an API that you sign in to with a password](how-to/sign-in-with-a-login-call.md) is the guide, with examples. For a session cookie, `tokens` is `[{ from: { cookie: SID } }]`: the cookie is sent back under its own name.
 
 - **The login.** It is made when a tool is first called, and calls that arrive together share it. It is not a tool. An operation with its method and address is refused at startup, and a call whose path would make it that address, or that the API redirects there, is refused too. Fixed text in `request.query` is part of the address, so an API with one path for everything can be used when a query parameter names the operation. One that tells its calls apart by the body only, such as JSON-RPC, cannot.
 - **`request`.** `"{name}"` as a whole value is a secret from `secrets`; it is encoded for its place, so any character is safe in it. A secret is refused in the path, the address and its query, and a password written in the file is refused. `api.headers` are sent too when the login goes to the origin of `api.baseUrl`. A redirect is not followed.
@@ -433,7 +443,7 @@ For a session cookie, `tokens` is `[{ from: { cookie: SID } }]`: the cookie is s
 - **When the login is refused.** Any other `4xx`, a redirect, or a success without every token counts as refused, and it is **not tried again** until a secret's value changes or the server restarts: repeated logins lock accounts. After `408`, `425` or `429` the next login waits as long as `Retry-After` says, from 1 to 15 minutes. After a `5xx`, no answer, or an answer that is cut off or broken it waits 5 seconds, then twice as long each time, up to 5 minutes. Until then calls fail at once and nothing is sent to the API.
 - **What is never shown.** Every value under `secrets`, every token and the `Authorization` header made from `basic`. Of the login's answer only the status is ever shown.
 - **One account.** Every caller acts as the account that signs in. Give the agent one of its own, with few rights. Over HTTP `validate` warns of it.
-- **No logout yet.** A session is left to end by itself when the server stops. Some APIs allow only a few at a time.
+- **`logout`.** The call is sent with the tokens, as every call is, and with fixed text only. It is sent when the server stops, for 5 seconds at most, and for a token that was replaced, after `http.timeoutMs`: until then a call that is on its way may still carry it. A logout that fails is ignored, and a redirect is not followed. It is not a tool, and an operation with its method and address is refused as the login is. Without `logout` the session is left to end by itself. Some APIs allow only a few at a time. A process that is killed (`SIGKILL`) and the Lambda function log nothing out.
 - **Not with** `api.mcp`, `api.graphql`, `api.soap`, a list of credentials, `serve --api`, `serve --manage` or a configuration from environment variables alone. `init` does not propose it: write the section yourself, then run `validate --check-credentials`.
 
 ### Several credentials together
@@ -1687,7 +1697,7 @@ With `--log-file <path>`, over either transport, each tool-call line is also app
 
 ### Shutdown
 
-On `SIGTERM` or `SIGINT` the server stops accepting connections and lets requests in flight finish. Requests still running after 10 seconds are closed and their upstream requests are cancelled, so nothing keeps the process running. The process then exits 0.
+On `SIGTERM` or `SIGINT` the server stops accepting connections and lets requests in flight finish. Requests still running after 10 seconds are closed and their upstream requests are cancelled, so nothing keeps the process running. With `credentials.logout` the logout is then sent, for up to 5 seconds. The process then exits 0.
 
 ## The operating system's keychain
 
