@@ -17,6 +17,7 @@ import {
   credentialParameters,
   parseConfig,
 } from "../src/config/index.js";
+import { isLogin } from "../src/described/login.js";
 import type { TransportAdapter } from "../src/transport/index.js";
 import { startServer, type TestServer } from "./executor/helpers.js";
 
@@ -247,6 +248,46 @@ describe("the configuration of a login", () => {
     ],
   ])("refuses %s, without repeating a value", (_name, credentials, text) => {
     const found = issues(credentials).join("\n");
+    expect(found).toContain(text);
+    expect(found).not.toContain("hunter2-315");
+  });
+
+  it.each<[string, Json, string]>([
+    [
+      "a secret inside other text",
+      { headers: { "X-Key": "key {user}" } },
+      'credentials.request.headers["X-Key"]: ',
+    ],
+    [
+      "a broken character in the query",
+      { query: { app: "\ud800" } },
+      "credentials.request.query.app: is not valid Unicode text",
+    ],
+    [
+      "a password in a header",
+      { headers: { Pass: "hunter2-315" } },
+      "credentials.request.headers.Pass: must not be",
+    ],
+    [
+      "a header value that is not ASCII",
+      { headers: { "X-Kind": "h\u00e9 hunter2-315" } },
+      'credentials.request.headers["X-Kind"]: must be printable ASCII',
+    ],
+    [
+      "a ':' in the username of basic",
+      { basic: { username: "a:hunter2-315", password: "{password}" } },
+      "credentials.request.basic.username: must not contain ':'",
+    ],
+    [
+      "basic beside an Authorization header",
+      {
+        headers: { Authorization: "{user}" },
+        basic: { username: "{user}", password: "{password}" },
+      },
+      "credentials.request.basic: is not used with an Authorization header",
+    ],
+  ])("refuses %s in the login", (_name, more, text) => {
+    const found = issues(request(more)).join("\n");
     expect(found).toContain(text);
     expect(found).not.toContain("hunter2-315");
   });
@@ -516,6 +557,47 @@ describe("validate with a login", () => {
     );
   });
 
+  it("tells the login by its fixed query, for an API with one path", async () => {
+    const validate = (cmd: string) =>
+      cli([
+        "validate",
+        "--config",
+        config(
+          "https://api.example.com",
+          {
+            ...LOGIN,
+            request: {
+              ...LOGIN.request,
+              path: "/api",
+              query: { cmd: "login" },
+            },
+          },
+          {
+            api: { baseUrl: "https://api.example.com" },
+            operations: {
+              call: {
+                allowWrite: true,
+                description: "One call of the API.",
+                request: {
+                  method: "POST",
+                  path: "/api",
+                  query: { cmd, page: "{page}" },
+                  inputs: { page: { type: "integer" } },
+                },
+              },
+            },
+          },
+        ),
+      ]);
+    const other = await validate("list");
+    expect(other.code, other.err).toBe(0);
+    const login = await validate("login");
+    expect(login.code).toBe(1);
+    expect(login.err).toContain(
+      '"call" is the login that credentials.request makes',
+    );
+  });
+
   it("is not served with --manage", async () => {
     const { code, err } = await cli([
       "serve",
@@ -525,5 +607,33 @@ describe("validate with a login", () => {
     ]);
     expect(code).toBe(1);
     expect(err).toContain("cannot be served with --manage");
+  });
+});
+
+describe("the address of a login", () => {
+  const address = (url: string) => ({
+    method: "POST" as const,
+    url: new URL(url),
+  });
+  const at = (login: string, url: string) =>
+    isLogin(address(login), "POST", new URL(url));
+
+  it("is the same however a server lets it be written", () => {
+    for (const url of [
+      "https://a.example/api/login/",
+      "https://a.example/api//login",
+      "https://a.example/api/%6Cogin?x=1",
+    ])
+      expect(at("https://a.example/api/login", url)).toBe(true);
+    expect(at("https://a.example/a%zz", "https://a.example/a%zz/")).toBe(true);
+  });
+
+  it("is not another path, host, method or fixed query", () => {
+    const login = "https://a.example/login?cmd=in";
+    expect(at(login, "https://a.example/login?cmd=in")).toBe(true);
+    expect(at(login, "https://a.example/login?cmd=out")).toBe(false);
+    expect(at(login, "https://a.example/logins?cmd=in")).toBe(false);
+    expect(at(login, "https://b.example/login?cmd=in")).toBe(false);
+    expect(isLogin(address(login), "GET", new URL(login))).toBe(false);
   });
 });
