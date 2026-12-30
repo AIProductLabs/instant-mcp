@@ -3,6 +3,7 @@
 // specs/316-account-refresh-token). The code that renews it is loaded here
 // and by nothing a configuration without the type runs.
 import type { Account } from "../auth-server/account.js";
+import { commandLine } from "../clients/shared.js";
 import {
   ACCOUNT_CREDENTIALS,
   credentialKeychainPlaces,
@@ -154,6 +155,23 @@ export async function missingSignInWarning(
   } finally {
     await store?.close();
   }
+}
+
+/**
+ * The command that signs the account in, for what `install` and `connect`
+ * print. Undefined when the configuration has nobody to sign in here.
+ */
+export function signInCommand(
+  config: RuntimeConfig,
+  platform: NodeJS.Platform,
+): string | undefined {
+  const ref = config.credentials;
+  if (ref?.type !== ACCOUNT_CREDENTIALS || ref.refreshTokenEnv !== undefined)
+    return undefined;
+  return commandLine(
+    ["npx", "instant-mcp", "auth", "login", "--config", config.source],
+    platform,
+  );
 }
 
 /** `serve` on the store it opened: the account's credential for the runtime. */

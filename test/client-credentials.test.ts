@@ -798,7 +798,7 @@ describe("install, connect and env with two credential variables", () => {
       PETS_CLIENT_SECRET: "",
     });
     expect(io.out).toContain(
-      "reads its credential from PETS_CLIENT_ID and PETS_CLIENT_SECRET, and their values are not copied",
+      "reads PETS_CLIENT_ID and PETS_CLIENT_SECRET, and their values are not copied",
     );
   });
 
@@ -898,7 +898,7 @@ describe("install, connect and env with two credential variables", () => {
       "in place of <value of PETS_CLIENT_ID> and <value of PETS_CLIENT_SECRET>",
     );
     expect(io.out).toContain(
-      'reads its credential from PETS_CLIENT_ID and PETS_CLIENT_SECRET: put the values in "env"',
+      'reads PETS_CLIENT_ID and PETS_CLIENT_SECRET: put the values in "env"',
     );
   });
 

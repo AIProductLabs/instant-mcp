@@ -53,16 +53,33 @@ function define(target: Schema, key: string, value: unknown): void {
   });
 }
 
+/**
+ * The fields of an object that must be given when another of their group is.
+ * Its schema says so only in words, and {@link requiredPaths} names them.
+ */
+const together = new WeakMap<object, readonly string[]>();
+
+function withTogether<T extends object>(
+  schema: T,
+  fields: readonly string[] | undefined,
+): T {
+  if (fields !== undefined && fields.length > 0) together.set(schema, fields);
+  return schema;
+}
+
 /** The same schema, which may also be `null`. */
 function orNull(schema: Schema): Schema {
   if (typeof schema["type"] === "string" && schema["$ref"] === undefined)
-    return {
-      ...schema,
-      type: [schema["type"], "null"],
-      ...(Array.isArray(schema["enum"]) && {
-        enum: [...(schema["enum"] as unknown[]), null],
-      }),
-    };
+    return withTogether(
+      {
+        ...schema,
+        type: [schema["type"], "null"],
+        ...(Array.isArray(schema["enum"]) && {
+          enum: [...(schema["enum"] as unknown[]), null],
+        }),
+      },
+      together.get(schema),
+    );
   // The reference itself, not a copy: its name is written into it last.
   return { anyOf: [schema, { type: "null" }] };
 }
@@ -459,14 +476,18 @@ class Writer {
     if (this.#path.length > MAX_SOAP_INPUT_SCHEMA_DEPTH) throw new TooDeep();
     if (type.derived && type.name !== undefined)
       this.asThemselves.add(type.name);
-    const { properties, required, rules } = this.fields(type, textFixed);
+    const fields = this.fields(type, textFixed);
+    const { properties, required, rules } = fields;
     return this.described(
-      {
-        type: "object",
-        properties,
-        ...(required.length > 0 && { required }),
-        additionalProperties: false,
-      },
+      withTogether(
+        {
+          type: "object",
+          properties,
+          ...(required.length > 0 && { required }),
+          additionalProperties: false,
+        },
+        fields.together,
+      ),
       [this.doc(type.doc), ...rules],
     );
   }
@@ -475,13 +496,16 @@ class Writer {
     const properties: Schema = {};
     const required: string[] = [];
     const rules: string[] = [];
+    const grouped: string[] = [];
     const content = this.offered(type.content, true);
-    const visit = (part: Particle, needed: boolean) => {
+    /** `beside`: other fields of a group that may be left out ask for it. */
+    const visit = (part: Particle, needed: boolean, beside = false) => {
       if (part.kind === "refused") return;
       if (part.kind === "element") {
         if (part.field === undefined) return;
         this.#property(properties, part.field, this.element(part));
         if (needed && part.min > 0) required.push(part.field);
+        else if (beside && part.min > 0) grouped.push(part.field);
         return;
       }
       const items = part.items.filter(hasFields);
@@ -494,11 +518,12 @@ class Writer {
         for (const item of items) visit(item, false);
         return;
       }
-      if (!inside) together(part);
-      for (const item of items) visit(item, inside);
+      if (!inside) comeTogether(part);
+      const asked = items.length > 1 || (beside && part.min > 0);
+      for (const item of items) visit(item, inside, !inside && asked);
     };
     /** Fields that come together, where the group may be left out. */
-    const together = (part: Particle) => {
+    const comeTogether = (part: Particle) => {
       if (part.kind !== "group" || part.order === "choice") return;
       // With one part, what is said of that part is all there is to say.
       if (part.items.filter(hasFields).length < 2) return;
@@ -533,7 +558,7 @@ class Writer {
         if (attribute.required) required.push(attribute.field);
       }
     }
-    return { properties, required, rules };
+    return { properties, required, rules, together: grouped };
   }
 
   attribute(attribute: AttributePart, type: SimpleType): Schema {
@@ -666,6 +691,7 @@ function writeInput(
   let properties: Schema = {};
   let required: string[] = [];
   let lines: (string | undefined)[] = [];
+  let grouped: readonly string[] = [];
   let schema: SoapInputSchema;
   try {
     if (type.kind === "complex") {
@@ -673,7 +699,7 @@ function writeInput(
         type,
         body.fixed !== undefined && type.text !== undefined,
       );
-      ({ properties, required } = fields);
+      ({ properties, required, together: grouped } = fields);
       lines = [writer.doc(type.doc), ...body.rules, ...fields.rules];
       if (type.derived && type.name !== undefined)
         writer.asThemselves.add(type.name);
@@ -697,6 +723,7 @@ function writeInput(
       },
       lines,
     ) as unknown as SoapInputSchema;
+    withTogether(schema, grouped);
   } catch (error) {
     if (error instanceof TooDeep) return { rule: tooDeep };
     if (!(error instanceof TooLarge)) throw error;
@@ -727,6 +754,18 @@ function writeInput(
 
 const tooDeep = `its input schema is nested more than ${MAX_SOAP_INPUT_SCHEMA_DEPTH} levels deep`;
 
+/** What a type or an element says itself, and the types it refers to, in order. */
+interface Shape {
+  readonly text: string;
+  readonly types: readonly TypeModel[];
+}
+
+/**
+ * How often types are told apart by the types they refer to. Those of a real
+ * service need a few rounds; a file made for it could need one for each type.
+ */
+const MAX_ROUNDS = 100;
+
 /**
  * What an element is, as a hash that is equal for two elements that mean the
  * same: names, namespaces, order, occurrence and limits, without the words
@@ -736,33 +775,86 @@ const tooDeep = `its input schema is nested more than ${MAX_SOAP_INPUT_SCHEMA_DE
 export class Shapes {
   readonly #texts = new Map<string, string>();
   readonly #lists = new Map<readonly string[], string>();
+  readonly #patterns = new Map<SimpleType["patterns"], string>();
+  /** Types that mean the same have the same number, whatever their names. */
+  readonly #same: ReadonlyMap<TypeModel, number>;
+
+  /** `bodies`: every element that will be asked for. */
+  constructor(bodies: readonly ElementPart[]) {
+    this.#same = this.#equalTypes(bodies.map((body) => body.type()));
+  }
 
   /** Undefined for an element with too many parts to compare. */
   of(body: ElementPart): string | undefined {
     const hash = createHash("sha256");
-    const numbers = new Map<TypeModel, number>();
+    const numbers = new Map<TypeModel | number, number>();
     const pending: TypeModel[] = [];
     const numberOf = (type: TypeModel): number => {
-      const known = numbers.get(type);
+      const key = this.#same.get(type) ?? type;
+      const known = numbers.get(key);
       if (known !== undefined) return known;
-      numbers.set(type, numbers.size);
+      numbers.set(key, numbers.size);
       pending.push(type);
       return numbers.size - 1;
     };
     let length = 0;
-    const add = (shape: unknown): boolean => {
-      const text = JSON.stringify(shape);
+    const add = ({ text, types }: Shape): boolean => {
       length += text.length;
-      hash.update(text).update("\n");
+      hash.update(text).update(`${types.map(numberOf).join()}\n`);
       return length <= MAX_SHAPE_LENGTH;
     };
-    if (!add(this.#particle(body, numberOf))) return undefined;
+    if (!add(this.#element(body))) return undefined;
     for (let i = 0; i < pending.length; i++) {
       const type = pending[i];
-      if (type !== undefined && !add(this.#type(type, numberOf)))
-        return undefined;
+      if (type !== undefined && !add(this.#type(type))) return undefined;
     }
     return hash.digest("hex");
+  }
+
+  /**
+   * Which types are equal. They start as equal when they say the same, and
+   * are told apart by the types they refer to until nothing changes, so types
+   * that hold one another are compared too. Empty when that would take too
+   * long: then each type is only equal to itself.
+   */
+  #equalTypes(roots: readonly TypeModel[]): Map<TypeModel, number> {
+    const numbered = <K>(keys: ReadonlyMap<TypeModel, K>) => {
+      const numbers = new Map<K, number>();
+      const out = new Map<TypeModel, number>();
+      for (const [type, key] of keys) {
+        const number = numbers.get(key) ?? numbers.size;
+        numbers.set(key, number);
+        out.set(type, number);
+      }
+      return { out, count: numbers.size };
+    };
+    const texts = new Map<TypeModel, string>();
+    const inner = new Map<TypeModel, readonly TypeModel[]>();
+    let length = 0;
+    const found = new Set(roots);
+    for (const type of found) {
+      const { text, types } = this.#type(type);
+      length += text.length;
+      if (length > MAX_SHAPE_LENGTH) return new Map();
+      texts.set(type, text);
+      inner.set(type, types);
+      for (const other of types) found.add(other);
+    }
+    let now = numbered(texts);
+    for (let round = 0; round < MAX_ROUNDS; round++) {
+      const { out } = now;
+      const next = numbered(
+        new Map(
+          [...inner].map(([type, types]) => [
+            type,
+            [type, ...types].map((t) => out.get(t)).join(),
+          ]),
+        ),
+      );
+      if (next.count === now.count) return out;
+      now = next;
+    }
+    return new Map();
   }
 
   /** A text, or the hash of a long one: a file can use one many times. */
@@ -792,13 +884,31 @@ export class Shapes {
     return made;
   }
 
-  #particle(part: Particle, numberOf: (type: TypeModel) => number): unknown {
+  /** The same for patterns, where each step has alternatives in any order. */
+  #steps(patterns: SimpleType["patterns"]): string | null {
+    const known = this.#patterns.get(patterns);
+    if (known !== undefined) return known;
+    const made =
+      this.#list(
+        patterns.map((step) => JSON.stringify([...new Set(step)].sort())),
+      ) ?? "";
+    this.#patterns.set(patterns, made);
+    return made;
+  }
+
+  #element(part: ElementPart): Shape {
+    const types: TypeModel[] = [];
+    return { text: JSON.stringify(this.#particle(part, types)), types };
+  }
+
+  /** `types` gets the type of each element, in the order of the shape. */
+  #particle(part: Particle, types: TypeModel[]): unknown {
     const occurs = [part.min, part.max === Infinity ? -1 : part.max];
     if (part.kind === "group")
       return [
         part.order,
         ...occurs,
-        inOrder(part).map((item) => this.#particle(item, numberOf)),
+        inOrder(part).map((item) => this.#particle(item, types)),
       ];
     if (part.kind === "refused")
       return [
@@ -807,6 +917,7 @@ export class Shapes {
         this.#text(part.reason),
         ...occurs,
       ];
+    types.push(part.type());
     return [
       this.#text(part.name),
       this.#text(part.ns),
@@ -816,7 +927,6 @@ export class Shapes {
       this.#text(part.default),
       this.#list(part.rules),
       this.#list(part.constraints),
-      numberOf(part.type()),
     ];
   }
 
@@ -824,26 +934,30 @@ export class Shapes {
     return [
       type.builtin,
       type.collapse,
+      type.replace === true,
       Object.entries(type.facets)
         .sort(([a], [b]) => (a < b ? -1 : 1))
         .map(([name, limit]: [string, string | number]) => [
           name,
           typeof limit === "string" ? this.#text(limit) : limit,
         ]),
-      this.#list(type.patterns),
+      this.#steps(type.patterns),
       this.#list(type.values),
       type.item === undefined ? null : this.#simple(type.item),
     ];
   }
 
-  #type(type: TypeModel, numberOf: (type: TypeModel) => number): unknown {
+  #type(type: TypeModel): Shape {
+    const types: TypeModel[] = [];
+    return { text: JSON.stringify(this.#typeShape(type, types)), types };
+  }
+
+  #typeShape(type: TypeModel, types: TypeModel[]): unknown {
     if (type.kind === "refused") return ["refused", this.#text(type.reason)];
     if (type.kind === "simple") return this.#simple(type);
     return [
       type.abstract,
-      type.content === undefined
-        ? null
-        : this.#particle(type.content, numberOf),
+      type.content === undefined ? null : this.#particle(type.content, types),
       type.text === undefined ? null : this.#simple(type.text),
       [...type.attributes]
         .sort(byName)
@@ -879,7 +993,7 @@ const sha256 = (text: string) =>
 /**
  * The fields that must be given, by their path from the input; `[]` after a
  * list. A field under one that may be left out counts too: it must be given
- * when that one is.
+ * when that one is. So does one that must be given with others of its group.
  */
 export function requiredPaths(schema: SoapInputSchema): Set<string> {
   const paths = new Set<string>();
@@ -897,7 +1011,10 @@ export function requiredPaths(schema: SoapInputSchema): Set<string> {
       visit(branch, path, open);
     if (node["items"] !== undefined) visit(node["items"], `${path}[]`, open);
     const at = (name: string) => (path === "" ? name : `${path}.${name}`);
-    for (const name of (node["required"] as string[] | undefined) ?? [])
+    for (const name of [
+      ...((node["required"] as string[] | undefined) ?? []),
+      ...(together.get(node) ?? []),
+    ])
       paths.add(at(name));
     for (const [name, member] of Object.entries(
       (node["properties"] as Schema | undefined) ?? {},

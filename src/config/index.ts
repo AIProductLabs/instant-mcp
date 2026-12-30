@@ -39,6 +39,7 @@ export {
   credentialEnvPlaces,
   credentialKeychainPlaces,
   credentialEntries,
+  stdioEnvNames,
   credentialCookies,
   credentialParameters,
   DEFAULT_MAX_DOCUMENT_BYTES,

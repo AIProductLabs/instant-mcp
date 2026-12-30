@@ -613,7 +613,11 @@ describe("the configuration", () => {
 
 describe("a configuration that is run", () => {
   /** A configuration and its snapshot, on disk. */
-  function written(url: string, parts: Partial<WsdlParts> = {}): string {
+  function written(
+    url: string,
+    parts: Partial<WsdlParts> = {},
+    source?: string,
+  ): string {
     const dir = mkdtempSync(join(tmpdir(), "instant-mcp-wss-"));
     dirs.push(dir);
     const snapshot = renderSnapshot(
@@ -629,6 +633,7 @@ describe("a configuration that is run", () => {
           soap: {
             url,
             wsdl: "./s.wsdl.json",
+            ...(source !== undefined && { source: `${source}/svc?wsdl` }),
             sha256: sha256Hex(snapshot),
           },
         },
@@ -689,6 +694,24 @@ describe("a configuration that is run", () => {
       expect(warnings.some((w) => w.code === "soap-header-not-sent")).toBe(
         warned,
       );
+    }
+  });
+
+  it("refresh names a new header as not sent only when it is not", async () => {
+    for (const [ns, named] of [
+      [WSSE, false],
+      ["urn:other", true],
+    ] as const) {
+      const server = await startServer((_request, response) => {
+        response.end(wsdl({ schemas: SCHEMAS, ...header(ns) }));
+      });
+      servers.push(server);
+      const config = written(`${server.origin}/svc`, {}, server.origin);
+      const { out, err } = await cli(["refresh", "--config", config], {
+        env: ENV,
+      });
+      expect(out, err).toContain("the SOAP headers it asks for changed");
+      expect(out.includes("which are not sent")).toBe(named);
     }
   });
 });

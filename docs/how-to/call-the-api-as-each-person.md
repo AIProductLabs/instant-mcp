@@ -15,6 +15,8 @@ see their own repositories and their own calendar, and nobody else's.
 
 With [a shared token](require-a-token.md) and with [OAuth sign-in](sign-in-with-oauth.md) the API
 sees one credential, whoever asked. Use this mode when the API's answer must depend on the person.
+If you are the only one who uses the server, on your own machine, signing in
+[as one account](sign-in-as-one-account.md) is much less to set up.
 
 | | `oauth` | `upstream` (this page) |
 | --- | --- | --- |

@@ -3487,6 +3487,31 @@ export function credentialEnvNames(ref: CredentialsRef): readonly string[] {
   return [...new Set(credentialEnvPlaces(ref).map(({ name }) => name))];
 }
 
+/**
+ * The environment variables a server started over stdio needs: those of its
+ * credentials, and the store's keys, because `serve` opens the store of any
+ * configuration that has one. The first key must be set; `optional` are the
+ * later ones, which may be left unset.
+ */
+export function stdioEnvNames(config: RuntimeConfig): {
+  readonly names: readonly string[];
+  readonly optional: ReadonlySet<string>;
+} {
+  const credentials =
+    config.credentials === undefined
+      ? []
+      : credentialEnvNames(config.credentials);
+  const [first, ...later] = config.store?.keyEnv ?? [];
+  const needed = new Set([
+    ...credentials,
+    ...(first === undefined ? [] : [first]),
+  ]);
+  return {
+    names: [...new Set([...needed, ...later])],
+    optional: new Set(later.filter((name) => !needed.has(name))),
+  };
+}
+
 /** The same variables, each with the field that names it. */
 export function credentialEnvPlaces(
   ref: CredentialsRef,

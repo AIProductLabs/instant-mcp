@@ -19,6 +19,7 @@ import { CatalogError } from "../catalog/index.js";
 import {
   ConfigError,
   credentialEnvNames,
+  stdioEnvNames,
   credentialKeychainPlaces,
   LocalFileConfigProvider,
 } from "../config/index.js";
@@ -44,6 +45,7 @@ import { OpenApiLoadError } from "../openapi/index.js";
 import { createRuntime } from "../runtime/index.js";
 import { exists, replaceFile } from "./fetch.js";
 import { KEYCHAIN_PLATFORMS } from "./init.js";
+import { signInCommand } from "./account.js";
 import type { CliDeps, CliIo } from "./run.js";
 import { readVersion } from "./version.js";
 
@@ -166,28 +168,37 @@ export async function installCommand(
 
   const name = args.name ?? serverNameFromTitle(title);
   // One variable for a bearer or header credential, two for OAuth client
-  // credentials or a username and password, none for a keychain entry.
+  // credentials or a username and password, none for a keychain entry. And
+  // the keys of the store, without which the server does not start.
+  const { names: envNames, optional } = stdioEnvNames(config);
   const credentialEnvs =
     config.credentials === undefined
       ? []
       : credentialEnvNames(config.credentials);
   const credentialEnv =
-    credentialEnvs.length === 0 ? undefined : credentialEnvs.join(" and ");
-  const several = credentialEnvs.length > 1;
+    envNames.length === 0 ? undefined : envNames.join(" and ");
+  const several = envNames.length > 1;
   const keychainEntries = credentialKeychainPlaces(config.credentials).map(
     ({ name }) => name,
   );
   // A username may be in a variable and its password in the keychain: then
   // there is a value to copy.
-  if (keychainEntries.length > 0 && credentialEnvs.length === 0 && args.copyEnv)
+  if (keychainEntries.length > 0 && envNames.length === 0 && args.copyEnv)
     return fail(
       `--copy-env: the configuration reads its credential from the keychain ${keychainEntries.length > 1 ? "entries" : "entry"} ${keychainEntries.join(" and ")}, not from a variable, so there is nothing to copy. Run install without --copy-env`,
     );
+  const signIn = signInCommand(config, where.platform);
+  const signInNote =
+    signIn === undefined
+      ? ""
+      : `Sign in once, if you have not, in a shell with the same variables set: ${signIn}\n`;
   let secrets: Map<string, string> | undefined;
-  if (credentialEnvs.length > 0 && args.copyEnv) {
+  if (envNames.length > 0 && args.copyEnv) {
     secrets = new Map();
-    for (const name of credentialEnvs) {
+    for (const name of envNames) {
       const value = readEnv(where, name);
+      // An old key of the store that is no longer needed.
+      if (value === undefined && optional.has(name)) continue;
       if (value === undefined)
         return fail(
           `--copy-env: environment variable ${name} is not set, so there is no value to copy`,
@@ -201,9 +212,7 @@ export async function installCommand(
       version: readVersion(),
       configPath: config.source,
       forceStdio: config.server.transport !== "stdio",
-      env: Object.fromEntries(
-        credentialEnvs.map((name) => [name, value(name)]),
-      ),
+      env: Object.fromEntries(envNames.map((name) => [name, value(name)])),
       platform: where.platform,
     });
   let written: ServerCommand;
@@ -231,14 +240,16 @@ export async function installCommand(
     const reason = args.dryRun
       ? "--dry-run: nothing was run. The command is:"
       : credentialEnv !== undefined && copied === undefined
-        ? `The configuration reads its credential from ${credentialEnv}. Put the value${several ? "s" : ""} in this command and run it, or run install again with --copy-env:`
+        ? `The server reads ${credentialEnv}. Put the value${several ? "s" : ""} in this command and run it, or run install again with --copy-env:`
         : found === undefined
           ? `The '${client.executable}' command was not found on PATH. Run this where ${client.label} is installed:`
           : !found.direct
             ? `'${found.path}' is a script that cannot be started from here. Run:`
             : undefined;
     if (reason !== undefined || found === undefined) {
-      io.stdout(`${reason ?? ""}\n\n  ${display}\n`);
+      io.stdout(
+        `${reason ?? ""}\n\n  ${display}\n${signInNote === "" ? "" : `\n${signInNote}`}`,
+      );
       return 0;
     }
     const run = deps.exec ?? runCommand;
@@ -264,6 +275,7 @@ export async function installCommand(
           ? ""
           : `The value${several ? "s" : ""} of ${credentialEnv} ${several ? "were" : "was"} copied into ${client.label}'s configuration, which is plain text.\n`) +
         keychainNote(keychainEntries, credentialEnvs) +
+        signInNote +
         `${client.afterChange}\n`,
     );
     return 0;
@@ -289,12 +301,14 @@ export async function installCommand(
       `--dry-run: nothing was written. This entry would be ${hasEntry(doc, client.serversKey, name) ? "replaced" : "added"} ` +
         `under "${client.serversKey}" in ${path}:\n\n${entryText}\n` +
         credentialNote(
+          envNames,
           credentialEnvs,
           copied !== undefined,
           path,
           where.platform,
         ) +
-        keychainNote(keychainEntries, credentialEnvs),
+        keychainNote(keychainEntries, credentialEnvs) +
+        signInNote,
     );
     return 0;
   }
@@ -312,12 +326,14 @@ export async function installCommand(
         ? `${dirname(path)} did not exist and was created. If ${client.label} is not installed here, the file has no effect.\n`
         : "") +
       credentialNote(
+        envNames,
         credentialEnvs,
         copied !== undefined,
         path,
         where.platform,
       ) +
       keychainNote(keychainEntries, credentialEnvs) +
+      signInNote +
       `${client.afterChange}\n`,
   );
   return 0;
@@ -403,6 +419,8 @@ function keychainOffer(platform: NodeJS.Platform): string {
 
 function credentialNote(
   names: readonly string[],
+  /** Those that hold a credential. The others hold a key of the store. */
+  credentials: readonly string[],
   copied: boolean,
   path: string,
   platform: NodeJS.Platform,
@@ -413,16 +431,16 @@ function credentialNote(
     return (
       (copied
         ? `The value of ${name} is copied into ${path}, which is a plain text file.\n`
-        : `The configuration reads its credential from ${name}, and its value is not copied: the entry has "${name}": "". ` +
+        : `The server reads ${name}, and its value is not copied: the entry has "${name}": "". ` +
           `Put the value there, in "env" in ${path}, before you use the server; or run install again with --copy-env --force.\n`) +
-      keychainOffer(platform)
+      (credentials.includes(name) ? keychainOffer(platform) : "")
     );
   // Two values, such as a client id and secret: a keychain entry holds one
   // value, so it is not offered.
   const all = names.join(" and ");
   return copied
     ? `The values of ${all} are copied into ${path}, which is a plain text file.\n`
-    : `The configuration reads its credential from ${all}, and their values are not copied: the entry has ${names.map((n) => `"${n}": ""`).join(" and ")}. ` +
+    : `The server reads ${all}, and their values are not copied: the entry has ${names.map((n) => `"${n}": ""`).join(" and ")}. ` +
         `Put the values there, in "env" in ${path}, before you use the server; or run install again with --copy-env --force.\n`;
 }
 

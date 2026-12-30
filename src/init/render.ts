@@ -6,6 +6,7 @@ import { yamlSchemaComment } from "../config/json-schema.js";
 import type { ApiDescription, NormalizedOperation } from "../openapi/index.js";
 import { sanitizeLine } from "../openapi/sanitize.js";
 import type {
+  AuthorizationCodeProposal,
   ClientCredentialsProposal,
   CredentialProposal,
   NeededTogether,
@@ -62,6 +63,11 @@ export type CredentialPlan =
        * and renewed, in place of a token the operator would fetch by hand.
        */
       readonly clientCredentials?: ClientCredentialsProposal;
+      /**
+       * Set when a person can sign in: the comment then proposes
+       * `oauth2-refresh-token`, with the store it needs.
+       */
+      readonly authorizationCode?: AuthorizationCodeProposal;
       /** The query scheme that was passed over for this one. */
       readonly insteadOfQuery?: SecurityScheme;
       /** An operation this credential alone does not meet. */
@@ -324,6 +330,38 @@ function credentialSection(plan: CredentialPlan): string[] {
       ...(scopes.length === 0
         ? []
         : [`#   scopes: [${scopes.map(yamlString).join(", ")}]`]),
+    ];
+  }
+  if (plan.authorizationCode !== undefined) {
+    const { authorizationUrl, tokenUrl, scopes } = plan.authorizationCode;
+    return [
+      `# The document asks for a credential: ${comment(plan.scheme.name)} (${comment(plan.scheme.kind)}),`,
+      "# which a person signs in to. If every call may act as one account, such as",
+      "# yours on your own machine, Instant MCP can keep that sign-in and renew it:",
+      "#  1. Register a client at the provider, with the redirect address",
+      "#     http://127.0.0.1/oauth/callback, and put its id below.",
+      '#  2. Remove the "# " from the lines from "# credentials:" on. Check both',
+      "#     addresses first: they come from the document. Keep only the scopes you",
+      "#     need, and add the one the provider wants for a refresh token, which is",
+      "#     often offline_access.",
+      '#  3. Set the store\'s key, made with "instant-mcp store key", and run',
+      '#     "instant-mcp auth login" with this file.',
+      "# See docs/how-to/sign-in-as-one-account.md, also for a server that several",
+      "# people use. If you have a long-lived token instead, run init again with",
+      "# --token-env.",
+      "# credentials:",
+      "#   type: oauth2-refresh-token",
+      "#   provider:",
+      `#     name: ${yamlString(new URL(authorizationUrl).hostname.slice(0, 100))}`,
+      `#     authorizationEndpoint: ${yamlString(authorizationUrl)}`,
+      `#     tokenEndpoint: ${yamlString(tokenUrl)}`,
+      "#     clientId: YOUR_CLIENT_ID",
+      ...(scopes.length === 0
+        ? []
+        : [`#     scopes: [${scopes.map(yamlString).join(", ")}]`]),
+      "# store:",
+      "#   path: ./instant-mcp.store",
+      "#   keyEnv: INSTANT_MCP_STORE_KEY",
     ];
   }
   if (proposal.type === "query" || proposal.type === "cookie")

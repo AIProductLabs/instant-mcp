@@ -484,6 +484,9 @@ function schemePlan(
       ...(choice.clientCredentials !== undefined && {
         clientCredentials: choice.clientCredentials,
       }),
+      ...(choice.authorizationCode !== undefined && {
+        authorizationCode: choice.authorizationCode,
+      }),
     };
   return schemes.length > 0
     ? { state: "unsupported", schemes }
@@ -537,6 +540,12 @@ function credentialSummary(plan: CredentialPlan): string[] {
         return [
           `Credentials: written as a comment. The document asks for ${plan.scheme.name} (${plan.scheme.kind}) with the client credentials flow;`,
           "  edit the file to name the variables that hold the client id and secret, after checking tokenUrl,",
+          "  or run again with --token-env <NAME> if you have a token",
+        ];
+      if (plan.authorizationCode !== undefined)
+        return [
+          `Credentials: written as a comment. The document asks for ${plan.scheme.name} (${plan.scheme.kind}), which a person signs in to;`,
+          "  the file says how to sign in as one account with instant-mcp auth login,",
           "  or run again with --token-env <NAME> if you have a token",
         ];
       return [
@@ -1137,6 +1146,9 @@ function credentialFields(plan: CredentialPlan): Record<string, unknown> {
         scheme: plan.scheme.name,
         ...(plan.clientCredentials !== undefined && {
           clientCredentials: plan.clientCredentials,
+        }),
+        ...(plan.authorizationCode !== undefined && {
+          authorizationCode: plan.authorizationCode,
         }),
         ...unmet(plan.unmet),
       };
