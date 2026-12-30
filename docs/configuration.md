@@ -129,7 +129,7 @@ store:
 | `operations.<id>.request.inputs.<id>.items` | no | With `type: array`: the JSON Schema of each entry. |
 | `operations.<id>.request.inputs.<id>.schema` | in place of `type` | A whole JSON Schema, in place of `type` and the limits above. `$ref` is refused. |
 | `credentials` | no | One credential, with the fields below, or a list of 2 to 8 that are all sent with every request. In a list each has `type: bearer`, `header`, `query` or `cookie` and its own `env` or `keychain`. See [Several credentials together](#several-credentials-together). |
-| `credentials.type`         | no       | `bearer` (sends `Authorization: Bearer <value>`), `header` (sends the value in `credentials.header`), `query` (sends the value in the URL, as the query parameter `credentials.parameter`, where it can end up in logs; see [A key in the query](#a-key-in-the-query)), `cookie` (sends the value as the cookie `credentials.cookie`; see [A secret in a cookie](#a-secret-in-a-cookie)), `basic` (sends a username and a password as `Authorization: Basic`; see [Username and password](#username-and-password)), `oauth2-client-credentials` (obtains a short-lived access token from `credentials.tokenUrl` and sends it as a bearer token; see [OAuth client credentials](#oauth-client-credentials)), or `person` (the token of the person who signed in, with `server.auth.type: upstream` only, and with no other field; see [Per-person sign-in](#per-person-sign-in)). |
+| `credentials.type`         | no       | `bearer` (sends `Authorization: Bearer <value>`), `header` (sends the value in `credentials.header`), `query` (sends the value in the URL, as the query parameter `credentials.parameter`, where it can end up in logs; see [A key in the query](#a-key-in-the-query)), `cookie` (sends the value as the cookie `credentials.cookie`; see [A secret in a cookie](#a-secret-in-a-cookie)), `basic` (sends a username and a password as `Authorization: Basic`; see [Username and password](#username-and-password)), `oauth2-client-credentials` (obtains a short-lived access token from `credentials.tokenUrl` and sends it as a bearer token; see [OAuth client credentials](#oauth-client-credentials)), `oauth2-refresh-token` (renews one account's sign-in and sends its access token as a bearer token; see [One account's refresh token](#one-accounts-refresh-token)), or `person` (the token of the person who signed in, with `server.auth.type: upstream` only, and with no other field; see [Per-person sign-in](#per-person-sign-in)). |
 | `credentials.env`          | with `type: bearer`, `header`, `query`, `cookie` or `basic`, unless `keychain` (or, for `basic`, `emptyPassword`) is given | Name of the environment variable holding the secret; for `basic`, the password. The variable must be set and non-empty when the configuration loads. Its value is read again when a request is made and never stored in the loaded configuration. |
 | `credentials.keychain`     | in place of `env` | Name of an entry in the operating system's keychain, as `<service>/<account>`, for example `instant-mcp/github`. `instant-mcp secret set` stores it. For a server on your own machine; see [The operating system's keychain](#the-operating-systems-keychain). Exactly one of `env` and `keychain` is given. Not with `type: oauth2-client-credentials`. |
 | `credentials.parameter`    | with `type: query` | Name of the query parameter the secret is sent in, for example `api_key`: 1 to 128 letters, digits or `_ . ~ $ : @ [ ] -`, without `?` or `=`. |
@@ -143,6 +143,14 @@ store:
 | `credentials.clientSecretEnv` | with `type: oauth2-client-credentials` | Name of the environment variable holding the client secret. Must be set and non-empty when the configuration loads. The secret itself never goes in the file. |
 | `credentials.scopes`       | no       | With `type: oauth2-client-credentials`: list of scopes to ask for, at most 64. Default: none, and the authorization server decides. |
 | `credentials.audience`     | no       | With `type: oauth2-client-credentials`: sent as the `audience` parameter of the token request, for an authorization server that needs one. |
+| `credentials.refreshTokenEnv` | with `type: oauth2-refresh-token` | Name of the environment variable holding the first refresh token. Must be set and non-empty when the configuration loads. Once it was used, the tokens in the store are used in its place; a different value replaces them. |
+| `credentials.provider.name` | with `type: oauth2-refresh-token` | What messages call the provider, for example `GitHub`. The rules of `server.auth.provider.name`. |
+| `credentials.provider.issuer` | in place of `tokenEndpoint` | With `type: oauth2-refresh-token`, for an OpenID provider: its issuer identifier, an `https` URL. The token endpoint is read from its discovery document. |
+| `credentials.provider.tokenEndpoint` | in place of `issuer` | With `type: oauth2-refresh-token`, for a provider without a discovery document: the `https` URL where a refresh token is exchanged. The refresh token and the client secret are sent there. No user info or fragment. |
+| `credentials.provider.revocationEndpoint` | no | With `type: oauth2-refresh-token`: the provider's RFC 7009 revocation endpoint, an `https` URL, when it has one. |
+| `credentials.provider.clientId` | with `type: oauth2-refresh-token` | The id of the client you registered at the provider, the one the refresh token was issued to. It is not a secret. |
+| `credentials.provider.clientSecretEnv` | no | With `type: oauth2-refresh-token`: name of the environment variable holding that client's secret. Leave it out for a client that was registered without a secret. When named, it must be set and non-empty when the configuration loads. |
+| `credentials.provider.clientAuthentication` | no | With `type: oauth2-refresh-token` and `clientSecretEnv`: how the secret is sent to the token endpoint, `basic` (HTTP Basic) or `body` (in the form). Default: as the issuer's discovery document says, and `body` with `tokenEndpoint`. |
 | `credentials.header`       | with `type: header` | Header name, for example `X-API-Key`. Headers the HTTP client manages (`Host`, `Content-Length`, `Connection`, `Cookie`, and similar) are rejected.                                                       |
 | `http.timeoutMs`           | no       | Integer from 1 to 300000. Default 30000.                                                                                                                                                                                    |
 | `http.maxResponseBytes`    | no       | Integer from 1 to 104857600 (100 MiB). Default 5242880 (5 MiB).                                                                                                                                                             |
@@ -171,6 +179,7 @@ store:
 | `server.auth.provider.revocationEndpoint` | no | The provider's RFC 7009 revocation endpoint, an `https` URL, when it has one. `instant-mcp auth remove` revokes the removed person's tokens there. |
 | `server.auth.provider.clientId` | with `type: upstream` | The id of the client you registered at the provider for this server: visible characters without spaces. It is not a secret. |
 | `server.auth.provider.clientSecretEnv` | with `type: upstream` | Name of the environment variable holding that client's secret. Read when `serve` starts; `validate` does not read it. The secret itself never goes in the file. |
+| `server.auth.provider.clientAuthentication` | no | How that secret is sent to the token endpoint: `basic` (HTTP Basic) or `body` (in the form). Default: as the issuer's discovery document says, and `body` when the endpoints are written out. |
 | `server.auth.provider.scopes` | no | List of scopes asked of the provider, the same for everyone, at most 64 and none twice. Default: none. |
 | `server.auth.provider.authorizationParams` | no | Map of further parameters added to the authorization request, at most 16, for a provider that needs them (Google: `access_type: offline`). Default: none. |
 | `server.auth.provider.authorizationParams.<id>` | no | `<id>` is here the parameter's name: letters, digits, `_`, `.` or `-`. The value is a string. The parameters Instant MCP sets itself are rejected: `client_id`, `client_secret`, `redirect_uri`, `response_type`, `response_mode`, `scope`, `state`, `nonce`, `code_challenge`, `code_challenge_method`, `request` and `request_uri`. |
@@ -292,7 +301,7 @@ credentials:
     env: EXAMPLE_APP_KEY
 ```
 
-- **What can be in it.** 2 to 8 entries of type `bearer`, `header`, `query` or `cookie`, in any combination, also two query parameters or two cookies. Each has the fields and the rules it has alone, and its own `env` or `keychain`. `basic`, `oauth2-client-credentials` and `person` are used alone.
+- **What can be in it.** 2 to 8 entries of type `bearer`, `header`, `query` or `cookie`, in any combination, also two query parameters or two cookies. Each has the fields and the rules it has alone, and its own `env` or `keychain`. `basic`, `oauth2-client-credentials`, `oauth2-refresh-token` and `person` are used alone.
 - **What is sent.** All of them, with every request to `api.baseUrl`. When one has no value, nothing is sent and the error names it.
 - **What is refused at startup.** Two in the same place: the same header in any case, `bearer` beside a header named `Authorization`, or query parameters or cookies a server could read as the same name. Also a variable that is not set or a keychain entry that does not exist, named by its place in the list (`credentials[1].env`).
 - **What is never shown.** Each secret is redacted from results, errors and the log, and none goes to another origin after a redirect. [A key in the query](#a-key-in-the-query) can still end up in the logs of the API, and `validate` warns of each.
@@ -325,9 +334,36 @@ credentials:
 
 [Call an API that issues short-lived tokens](how-to/use-oauth-client-credentials.md) is the guide. This is separate from [`server.auth`](#oauth), which decides who may call Instant MCP.
 
+### One account's refresh token
+
+For an API that a person signs in to with OAuth, when every call may act as one account, such as your own on your own machine. You obtain a refresh token once, elsewhere, and Instant MCP renews the short-lived access tokens from it:
+
+```yaml
+credentials:
+  type: oauth2-refresh-token
+  provider:
+    name: Example
+    tokenEndpoint: https://auth.example.com/oauth/token # or issuer
+    clientId: my-client-id
+    clientSecretEnv: EXAMPLE_CLIENT_SECRET # leave out for a client without a secret
+  refreshTokenEnv: EXAMPLE_REFRESH_TOKEN
+store:
+  path: ./instant-mcp.store
+  keyEnv: INSTANT_MCP_STORE_KEY # npx instant-mcp store key
+```
+
+- **Everyone is one account.** Whoever calls the server acts as the account that signed in. With `server.transport: http`, `validate` and `serve` warn of it. For each person's own access use [per-person sign-in](#per-person-sign-in).
+- **Why a store is required.** Many providers replace the refresh token at each renewal, and the old one stops working. The new one is kept in the [encrypted store](#the-encrypted-store), so a restart goes on from it. The value in the variable is then no longer used.
+- **When it is renewed.** On the first call that needs a token, and shortly before an access token expires. Several servers on one computer can use the same store, for example one per MCP client: one of them renews, and the others use the result.
+- **After a `401` from the API.** The token is renewed once. A read is sent once more with it; a write is never sent twice.
+- **When the sign-in ends.** The provider can end it: it was revoked, or not used for too long. Calls then fail with `the sign-in at Example has ended`. Put a new refresh token in the variable and restart the server. The server starts without a usable sign-in too, and says so on stderr.
+- **Addresses.** The provider's URLs must be `https` and public, unless `http.allowPrivateNetwork: true` is set.
+- **What is never shown.** The refresh token, the access token and the client secret are not logged, and are replaced with `[REDACTED]` in a tool result.
+- **Where it does not work.** `serve --manage`, `serve` from the environment, `instant-mcp env`, the library and AWS Lambda refuse it: they have no store on disk to keep the renewed token in, or no way to state the provider.
+
 ### `validate --check-credentials`
 
-`validate` makes no network request by default. With `--check-credentials` and credentials of type `oauth2-client-credentials`, it asks the token endpoint for a token, as the first tool call would, prints `Credentials: the token endpoint <url> gave an access token`, and exits 1 with the reason when none is given. The token is dropped and never printed, and the API itself is not called. For `bearer`, `header`, `query` and `basic` there is nothing to ask: the line says that the values are there.
+`validate` makes no network request by default. With `--check-credentials` and credentials of type `oauth2-client-credentials`, it asks the token endpoint for a token, as the first tool call would, prints `Credentials: the token endpoint <url> gave an access token`, and exits 1 with the reason when none is given. The token is dropped and never printed, and the API itself is not called. With `oauth2-refresh-token` it renews the sign-in once and keeps the new tokens in the store, because dropping them could end the sign-in; it needs the store's key, and may run beside a server. For `bearer`, `header`, `query` and `basic` there is nothing to ask: the line says that the values are there.
 
 
 ### Editor support
@@ -1416,7 +1452,7 @@ No log line or message contains a key or a record's value. A value read from the
 | `store rotate --config <path>` | Encrypts with the first key of `store.keyEnv` every record another key encrypted, after which the other variables can be removed. It changes every record or none. |
 | `store delete --config <path> --owner <subject>` | Deletes every record of one owner, given exactly: the text `list` prints between the quotes, with the character itself wherever `list` shows an escape. `--owner ""` is the server's own records. It needs no key. |
 
-`rotate` and `delete` change the file, so they are refused while a server has the store open. With `server.auth.type: upstream` they run beside the server instead, as `instant-mcp auth` does. `rotate` reads every record first, also those the first key already encrypted, and changes nothing when one does not decrypt. To replace a key: put the new variable first in `store.keyEnv` and keep the old one after it, restart, run `store rotate`, then remove the old one.
+`rotate` and `delete` change the file, so they are refused while a server has the store open. With `server.auth.type: upstream` or `credentials.type: oauth2-refresh-token` they run beside the server instead, as `instant-mcp auth` does. `rotate` reads every record first, also those the first key already encrypted, and changes nothing when one does not decrypt. To replace a key: put the new variable first in `store.keyEnv` and keep the old one after it, restart, run `store rotate`, then remove the old one.
 
 ## Usage report
 
@@ -1539,7 +1575,7 @@ An AWS Lambda function (the package's `instant-mcp/lambda` entry, see [Deploy to
 
 Prints, as `NAME=value` lines on stdout, the variables that make `serve` from the environment expose what a read-only configuration exposes. `INSTANT_MCP_API` is `api.source.url`, or the path of the local document when the file records no URL; `INSTANT_MCP_API_SHA256` is the hash of the local document; `INSTANT_MCP_BASE_URL` is `api.baseUrl`. No secret is read or printed: stderr names the variables to set them in.
 
-A configuration that says something no variable can say is refused with exit status 1, and nothing is printed: operations with a `request`, an operation with `allowWrite: true`, an `access`, a `response` section or a `name` other than the one made from its operationId, `api.headers`, `http.maxCallsPerMinute`, `server.cors`, more than one `server.auth` token, OAuth `requiredScopes`, `writeScopes`, `impliedScopes`, `tokens` or `allow`, a `resource` that differs from the audience, or `allowPrivateNetwork`, a credential of type `oauth2-client-credentials`, and a credential sent another way than the OpenAPI document declares for the selected operations. A write operation listed without `allowWrite` is not exposed by the file and is left out.
+A configuration that says something no variable can say is refused with exit status 1, and nothing is printed: operations with a `request`, an operation with `allowWrite: true`, an `access`, a `response` section or a `name` other than the one made from its operationId, `api.headers`, `http.maxCallsPerMinute`, `server.cors`, more than one `server.auth` token, OAuth `requiredScopes`, `writeScopes`, `impliedScopes`, `tokens` or `allow`, a `resource` that differs from the audience, or `allowPrivateNetwork`, a credential of type `oauth2-client-credentials` or `oauth2-refresh-token`, and a credential sent another way than the OpenAPI document declares for the selected operations. A write operation listed without `allowWrite` is not exposed by the file and is left out.
 
 ### `instant-mcp fetch <url>`
 

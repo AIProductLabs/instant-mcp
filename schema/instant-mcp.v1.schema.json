@@ -1028,6 +1028,79 @@
               "properties": {
                 "type": {
                   "type": "string",
+                  "const": "oauth2-refresh-token",
+                  "description": "Renews the access token of one account with an OAuth refresh token, and sends it as \"Authorization: Bearer <token>\". Every call acts as that account, whoever the caller is. Needs store, where the tokens are kept, encrypted."
+                },
+                "provider": {
+                  "type": "object",
+                  "properties": {
+                    "name": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 100,
+                      "description": "What messages call the provider, for example GitHub."
+                    },
+                    "issuer": {
+                      "description": "For an OpenID provider: its issuer identifier, an https URL, exactly as its ID tokens carry it in iss. The endpoints and keys are read from its discovery document. Give issuer or tokenEndpoint, not both.",
+                      "type": "string",
+                      "maxLength": 2048
+                    },
+                    "tokenEndpoint": {
+                      "description": "For a provider without a discovery document: the https URL where a refresh token is exchanged. The refresh token and the client secret are sent there. In place of issuer.",
+                      "type": "string",
+                      "maxLength": 2048
+                    },
+                    "revocationEndpoint": {
+                      "description": "The provider's RFC 7009 revocation endpoint, an https URL, when it has one. Tokens that are no longer wanted are revoked there.",
+                      "type": "string",
+                      "maxLength": 2048
+                    },
+                    "clientId": {
+                      "type": "string",
+                      "maxLength": 2048,
+                      "pattern": "^[\\x21-\\x7e]+$",
+                      "description": "The id of the client you registered at the provider for this server. It is not a secret."
+                    },
+                    "clientSecretEnv": {
+                      "description": "Name of the environment variable that holds that client's secret. The secret itself never goes in this file. Leave it out for a client that was registered without a secret.",
+                      "type": "string",
+                      "pattern": "^[A-Za-z_][A-Za-z0-9_]*$"
+                    },
+                    "clientAuthentication": {
+                      "description": "How the client secret is sent to the token endpoint: 'basic' in the Authorization header (HTTP Basic), 'body' in the form. Default: as the issuer's discovery document says, and 'body' when the endpoints are written out.",
+                      "type": "string",
+                      "enum": [
+                        "basic",
+                        "body"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "name",
+                    "clientId"
+                  ],
+                  "additionalProperties": false,
+                  "title": "credentials.provider",
+                  "description": "The API's authorization server, and the client you registered there."
+                },
+                "refreshTokenEnv": {
+                  "type": "string",
+                  "pattern": "^[A-Za-z_][A-Za-z0-9_]*$",
+                  "description": "Name of the environment variable that holds the first refresh token. The token itself never goes in this file. Once it was used, the tokens in the store are used in its place; a different value replaces them."
+                }
+              },
+              "required": [
+                "type",
+                "provider",
+                "refreshTokenEnv"
+              ],
+              "additionalProperties": false
+            },
+            {
+              "type": "object",
+              "properties": {
+                "type": {
+                  "type": "string",
                   "const": "person",
                   "description": "Sends the upstream token of the person who signed in, as \"Authorization: Bearer <token>\". Only with server.auth.type: upstream, which obtains that token and keeps it in the store. It names no variable: there is no shared secret."
                 }
@@ -1582,6 +1655,14 @@
                       "type": "string",
                       "pattern": "^[A-Za-z_][A-Za-z0-9_]*$",
                       "description": "Name of the environment variable that holds that client's secret. The secret itself never goes in this file."
+                    },
+                    "clientAuthentication": {
+                      "description": "How the client secret is sent to the token endpoint: 'basic' in the Authorization header (HTTP Basic), 'body' in the form. Default: as the issuer's discovery document says, and 'body' when the endpoints are written out.",
+                      "type": "string",
+                      "enum": [
+                        "basic",
+                        "body"
+                      ]
                     },
                     "scopes": {
                       "default": [],

@@ -45,6 +45,8 @@ export function unavailableMessage(reason: CredentialUnavailable): string {
       return `the upstream credential cannot be sent (the value of the keychain entry ${reason.keychain} has a character ${reason.place === "cookie" ? "a cookie cannot carry" : "HTTP Basic does not allow there"})`;
     case "not-obtained":
       return "the upstream credential could not be obtained";
+    case "sign-in-ended":
+      return `the sign-in at ${reason.provider} has ended. Put a new refresh token in the environment variable ${reason.env} and restart the server`;
     case "token-endpoint": {
       const { problem } = reason;
       const why =

@@ -10,7 +10,6 @@ import type { GraphQLSchema } from "graphql";
 import { toolNameFor } from "../catalog/index.js";
 import {
   configSchemaUrl,
-  credentialKeychainPlaces,
   DEFAULT_MAX_DOCUMENT_BYTES,
   DEFAULT_MAX_RESPONSE_BYTES,
   DEFAULT_TIMEOUT_MS,
@@ -22,7 +21,6 @@ import {
   type RuntimeConfig,
 } from "../config/index.js";
 import { commandLine } from "../clients/shared.js";
-import { credentialProviderFor } from "../executor/index.js";
 import {
   compareOperations,
   countSchemaChanges,
@@ -42,12 +40,13 @@ import {
 } from "../graphql/snapshot.js";
 import { graphqlOperation } from "../graphql/source.js";
 import { renderGraphqlConfig, renderGraphqlDocument } from "../init/index.js";
-import { systemKeychain } from "../keychain/index.js";
 import {
   OpenApiLoadError,
   readBoundedBytes,
   sha256Hex,
 } from "../openapi/index.js";
+import { StoreError } from "../store/index.js";
+import { withCredential } from "./account.js";
 import { exists, replaceFile, stageFile } from "./fetch.js";
 import {
   CONFIG_FILE_NAME,
@@ -179,24 +178,33 @@ async function obtain(
   credentials: CredentialsRef | undefined,
   maxBytes: number,
   deps: CliDeps,
+  /** The configuration `credentials` is from, and where a warning goes. */
+  from?: { readonly config: RuntimeConfig; readonly io: CliIo },
 ): Promise<FetchedSchema> {
-  return fetchSchema({
-    url,
-    ...(schemaUrl !== undefined && { schemaUrl }),
-    http,
-    maxBytes,
-    ...(credentials !== undefined &&
-      schemaUrl === undefined && {
-        credentialProvider: credentialProviderFor(
-          credentials,
-          deps.env ?? process.env,
-          credentialKeychainPlaces(credentials).length === 0
-            ? undefined
-            : (deps.keychain ?? systemKeychain()),
-          { http },
-        ),
-      }),
-  });
+  try {
+    return await withCredential(
+      schemaUrl === undefined ? credentials : undefined,
+      from?.config,
+      http,
+      (line) => from?.io.stderr(`instant-mcp refresh: ${line}\n`),
+      deps,
+      (credentialProvider) =>
+        fetchSchema({
+          url,
+          ...(schemaUrl !== undefined && { schemaUrl }),
+          http,
+          maxBytes,
+          ...(credentialProvider !== undefined && { credentialProvider }),
+        }),
+    );
+  } catch (error) {
+    if (!(error instanceof StoreError)) throw error;
+    return {
+      ok: false,
+      code: "credential-unavailable",
+      message: error.message,
+    };
+  }
 }
 
 /** The file names `init --graphql` writes, from the endpoint's host. */
@@ -598,7 +606,6 @@ export async function refreshGraphqlCommand(
   io: CliIo,
   deps: CliDeps,
 ): Promise<number> {
-  void io;
   const fail = (code: string, message: string) => output.fail(code, message);
   const { graphql } = config.api;
   const path = graphql.schema;
@@ -614,6 +621,7 @@ export async function refreshGraphqlCommand(
     config.credentials,
     args.maxDocumentBytes ?? limit,
     deps,
+    { config, io },
   );
   if (!fetched.ok) return fail(fetched.code, fetched.message);
   const next = fetched.schema;

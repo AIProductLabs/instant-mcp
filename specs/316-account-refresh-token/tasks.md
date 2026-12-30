@@ -22,10 +22,15 @@ Each phase after the first is one pull request. Phases 2 to 5 start after the sp
 
 ## Phase 3: The type, with a given token
 
-- [ ] T009 The schema, the loader's rules, the JSON Schema, `docs/configuration.md`
-- [ ] T010 `serve` and `validate`, with the `shared-account` warning and `--check-credentials`
-- [ ] T011 The message for a sign-in that ended, and `docs/how-to/fix-common-errors.md`
-- [ ] T012 The refusals in "Where it does not work"
+- [x] T009 The schema, the loader's rules, the JSON Schema, `docs/configuration.md`
+- [x] T010 `serve` and `validate`, with the `shared-account` warning and `--check-credentials`
+- [x] T011 The message for a sign-in that ended, and `docs/how-to/fix-common-errors.md`
+- [x] T012 The refusals in "Where it does not work"
+
+`refreshTokenEnv` is required until `auth login` exists, and `provider` takes
+only the fields a renewal uses. T014 makes the first optional and adds
+`authorizationEndpoint`, `scopes`, `authorizationParams`, `identity` and
+`redirectUri`.
 
 ## Phase 4: Signing in
 

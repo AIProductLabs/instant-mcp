@@ -3,6 +3,7 @@ import { resolve } from "node:path";
 import { parseArgs } from "node:util";
 import { CatalogError } from "../catalog/index.js";
 import {
+  ACCOUNT_CREDENTIALS,
   BASIC_CREDENTIALS,
   ConfigError,
   credentialKeychainPlaces,
@@ -14,6 +15,7 @@ import {
   TOGETHER_CREDENTIALS,
   UPSTREAM_AUTH,
   SERVER_TRANSPORTS,
+  sharesStore,
   isEnvVarName,
   type ConfigIssue,
   type RuntimeConfig,
@@ -38,7 +40,7 @@ import {
   systemKeychain,
   type Keychain,
 } from "../keychain/index.js";
-import { runtimeState } from "../lib/runtime.js";
+import { createServedRuntime, runtimeState } from "../lib/runtime.js";
 import type { FileSecretStore } from "../store/index.js";
 import { DEFAULT_MAX_OPERATIONS, OpenApiLoadError } from "../openapi/index.js";
 import type { Runtime } from "../runtime/index.js";
@@ -85,6 +87,7 @@ import {
   publicUrl,
   reachableUrl,
 } from "./connect.js";
+import { checkAccount, serveAccount, sharedAccountWarning } from "./account.js";
 import { exists, fetchCommand, refreshCommand } from "./fetch.js";
 import {
   DEFAULT_IMPORT_FILE,
@@ -414,10 +417,12 @@ Options:
                                   ${MAX_DOCUMENT_BYTES_LIMIT})
       --check-credentials         For credentials of type
                                   oauth2-client-credentials: ask the token
-                                  endpoint for a token, and exit non-zero if
-                                  none is given. This is the one network
-                                  request validate makes; the API itself is
-                                  not called, and the token is not printed
+                                  endpoint for a token. For type
+                                  oauth2-refresh-token: renew the sign-in and
+                                  store the result. Exit non-zero if no token
+                                  is given. Nothing else validate does uses
+                                  the network; the API itself is not called,
+                                  and no token is printed
   -h, --help                      Show help
 `;
 
@@ -2120,8 +2125,7 @@ async function runCommand(
       kept,
       io,
       deps,
-      // The `auth` commands run beside a server of per-person sign-in.
-      settings.auth?.type === UPSTREAM_AUTH,
+      sharesStore(loaded.config),
     );
     if (opened === undefined) return 1;
     try {
@@ -2135,7 +2139,31 @@ async function runCommand(
   // not the MCP server answers, and a call compares again when it must.
   // What the comparison finds is a warning on stderr. When the server
   // stops, the session the MCP server assigned is ended.
-  const running = async (start: () => Promise<number>): Promise<number> => {
+  const running = async (
+    store: FileSecretStore | undefined,
+    start: () => Promise<number>,
+  ): Promise<number> => {
+    const { credentials } = loaded.config;
+    if (credentials?.type !== ACCOUNT_CREDENTIALS) return answering(start);
+    // The loader requires a store with the type.
+    if (store === undefined) return 1;
+    const notify = (line: string) => io.stderr(`instant-mcp serve: ${line}\n`);
+    return serveAccount(
+      credentials,
+      loaded.config,
+      store,
+      env,
+      notify,
+      (account) => {
+        const state = runtimeState(loaded.runtime);
+        state.storedCredential = account.credentials;
+        // The logger redacts them from here on.
+        state.secrets.push(...account.secrets());
+        return answering(start);
+      },
+    );
+  };
+  const answering = async (start: () => Promise<number>): Promise<number> => {
     void loaded.runtime.checkUpstream().catch(() => undefined);
     try {
       return await start();
@@ -2157,7 +2185,7 @@ async function runCommand(
         return usage(`--${name} is only used with --transport http`);
     }
     if (!openLogFile()) return 1;
-    return withStore(() => running(() => serve(loaded, io, deps)));
+    return withStore((store) => running(store, () => serve(loaded, io, deps)));
   }
   // Read before anything listens. Over stdio there is no caller to
   // authenticate, so server.auth is not read there.
@@ -2208,8 +2236,14 @@ async function runCommand(
     port: port ?? settings.port,
   };
   return withStore(async (store) => {
-    if (signIn === undefined)
-      return running(() => serveHttp(loaded, listen, auth, io, deps, fromEnv));
+    if (signIn === undefined) {
+      const shared = sharedAccountWarning(loaded.config, loaded.runtime);
+      if (shared !== undefined)
+        io.stderr(`instant-mcp serve: warning: ${shared}\n`);
+      return running(store, () =>
+        serveHttp(loaded, listen, auth, io, deps, fromEnv),
+      );
+    }
     // The loader requires a store with the mode.
     if (store === undefined) return 1;
     const started = await startSignIn(
@@ -2282,7 +2316,7 @@ async function startSignIn(
     return undefined;
   }
   const state = runtimeState(runtime);
-  state.personCredential = server.credentials;
+  state.storedCredential = server.credentials;
   // The logger redacts the client secret and the shared tokens from here on.
   state.secrets.push(...server.secrets(), ...sharedTokens);
   const { allow, provider } = auth;
@@ -2381,6 +2415,13 @@ async function load(
       io.stderr(`instant-mcp ${command}: ${message}\n`);
       return { failed: [{ code: "described-calls-not-managed", message }] };
     }
+    // Nor one account's sign-in: a builder must not decide whose account
+    // every call acts as, and what it proposes has no store.
+    if (manage && config.credentials?.type === ACCOUNT_CREDENTIALS) {
+      const message = `a configuration with credentials.type: ${ACCOUNT_CREDENTIALS} cannot be served with --manage. Run it with serve --config`;
+      io.stderr(`instant-mcp ${command}: ${message}\n`);
+      return { failed: [{ code: "one-account-not-managed", message }] };
+    }
     // A keychain entry is looked for now, as a credential's variable is
     // when the file is read: a server that cannot call the API does not
     // start. Nothing touches a keychain unless the configuration names one.
@@ -2397,7 +2438,12 @@ async function load(
     }
     // Credentials resolve from the same environment the configuration was
     // checked against, so an injected env is never mixed with process.env.
-    const runtime = await createRuntime(config, {
+    // The library refuses the one type that needs the store `serve` opens.
+    const build =
+      config.credentials?.type === ACCOUNT_CREDENTIALS
+        ? createServedRuntime
+        : createRuntime;
+    const runtime = await build(config, {
       env: deps.env ?? process.env,
       ...(keychain !== undefined && { keychain }),
       logger,
@@ -2444,12 +2490,14 @@ async function load(
 
 /**
  * What `validate --check-credentials` found, as one line and as fields.
- * Only an `oauth2-client-credentials` section has something to ask: a token
- * is requested as a tool call would request it, and dropped.
+ * Two types have something to ask. With `oauth2-client-credentials` a token
+ * is requested as a tool call would request it, and dropped. With
+ * `oauth2-refresh-token` the sign-in is renewed, and the result stored.
  */
 async function checkCredentials(
   config: RuntimeConfig,
   env: Readonly<Record<string, string | undefined>>,
+  notify: (line: string) => void,
 ): Promise<
   | { readonly line: string; readonly fields: Record<string, unknown> }
   | { readonly failed: string }
@@ -2465,6 +2513,14 @@ async function checkCredentials(
       line: "Credentials: each person's own token, obtained when they sign in. There is nothing to check before someone does",
       fields: { type: ref.type, checked: false },
     };
+  if (ref.type === ACCOUNT_CREDENTIALS) {
+    const failed = await checkAccount(ref, config, env, notify);
+    if (failed !== undefined) return { failed };
+    return {
+      line: `Credentials: the sign-in at ${ref.provider.name} was renewed, and the new tokens are in the store`,
+      fields: { type: ref.type, checked: true, provider: ref.provider.name },
+    };
+  }
   if (ref.type === BASIC_CREDENTIALS)
     return {
       line: "Credentials: the username and the password are there. They are sent as they are, so there is nothing more to check without calling the API",
@@ -2528,7 +2584,9 @@ async function validate(
   out.warnLoad(runtime.description);
   let credentialLine: string | undefined;
   if (credentials.check) {
-    const checked = await checkCredentials(config, credentials.env);
+    const checked = await checkCredentials(config, credentials.env, (line) =>
+      io.stderr(`instant-mcp validate: ${line}\n`),
+    );
     if ("failed" in checked)
       return out.fail("credential-unavailable", checked.failed);
     out.set({ credentials: checked.fields });
@@ -2561,6 +2619,14 @@ async function validate(
   if (inUrl !== undefined) {
     out.warn({ code: "credential-in-url", message: inUrl });
     io.stderr(`instant-mcp validate: warning: ${inUrl}\n`);
+  }
+  const shared =
+    config.server.transport === "http"
+      ? sharedAccountWarning(config, runtime)
+      : undefined;
+  if (shared !== undefined) {
+    out.warn({ code: "shared-account", message: shared });
+    io.stderr(`instant-mcp validate: warning: ${shared}\n`);
   }
   for (const line of missingHeaderWarnings(config, runtime.catalog)) {
     out.warn({ code: "header-not-configured", message: line });

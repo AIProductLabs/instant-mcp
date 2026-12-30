@@ -540,6 +540,14 @@ describe("the provider", () => {
     ).toEqual([
       "server.auth.provider.clientSecretEnv: must be a valid environment variable name (letters, digits, _)",
     ]);
+    expect(
+      problems(providing({ ...github(), clientAuthentication: "basic" })),
+    ).toEqual([]);
+    expect(
+      problems(providing({ ...github(), clientAuthentication: "jwt" })),
+    ).toEqual([
+      "server.auth.provider.clientAuthentication: must be 'basic' or 'body'",
+    ]);
   });
 });
 

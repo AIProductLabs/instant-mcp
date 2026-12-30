@@ -5,6 +5,7 @@ import type { z } from "zod";
 import { ConfigError, type ConfigIssue } from "./errors.js";
 import { describeOperation } from "../described/describe.js";
 import {
+  ACCOUNT_CREDENTIALS,
   configDocumentSchema,
   credentialEntries,
   credentialEnvPlaces,
@@ -183,6 +184,8 @@ export function parseConfig(
       },
     ]);
   }
+  const account = accountIssues(parsed);
+  if (account.length > 0) throw new ConfigError(source, account);
   for (const { path, ref } of credentialEntries(credentials)) {
     if (ref.type !== "header") continue;
     const used = ref.header.toLowerCase();
@@ -371,6 +374,35 @@ function personSignInIssues(
     issues.push({
       path: "store",
       message: `is required with server.auth.type: ${UPSTREAM_AUTH}: each person's tokens are kept there, encrypted`,
+    });
+  return issues;
+}
+
+/** What `credentials.type: oauth2-refresh-token` needs of the other sections. */
+function accountIssues(
+  parsed: z.output<typeof configDocumentSchema>,
+): ConfigIssue[] {
+  const { credentials } = parsed;
+  if (credentials?.type !== ACCOUNT_CREDENTIALS) return [];
+  const issues: ConfigIssue[] = [];
+  if (!parsed.http.allowPrivateNetwork)
+    for (const key of [
+      "issuer",
+      "tokenEndpoint",
+      "revocationEndpoint",
+    ] as const) {
+      const url = credentials.provider[key];
+      if (url !== undefined && new URL(url).protocol !== "https:")
+        issues.push({
+          path: `credentials.provider.${key}`,
+          message:
+            "must use https; plain http is accepted only with http.allowPrivateNetwork: true",
+        });
+    }
+  if (parsed.store === undefined)
+    issues.push({
+      path: "store",
+      message: `is required with credentials.type: ${ACCOUNT_CREDENTIALS}: a provider may replace the refresh token at each renewal, and the new one is kept there, encrypted`,
     });
   return issues;
 }

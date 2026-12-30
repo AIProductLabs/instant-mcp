@@ -13,6 +13,7 @@
 // given. With --config, none of them changes anything.
 import { toolNameFor } from "../catalog/index.js";
 import {
+  ACCOUNT_CREDENTIALS,
   BASIC_CREDENTIALS,
   ConfigError,
   DEFAULT_MAX_DOCUMENT_BYTES,
@@ -432,6 +433,10 @@ export async function envCommand(
   if (fileCredentials?.type === OAUTH_CLIENT_CREDENTIALS) {
     problems.push(
       "credentials: no variable states a token endpoint; from the environment the credential is a value that is sent as it is",
+    );
+  } else if (fileCredentials?.type === ACCOUNT_CREDENTIALS) {
+    problems.push(
+      `credentials.type: ${ACCOUNT_CREDENTIALS}: no variable states the provider, and there is no store to keep a renewed token in; from the environment the credential is a value that is sent as it is`,
     );
   } else if (fileCredentials?.type === TOGETHER_CREDENTIALS) {
     problems.push(

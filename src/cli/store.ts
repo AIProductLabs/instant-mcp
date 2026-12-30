@@ -1,7 +1,7 @@
 import {
   ConfigError,
   LocalFileConfigProvider,
-  UPSTREAM_AUTH,
+  sharesStore,
   type RuntimeConfig,
   type StoreSettings,
 } from "../config/index.js";
@@ -167,9 +167,9 @@ export async function storeCommand(
   const options = {
     path: settings.path,
     unusedMs: unusedMs(settings),
-    // With per-person sign-in the server holds the lock for one change at a
-    // time, so that a command can run beside it; this is such a command.
-    shared: config.server.auth?.type === UPSTREAM_AUTH,
+    // The server then holds the lock for one change at a time, so that a
+    // command can run beside it; this is such a command.
+    shared: sharesStore(config),
   };
 
   let store: FileSecretStore | undefined;
@@ -238,8 +238,8 @@ export async function openServeStore(
   io: CliIo,
   deps: CliDeps,
   /**
-   * With per-person sign-in: `instant-mcp auth` and `store` run beside the
-   * server, on the same file.
+   * `sharesStore`: a command, or another server, uses the same file while
+   * this one runs.
    */
   shared = false,
 ): Promise<ServeStore | undefined> {

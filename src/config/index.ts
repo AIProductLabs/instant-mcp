@@ -19,6 +19,7 @@ export {
 } from "./json-schema.js";
 export { setGraphqlSha256, setMcpSha256, setSourceSha256 } from "./pin.js";
 export {
+  ACCOUNT_CREDENTIALS,
   BASIC_CREDENTIALS,
   basicValueProblem,
   CONFIG_VERSION,
@@ -61,12 +62,15 @@ export {
   QUERY_CREDENTIALS,
   UNQUOTED_REFERENCE,
   UPSTREAM_AUTH,
+  type AccountCredentialsRef,
+  type AccountProvider,
   type ApiSettings,
   type ApiSourcePin,
   type BasicCredentialsRef,
   type BearerAuthRef,
   type ClaimValue,
   samePlace,
+  sharesStore,
   TOGETHER_CREDENTIALS,
   type CredentialDestination,
   type CredentialEntry,
