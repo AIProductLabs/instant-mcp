@@ -257,7 +257,7 @@ Until 1.0 the configuration schema may still change, in a minor version and with
 | `import har`: write an OpenAPI file from the calls to one API in a recorded browser session, to review | Available after 0.19.0; see [Import a HAR file](docs/how-to/import-a-har-file.md) |
 | Bearer, header and username-and-password (HTTP Basic) credentials        | Available                                                               |
 | HTTP Digest credentials, for devices and older services                  | Available after 0.21.0; see [HTTP Digest](docs/configuration.md#http-digest) |
-| Sign-in through an API's own login call, for a token or a session cookie | Available after 0.21.0; see [A login call of the API's own](docs/configuration.md#a-login-call-of-the-apis-own) |
+| Sign-in through an API's own login call, for a token or a session cookie | Available after 0.21.0; see [Call an API that you sign in to with a password](docs/how-to/sign-in-with-a-login-call.md) |
 | A WS-Security username token, for a SOAP service that takes the password inside the envelope | Available after 0.21.0; see [A WS-Security username token](docs/configuration.md#a-ws-security-username-token) |
 | An API key in the query, for APIs that accept it nowhere else            | Available after 0.14.1; see [A key in the query](docs/configuration.md#a-key-in-the-query) |
 | Cookie parameters, every OpenAPI parameter style, and an API key in a cookie | Available after 0.17.0; see [Parameters](docs/configuration.md#parameters) |

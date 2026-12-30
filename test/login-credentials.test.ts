@@ -109,7 +109,15 @@ describe("the configuration of a login", () => {
         lifetimeSeconds: 600,
         expiresIn: "life",
         refusedStatus: [401, 403],
+        logout: {
+          method: "DELETE",
+          path: "/login",
+          query: { all: "no" },
+          headers: { "X-Reason": "stop" },
+          body: { form: { reason: "{{stop}}" } },
+        },
       },
+      { ...LOGIN, logout: { path: "/logout" } },
     ]) {
       expect(issues(credentials)).toEqual([]);
       expect(schema(document(credentials))).toBe(true);
@@ -237,9 +245,9 @@ describe("the configuration of a login", () => {
       "must be one of 401, 403, 419, 440",
     ],
     [
-      "a logout, which is not built yet",
-      { ...LOGIN, logout: { path: "/logout" } },
-      "logout",
+      "a logout on another host",
+      { ...LOGIN, logout: { url: "https://b.example/logout" } },
+      "credentials.logout",
     ],
     [
       "a list of credentials",
@@ -292,6 +300,77 @@ describe("the configuration of a login", () => {
     expect(found).not.toContain("hunter2-315");
   });
 
+  it.each<[string, Json, string]>([
+    ["a secret in the path", { path: "/out/{user}" }, "path: must not have a"],
+    [
+      "a path that is no address",
+      { path: "/out", query: { a: "\ud800" } },
+      "query.a: is not valid Unicode text",
+    ],
+    [
+      "a secret in the query",
+      { path: "/out", query: { u: "{user}" } },
+      "query.u: must be fixed text",
+    ],
+    [
+      "a password in the query",
+      { path: "/out", query: { password: "hunter2-315" } },
+      "query.password: must not be a secret",
+    ],
+    [
+      "a secret in a header",
+      { path: "/out", headers: { "X-User": "{user}" } },
+      'headers["X-User"]: must be fixed text',
+    ],
+    [
+      "a header value that is not ASCII",
+      { path: "/out", headers: { "X-Kind": "h\u00e9 hunter2-315" } },
+      'headers["X-Kind"]: must be printable ASCII',
+    ],
+    [
+      "Authorization",
+      { path: "/out", headers: { Authorization: "hunter2-315" } },
+      "headers.Authorization: must not be set here",
+    ],
+    [
+      "the header of a token",
+      { path: "/out", headers: { "x-sid": "hunter2-315" } },
+      'headers["x-sid"]: is where a token is sent',
+    ],
+    [
+      "the query parameter of a token",
+      { path: "/out", query: { _sid: "hunter2-315" } },
+      "query._sid: is where a token is sent",
+    ],
+    [
+      "a secret in the body",
+      { path: "/out", body: { json: { user: ["{user}"] } } },
+      "body.json.user[0]: must be fixed text",
+    ],
+    [
+      "a password in the body",
+      { path: "/out", body: { form: { pwd: "hunter2-315" } } },
+      "body.form.pwd: must not be a secret",
+    ],
+    [
+      "a body with GET",
+      { path: "/out", method: "GET", body: { json: {} } },
+      "body: is not sent with GET",
+    ],
+    ["another method", { path: "/out", method: "PATCH" }, "method: must be"],
+  ])("refuses %s in the logout", (_name, logout, text) => {
+    const found = issues({
+      ...LOGIN,
+      tokens: [
+        { from: { json: "a" }, to: { header: "X-Sid" } },
+        { from: { json: "a" }, to: { query: "_sid" } },
+      ],
+      logout,
+    }).join("\n");
+    expect(found).toContain(`credentials.logout.${text}`);
+    expect(found).not.toContain("hunter2-315");
+  });
+
   it("refuses a variable that is not set, or that its place cannot carry", () => {
     expect(issues(LOGIN, {}, { PETS_USER: "a" }).join()).toContain(
       "credentials.secrets.password.env",
@@ -328,7 +407,14 @@ describe("the configuration of a login", () => {
 
 /** An API with a login, whose sessions the test ends. */
 async function api() {
-  const state = { logins: 0, writes: 0, live: "", password: PASSWORD };
+  const state = {
+    logins: 0,
+    logouts: 0,
+    logoutStatus: 204,
+    writes: 0,
+    live: "",
+    password: PASSWORD,
+  };
   const s = await startServer((req, res) => {
     const json = (status: number, body: unknown, headers = {}) => {
       res.writeHead(status, { "content-type": "application/json", ...headers });
@@ -356,6 +442,12 @@ async function api() {
     const sent =
       req.headers.authorization === `Bearer ${state.live}` ||
       req.headers.cookie === `SID=${state.live}`;
+    if (req.url === "/logout") {
+      if (sent) state.logouts += 1;
+      state.live = "";
+      res.writeHead(state.logoutStatus).end();
+      return;
+    }
     if (req.method === "POST") state.writes += 1;
     json(state.live !== "" && sent ? 200 : 401, { echo: req.headers });
   });
@@ -386,7 +478,11 @@ function config(origin: string, credentials: unknown, more: Json = {}): string {
   return path;
 }
 
-async function cli(argv: string[], transport?: TransportAdapter) {
+async function cli(
+  argv: string[],
+  transport?: TransportAdapter,
+  signal?: AbortSignal,
+) {
   const io = { out: "", err: "" };
   const sink: CliIo = {
     stdout: (text) => void (io.out += text),
@@ -395,6 +491,7 @@ async function cli(argv: string[], transport?: TransportAdapter) {
   const code = await run(argv, sink, {
     env: ENV,
     ...(transport !== undefined && { transport: () => transport }),
+    ...(signal !== undefined && { signal }),
   });
   return { code, ...io };
 }
@@ -478,6 +575,53 @@ describe.each([
       expect(b.logins).toBe(1);
     });
   });
+
+  it("logs out when the client goes, and only with logout", async () => {
+    const a = await api();
+    const withLogout = { ...credentials, logout: { path: "/logout" } };
+    await serving(config(a.origin, withLogout), async (call) => {
+      await call();
+      expect(a.logouts).toBe(0);
+    });
+    expect([a.logins, a.logouts, a.live]).toEqual([1, 1, ""]);
+
+    const b = await api();
+    await serving(config(b.origin, credentials), async (call) => {
+      await call();
+    });
+    expect([b.logins, b.logouts]).toEqual([1, 0]);
+  });
+});
+
+describe("serve with a logout", () => {
+  it("logs out when it is told to stop by a signal alone", async () => {
+    const a = await api();
+    const path = config(a.origin, { ...LOGIN, logout: { path: "/logout" } });
+    const stop = new AbortController();
+    const [clientSide, serverSide] = InMemoryTransport.createLinkedPair();
+    const client = new Client({ name: "test", version: "0" });
+    let ended = () => {};
+    const over = new Promise<void>((done) => (ended = done));
+    const result = await cli(
+      ["serve", "--config", path],
+      {
+        serve: async (mcp) => {
+          await mcp.connect(serverSide);
+          await client.connect(clientSide);
+          await client.callTool({
+            name: "showPetById",
+            arguments: { petId: "1" },
+          });
+          stop.abort();
+          await over;
+        },
+        close: () => Promise.resolve(ended()),
+      },
+      stop.signal,
+    );
+    expect(result.code).toBe(0);
+    expect([a.logins, a.logouts]).toEqual([1, 1]);
+  });
 });
 
 describe("validate with a login", () => {
@@ -499,6 +643,26 @@ describe("validate with a login", () => {
       });
       expect(out + err + json.out + json.err).not.toMatch(/cli-login-/);
     }
+  });
+
+  it("logs out after --check-credentials, and says what was answered", async () => {
+    const a = await api();
+    const path = config(a.origin, { ...LOGIN, logout: { path: "/logout" } });
+    const args = ["validate", "--config", path, "--check-credentials"];
+    const { code, out } = await cli(args);
+    expect(code).toBe(0);
+    expect(out).toContain("and the logout answered 204\n");
+    expect([a.logins, a.logouts]).toEqual([1, 1]);
+
+    a.logoutStatus = 404;
+    expect((await cli(args)).out).toContain(
+      "and the logout answered 404, so the session may not have ended",
+    );
+    const json = await cli([...args, "--json"]);
+    expect(JSON.parse(json.out)).toMatchObject({
+      ok: true,
+      credentials: { type: "login", checked: true, logoutStatus: 404 },
+    });
   });
 
   it("exits 1 when the login is refused", async () => {
@@ -554,6 +718,21 @@ describe("validate with a login", () => {
     expect(code).toBe(1);
     expect(err).toContain(
       '"createPet" is the login that credentials.request makes, which is not a tool',
+    );
+  });
+
+  it("refuses an operation that is the logout", async () => {
+    const { code, err } = await cli([
+      "validate",
+      "--config",
+      config("https://api.example.com", {
+        ...LOGIN,
+        logout: { path: "/pets" },
+      }),
+    ]);
+    expect(code).toBe(1);
+    expect(err).toContain(
+      '"createPet" is the logout that credentials.logout makes, which is not a tool',
     );
   });
 

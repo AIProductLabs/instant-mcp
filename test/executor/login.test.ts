@@ -161,6 +161,7 @@ function client(
     now?: () => number;
     headers?: Record<string, string>;
     baseUrl?: string;
+    timeoutMs?: number;
   } = {},
 ) {
   const env = options.env ?? { ...ENV };
@@ -191,7 +192,12 @@ function client(
             env,
           ),
     {
-      http: httpSettings(),
+      http: {
+        ...httpSettings(),
+        ...(options.timeoutMs !== undefined && {
+          timeoutMs: options.timeoutMs,
+        }),
+      },
       baseUrl,
       now,
       ...(options.headers !== undefined && { headers: options.headers }),
@@ -213,7 +219,7 @@ function client(
   };
   const many = (n: number, op = read) =>
     Promise.all(Array.from({ length: n }, () => call(op)));
-  return { call, many, logs, env };
+  return { call, many, logs, env, executor, provider };
 }
 
 const read = operation({ operationId: "listItems" });
@@ -835,7 +841,9 @@ describe("what is never shown", () => {
       const executor = new ApiExecutor({
         baseUrl: a.origin,
         http: httpSettings(),
-        login: { method: loginMethod, url: new URL(`${a.origin}/login`) },
+        login: {
+          login: { method: loginMethod, url: new URL(`${a.origin}/login`) },
+        },
       });
       const result = await executor.execute(operation({ method }), {});
       expect(result.errorCode).toBe("redirect-refused");
@@ -850,7 +858,10 @@ describe("what is never shown", () => {
     const executor = new ApiExecutor({
       baseUrl: a.origin,
       http: httpSettings(),
-      login: { method: "POST", url: new URL(`${a.origin}/login`) },
+      login: {
+        login: { method: "POST", url: new URL(`${a.origin}/login`) },
+        logout: { method: "POST", url: new URL(`${a.origin}/logout`) },
+      },
     });
     const op = operation({
       method: "POST",
@@ -869,7 +880,218 @@ describe("what is never shown", () => {
     const result = await executor.execute(op, { path: { name: "login" } });
     expect(result.errorCode).toBe("request-rejected");
     expect(a.logins).toHaveLength(0);
+    const logout = await executor.execute(op, { path: { name: "logout" } });
+    expect(textOf(logout)).toContain("this is the logout");
+    expect(a.calls).toHaveLength(0);
     await executor.execute(op, { path: { name: "items" } });
     expect(a.calls).toHaveLength(1);
   });
+});
+
+describe("logout", () => {
+  const LOGOUT = { ...TOKEN, logout: { path: "/logout" } };
+  const sleep = (ms: number) => new Promise((done) => setTimeout(done, ms));
+
+  /** An API with sessions of its own, which counts what ends them. */
+  async function sessions(
+    options: {
+      token?: (n: number) => string;
+      loginMs?: number;
+      logout?: (res: http.ServerResponse) => void;
+    } = {},
+  ) {
+    const open = new Set<string>();
+    const state = {
+      open,
+      logins: 0,
+      logouts: [] as Recorded[],
+      refuse: false,
+      origin: "",
+    };
+    const s = await startServer((req, res) => {
+      const sent = String(req.headers["x-session"]);
+      if (req.url === "/login") {
+        const n = ++state.logins;
+        const token = options.token?.(n) ?? `session-${n}`;
+        open.add(token);
+        setTimeout(
+          () => res.end(JSON.stringify({ data: { token } })),
+          options.loginMs ?? 0,
+        );
+        return;
+      }
+      if (req.url.startsWith("/logout")) {
+        state.logouts.push(req);
+        open.delete(sent);
+        if (options.logout !== undefined) options.logout(res);
+        else res.writeHead(204).end();
+        return;
+      }
+      res.writeHead(open.has(sent) && !state.refuse ? 200 : 401).end("{}");
+    });
+    servers.push(s);
+    state.origin = s.origin;
+    return state;
+  }
+
+  it("is sent once with the token when the executor is closed", async () => {
+    const a = await sessions();
+    const { call, executor, provider } = client(a.origin, LOGOUT, {
+      headers: { "X-App": "agent" },
+    });
+    expect((await call()).status).toBe(200);
+    await Promise.all([executor.close(), executor.close()]);
+    expect(a.logouts).toHaveLength(1);
+    expect(a.logouts[0]).toMatchObject({
+      method: "POST",
+      headers: { "x-session": "session-1", "x-app": "agent" },
+    });
+    expect(a.open.size).toBe(0);
+    expect(provider.logoutStatus).toBe(204);
+    // No session is made after it.
+    expect((await call()).code).toBe("credential-unavailable");
+    expect(a.logins).toBe(1);
+  });
+
+  it("carries every token in its place, and its own fixed text", async () => {
+    const a = await sessions();
+    const { call, provider } = client(a.origin, {
+      ...TOKEN,
+      tokens: [
+        ...TOKEN.tokens,
+        { from: { json: "data.token" }, to: { cookie: "SID" } },
+        { from: { json: "data.token" }, to: { query: "sid" } },
+        { from: { json: "data.token" } },
+      ],
+      logout: {
+        method: "PUT",
+        path: "/logout",
+        query: { all: "no" },
+        headers: { "X-Reason": "stop" },
+        body: { json: { reason: "{{stop}}" } },
+      },
+    });
+    await call();
+    await provider.close();
+    expect(a.logouts).toHaveLength(1);
+    expect(a.logouts[0]).toMatchObject({
+      method: "PUT",
+      url: "/logout?all=no&sid=session-1",
+      headers: {
+        "x-session": "session-1",
+        "x-reason": "stop",
+        cookie: "SID=session-1",
+        authorization: "Bearer session-1",
+        "content-type": "application/json",
+      },
+      body: '{"reason":"{stop}"}',
+    });
+  });
+
+  it("is not sent without a token, nor without the setting", async () => {
+    const a = await sessions();
+    await client(a.origin, LOGOUT).executor.close();
+    const { call, executor } = client(a.origin, TOKEN);
+    await call();
+    await executor.close();
+    expect(a.logouts).toHaveLength(0);
+    expect((await call()).status).toBe(200);
+  });
+
+  it("is sent for a replaced token after the time limit of a call", async () => {
+    const a = await sessions();
+    const { call, provider } = client(a.origin, LOGOUT, { timeoutMs: 300 });
+    await call();
+    a.refuse = true;
+    await call(write);
+    a.refuse = false;
+    expect((await call()).status).toBe(200);
+    expect(a.logins).toBe(2);
+    expect(a.logouts).toHaveLength(0);
+    await sleep(100);
+    expect(a.logouts).toHaveLength(0);
+    await expect.poll(() => a.logouts.length).toBe(1);
+    expect(a.logouts[0]?.headers["x-session"]).toBe("session-1");
+    expect([...a.open]).toEqual(["session-2"]);
+    await provider.close();
+    expect(a.open.size).toBe(0);
+    expect(a.logouts).toHaveLength(2);
+  });
+
+  it("is sent for a replaced token at once when the server stops before", async () => {
+    const a = await sessions();
+    const time = clock();
+    const { call, provider } = client(
+      a.origin,
+      { ...LOGOUT, lifetimeSeconds: 60 },
+      { now: time.now },
+    );
+    await call();
+    time.advance(59_000);
+    await call();
+    expect(a.logins).toBe(2);
+    await provider.close();
+    expect(a.logouts.map(({ headers }) => headers["x-session"]).sort()).toEqual(
+      ["session-1", "session-2"],
+    );
+  });
+
+  it("does not end the held session when the API gave the same token again", async () => {
+    const a = await sessions({ token: () => "the-one" });
+    const time = clock();
+    const { call, provider } = client(
+      a.origin,
+      { ...LOGOUT, lifetimeSeconds: 60 },
+      { now: time.now, timeoutMs: 100 },
+    );
+    await call();
+    time.advance(59_000);
+    await call();
+    expect(a.logins).toBe(2);
+    await sleep(250);
+    expect(a.logouts).toHaveLength(0);
+    expect((await call()).status).toBe(200);
+    await provider.close();
+    expect(a.logouts).toHaveLength(1);
+  });
+
+  it("ends the session of a login that is on its way, and starts no other", async () => {
+    const a = await sessions({ loginMs: 150 });
+    const { call, provider } = client(a.origin, LOGOUT);
+    const under = call();
+    await expect.poll(() => a.logins).toBe(1);
+    await provider.close();
+    await under;
+    expect(a.logouts).toHaveLength(1);
+    expect(a.open.size).toBe(0);
+    expect((await call()).code).toBe("credential-unavailable");
+    expect(a.logins).toBe(1);
+  });
+
+  it("is ignored when it fails, and is not redirected", async () => {
+    const a = await sessions({
+      logout: (res) => res.writeHead(302, { location: "/logout" }).end(),
+    });
+    const one = client(a.origin, LOGOUT);
+    await one.call();
+    await one.provider.close();
+    expect(a.logouts).toHaveLength(1);
+
+    const b = await sessions({ logout: (res) => res.destroy() });
+    const two = client(b.origin, LOGOUT);
+    await two.call();
+    await expect(two.provider.close()).resolves.toBeUndefined();
+    expect(two.provider.logoutStatus).toBeUndefined();
+  });
+
+  it("holds the server for five seconds at most", async () => {
+    const a = await sessions({ logout: () => undefined });
+    const { call, provider } = client(a.origin, LOGOUT, { timeoutMs: 30_000 });
+    await call();
+    const started = Date.now();
+    await provider.close();
+    const took = Date.now() - started;
+    expect(took).toBeGreaterThan(4_500);
+    expect(took).toBeLessThan(6_500);
+  }, 10_000);
 });

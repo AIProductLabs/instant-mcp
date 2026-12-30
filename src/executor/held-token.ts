@@ -56,6 +56,11 @@ export class TokenKeeper<Key, Token extends HeldToken<Key> = HeldToken<Key>> {
     return this.#pending?.key;
   }
 
+  /** Ends with the request that is on its way. */
+  get pending(): Promise<unknown> | undefined {
+    return this.#pending?.answer;
+  }
+
   async resolve(key: Key): Promise<AppliedCredential | CredentialUnavailable> {
     const { now, sameKey } = this.#options;
     const held = this.#token;

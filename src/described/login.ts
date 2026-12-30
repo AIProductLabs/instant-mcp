@@ -1,6 +1,7 @@
-// The `request` of `credentials.type: login` (specs/315-login-call): read as
-// the `request` of an operation is, with the names under `secrets` where
-// that has inputs. It is no operation, and nothing makes a tool of it.
+// The `request` and the `logout` of `credentials.type: login`
+// (specs/315-login-call): read as the `request` of an operation is, with the
+// names under `secrets` where that has inputs. They are no operations, and
+// nothing makes a tool of them.
 import type {
   CredentialsRef,
   LoginCredentialsRef,
@@ -32,6 +33,17 @@ export interface DescribedLogin {
     readonly username: LoginText;
     readonly password: LoginText;
   };
+  readonly body?: NonNullable<DescribedCall["body"]>;
+  readonly logout?: DescribedLogout;
+}
+
+/** The logout, ready to be sent with the tokens. All of it is fixed. */
+export interface DescribedLogout {
+  readonly method: HttpMethod;
+  /** With its fixed query. */
+  readonly url: URL;
+  /** By lower-case name. */
+  readonly headers: readonly (readonly [string, string])[];
   readonly body?: NonNullable<DescribedCall["body"]>;
 }
 
@@ -158,6 +170,8 @@ export function describeLogin(
     );
   }
 
+  const logout = describeLogout(ref, baseUrl, issues);
+
   // One that is written wrongly where it goes is not also called unused.
   if (issues.length === 0)
     for (const name of secrets.keys())
@@ -175,8 +189,92 @@ export function describeLogin(
       headers,
       ...(basic !== undefined && { basic }),
       ...(body !== undefined && { body }),
+      ...(logout !== undefined && { logout }),
     },
   };
+}
+
+const LOGOUT_TEXT =
+  "must be fixed text: a logout carries the tokens, and is given no secret";
+
+/** Reads `logout`, and adds every mistake found in it to `issues`. */
+function describeLogout(
+  { logout, tokens }: LoginCredentialsRef,
+  baseUrl: string,
+  issues: DescribeIssue[],
+): DescribedLogout | undefined {
+  if (logout === undefined) return undefined;
+  const problem = (path: Path, message: string) => {
+    issues.push({ path: ["logout", ...path], message });
+  };
+  const taken = (type: "header" | "query", name: string) =>
+    tokens.some(
+      ({ to }) =>
+        (type === "header" &&
+          to.type === "header" &&
+          to.header.toLowerCase() === name.toLowerCase()) ||
+        (type === "query" && to.type === "query" && to.parameter === name),
+    );
+  const read = (name: string, text: string, path: Path): string => {
+    const value = readText(text);
+    if (value.kind !== "text") problem(path, LOGOUT_TEXT);
+    else if (SECRET_FIELD.test(name) && value.value !== "")
+      problem(path, "must not be a secret: a logout carries the tokens only");
+    return value.kind === "text" ? value.value : "";
+  };
+
+  if (/[{}]|%7b|%7d/i.test(logout.path))
+    problem(["path"], "must not have a value in braces: it is fixed text");
+  let url: URL | undefined;
+  try {
+    url = new URL(`${baseUrl}${logout.path}`);
+  } catch {
+    problem(["path"], "is not a valid address");
+  }
+  for (const [name, text] of Object.entries(logout.query ?? {})) {
+    const path = ["query", name];
+    const value = read(name, text, path);
+    if (isBroken(name) || isBroken(value))
+      problem(path, "is not valid Unicode text");
+    else if (taken("query", name)) problem(path, "is where a token is sent");
+    else url?.searchParams.append(name, value);
+  }
+  const headers = Object.entries(logout.headers ?? {}).map(([name, text]) => {
+    const path = ["headers", name];
+    const before = issues.length;
+    const value = read(name, text, path);
+    if (issues.length === before && !HEADER_VALUE.test(value))
+      problem(
+        path,
+        "must be printable ASCII without line breaks, not empty, and with no space at either end",
+      );
+    if (taken("header", name)) problem(path, "is where a token is sent");
+    return [name.toLowerCase(), value] as const;
+  });
+  let body: DescribedLogout["body"];
+  if (logout.body !== undefined) {
+    if (logout.method === "GET") problem(["body"], "is not sent with GET");
+    const { form, json } = logout.body;
+    body = readBody(
+      form !== undefined ? { form } : { json },
+      new Map(),
+      (_name, { path }) => problem(path, LOGOUT_TEXT),
+      problem,
+    );
+    writtenSecrets(
+      form ?? json,
+      ["body", form !== undefined ? "form" : "json"],
+      (path) => problem(path, "must not be a secret"),
+    );
+  }
+  return url === undefined
+    ? undefined
+    : {
+        method: logout.method,
+        url,
+        headers,
+        ...(body !== undefined && { body }),
+      };
 }
 
 /** Finds a field called `password`, or the like, with a value of its own. */
@@ -199,34 +297,45 @@ function writtenSecrets(
   }
 }
 
-/** The call that no operation may be: the login's method and address. */
+/** A method and an address that no operation may have. */
 export interface LoginAddress {
   readonly method: HttpMethod;
   readonly url: URL;
 }
 
-/** The login's address, for a configuration that has one. */
-export function loginAddress(
+/** The calls the server makes itself. */
+export interface LoginAddresses {
+  readonly login: LoginAddress;
+  readonly logout?: LoginAddress;
+}
+
+/** The addresses of login and logout, for a configuration that has a login. */
+export function loginAddresses(
   ref: CredentialsRef | undefined,
   baseUrl: string | undefined,
-): LoginAddress | undefined {
+): LoginAddresses | undefined {
   if (ref?.type !== LOGIN_CREDENTIALS || baseUrl === undefined)
     return undefined;
   const described = describeLogin(ref, baseUrl);
-  return described.ok
-    ? { method: described.login.method, url: described.login.url }
-    : undefined;
+  if (!described.ok) return undefined;
+  const { method, url, logout } = described.login;
+  return {
+    login: { method, url },
+    ...(logout !== undefined && {
+      logout: { method: logout.method, url: logout.url },
+    }),
+  };
 }
 
 /** The same for {@link BuildToolCatalogOptions}, with nothing when there is none. */
 export function catalogLogin(
   ref: CredentialsRef | undefined,
   baseUrl: string | undefined,
-): { login?: { address: LoginAddress; baseUrl: string } } {
-  const address = loginAddress(ref, baseUrl);
-  return address === undefined || baseUrl === undefined
+): { login?: { addresses: LoginAddresses; baseUrl: string } } {
+  const addresses = loginAddresses(ref, baseUrl);
+  return addresses === undefined || baseUrl === undefined
     ? {}
-    : { login: { address, baseUrl } };
+    : { login: { addresses, baseUrl } };
 }
 
 /** A path as a server is likely to read it. */
@@ -240,8 +349,20 @@ function plainPath(url: URL): string {
   return path.replace(/\/{2,}/g, "/").replace(/(?<=.)\/$/, "");
 }
 
+/** Which of the server's own calls a request is, if it is one. */
+export function ownCall(
+  { login, logout }: LoginAddresses,
+  method: HttpMethod,
+  url: URL,
+): "login" | "logout" | undefined {
+  if (isLogin(login, method, url)) return "login";
+  return logout !== undefined && isLogin(logout, method, url)
+    ? "logout"
+    : undefined;
+}
+
 /**
- * Whether a request is the login. Its fixed query is part of its address: an
+ * Whether a request is the one at `address`. Its fixed query is part of its address: an
  * API with one path for everything tells its calls apart there.
  */
 export function isLogin(
@@ -260,18 +381,18 @@ export function isLogin(
 }
 
 /**
- * Whether an operation is the login, as far as that is known before a call:
+ * Whether an operation is the login or the logout, as far as that is known before a call:
  * its path has no variables, and what its query says is fixed.
  */
-export function isLoginOperation(
-  address: LoginAddress,
+export function ownOperation(
+  addresses: LoginAddresses,
   operation: Operation,
   baseUrl: string,
-): boolean {
+): "login" | "logout" | undefined {
   if (!isHttpOperation(operation) || /[{}]/.test(operation.pathTemplate))
-    return false;
+    return undefined;
   const url = new URL(`${baseUrl}${operation.pathTemplate}`);
   for (const { name, value } of operation.described?.query ?? [])
     if (value !== undefined) url.searchParams.append(name, value);
-  return isLogin(address, operation.method, url);
+  return ownCall(addresses, operation.method, url);
 }

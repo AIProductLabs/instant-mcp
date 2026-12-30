@@ -4,7 +4,7 @@
 
 **Created**: 2026-12-30
 
-**Status**: Accepted. The login is built; logout and the guide are the third pull request for #315.
+**Status**: Accepted and built.
 
 **Input**: "Some APIs, often older or self-hosted, have no standard sign-in. A call to `/login` with a username
 and password returns a token or a session cookie that every later call must carry."
@@ -193,9 +193,10 @@ right password too.
 `logout` is optional: `method` (`POST` by default, `GET`, `PUT` or `DELETE`) and `path`, with fixed `query`, `headers` and
 `body`. It carries the tokens as every call does. It has no `url`: a token goes to the API's own origin only.
 
-- **When the server stops**, for at most 5 seconds. A failure is ignored and does not change the exit status.
+- **When the server stops**, for at most 5 seconds. A failure is ignored and does not change the exit status. Over stdio
+  that is also at a `SIGTERM` or `SIGINT`, which some clients send.
 - **When a token was replaced**, for the old one, after `http.timeoutMs`: until then a call that is on its way may
-  still carry it.
+  still carry it. Not if the API gave the same token again, which would end the new session.
 - **Without `logout` nothing is sent**, and the session ends when the API ends it. It is worth writing where the API
   limits sessions: a desktop client starts a server each time it opens.
 - **A process that is killed logs nothing out**, and neither does the Lambda function, which is not told of its end.
@@ -226,7 +227,7 @@ Fixed text, with names from the configuration and a status.
 | Command | What it does |
 | --- | --- |
 | `validate` | Checks the section and that every secret is there. Warns with `shared-account` over HTTP, as for `oauth2-refresh-token`: every caller acts as this account. No network. |
-| `validate --check-credentials` | Logs in once, says whether every token was in the answer, and logs out if `logout` is there. **It counts as an attempt**, and the documentation says so. |
+| `validate --check-credentials` | Logs in once, says whether every token was in the answer, and logs out if `logout` is there, with the status that answered. **It counts as an attempt**, and the documentation says so. |
 | `install`, `connect` | Handle the variables of `secrets` as those of the other types |
 
 Not possible, and refused with the reason: `instant-mcp env`, `serve --api`, `serve --manage`, a server configured from the

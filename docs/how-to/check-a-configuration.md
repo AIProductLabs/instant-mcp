@@ -216,13 +216,17 @@ tools.
 
 ### 4. Check that a token can be obtained
 
-Only for the two OAuth types. With `credentials.type: oauth2-client-credentials`, `validate --check-credentials` asks the
+Only for the two OAuth types and `type: login`. With `credentials.type: oauth2-client-credentials`, `validate --check-credentials` asks the
 token endpoint for a token, which is the one network request `validate` makes, and exits 1 when
 none is given. See
 [Call an API that issues short-lived tokens](use-oauth-client-credentials.md#3-check-that-a-token-is-given).
 
 With `credentials.type: oauth2-refresh-token` it renews the sign-in once and keeps the new tokens in
 the store, so set the store's key too.
+
+With `credentials.type: login` it signs in once, and logs out again if the configuration has
+`logout`. **It counts as a login attempt**, so do not repeat it with a wrong password: see
+[Call an API that you sign in to with a password](sign-in-with-a-login-call.md#3-check-the-login-once).
 
 ## Check it worked
 

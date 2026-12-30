@@ -974,6 +974,9 @@ export type RequestSettings = z.output<typeof operationRequest>;
 /** The `request` of a login, as it is written. */
 export type LoginRequestSettings = z.output<typeof loginRequest>;
 
+/** The `logout` of a login, as it is written. */
+export type LogoutSettings = z.output<typeof loginLogout>;
+
 /** One input of a `request`. */
 export type RequestInput = z.output<typeof requestInput>;
 
@@ -2276,16 +2279,42 @@ const loginToken = z.strictObject(
 const LOGIN_TEXT =
   'A value under secrets, as "{name}" in quotes, or fixed text. "{{name}}" is the text {name}.';
 
+const loginPath = z
+  .string({ error: "must be a string" })
+  .regex(/^\/(?!\/)/, { error: "must start with one '/'" })
+  .regex(/^[^?#]*$/, {
+    error: "must not have a query or a fragment; write parameters under query",
+  });
+
+/** The body of a login or a logout. */
+const loginBody = (json: string, field: string) =>
+  z
+    .strictObject(
+      {
+        json: z.unknown().optional().describe(json),
+        form: z
+          .record(
+            z.string().min(1, { error: "must not be empty" }),
+            requestText.describe(field),
+            { error: "must be a mapping of field names to strings" },
+          )
+          .refine((v) => Object.keys(v).length > 0, {
+            error: "must have at least one field",
+          })
+          .optional()
+          .describe("A form body (application/x-www-form-urlencoded).")
+          .meta({ minProperties: 1 }),
+      },
+      { error: "must be a mapping with json or form" },
+    )
+    .superRefine(exactlyOne(["json", "form"]))
+    .meta({ allOf: [{ oneOf: ["json", "form"].map(oneSource) }] })
+    .describe("What is sent as the body. Not with GET.");
+
 const loginRequest = z
   .strictObject(
     {
-      path: z
-        .string({ error: "must be a string" })
-        .regex(/^\/(?!\/)/, { error: "must start with one '/'" })
-        .regex(/^[^?#]*$/, {
-          error:
-            "must not have a query or a fragment; write parameters under query",
-        })
+      path: loginPath
         .optional()
         .describe(
           "The path under api.baseUrl, starting with '/'. Give path or url, not both.",
@@ -2329,34 +2358,10 @@ const loginRequest = z
         )
         .optional()
         .describe("For a login that takes HTTP Basic."),
-      body: z
-        .strictObject(
-          {
-            json: z
-              .unknown()
-              .optional()
-              .describe(
-                'A JSON body: any value, in which the string "{name}" is replaced by that secret, as a value.',
-              ),
-            form: z
-              .record(
-                z.string().min(1, { error: "must not be empty" }),
-                requestText.describe(LOGIN_TEXT),
-                { error: "must be a mapping of field names to strings" },
-              )
-              .refine((v) => Object.keys(v).length > 0, {
-                error: "must have at least one field",
-              })
-              .optional()
-              .describe("A form body (application/x-www-form-urlencoded).")
-              .meta({ minProperties: 1 }),
-          },
-          { error: "must be a mapping with json or form" },
-        )
-        .superRefine(exactlyOne(["json", "form"]))
-        .meta({ allOf: [{ oneOf: ["json", "form"].map(oneSource) }] })
-        .optional()
-        .describe("What is sent as the body. Not with GET."),
+      body: loginBody(
+        'A JSON body: any value, in which the string "{name}" is replaced by that secret, as a value.',
+        LOGIN_TEXT,
+      ).optional(),
     },
     { error: "must be a mapping with path or url" },
   )
@@ -2376,6 +2381,41 @@ function loginHeaderIssues(
     ctx,
   );
 }
+
+const LOGOUT_TEXT = "Fixed text. The tokens are added by the server.";
+
+const loginLogout = z.strictObject(
+  {
+    method: z
+      .enum(["GET", "POST", "PUT", "DELETE"], {
+        error: "must be GET, POST, PUT or DELETE",
+      })
+      .optional()
+      .default("POST")
+      .describe("The HTTP method. Default: POST."),
+    path: loginPath.describe("The path under api.baseUrl, starting with '/'."),
+    query: z
+      .record(
+        z.string().min(1, { error: "must not be empty" }),
+        requestText.describe(LOGOUT_TEXT),
+        { error: "must be a mapping of parameter names to strings" },
+      )
+      .optional()
+      .describe("Query parameters."),
+    headers: z
+      .record(fixedHeaderName, requestText.describe(LOGOUT_TEXT), {
+        error: "must be a mapping of header names to strings",
+      })
+      .superRefine(fixedHeaderIssues)
+      .optional()
+      .describe("Headers of the logout, beside those of api.headers."),
+    body: loginBody(
+      "A JSON body: any value. It is fixed.",
+      LOGOUT_TEXT,
+    ).optional(),
+  },
+  { error: "must be a mapping with path" },
+);
 
 const loginCredentials = z.strictObject({
   type: z
@@ -2461,6 +2501,12 @@ const loginCredentials = z.strictObject({
     .default([401])
     .describe(
       "The statuses with which the API says that a call is not signed in. Default: 401. Add 403 only for an API that answers it when there is no session.",
+    ),
+  logout: loginLogout
+    .meta({ title: "credentials.logout" })
+    .optional()
+    .describe(
+      "The call that ends a session, sent with the tokens when the server stops and after a token was replaced. It is not a tool. Default: none is sent.",
     ),
 });
 
@@ -2657,6 +2703,7 @@ const oneCredential = z
         }),
         ...(value.expiresIn !== undefined && { expiresIn: value.expiresIn }),
         refusedStatus: value.refusedStatus,
+        ...(value.logout !== undefined && { logout: value.logout }),
       };
     if (value.type === SIGNED_JWT)
       return { type: value.type, jwt: signedTokenRef(value.jwt) };
@@ -4217,6 +4264,8 @@ export interface LoginCredentialsRef {
   readonly expiresIn?: string;
   /** The statuses that say that a call is not signed in. */
   readonly refusedStatus: readonly number[];
+  /** The call that ends a session. Absent: none is sent. */
+  readonly logout?: LogoutSettings;
   /** Never set: each value is under `secrets`. */
   readonly env?: undefined;
   readonly keychain?: undefined;
