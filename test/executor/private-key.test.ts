@@ -182,7 +182,9 @@ describe("what is refused", () => {
   });
 
   it("has no algorithm without a private key", () => {
-    expect(SIGNING_ALGORITHMS.filter((a) => /^HS|none/i.test(a))).toEqual([]);
+    expect(SIGNING_ALGORITHMS.filter((a) => /^(?:HS|none)/i.test(a))).toEqual(
+      [],
+    );
   });
 
   it("without any part of the text in the message", () => {
