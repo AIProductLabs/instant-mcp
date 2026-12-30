@@ -16,6 +16,7 @@ import {
   ACCOUNT_CREDENTIALS,
   BASIC_CREDENTIALS,
   DIGEST_CREDENTIALS,
+  WSS_USERNAME_CREDENTIALS,
   ConfigError,
   DEFAULT_MAX_DOCUMENT_BYTES,
   DEFAULT_MAX_RESPONSE_BYTES,
@@ -455,6 +456,11 @@ export async function envCommand(
     // It exists only with server.auth.type: upstream, which is refused above.
     problems.push(
       `credentials.type: ${PERSON_CREDENTIALS}: from the environment the credential is one value for every caller, not each person's own`,
+    );
+  } else if (fileCredentials?.type === WSS_USERNAME_CREDENTIALS) {
+    // It exists only with api.soap, which is refused above.
+    problems.push(
+      `credentials.type: ${WSS_USERNAME_CREDENTIALS}: no variable states a username token`,
     );
   } else if (
     fileCredentials?.type === BASIC_CREDENTIALS &&

@@ -13,6 +13,7 @@ import {
   isTypeRange,
 } from "../openapi/media-type.js";
 import { sameCookieName, sameQueryName } from "../openapi/query-name.js";
+import { isXmlText } from "../openapi/xml-text.js";
 import { MAX_DESCRIPTION_LENGTH, sanitizeText } from "../openapi/sanitize.js";
 import { unlistedHeaderProblem } from "./response-header.js";
 import { SECRET_NAME_PATTERN } from "../keychain/types.js";
@@ -1106,6 +1107,30 @@ export function basicValueProblem(
   return undefined;
 }
 
+/**
+ * The `credentials.type` that writes a WS-Security username token in the
+ * header of a SOAP envelope. Only with `api.soap`.
+ */
+export const WSS_USERNAME_CREDENTIALS = "wss-username";
+
+/** How a username token carries the password. */
+export const WSS_PASSWORD_TYPES = ["text", "digest"] as const;
+export type WssPasswordType = (typeof WSS_PASSWORD_TYPES)[number];
+
+/**
+ * Why a username token cannot carry a value, or undefined when it can. The
+ * value is never in the message.
+ */
+export function wssValueProblem(value: string): string | undefined {
+  // A line break is allowed in XML, and in a password it is a mistake: the
+  // last one of a file, which would be a wrong password at the service.
+  if (hasControlCharacter(value))
+    return "must not contain a line break or other control character";
+  return isXmlText(value)
+    ? undefined
+    : "must not contain a character that XML cannot carry";
+}
+
 /** The `credentials.type` that sends the secret in the URL's query. */
 export const QUERY_CREDENTIALS = "query";
 
@@ -1252,15 +1277,16 @@ const ONE_SOURCE = {
 
 // The username comes from one of three places, and the password from one of
 // three. JSON Schema says so with two `oneOf`, as for the other types.
+const ONE_USERNAME = {
+  oneOf: [
+    oneSource("username"),
+    oneSource("usernameEnv"),
+    oneSource("usernameKeychain"),
+  ],
+};
 const BASIC_SOURCES = {
   allOf: [
-    {
-      oneOf: [
-        oneSource("username"),
-        oneSource("usernameEnv"),
-        oneSource("usernameKeychain"),
-      ],
-    },
+    ONE_USERNAME,
     {
       oneOf: [
         oneSource("env"),
@@ -1319,20 +1345,6 @@ const basicCredentials = z
   })
   .meta(BASIC_SOURCES);
 
-// As for `basic`, without a password that is stated to be empty.
-const DIGEST_SOURCES = {
-  allOf: [
-    {
-      oneOf: [
-        oneSource("username"),
-        oneSource("usernameEnv"),
-        oneSource("usernameKeychain"),
-      ],
-    },
-    { oneOf: [oneSource("env"), oneSource("keychain")] },
-  ],
-};
-
 const digestCredentials = z
   .strictObject({
     type: z
@@ -1379,28 +1391,88 @@ const digestCredentials = z
         "Set true for a server that offers HTTP Digest with MD5 only, as many devices do. MD5 is weak: whoever sees the exchange can try passwords against it quickly. SHA-256 is still used when the server offers it.",
       ),
   })
-  .meta(DIGEST_SOURCES);
+  .meta({ allOf: [ONE_USERNAME, ...ONE_SOURCE.allOf] });
 
-/** What is wrong with the places a `digest` section names, if anything. */
-function digestSourceIssues(
-  value: z.output<typeof digestCredentials>,
-): { path: string[]; message: string }[] {
-  const password = valueSourceIssue(value);
-  return [
-    ...usernameSourceIssues(value),
-    ...(password === undefined ? [] : [{ path: [], ...password }]),
-  ];
-}
+const wssUsernameCredentials = z
+  .strictObject({
+    type: z
+      .literal(WSS_USERNAME_CREDENTIALS)
+      .describe(
+        "Sends a username and a password as a WS-Security username token, in the header of the SOAP envelope. Only with api.soap.",
+      ),
+    passwordType: z
+      .enum(WSS_PASSWORD_TYPES, { error: "must be 'text' or 'digest'" })
+      .describe(
+        "How the token carries the password, as the service asks for it: 'text' as it is, which needs an https address in api.soap.url; 'digest' as a SHA-1 digest with a nonce and the time, both new for every request.",
+      ),
+    username: z
+      .string({ error: "must be a string" })
+      .min(1, { error: "must not be empty" })
+      .max(MAX_AUTH_VALUE_LENGTH, { error: "is too long" })
+      .superRefine((value, ctx) => {
+        const problem = wssValueProblem(value);
+        if (problem !== undefined)
+          ctx.addIssue({ code: "custom", message: problem });
+      })
+      .optional()
+      .describe(
+        "The username as it is, when it is not a secret. Give username, usernameEnv or usernameKeychain, one of them.",
+      ),
+    usernameEnv: envVarName
+      .optional()
+      .describe(
+        "Name of the environment variable that holds the username. The value is treated as a secret.",
+      ),
+    usernameKeychain: keychainName
+      .optional()
+      .describe(
+        "Name of an entry in the operating system's keychain that holds the username, as <service>/<account>. The value is treated as a secret.",
+      ),
+    env: envVarName
+      .optional()
+      .describe(
+        "Name of the environment variable that holds the password. The password itself never goes in this file. Give env or keychain, not both.",
+      ),
+    keychain: keychainName
+      .optional()
+      .describe(
+        "Name of an entry in the operating system's keychain that holds the password, as <service>/<account>, stored with 'instant-mcp secret set'.",
+      ),
+  })
+  .meta({ allOf: [ONE_USERNAME, ...ONE_SOURCE.allOf] });
 
-function usernameSourceIssues(value: {
+/** The username a section names; {@link pairSourceIssues} checked it is one. */
+function usernameOf(value: {
   readonly username?: string | undefined;
   readonly usernameEnv?: string | undefined;
   readonly usernameKeychain?: string | undefined;
-}): { path: string[]; message: string }[] {
+}): BasicUsername {
+  if (value.usernameEnv !== undefined)
+    return { usernameEnv: value.usernameEnv };
+  return value.usernameKeychain !== undefined
+    ? { usernameKeychain: value.usernameKeychain }
+    : { username: value.username ?? "" };
+}
+
+/**
+ * What is wrong with the places a section with a username and a password
+ * names, if anything.
+ */
+function pairSourceIssues(
+  value:
+    | z.output<typeof basicCredentials>
+    | ((
+        | z.output<typeof digestCredentials>
+        | z.output<typeof wssUsernameCredentials>
+      ) & {
+        readonly emptyPassword?: undefined;
+      }),
+): { path: string[]; message: string }[] {
   const issues: { path: string[]; message: string }[] = [];
-  const username = (
-    ["username", "usernameEnv", "usernameKeychain"] as const
-  ).filter((key) => value[key] !== undefined);
+  const given = (keys: readonly (keyof typeof value)[]) =>
+    keys.filter((key) => value[key] !== undefined);
+  const username = given(["username", "usernameEnv", "usernameKeychain"]);
+  const password = given(["env", "keychain", "emptyPassword"]);
   if (username.length === 0)
     issues.push({
       path: ["username"],
@@ -1411,27 +1483,21 @@ function usernameSourceIssues(value: {
       path: [],
       message: `must have one of username, usernameEnv and usernameKeychain, not ${username.join(" and ")}`,
     });
-  return issues;
-}
-
-/** What is wrong with the places a `basic` section names, if anything. */
-function basicSourceIssues(
-  value: z.output<typeof basicCredentials>,
-): { path: string[]; message: string }[] {
-  const issues = usernameSourceIssues(value);
-  const password = (["env", "keychain", "emptyPassword"] as const).filter(
-    (key) => value[key] !== undefined,
-  );
   if (password.length === 0)
     issues.push({
       path: ["env"],
       message:
-        "is required, unless keychain is given, or emptyPassword: true for an API that takes no password",
+        value.type === BASIC_CREDENTIALS
+          ? "is required, unless keychain is given, or emptyPassword: true for an API that takes no password"
+          : "is required, unless keychain is given",
     });
   else if (password.length > 1)
     issues.push({
       path: [],
-      message: `must have one of env, keychain and emptyPassword, not ${password.join(" and ")}`,
+      message:
+        value.type === BASIC_CREDENTIALS
+          ? `must have one of env, keychain and emptyPassword, not ${password.join(" and ")}`
+          : "must have env or keychain, not both",
     });
   // Nothing else in the section could be the secret, and a secret never goes
   // in the file.
@@ -1853,23 +1919,6 @@ function defined(value: z.output<typeof accountProvider>): AccountProvider {
   ) as unknown as AccountProvider;
 }
 
-/** Where the username comes from, without the keys that are undefined. */
-function usernameOf({
-  username,
-  usernameEnv,
-  usernameKeychain,
-}: {
-  readonly username?: string | undefined;
-  readonly usernameEnv?: string | undefined;
-  readonly usernameKeychain?: string | undefined;
-}): BasicUsername {
-  return usernameEnv !== undefined
-    ? { usernameEnv }
-    : usernameKeychain !== undefined
-      ? { usernameKeychain }
-      : { username: username ?? "" };
-}
-
 const oneCredential = z
   .discriminatedUnion(
     "type",
@@ -1877,6 +1926,7 @@ const oneCredential = z
       ...valueSections,
       basicCredentials,
       digestCredentials,
+      wssUsernameCredentials,
       z.strictObject({
         type: z
           .literal(OAUTH_CLIENT_CREDENTIALS)
@@ -1941,7 +1991,7 @@ const oneCredential = z
       }),
     ],
     {
-      error: `type must be 'bearer', 'header', '${QUERY_CREDENTIALS}', '${COOKIE_CREDENTIALS}', '${BASIC_CREDENTIALS}', '${DIGEST_CREDENTIALS}', '${OAUTH_CLIENT_CREDENTIALS}', '${ACCOUNT_CREDENTIALS}' or '${PERSON_CREDENTIALS}'`,
+      error: `type must be 'bearer', 'header', '${QUERY_CREDENTIALS}', '${COOKIE_CREDENTIALS}', '${BASIC_CREDENTIALS}', '${DIGEST_CREDENTIALS}', '${WSS_USERNAME_CREDENTIALS}', '${OAUTH_CLIENT_CREDENTIALS}', '${ACCOUNT_CREDENTIALS}' or '${PERSON_CREDENTIALS}'`,
     },
   )
   .superRefine((value, ctx) => {
@@ -1968,13 +2018,12 @@ const oneCredential = z
         });
       return;
     }
-    if (value.type === DIGEST_CREDENTIALS) {
-      for (const issue of digestSourceIssues(value))
-        ctx.addIssue({ code: "custom", ...issue });
-      return;
-    }
-    if (value.type === BASIC_CREDENTIALS) {
-      for (const issue of basicSourceIssues(value))
+    if (
+      value.type === BASIC_CREDENTIALS ||
+      value.type === DIGEST_CREDENTIALS ||
+      value.type === WSS_USERNAME_CREDENTIALS
+    ) {
+      for (const issue of pairSourceIssues(value))
         ctx.addIssue({ code: "custom", ...issue });
       return;
     }
@@ -1996,6 +2045,15 @@ const oneCredential = z
       const { audience, ...rest } = value;
       return audience === undefined ? rest : { ...rest, audience };
     }
+    if (value.type === BASIC_CREDENTIALS) {
+      const { type } = value;
+      const user = usernameOf(value);
+      return value.emptyPassword === true
+        ? { type, ...user, emptyPassword: true }
+        : value.keychain !== undefined
+          ? { type, ...user, keychain: value.keychain }
+          : { type, ...user, env: value.env ?? "" };
+    }
     if (value.type === DIGEST_CREDENTIALS)
       return {
         type: value.type,
@@ -2005,14 +2063,12 @@ const oneCredential = z
           : { env: value.env ?? "" }),
         ...(value.allowMd5 === true && { allowMd5: true as const }),
       };
-    if (value.type === BASIC_CREDENTIALS) {
-      const { type } = value;
-      const user = usernameOf(value);
-      return value.emptyPassword === true
-        ? { type, ...user, emptyPassword: true }
-        : value.keychain !== undefined
-          ? { type, ...user, keychain: value.keychain }
-          : { type, ...user, env: value.env ?? "" };
+    if (value.type === WSS_USERNAME_CREDENTIALS) {
+      const { type, passwordType } = value;
+      const rest = { type, passwordType, ...usernameOf(value) };
+      return value.keychain !== undefined
+        ? { ...rest, keychain: value.keychain }
+        : { ...rest, env: value.env ?? "" };
     }
     return valueRef(value);
   });
@@ -3325,7 +3381,7 @@ export interface TogetherCredentialsRef {
   readonly keychain?: undefined;
 }
 
-/** Where the username of a `basic` credential comes from. Exactly one is set. */
+/** Where the username of a pair comes from. Exactly one is set. */
 export type BasicUsername =
   | {
       /** The username itself: not a secret. May be empty. */
@@ -3368,6 +3424,16 @@ export type DigestCredentialsRef = {
   readonly type: typeof DIGEST_CREDENTIALS;
   /** Accept a server that offers MD5 only. */
   readonly allowMd5?: true;
+} & BasicUsername &
+  CredentialSource;
+
+/**
+ * A username and a password, sent as a WS-Security username token in the
+ * header of a SOAP envelope. `env` and `keychain` name the password.
+ */
+export type WssUsernameCredentialsRef = {
+  readonly type: typeof WSS_USERNAME_CREDENTIALS;
+  readonly passwordType: WssPasswordType;
 } & BasicUsername &
   CredentialSource;
 
@@ -3439,6 +3505,7 @@ export type CredentialsRef =
   | ValueCredentialsRef
   | BasicCredentialsRef
   | DigestCredentialsRef
+  | WssUsernameCredentialsRef
   | OAuthClientCredentialsRef
   | AccountCredentialsRef
   | PersonCredentialsRef
@@ -3564,7 +3631,11 @@ function places(
   source: "env" | "keychain",
 ): CredentialPlace[] {
   const name = ref[source];
-  if (ref.type !== BASIC_CREDENTIALS && ref.type !== DIGEST_CREDENTIALS)
+  if (
+    ref.type !== BASIC_CREDENTIALS &&
+    ref.type !== DIGEST_CREDENTIALS &&
+    ref.type !== WSS_USERNAME_CREDENTIALS
+  )
     return name === undefined
       ? []
       : [
@@ -3581,7 +3652,14 @@ function places(
         ];
   const field = source === "env" ? "usernameEnv" : "usernameKeychain";
   const username = ref[field];
-  const scheme = ref.type === DIGEST_CREDENTIALS ? "Digest" : "Basic";
+  const problemOf = (part: "username" | "password") => (value: string) =>
+    ref.type === WSS_USERNAME_CREDENTIALS
+      ? wssValueProblem(value)
+      : basicValueProblem(
+          part,
+          value,
+          ref.type === DIGEST_CREDENTIALS ? "Digest" : "Basic",
+        );
   return [
     ...(username === undefined
       ? []
@@ -3589,8 +3667,7 @@ function places(
           {
             path: `${path}.${field}`,
             name: username,
-            problem: (value: string) =>
-              basicValueProblem("username", value, scheme),
+            problem: problemOf("username"),
           },
         ]),
     ...(name === undefined
@@ -3599,8 +3676,7 @@ function places(
           {
             path: `${path}.${source}`,
             name,
-            problem: (value: string) =>
-              basicValueProblem("password", value, scheme),
+            problem: problemOf("password"),
           },
         ]),
   ];

@@ -14,6 +14,7 @@ import {
   PERSON_CREDENTIALS,
   COOKIE_CREDENTIALS,
   QUERY_CREDENTIALS,
+  WSS_USERNAME_CREDENTIALS,
   UPSTREAM_AUTH,
   type CredentialsRef,
   type RuntimeConfig,
@@ -559,6 +560,11 @@ function mcpUpstreamIssues(
   const issues: ConfigIssue[] = [];
   const { graphql, soap } = parsed.api;
   if (soap !== undefined) return soapIssues(parsed, soap);
+  if (parsed.credentials?.type === WSS_USERNAME_CREDENTIALS)
+    issues.push({
+      path: "credentials.type",
+      message: `${WSS_USERNAME_CREDENTIALS} is only used with api.soap: the username token is written in the header of a SOAP envelope`,
+    });
   // Neither answers in XML or with a file of its own, and the headers of
   // either belong to its protocol, so the keys would say what never happens.
   if (graphql !== undefined || parsed.api.mcp !== undefined)
@@ -700,6 +706,17 @@ function soapIssues(
       message: `${PERSON_CREDENTIALS} is not supported with api.soap: a SOAP service is called with one credential for the deployment`,
     });
   issues.push(...headerCredentialOnly(parsed.credentials, "api.soap"));
+  // Also with http.allowPrivateNetwork: the digest is there for such a service.
+  if (
+    parsed.credentials?.type === WSS_USERNAME_CREDENTIALS &&
+    parsed.credentials.passwordType === "text" &&
+    new URL(soap.url).protocol !== "https:"
+  )
+    issues.push({
+      path: "credentials.passwordType",
+      message:
+        "text needs an https address in api.soap.url, since the password is sent as it is; use digest if the service accepts it",
+    });
   if (parsed.server.auth?.type === UPSTREAM_AUTH)
     issues.push({
       path: "server.auth.type",

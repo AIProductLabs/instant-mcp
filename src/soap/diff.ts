@@ -3,7 +3,11 @@
 // compared, not text. Changes of other operations are counted.
 import { requiredPaths } from "./input-schema.js";
 import { elementsOf, type Particle, type TypeModel } from "./schemas.js";
+import { keyOf } from "./tree.js";
+import { WSSE_NS } from "./username-token.js";
 import type { UsableSoapOperation, WsdlService } from "./wsdl.js";
+
+const SECURITY = keyOf({ ns: WSSE_NS, local: "Security" });
 
 /** What changed for one listed operation. Only an affected one is reported. */
 export interface SoapOperationChange {
@@ -22,9 +26,9 @@ export interface SoapOperationChange {
   readonly inputChanged: boolean;
   readonly answerChanged: boolean;
   readonly actionChanged: boolean;
-  /** Whether the binding asks for other headers. None is sent. */
+  /** Whether the binding asks for other headers. */
   readonly headersChanged: boolean;
-  /** Headers it asks for now and did not before, by name. */
+  /** Headers it asks for now and did not before, and that are not sent. */
   readonly newHeaders: readonly string[];
 }
 
@@ -139,26 +143,31 @@ function policiesDiffer(before: WsdlService, now: WsdlService): boolean {
   );
 }
 
-/** The headers of an operation that another reading of it does not ask for. */
+/**
+ * The headers of an operation that another reading of it does not ask for,
+ * without the one of a username token when that is sent.
+ */
 const headersBeside = (
   is: UsableSoapOperation,
   was: UsableSoapOperation | undefined,
+  usernameToken: boolean,
 ): string[] => {
   const had = new Set(was?.headerNames);
   return is.headerNames
-    .filter((name) => !had.has(name))
+    .filter((name) => !had.has(name) && !(usernameToken && name === SECURITY))
     .map((name) => name.replace(/^.*\}/s, ""));
 };
 
 /**
  * Compare a service with what it was. `before` is absent when the local
  * snapshot cannot be read: then only whether each operation can be used is
- * known.
+ * known. `usernameToken`: a WS-Security header is sent.
  */
 export function compareServices(
   before: WsdlService | undefined,
   now: WsdlService,
   listed: ReadonlySet<string>,
+  usernameToken = false,
 ): SoapChanges {
   const old = new Map(before?.operations.map((op) => [op.name, op]));
   const next = new Map(now.operations.map((op) => [op.name, op]));
@@ -196,7 +205,7 @@ export function compareServices(
         answerChanged: true,
         actionChanged: true,
         headersChanged: true,
-        newHeaders: headersBeside(is, undefined),
+        newHeaders: headersBeside(is, undefined, usernameToken),
       });
       continue;
     }
@@ -214,7 +223,7 @@ export function compareServices(
         (path) => !required.has(path),
       ),
       ...change,
-      newHeaders: headersBeside(is, was),
+      newHeaders: headersBeside(is, was, usernameToken),
     });
   }
   const names = (service: WsdlService | undefined) =>

@@ -80,11 +80,12 @@ const some = (names: readonly string[], separator = ", ") =>
     : "");
 
 /** What the operator should know of an operation that is listed. */
-function operationWarnings({
-  name,
-  notes,
-  headers,
-}: UsableSoapOperation): LoadWarning[] {
+function operationWarnings(
+  { name, notes, headers: asked }: UsableSoapOperation,
+  usernameToken: boolean,
+): LoadWarning[] {
+  // The one header this server can write.
+  const headers = asked.filter((h) => !(usernameToken && h.security));
   const the = `the SOAP operation ${quote(name)}`;
   return [
     ...(notes.leftOut.length > 0
@@ -123,7 +124,7 @@ function operationWarnings({
       ? [
           {
             code: "soap-header-not-sent" as const,
-            message: `${the} asks for the SOAP header${headers.length === 1 ? "" : "s"} ${some(headers.map(quote))}, which will not be sent`,
+            message: `${the} asks for the SOAP header${headers.length === 1 ? "" : "s"} ${some(headers.map((h) => quote(h.name)))}, which will not be sent`,
           },
         ]
       : []),
@@ -141,12 +142,14 @@ const sameAddress = (a: string, b: string): boolean => {
 /**
  * The description a WSDL gives for a configuration's entries. A listed
  * operation that cannot be used is a `CatalogError` that names the rule; one
- * that is not listed is a warning.
+ * that is not listed is a warning. `usernameToken`: a WS-Security header is
+ * sent.
  */
 export function describeSoap(
   url: string,
   service: WsdlService,
   entries: Entries,
+  usernameToken = false,
 ): ApiDescription<SoapOperation> {
   const issues = service.unusable
     .filter(({ name }) => entries.has(name))
@@ -171,7 +174,7 @@ export function describeSoap(
       : []),
     ...service.operations
       .filter(({ name }) => entries.has(name))
-      .flatMap(operationWarnings),
+      .flatMap((operation) => operationWarnings(operation, usernameToken)),
     ...service.unusable.map((operation) => ({
       code: "unusable-soap-operation" as const,
       message: unusableMessage(operation),
@@ -195,6 +198,8 @@ export function describeSoap(
 export interface SoapSourceOptions {
   /** The allowlist: whether an operation is a read is said by its entry. */
   readonly operations: Entries;
+  /** Whether the credential is a WS-Security username token. */
+  readonly usernameToken?: boolean;
   /** Reject files larger than this together. Defaults to 5 MiB. */
   readonly maxBytes?: number;
 }
@@ -237,6 +242,11 @@ export class SoapSource implements ApiDescriptionSource {
         `${wsdl} cannot be used: ${error.message}`,
       );
     }
-    return describeSoap(url, service, this.options.operations);
+    return describeSoap(
+      url,
+      service,
+      this.options.operations,
+      this.options.usernameToken,
+    );
   }
 }

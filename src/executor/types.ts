@@ -2,6 +2,7 @@
  * Internal boundaries of the API executor (see docs/architecture.md,
  * "Provider boundaries"): outbound HTTP, credentials, cache, and logging.
  */
+import type { WssPasswordType } from "../config/index.js";
 import type { HttpMethod } from "../openapi/index.js";
 import type { StreamedItems } from "./stream.js";
 
@@ -156,6 +157,12 @@ export interface AppliedCredential {
    * is empty.
    */
   readonly challenge?: ChallengeCredential;
+  /**
+   * What a WS-Security username token is made of. The executor of SOAP
+   * operations writes the token in the envelope of each request; no other
+   * executor is given one.
+   */
+  readonly usernameToken?: UsernameToken;
 }
 
 /** A credential that answers a challenge, for each request anew. */
@@ -179,6 +186,13 @@ export interface ChallengeOptions {
   readonly secrets: string[];
 }
 
+/** A username, a password, and how a username token carries the password. */
+export interface UsernameToken {
+  readonly username: string;
+  readonly password: string;
+  readonly passwordType: WssPasswordType;
+}
+
 /**
  * Why no credential can be added. A closed set of reasons, not free text:
  * the executor turns each into a fixed message, so nothing a provider met
@@ -198,18 +212,18 @@ export type CredentialUnavailable =
       readonly keychain: string;
     }
   | {
-      /** The variable's value is one HTTP Basic, HTTP Digest or a cookie cannot carry. */
+      /** The variable's value is one HTTP Basic, HTTP Digest, a cookie or an envelope cannot carry. */
       readonly unavailable: "env-invalid";
       readonly env: string;
       /** Absent for HTTP Basic. */
-      readonly place?: "cookie" | "digest";
+      readonly place?: "cookie" | "digest" | "envelope";
     }
   | {
-      /** The keychain entry's value is one HTTP Basic, HTTP Digest or a cookie cannot carry. */
+      /** The keychain entry's value is one HTTP Basic, HTTP Digest, a cookie or an envelope cannot carry. */
       readonly unavailable: "keychain-invalid";
       readonly keychain: string;
       /** Absent for HTTP Basic. */
-      readonly place?: "cookie" | "digest";
+      readonly place?: "cookie" | "digest" | "envelope";
     }
   | {
       /** The credential could not be obtained for this request. */

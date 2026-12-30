@@ -30,6 +30,15 @@ export const DEFAULT_MAX_REDIRECTS = 5;
 
 export const REDIRECT_STATUSES = new Set([301, 302, 303, 307, 308]);
 
+const notCarried = (
+  place: "cookie" | "digest" | "envelope" | undefined,
+): string =>
+  place === "cookie"
+    ? "a cookie cannot carry"
+    : place === "envelope"
+      ? "a username token cannot carry"
+      : `HTTP ${place === "digest" ? "Digest" : "Basic"} does not allow there`;
+
 /**
  * The message for each reason a credential is unavailable. Fixed text plus,
  * at most, a name from the configuration or a status code: never anything a
@@ -42,9 +51,9 @@ export function unavailableMessage(reason: CredentialUnavailable): string {
     case "keychain-missing":
       return `the upstream credential is not available (the keychain has no entry named ${reason.keychain}; store it with: instant-mcp secret set ${reason.keychain})`;
     case "env-invalid":
-      return `the upstream credential cannot be sent (the value of environment variable ${reason.env} has a character ${notAllowed(reason.place)})`;
+      return `the upstream credential cannot be sent (the value of environment variable ${reason.env} has a character ${notCarried(reason.place)})`;
     case "keychain-invalid":
-      return `the upstream credential cannot be sent (the value of the keychain entry ${reason.keychain} has a character ${notAllowed(reason.place)})`;
+      return `the upstream credential cannot be sent (the value of the keychain entry ${reason.keychain} has a character ${notCarried(reason.place)})`;
     case "digest":
       return digestMessage(reason.problem);
     case "not-obtained":
@@ -70,12 +79,6 @@ export function unavailableMessage(reason: CredentialUnavailable): string {
       return `the upstream credential could not be obtained: ${why}`;
     }
   }
-}
-
-function notAllowed(place: "cookie" | "digest" | undefined): string {
-  return place === "cookie"
-    ? "a cookie cannot carry"
-    : `HTTP ${place === "digest" ? "Digest" : "Basic"} does not allow there`;
 }
 
 function digestMessage(problem: DigestProblem): string {
@@ -115,7 +118,12 @@ export interface FirstRequest {
    * attempt.
    */
   readonly headers: Readonly<Record<string, string>>;
-  readonly body?: Uint8Array;
+  /**
+   * A function is called for every request that is sent, a redirected one
+   * included, with the credential: for a body that carries it. What it adds
+   * that is secret goes in {@link ExchangeOptions.secrets}.
+   */
+  readonly body?: Uint8Array | ((applied: AppliedCredential) => Uint8Array);
 }
 
 /**
@@ -281,6 +289,8 @@ export async function exchange(
     secrets.push(...Object.values(resolved.query ?? {}));
     for (const value of Object.values(resolved.cookies ?? {}))
       secrets.push(...echoedCookieForms(value));
+    if (resolved.usernameToken !== undefined)
+      secrets.push(resolved.usernameToken.password);
     return resolved;
   };
 
@@ -309,6 +319,7 @@ export async function exchange(
       }
       const remainingMs = deadline - Date.now();
       if (remainingMs <= 0) return { refused: timedOut(url.pathname) };
+      const sent = typeof body === "function" ? body(applied) : body;
       let response: HttpResponse | CredentialUnavailable;
       slot?.use();
       try {
@@ -320,7 +331,7 @@ export async function exchange(
             // On this copy only: `url` is what is logged and reported.
             url: withCredentialQuery(url, applied),
             headers,
-            ...(body !== undefined && { body }),
+            ...(sent !== undefined && { body: sent }),
             timeoutMs: remainingMs,
             maxResponseBytes: http.maxResponseBytes,
             ...(signal !== undefined && { signal }),

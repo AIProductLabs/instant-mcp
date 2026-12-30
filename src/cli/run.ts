@@ -6,6 +6,7 @@ import {
   ACCOUNT_CREDENTIALS,
   BASIC_CREDENTIALS,
   DIGEST_CREDENTIALS,
+  WSS_USERNAME_CREDENTIALS,
   ConfigError,
   credentialKeychainPlaces,
   DEFAULT_MAX_DOCUMENT_BYTES,
@@ -2749,7 +2750,7 @@ async function checkCredentials(
       fields: { type: ref.type, checked: true, provider: ref.provider.name },
     };
   }
-  if (ref.type === BASIC_CREDENTIALS)
+  if (ref.type === BASIC_CREDENTIALS || ref.type === WSS_USERNAME_CREDENTIALS)
     return {
       line: "Credentials: the username and the password are there. They are sent as they are, so there is nothing more to check without calling the API",
       fields: { type: ref.type, checked: false },

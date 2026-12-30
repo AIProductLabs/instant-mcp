@@ -6,7 +6,7 @@
 
 - **Configuration** (`src/config/schema.ts`, `src/config/loader.ts`): the section and its rules. The
   username's three places are checked by the code `basic` uses.
-- **The two values** (`src/executor/username-password.ts`): taken out of the `basic` provider, which
+- **The two values** (`src/executor/username-password.ts`): taken out of `pair-credentials.ts`, which
   now uses it too.
 - **The text** (`src/executor/digest.ts`): reading `WWW-Authenticate`, choosing a challenge, and the
   header that answers it. It makes no request.

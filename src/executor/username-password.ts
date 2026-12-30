@@ -1,11 +1,15 @@
-// The username and the password of a `basic` or `digest` section, each read
+// The username and the password of a `basic`, `digest` or `wss-username` section, each read
 // the way a `bearer` value is.
 import {
   BASIC_CREDENTIALS,
+  DIGEST_CREDENTIALS,
+  WSS_USERNAME_CREDENTIALS,
   basicValueProblem,
+  wssValueProblem,
   type BasicCredentialsRef,
   type CredentialSource,
   type DigestCredentialsRef,
+  type WssUsernameCredentialsRef,
 } from "../config/index.js";
 import type {
   CredentialProvider,
@@ -17,7 +21,10 @@ import type {
  * The name under which the provider of one part gives its value. It is never
  * a header of a request: {@link UsernamePassword} takes the value out.
  */
-export const BASIC_PART = "part";
+export const PAIR_PART = "part";
+
+type PairRef =
+  BasicCredentialsRef | DigestCredentialsRef | WssUsernameCredentialsRef;
 
 export interface Pair {
   readonly username: string;
@@ -39,10 +46,10 @@ type Part =
 export class UsernamePassword {
   readonly #username: Part;
   readonly #password: Part;
-  readonly #type: "basic" | "digest";
+  readonly #type: PairRef["type"];
 
   constructor(
-    ref: BasicCredentialsRef | DigestCredentialsRef,
+    ref: PairRef,
     providerFor: (source: CredentialSource) => CredentialProvider,
   ) {
     const read = (source: CredentialSource): Part => ({
@@ -120,9 +127,17 @@ export class UsernamePassword {
     if ("fixed" in part) return part.fixed;
     const answer = await part.provider.resolve(context);
     if ("unavailable" in answer) return answer;
-    const value = answer.headers[BASIC_PART] ?? "";
-    if (basicValueProblem(name, value) === undefined) return value;
-    const place = this.#type === "digest" && { place: "digest" as const };
+    const value = answer.headers[PAIR_PART] ?? "";
+    const envelope = this.#type === WSS_USERNAME_CREDENTIALS;
+    const problem = envelope
+      ? wssValueProblem(value)
+      : basicValueProblem(name, value);
+    if (problem === undefined) return value;
+    const place: { readonly place?: "digest" | "envelope" } = envelope
+      ? { place: "envelope" }
+      : this.#type === DIGEST_CREDENTIALS
+        ? { place: "digest" }
+        : {};
     return part.source.env !== undefined
       ? { unavailable: "env-invalid", env: part.source.env, ...place }
       : {

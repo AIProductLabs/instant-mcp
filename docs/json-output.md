@@ -160,7 +160,7 @@ When nothing is selected, `init` writes the configuration with every operation a
 
 The fields `validate --json` has had since it was added (`configuration`, `api`, `upstream`, `tools`, `toolMode`, `searchable`, `modes`, `toolList`, `notExposed`) are unchanged and described in [Check a configuration](how-to/check-a-configuration.md#get-the-result-as-json). `ok`, `command`, `warnings` and `errors` were added, and an invalid configuration now prints `{"ok": false, ...}` with one error per problem where stdout used to be empty.
 
-With `--check-credentials` the document has `credentials`: `checked` is `true` when a token was asked for and given, with `type` and `tokenUrl` (without its query), or, for `oauth2-refresh-token`, `provider`, its name; `false` when there was nothing to ask, for a `bearer`, `header`, `query`, `cookie`, `basic` or `digest` credential or none. A token that is not given is the error `credential-unavailable`. No token is in the output.
+With `--check-credentials` the document has `credentials`: `checked` is `true` when a token was asked for and given, with `type` and `tokenUrl` (without its query), or, for `oauth2-refresh-token`, `provider`, its name; `false` when there was nothing to ask, for a `bearer`, `header`, `query`, `cookie`, `basic`, `digest` or `wss-username` credential or none. A token that is not given is the error `credential-unavailable`. No token is in the output.
 
 ## `fetch <url> --json`
 
@@ -343,7 +343,7 @@ The same commands, for a SOAP service ([configuration](configuration.md#a-soap-s
 | `configuration`, `soap`, `local` | The configuration file, the service (as above), and the snapshot file. |
 | `changed`, `pinChanged`, `sha256`, `compared`, `written` | As for an API, for the snapshot and `api.soap.sha256`. |
 | `missing` | The files that were not read, as above. |
-| `operations` | One entry per listed operation that is affected: `operationId`; `usable`, with `problem` when it is `false`; `wasUsable`, absent when the local snapshot does not load (when it is `false` and `usable` is `true`, all of the operation is new); `newRequired`, the paths of the fields that must be given now, also those that must be given only with others of their group, with `[]` after a list; `inputChanged`, `answerChanged`, `actionChanged` and `headersChanged`; and `newHeaders`, the names of the SOAP headers it asks for now and did not before, which are not sent. |
+| `operations` | One entry per listed operation that is affected: `operationId`; `usable`, with `problem` when it is `false`; `wasUsable`, absent when the local snapshot does not load (when it is `false` and `usable` is `true`, all of the operation is new); `newRequired`, the paths of the fields that must be given now, also those that must be given only with others of their group, with `[]` after a list; `inputChanged`, `answerChanged`, `actionChanged` and `headersChanged`; and `newHeaders`, the names of the SOAP headers it asks for now and did not before and which are not sent (that of a username token is, with `credentials.type: wss-username`). |
 | `affected` | Their operationIds. |
 | `otherChanges` | `added`, `removed` and `changed`: how many operations that are not listed. `null` when the two were not compared. |
 | `addressChange` | `old` and `new`, the address in the WSDL, each `null` when it has none. `null` when it did not change or the two were not compared. Calls go to `api.soap.url` all the same. |

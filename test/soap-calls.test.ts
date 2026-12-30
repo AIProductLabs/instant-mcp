@@ -20,7 +20,7 @@ import type {
   SoapVersion,
 } from "../src/openapi/types.js";
 import { parsePath } from "../src/response/index.js";
-import { ENVELOPE_NS, writeEnvelope } from "../src/soap/envelope.js";
+import { ENVELOPE_NS, writeBody, writeEnvelope } from "../src/soap/envelope.js";
 import {
   ACCEPTED,
   SoapExecutor,
@@ -173,7 +173,10 @@ const bodyOf = (text: string): string =>
 const write = (operation: SoapOperation, args: Record<string, unknown>) => {
   const messages = messagesOf(operation);
   if (messages === undefined) throw new Error("no messages");
-  return writeEnvelope(operation.soapVersion, messages.request, args);
+  return writeEnvelope(
+    operation.soapVersion,
+    writeBody(messages.request, args),
+  );
 };
 
 describe("the request", () => {

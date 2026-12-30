@@ -1,4 +1,9 @@
-import type { BasicCredentialsRef, CredentialSource } from "../config/index.js";
+import {
+  BASIC_CREDENTIALS,
+  type BasicCredentialsRef,
+  type CredentialSource,
+  type WssUsernameCredentialsRef,
+} from "../config/index.js";
 import { sameCredential } from "./credential.js";
 import type {
   AppliedCredential,
@@ -14,22 +19,35 @@ function encode(pair: string): string {
   return Buffer.from(pair, "utf8").toString("base64");
 }
 
-function headersFor({ username, password }: Pair): AppliedCredential {
-  return {
-    headers: { authorization: `Basic ${encode(`${username}:${password}`)}` },
-  };
+type PairRef = BasicCredentialsRef | WssUsernameCredentialsRef;
+
+/** The pair as its type sends it. */
+function appliedFor(
+  ref: PairRef,
+  { username, password }: Pair,
+): AppliedCredential {
+  return ref.type === BASIC_CREDENTIALS
+    ? {
+        headers: {
+          authorization: `Basic ${encode(`${username}:${password}`)}`,
+        },
+      }
+    : {
+        headers: {},
+        usernameToken: { username, password, passwordType: ref.passwordType },
+      };
 }
 
 /**
- * A `basic` credential: a username and a password, each read the way a
- * `bearer` value is (a variable on every call, a keychain entry kept for a
- * short time), and sent together.
+ * A `basic` or `wss-username` credential: a username and a password, each
+ * read the way a `bearer` value is (a variable on every call, a keychain
+ * entry kept for a short time), and sent together.
  */
-export class BasicCredentialProvider implements CredentialProvider {
+export class PairCredentialProvider implements CredentialProvider {
   readonly #values: UsernamePassword;
 
   constructor(
-    ref: BasicCredentialsRef,
+    private readonly ref: PairRef,
     providerFor: (source: CredentialSource) => CredentialProvider,
   ) {
     this.#values = new UsernamePassword(ref, providerFor);
@@ -39,7 +57,7 @@ export class BasicCredentialProvider implements CredentialProvider {
     context: CredentialRequest,
   ): Promise<AppliedCredential | CredentialUnavailable> {
     const pair = await this.#values.read(context);
-    return "unavailable" in pair ? pair : headersFor(pair);
+    return "unavailable" in pair ? pair : appliedFor(this.ref, pair);
   }
 
   /** Only a value from the keychain can have changed since it was read. */
@@ -51,17 +69,18 @@ export class BasicCredentialProvider implements CredentialProvider {
     if (
       refused !== undefined &&
       pair !== undefined &&
-      !sameCredential(headersFor(pair), refused)
+      !sameCredential(appliedFor(this.ref, pair), refused)
     )
       return true;
     // Without `refused`: a part cannot tell its own value in the pair.
     return this.#values.changed(request);
   }
 
-  /** The values of the parts, the pair and its base64 form. */
+  /** The values of the parts, and for HTTP Basic the pair and its base64 form. */
   secrets(): readonly string[] {
     const pair = this.#values.current();
-    if (pair === undefined) return this.#values.secrets();
+    if (this.ref.type !== BASIC_CREDENTIALS || pair === undefined)
+      return this.#values.secrets();
     const joined = `${pair.username}:${pair.password}`;
     return [...this.#values.secrets(), joined, encode(joined)];
   }

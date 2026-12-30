@@ -10,6 +10,7 @@ import {
   QUERY_CREDENTIALS,
   TOGETHER_CREDENTIALS,
   type CredentialSource,
+  WSS_USERNAME_CREDENTIALS,
   type CredentialsRef,
   type HttpSettings,
   type ValueCredentialsRef,
@@ -19,9 +20,9 @@ import {
   type Keychain,
   type SecretName,
 } from "../keychain/index.js";
-import { BasicCredentialProvider } from "./basic-credentials.js";
 import { DigestCredentialProvider } from "./digest-credentials.js";
-import { BASIC_PART } from "./username-password.js";
+import { PairCredentialProvider } from "./pair-credentials.js";
+import { PAIR_PART } from "./username-password.js";
 import { OAuthClientCredentialsProvider } from "./client-credentials.js";
 import { sameCredential } from "./credential.js";
 import { TogetherCredentialProvider } from "./together-credentials.js";
@@ -274,9 +275,9 @@ export function credentialProviderFor(
       }),
     });
   const partProviderFor = (source: CredentialSource) =>
-    valueProviderFor({ type: "header", header: BASIC_PART, ...source });
-  if (ref.type === BASIC_CREDENTIALS)
-    return new BasicCredentialProvider(ref, partProviderFor);
+    valueProviderFor({ type: "header", header: PAIR_PART, ...source });
+  if (ref.type === BASIC_CREDENTIALS || ref.type === WSS_USERNAME_CREDENTIALS)
+    return new PairCredentialProvider(ref, partProviderFor);
   if (ref.type === DIGEST_CREDENTIALS)
     return new DigestCredentialProvider(ref, partProviderFor);
   if (ref.type === TOGETHER_CREDENTIALS)

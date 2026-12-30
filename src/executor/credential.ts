@@ -32,8 +32,8 @@ export function sendWith(
 }
 
 /**
- * Whether two credentials put the same headers, query parameters and cookies
- * on a request. Header names are compared without regard to case, all else exactly.
+ * Whether two credentials put the same headers, query parameters, cookies and
+ * username token on a request. Header names are compared without regard to case, all else exactly.
  */
 export function sameCredential(
   a: AppliedCredential,
@@ -49,6 +49,9 @@ export function sameCredential(
       ),
       ...Object.entries(credential.cookies ?? {}).map(
         ([name, value]) => [`cookie ${name}`, value] as const,
+      ),
+      ...Object.entries(credential.usernameToken ?? {}).map(
+        ([name, value]) => [`token ${name}`, value as string] as const,
       ),
     ]);
   const left = lower(a);
