@@ -443,6 +443,53 @@ describe("the lease of a renewal", () => {
       [],
     );
   });
+
+  it("is not confirmed for a given token when a person signed in during the wait", async () => {
+    for (const signedIn of [false, true])
+      for (const renewedSince of [false, true]) {
+        const f = file();
+        const command = await f.open();
+        if (signedIn) await command.putSignIn(tokens());
+        const store = await f.open("given-1");
+        const before = await had(store);
+        await (await f.open("given-1")).startRenewal(before);
+        f.now += LEASE_MS;
+        const start = await store.startRenewal(before);
+        if (start.state !== "taken-over") throw new Error(start.state);
+        await command.putSignIn(tokens());
+        if (renewedSince)
+          await command.renewGrant(await had(command), renewed());
+        const signIn = await had(command);
+        expect(await store.startRenewal(before, start.lease)).toEqual({
+          state: "changed",
+        });
+        // The given token is not sent later either, also after a restart.
+        expect(await next(store)).toBe(signIn.refreshToken);
+        expect(await next(await f.open("given-1"))).toBe(signIn.refreshToken);
+        expect(
+          await (await f.raw()).list({ kind: ACCOUNT_KINDS.lease }),
+        ).toEqual([]);
+      }
+  });
+
+  it("is confirmed for a new given token when the old sign-in was only renewed during the wait", async () => {
+    for (const from of ["a person", "given-0"]) {
+      const f = file();
+      const old = await f.open(from === "given-0" ? from : undefined);
+      if (from === "given-0") await old.renewGrant(await had(old), renewed());
+      else await old.putSignIn(tokens());
+      const store = await f.open("given-1");
+      const before = await had(store);
+      await old.renewGrant(await had(old), renewed());
+      const start = await store.startRenewal(before);
+      if (start.state !== "taken") throw new Error(start.state);
+      const fresh = renewed();
+      expect(await store.renewGrant(start.grant, fresh, start.lease)).toBe(
+        "stored",
+      );
+      expect(await next(store)).toBe(fresh.refreshToken);
+    }
+  });
 });
 
 describe("the renewal of #184, for one account", () => {
@@ -468,11 +515,17 @@ describe("the renewal of #184, for one account", () => {
     const server = async (
       given?: string,
       broken: () => boolean = () => false,
+      /** Runs after a lease was taken over, before the wait. */
+      takenOver: () => Promise<void> = () => Promise.resolve(),
     ) => {
       const store = await f.open(given, provider.auth().provider);
       const kept: GrantStore = {
         grant: () => store.grant(),
-        startRenewal: (g, own) => store.startRenewal(g, own),
+        startRenewal: async (g, own) => {
+          const start = await store.startRenewal(g, own);
+          if (start.state === "taken-over") await takenOver();
+          return start;
+        },
         stopRenewal: (s, lease) => store.stopRenewal(s, lease),
         renewGrant: (p, n, lease) =>
           broken()
@@ -656,6 +709,25 @@ describe("the renewal of #184, for one account", () => {
       expect(l.provider.revoked).toHaveLength(0);
       expect(l.renewals()).toBe(1);
     }
+  });
+
+  it("uses a sign-in stored while it waited to take over the lease, and never sends the given token", async () => {
+    const l = await live();
+    const { refreshToken } = await l.obtain();
+    const fresh = await l.obtain();
+    const command = await l.server();
+    let during = () => Promise.resolve();
+    const server = await l.server(refreshToken, undefined, () => during());
+    // A process that died left its lease.
+    await server.store.startRenewal(await had(server.store));
+    l.f.now += LEASE_MS;
+    during = () => {
+      during = () => Promise.resolve();
+      return command.store.putSignIn(fresh);
+    };
+    expect(await server.call()).toBe(fresh.accessToken);
+    expect(await command.call()).toBe(fresh.accessToken);
+    expect(l.renewals()).toBe(0);
   });
 
   it("drops waiting tokens at a logout and revokes them, and only drops them after a new sign-in", async () => {

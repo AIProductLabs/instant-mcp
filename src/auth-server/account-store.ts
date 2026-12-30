@@ -9,7 +9,7 @@
  * answer of the provider does to the records is decided here, inside one
  * change, by the table "What an answer does to the store".
  */
-import { createHash } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import {
   SERVER_OWNER,
   StoreError,
@@ -53,6 +53,8 @@ export interface AccountGrant extends UpstreamGrant {
   readonly refreshToken: string;
   /** The sign-in that was stored when this was read. Absent: none was. */
   readonly base?: Tokens;
+  /** Which sign-in of a person `base` is from. See {@link StoredSignIn}. */
+  readonly signInId?: string;
   /**
    * The digest of the given token: the one the sign-in started from, or,
    * with `sendsGiven`, the one that is about to be sent itself.
@@ -66,6 +68,12 @@ export interface AccountGrant extends UpstreamGrant {
 interface StoredSignIn {
   readonly grant: UpstreamGrant & { readonly refreshToken: string };
   readonly given?: string;
+  /**
+   * Made when a person signs in, and kept over its renewals. So a sign-in
+   * that a person made since is told from one that was only renewed.
+   * Absent: it started from a given token.
+   */
+  readonly id?: string;
   /** The provider's stable id for the account, when `identity` is configured. */
   readonly account?: string;
 }
@@ -164,7 +172,10 @@ export class AccountStore {
       // replace this sign-in with it.
       if (before?.given !== undefined)
         this.#putMark(tx, "given", before.given, { by: "superseded" });
-      this.#putSignIn(tx, grant, undefined, account);
+      this.#putSignIn(tx, grant, {
+        id: randomBytes(12).toString("base64url"),
+        ...(account !== undefined && { account }),
+      });
       tx.delete(LEASE);
     });
   }
@@ -202,21 +213,32 @@ export class AccountStore {
     });
   }
 
-  /** Takes the lease for a renewal of `previous`, or says why not. */
+  /**
+   * Takes the lease for a renewal of `previous`, or says why not. Also not
+   * when a person signed in since `previous` was read: that sign-in is used
+   * in place of a given token that was about to be sent. One that another
+   * process only renewed since still gives way to the operator's new token.
+   */
   async startRenewal(
-    previous: UpstreamGrant,
+    previous: UpstreamGrant & Partial<AccountGrant>,
     own?: string,
   ): Promise<RenewalStart<AccountGrant>> {
     const given = this.#given();
     return this.#store.transact((tx): RenewalStart<AccountGrant> => {
+      const signIn = this.#signInIn(tx);
       const grant = this.#choose(
         given,
         given === undefined
           ? undefined
           : this.#markIn(tx, "given", given.digest),
-        this.#signInIn(tx),
+        signIn,
       );
-      if (grant === undefined || !sameTokens(grant, previous)) {
+      const later =
+        previous.sendsGiven === true &&
+        signIn?.id !== undefined &&
+        signIn.id !== previous.signInId;
+      if (later) this.#supersede(tx, previous, signIn);
+      if (grant === undefined || later || !sameTokens(grant, previous)) {
         endLease(tx, LEASE, own);
         return { state: "changed" };
       }
@@ -245,7 +267,13 @@ export class AccountStore {
         return "superseded";
       }
       if (found.row === "logout" || found.row === "gone") return "removed";
-      this.#putSignIn(tx, checked, previous.given, found.signIn?.account);
+      const { given, sendsGiven, signInId } = previous;
+      const account = found.signIn?.account;
+      this.#putSignIn(tx, checked, {
+        ...(given !== undefined && { given }),
+        ...(!sendsGiven && signInId !== undefined && { id: signInId }),
+        ...(account !== undefined && { account }),
+      });
       if (found.row === "refused") tx.delete(this.#refusedKey(previous));
       return "stored";
     });
@@ -314,12 +342,12 @@ export class AccountStore {
    */
   #supersede(
     tx: StoreTransaction,
-    previous: AccountGrant,
+    previous: Partial<AccountGrant>,
     signIn: StoredSignIn,
   ): void {
     const { given, sendsGiven } = previous;
     if (
-      sendsGiven &&
+      sendsGiven === true &&
       given !== undefined &&
       signIn.given !== given &&
       this.#markIn(tx, "given", given) === undefined
@@ -351,6 +379,7 @@ export class AccountStore {
         : {
             ...signIn.grant,
             base: signIn.grant,
+            ...(signIn.id !== undefined && { signInId: signIn.id }),
             ...(signIn.given !== undefined && { given: signIn.given }),
             sendsGiven: false,
           };
@@ -363,6 +392,7 @@ export class AccountStore {
       scopes: [],
       claims: {},
       ...(signIn !== undefined && { base: signIn.grant }),
+      ...(signIn?.id !== undefined && { signInId: signIn.id }),
       given: given.digest,
       sendsGiven: true,
     };
@@ -435,7 +465,7 @@ export class AccountStore {
   #parseSignIn(value: string | undefined): StoredSignIn | undefined {
     if (value === undefined) return undefined;
     const doc = this.#parse(value);
-    const { provider, clientId, given, account } = doc;
+    const { provider, clientId, given, id, account } = doc;
     // The refresh token is sent only to the provider and client it is from.
     if (provider !== this.#provider || clientId !== this.#clientId)
       return undefined;
@@ -449,12 +479,14 @@ export class AccountStore {
     if (
       refreshToken === undefined ||
       (given !== undefined && typeof given !== "string") ||
+      (id !== undefined && typeof id !== "string") ||
       (account !== undefined && typeof account !== "string")
     )
       throw this.#unreadable();
     return {
       grant: { ...grant, refreshToken },
       ...(given !== undefined && { given }),
+      ...(id !== undefined && { id }),
       ...(account !== undefined && { account }),
     };
   }
@@ -462,8 +494,7 @@ export class AccountStore {
   #putSignIn(
     tx: StoreTransaction,
     grant: UpstreamGrant,
-    given: string | undefined,
-    account: string | undefined,
+    about: Omit<StoredSignIn, "grant">,
   ): void {
     tx.put(
       SIGN_IN,
@@ -472,8 +503,7 @@ export class AccountStore {
         ...grant,
         provider: this.#provider,
         clientId: this.#clientId,
-        ...(given !== undefined && { given }),
-        ...(account !== undefined && { account }),
+        ...about,
       }),
     );
   }

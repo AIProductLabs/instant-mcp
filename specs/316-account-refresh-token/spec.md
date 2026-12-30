@@ -90,6 +90,7 @@ Records of the server itself, encrypted like the others. The **sign-in** (kind `
 | Refresh token, access token, when obtained, when it expires, scopes | As for a person in #183. With the access token there, a restart asks for nothing. |
 | The token endpoint or issuer, and the client id | **The refresh token is sent only to the provider and client it came from.** After either is changed in the configuration, the sign-in is not used. |
 | A SHA-256 digest of the given token it started from | To tell a new given token from the old one |
+| An id made when a person signs in, and kept over renewals | To tell a new sign-in from one that was only renewed |
 | The account's id, with `identity` | To show it |
 
 And the **ended marks** (kind `auth.account-ended`), a record each: for each given token that the provider refused or that
@@ -147,7 +148,9 @@ Claude Code each start their own copy of a stdio server, with one configuration 
 - **A process that finds a lease waits**, within the call's own time limit, and reads the store again. It uses the
   tokens the other one stored.
 - **After taking the lease the store is read again.** If the refresh token there is no longer the one that was to
-  be sent, nothing is sent.
+  be sent, nothing is sent. Nor is a given token when a person signed in since the renewal was asked for: that
+  sign-in is used, and the given token gets a mark (see "Which token is used"). A sign-in that another process only
+  renewed meanwhile still gives way to a new given token.
 - **A lease older than 30 seconds may be taken over.** Reading a discovery document and the token request are each
   given up after 10, so no request is still running. The process that takes over writes its own lease, **waits five
   seconds, and reads the store again** before it sends anything. Its own write has shown that the store can be
