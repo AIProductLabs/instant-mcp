@@ -10,12 +10,16 @@ import {
   rmSync,
   writeFileSync,
 } from "node:fs";
+import http from "node:http";
+import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { Ajv } from "ajv";
 import { afterEach, describe, expect, it } from "vitest";
+import { AccountStore } from "../src/auth-server/account-store.js";
+import { openAccount } from "../src/auth-server/account.js";
 import { UpstreamClient } from "../src/auth-server/upstream.js";
 import { checkAccount } from "../src/cli/account.js";
 import { run, type CliIo } from "../src/cli/run.js";
@@ -27,7 +31,11 @@ import {
   type AccountCredentialsRef,
 } from "../src/config/index.js";
 import { createRuntime, loadConfig } from "../src/index.js";
-import { generateStoreKey } from "../src/store/index.js";
+import {
+  FileSecretStore,
+  generateStoreKey,
+  readStoreKeys,
+} from "../src/store/index.js";
 import type { TransportAdapter } from "../src/transport/index.js";
 import { startGraphqlUpstream } from "./helpers/graphql-upstream.js";
 import { startUpstream } from "./helpers/mcp-upstream.js";
@@ -419,6 +427,61 @@ describe("serve with oauth2-refresh-token", () => {
     },
   );
 
+  it("replaces the given refresh token in a result the API repeats it in", async () => {
+    let body = "";
+    const api = http.createServer((_, res) => {
+      res.writeHead(200, { "content-type": "application/json" });
+      res.end(body);
+    });
+    await new Promise<void>((done) => api.listen(0, "127.0.0.1", done));
+    closing.push(() => new Promise((done) => api.close(done)));
+    const { port } = api.address() as AddressInfo;
+    const d = await deployment(
+      {},
+      { api: { openapi: PETSTORE, baseUrl: `http://127.0.0.1:${port}` } },
+    );
+    body = JSON.stringify({ seen: d.env["EXAMPLE_REFRESH_TOKEN"] });
+    // `served` fails when a token is in the result.
+    const { texts } = await served(d);
+    expect(texts[0]?.text).toContain("[REDACTED]");
+  });
+
+  it("lists every refresh token in use for redaction, also one from a renewal", async () => {
+    const d = await deployment();
+    const read = await loadConfig(d.config, { env: d.env });
+    if (!read.ok) throw new Error("the configuration does not load");
+    const ref = read.config.credentials as AccountCredentialsRef;
+    const store = await FileSecretStore.open({
+      path: d.store,
+      keys: readStoreKeys(["STORE_KEY"], d.env),
+      shared: true,
+    });
+    closing.push(() => store.close());
+    const { credentials } = openAccount({
+      ref,
+      allowPrivateNetwork: true,
+      store,
+      env: d.env,
+      notify: () => undefined,
+    });
+    closing.push(() => credentials.close());
+    await credentials.resolve({ signal: new AbortController().signal });
+    const given = d.env["EXAMPLE_REFRESH_TOKEN"];
+    const stored = await new AccountStore(store, {
+      provider: ref.provider,
+      givenToken: () => given,
+    }).grant();
+    expect(stored?.refreshToken).not.toBe(given);
+    expect(credentials.secrets({})).toEqual(
+      expect.arrayContaining([
+        given,
+        stored?.refreshToken,
+        stored?.accessToken,
+        d.provider.clientSecret,
+      ]),
+    );
+  });
+
   it("does not start without the store's key", async () => {
     const d = await deployment();
     delete d.env["STORE_KEY"];
@@ -514,6 +577,21 @@ describe("validate --check-credentials (FR-010)", () => {
       expect(err).toContain("the sign-in at Example has ended");
     }
     expect(d.renewals()).toBe(1);
+  });
+
+  it("fails when the new token has already expired, as a call does, and keeps the new tokens", async () => {
+    const d = await deployment({ expiresIn: 0 });
+    for (const renewals of [1, 2]) {
+      const { code, err } = await cli(d, "validate", "--check-credentials");
+      expect(code).toBe(1);
+      expect(err).toContain("expired");
+      // The second is sent with what the first one stored.
+      expect(err).not.toContain("has ended");
+      expect(d.renewals()).toBe(renewals);
+    }
+    const call = await served(d);
+    expect(call.texts[0]?.failed).toBe(true);
+    expect(call.texts[0]?.text).toContain("expired");
   });
 
   it("asks for nothing without the store's key, or with another one", async () => {

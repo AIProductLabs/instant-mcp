@@ -2158,7 +2158,7 @@ async function runCommand(
         const state = runtimeState(loaded.runtime);
         state.storedCredential = account.credentials;
         // The logger redacts them from here on.
-        state.secrets.push(...account.secrets());
+        state.secrets.push(...account.credentials.secrets({}));
         return answering(start);
       },
     );

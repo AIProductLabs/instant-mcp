@@ -28,8 +28,6 @@ export interface Account {
    * Rejects with a `StoreError` when the store cannot be read.
    */
   missing(): Promise<CredentialUnavailable | undefined>;
-  /** The client secret and the given token, to redact. */
-  secrets(): readonly string[];
 }
 
 /** The credential of the account a configuration names. Makes no request. */
@@ -59,16 +57,13 @@ export function openAccount(options: AccountOptions): Account {
       upstream,
       account: ACCOUNT_SUBJECT,
       ended,
+      given: () => {
+        const given = givenToken();
+        return given === undefined || given === "" ? [] : [given];
+      },
       notify: options.notify,
     }),
     missing: async () =>
       (await store.grant()) === undefined ? ended() : undefined,
-    secrets: () => {
-      const given = givenToken();
-      return [
-        ...upstream.secrets(),
-        ...(given === undefined || given === "" ? [] : [given]),
-      ];
-    },
   };
 }
