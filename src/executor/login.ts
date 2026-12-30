@@ -18,6 +18,7 @@ import {
 } from "../described/login.js";
 import { isJsonType } from "../openapi/media-type.js";
 import { parsePath } from "../response/path.js";
+import { DEFAULT_ACCEPT } from "./accept.js";
 import { readSetCookie, type SetCookie } from "./set-cookie.js";
 import {
   statedLifetimeMs,
@@ -77,6 +78,8 @@ export interface LoginOptions {
   readonly baseUrl: string;
   /** `api.headers`, sent with a login at the API's own origin. */
   readonly headers?: Readonly<Record<string, string>>;
+  /** `api.accept`, sent to the same place. */
+  readonly accept?: string;
   /** Default: {@link NodeHttpClient} honoring `http.allowPrivateNetwork`. */
   readonly httpClient?: HttpClient;
   /** Default: the clock. */
@@ -100,6 +103,9 @@ export class LoginProvider implements CredentialProvider {
   /** `api.headers`, for what goes to the API's own origin. */
   readonly #originHeaders: Readonly<Record<string, string>>;
   readonly #apiHeaders: Readonly<Record<string, string>>;
+  /** `api.accept` or the default, in the same way. */
+  readonly #originAccept: string;
+  readonly #apiAccept: string;
   readonly #sources: ReadonlyMap<string, CredentialProvider>;
   readonly #timeoutMs: number;
   readonly #httpClient: HttpClient;
@@ -134,10 +140,11 @@ export class LoginProvider implements CredentialProvider {
     this.#ref = ref;
     this.#login = described.login;
     this.#originHeaders = options.headers ?? {};
-    this.#apiHeaders =
-      described.login.url.origin === new URL(options.baseUrl).origin
-        ? this.#originHeaders
-        : {};
+    this.#originAccept = options.accept ?? DEFAULT_ACCEPT;
+    const atApi =
+      described.login.url.origin === new URL(options.baseUrl).origin;
+    this.#apiHeaders = atApi ? this.#originHeaders : {};
+    this.#apiAccept = atApi ? this.#originAccept : DEFAULT_ACCEPT;
     this.#sources = new Map(
       [...ref.secrets].map(([name, source]) => [name, providerFor(source)]),
     );
@@ -269,7 +276,7 @@ export class LoginProvider implements CredentialProvider {
     if (cookie !== undefined) sent["cookie"] = cookie;
     if (body !== undefined) sent["content-type"] = body.contentType;
     sent["user-agent"] = `instant-mcp/${readVersion()}`;
-    sent["accept"] = "application/json, */*;q=0.5";
+    sent["accept"] = this.#originAccept;
     const { status } = await this.#httpClient.send({
       method,
       url: withCredentialQuery(url, applied),
@@ -382,7 +389,7 @@ export class LoginProvider implements CredentialProvider {
       sent["authorization"] = `Basic ${this.#pair(values)[1] ?? ""}`;
     if (body !== undefined) sent["content-type"] = body.contentType;
     sent["user-agent"] = `instant-mcp/${readVersion()}`;
-    sent["accept"] = "application/json, */*;q=0.5";
+    sent["accept"] = this.#apiAccept;
 
     // As with a token endpoint, a token's life is counted from here: the API
     // counted from no earlier than this.
