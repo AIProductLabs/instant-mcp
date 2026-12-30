@@ -204,6 +204,18 @@ describe("the schema and the loader agree", () => {
     "bearer credentials": base({
       credentials: { type: "bearer", env: "API_TOKEN" },
     }),
+    "a signed token": base({
+      credentials: {
+        type: "signed-jwt",
+        jwt: {
+          key: { file: "./key.p8", id: "k", algorithm: "ES256" },
+          issuer: "a",
+          audience: "b",
+          claims: { scope: ["GET /v1/apps"], bid: "x" },
+          lifetimeSeconds: 600,
+        },
+      },
+    }),
     "header credentials": base({
       credentials: { type: "header", env: "API_KEY", header: "X-API-Key" },
     }),
@@ -410,6 +422,21 @@ describe("the schema and the loader agree", () => {
     }),
     "an inline secret": base({
       credentials: { type: "bearer", env: "API_TOKEN", value: "x" },
+    }),
+    "a signed token without a key": base({
+      credentials: { type: "signed-jwt", jwt: { issuer: "a" } },
+    }),
+    "a signed token with two places for the key": base({
+      credentials: {
+        type: "signed-jwt",
+        jwt: { issuer: "a", key: { env: "KEY", file: "k.pem" } },
+      },
+    }),
+    "a signed token with a shared-secret algorithm": base({
+      credentials: {
+        type: "signed-jwt",
+        jwt: { issuer: "a", key: { env: "KEY", algorithm: "HS256" } },
+      },
     }),
     "an unknown credentials type": base({
       credentials: { type: "digest", env: "API_TOKEN" },

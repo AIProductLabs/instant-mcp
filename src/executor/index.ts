@@ -10,6 +10,13 @@ export {
   OAuthClientCredentialsProvider,
   type OAuthClientCredentialsOptions,
 } from "./client-credentials.js";
+export type { SigningKey } from "./private-key.js";
+export {
+  readKeyFile,
+  readKeyFrom,
+  SignedJwtProvider,
+  signToken,
+} from "./signed-token.js";
 export {
   ArgumentValidator,
   buildInputSchema,

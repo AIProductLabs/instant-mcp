@@ -8,6 +8,7 @@ import {
   OAUTH_CLIENT_CREDENTIALS,
   PERSON_CREDENTIALS,
   QUERY_CREDENTIALS,
+  SIGNED_JWT,
   SOAP_HEADER_CREDENTIALS,
   TOGETHER_CREDENTIALS,
   type CredentialSource,
@@ -27,6 +28,7 @@ import { PairCredentialProvider } from "./pair-credentials.js";
 import { PAIR_PART } from "./username-password.js";
 import { OAuthClientCredentialsProvider } from "./client-credentials.js";
 import { sameCredential } from "./credential.js";
+import { SignedJwtProvider } from "./signed-token.js";
 import { TogetherCredentialProvider } from "./together-credentials.js";
 import type {
   AppliedCredential,
@@ -285,6 +287,8 @@ export function credentialProviderFor(
         httpClient: options.httpClient,
       }),
     });
+  if (ref.type === SIGNED_JWT)
+    return new SignedJwtProvider(ref.jwt, env, keychain);
   const partProviderFor = (source: CredentialSource) =>
     valueProviderFor({ type: "header", header: PAIR_PART, ...source });
   if (ref.type === BASIC_CREDENTIALS || ref.type === WSS_USERNAME_CREDENTIALS)

@@ -12,6 +12,7 @@ import {
   credentialEnvPlaces,
   OAUTH_CLIENT_CREDENTIALS,
   PERSON_CREDENTIALS,
+  SIGNED_JWT,
   COOKIE_CREDENTIALS,
   QUERY_CREDENTIALS,
   SOAP_HEADER_CREDENTIALS,
@@ -349,7 +350,9 @@ export function parseConfig(
     http: parsed.http,
     server: parsed.server,
     tools: parsed.tools,
-    ...(credentials !== undefined && { credentials }),
+    ...(credentials !== undefined && {
+      credentials: withKeyPath(credentials, dirname(source)),
+    }),
     ...(parsed.store !== undefined && {
       store: {
         ...parsed.store,
@@ -360,9 +363,20 @@ export function parseConfig(
   return config;
 }
 
+/** The credentials with the path of a key file made absolute. */
+function withKeyPath(ref: CredentialsRef, base: string): CredentialsRef {
+  if (ref.type !== SIGNED_JWT || ref.jwt.key.file === undefined) return ref;
+  const { key } = ref.jwt;
+  return {
+    ...ref,
+    jwt: { ...ref.jwt, key: { ...key, file: resolve(base, key.file) } },
+  };
+}
+
 /** Mappings whose keys Zod's record parser would drop without a message. */
 const PROTO_GUARDED: readonly (readonly string[])[] = [
   ["api", "headers"],
+  ["credentials", "jwt", "claims"],
   ["server", "auth", "allow", "claims"],
   ["server", "auth", "provider", "authorizationParams"],
 ];
