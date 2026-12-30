@@ -207,6 +207,9 @@ Nothing is streamed, so the 200 MB limit of Lambda's response streaming does not
 does (40 for the default 30). With a lower `Timeout` the function still answers `504` in time, but
 a slow API gets less time than `http.timeoutMs` says.
 
+[`wait`](../../docs/configuration.md#work-that-finishes-later) needs a configuration file, so a
+function that is configured from its environment variables cannot use it.
+
 ## Cold starts
 
 The first request to a new execution environment waits while Lambda starts it and the function

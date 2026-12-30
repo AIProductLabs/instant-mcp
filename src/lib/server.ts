@@ -6,7 +6,7 @@ import type { Runtime } from "../runtime/index.js";
 import {
   isLoopbackAddress,
   McpRequestHandler,
-  REQUEST_TIMEOUT_MARGIN_MS,
+  requestTimeoutFor,
   urlHostname,
   type LocalEndpoint,
 } from "../transport/http.js";
@@ -111,7 +111,7 @@ async function requestHandler(
   open: (authenticated: boolean) => boolean,
 ): Promise<{ handler: McpRequestHandler; auth: InboundAuth | undefined }> {
   const state = runtimeState(runtime);
-  const { server, http } = state.config;
+  const { server } = state.config;
   const auth =
     server.auth === undefined
       ? undefined
@@ -145,7 +145,7 @@ async function requestHandler(
       ...(options.maxRequestBytes !== undefined && {
         maxRequestBytes: options.maxRequestBytes,
       }),
-      requestTimeoutMs: http.timeoutMs + REQUEST_TIMEOUT_MARGIN_MS,
+      requestTimeoutMs: requestTimeoutFor(state.config),
     },
     (req) => {
       const endpoint = local(req);
@@ -165,7 +165,8 @@ const NOT_LOOPBACK_MESSAGE =
  * `POST /mcp` (Streamable HTTP, stateless), `GET /healthz`, with OAuth the
  * protected resource metadata, and `404` for any other path. Authentication
  * and CORS are the configuration's `server.auth` and `server.cors`; the
- * request size limit, the time limit (`http.timeoutMs` plus five seconds)
+ * request size limit, the time limit (`http.timeoutMs`, or the longest
+ * `wait.maxSeconds` when that is longer, plus five seconds)
  * and the redaction of inbound tokens are the same as `serve`'s.
  *
  * Rejects with `InboundAuthError` when `server.auth` cannot be set up: a

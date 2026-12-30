@@ -34,6 +34,7 @@ with [Getting started](../getting-started.md). Every field is described in the
 | Let the agent see an image, a PDF or another file   | [Return an image or a file](return-a-file.md)            |
 | Let the agent read the next page of a list          | [Let the agent read the next page](follow-pages.md)      |
 | Read events or lines of JSON that arrive one by one | [Read an answer that arrives as a stream](read-a-stream.md) |
+| Get the result of an export, a report or another job that takes a while | [Wait for work that finishes later](wait-for-work.md) |
 | Get completion and error marks while I edit the file | [Get completion in your editor](editor-completion.md)   |
 | Review a configuration before an agent uses it      | [Check a configuration](check-a-configuration.md)        |
 | Add the server to Claude, Cursor, or VS Code        | [Add the server to an MCP client](connect-a-client.md)   |

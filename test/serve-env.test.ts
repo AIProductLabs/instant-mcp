@@ -1003,6 +1003,11 @@ describe("env --config", () => {
       '"listPets" has a response section',
     ],
     [
+      "an operation with a wait section",
+      ["operations:", "  listPets:", "    wait: { runningStatus: [202] }"],
+      '"listPets" has a wait section',
+    ],
+    [
       "an operation with a name",
       ["operations:", "  listPets:", "    name: all_pets"],
       '"listPets" has the name "all_pets"',

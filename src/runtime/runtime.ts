@@ -460,7 +460,10 @@ export class Runtime {
       ? groupArguments(tool.bindings, toolArgs)
       : argumentsObject(toolArgs);
     if (!grouped.ok) return reject("invalid-arguments", grouped.message);
-    return this.#executor.execute(tool.operation, grouped.args, options);
+    return this.#executor.execute(tool.operation, grouped.args, {
+      ...options,
+      tool: name,
+    });
   }
 
   /**
@@ -517,6 +520,11 @@ export async function createRuntime(options: RuntimeOptions): Promise<Runtime> {
   const responses = new Map(
     [...config.operations].flatMap(([id, policy]) =>
       policy.response === undefined ? [] : [[id, policy.response] as const],
+    ),
+  );
+  const waits = new Map(
+    [...config.operations].flatMap(([id, policy]) =>
+      policy.wait === undefined ? [] : [[id, policy.wait] as const],
     ),
   );
   const credentialProvider =
@@ -577,6 +585,7 @@ export async function createRuntime(options: RuntimeOptions): Promise<Runtime> {
                   credentialCookies: credentialCookies(config.credentials),
                   ...(login !== undefined && { login }),
                   ...(responses.size > 0 && { responses }),
+                  ...(waits.size > 0 && { waits }),
                   ...(callLimiter !== undefined && { callLimiter }),
                   ...(options.httpClient !== undefined && {
                     httpClient: options.httpClient,

@@ -448,6 +448,12 @@ export interface ExecutionLogEntry {
    * section applied to this result; for a file, its size as base64. `responseBytes` is the size before it.
    */
   readonly returnedBytes?: number;
+  /**
+   * For an operation with a `wait` section: how many requests the call made.
+   * The other fields are those of the last answer, and `durationMs` is the
+   * whole call.
+   */
+  readonly checks?: number;
 }
 
 /** Per-call options for running an operation. */
@@ -462,6 +468,18 @@ export interface ExecuteOptions {
    * given to the credential provider and to nothing else.
    */
   readonly subject?: string;
+  /**
+   * When the transport gives this call up, in milliseconds since the epoch.
+   * An operation with a `wait` section returns before it.
+   * @internal Not in the package's declarations.
+   */
+  readonly deadline?: number;
+  /**
+   * The tool as the agent called it, for a text that says to call it again.
+   * The runtime sets it.
+   * @internal Not in the package's declarations.
+   */
+  readonly tool?: string;
 }
 
 export interface ExecutionLogger {

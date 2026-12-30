@@ -645,6 +645,11 @@ function mcpUpstreamIssues(
   // either belong to its protocol, so the keys would say what never happens.
   if (graphql !== undefined || parsed.api.mcp !== undefined)
     for (const [id, policy] of parsed.operations) {
+      if (policy.wait !== undefined)
+        issues.push({
+          path: `${formatPath(["operations", id])}.wait`,
+          message: `is not used with ${graphql !== undefined ? "api.graphql" : "api.mcp"}: only an operation of an HTTP API is checked again`,
+        });
       if (policy.response?.xmlToJson === true)
         issues.push({
           path: `${formatPath(["operations", id])}.response.xmlToJson`,
@@ -742,6 +747,12 @@ function soapIssues(
 ): ConfigIssue[] {
   const issues: ConfigIssue[] = [];
   for (const [id, policy] of parsed.operations) {
+    if (policy.wait !== undefined)
+      issues.push({
+        path: `${formatPath(["operations", id])}.wait`,
+        message:
+          "is not used with api.soap: only an operation of an HTTP API is checked again",
+      });
     if (policy.response?.xmlToJson !== undefined)
       issues.push({
         path: `${formatPath(["operations", id])}.response.xmlToJson`,

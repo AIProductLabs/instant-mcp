@@ -615,6 +615,118 @@ const operationResponse = z
   })
   .optional();
 
+/** Most values in `wait.finished` and in `wait.failed`. */
+export const MAX_WAIT_VALUES = 20;
+
+/** Longest text of a state, in characters. */
+export const MAX_WAIT_VALUE_LENGTH = 200;
+
+/** Longest `wait.everySeconds` and `wait.maxSeconds`. */
+export const MAX_WAIT_EVERY_SECONDS = 60;
+export const MAX_WAIT_SECONDS = 240;
+export const DEFAULT_WAIT_EVERY_SECONDS = 5;
+/** Below the 60 seconds after which common MCP clients give a call up. */
+export const DEFAULT_WAIT_SECONDS = 45;
+
+const waitValues = z
+  .array(
+    z.union(
+      [z.string().min(1).max(MAX_WAIT_VALUE_LENGTH), z.number(), z.boolean()],
+      {
+        error: `must be a text of 1 to ${MAX_WAIT_VALUE_LENGTH} characters, a number, true or false`,
+      },
+    ),
+    { error: "must be a list of values" },
+  )
+  .min(1, { error: "must list at least one value" })
+  .max(MAX_WAIT_VALUES, {
+    error: `must list at most ${MAX_WAIT_VALUES} values`,
+  });
+
+/** How a status operation waits for the work it reports on. */
+const operationWait = z
+  .strictObject(
+    {
+      state: responsePath
+        .optional()
+        .describe(
+          "The path of the field that says how the work stands, such as status or job.state: object keys joined by '.', without '[]'. It is read before response.select and omit, and after xmlToJson.",
+        ),
+      finished: waitValues
+        .optional()
+        .describe(
+          "The values of state that mean finished: texts, numbers, true or false, compared exactly, upper and lower case too. A value in neither list means not finished.",
+        ),
+      failed: waitValues
+        .optional()
+        .describe(
+          "The values of state that mean the work failed. The call is then an error, whatever the HTTP status. Default: none.",
+        ),
+      whenMissing: z
+        .enum(["finished", "running"], {
+          error: "must be finished or running",
+        })
+        .optional()
+        .describe(
+          "What a successful answer without the field means. Default: finished.",
+        ),
+      runningStatus: z
+        .array(
+          z
+            .number({ error: "must be an HTTP status" })
+            .int({ error: "must be an HTTP status" })
+            .min(200, { error: "must be from 200 to 299" })
+            .max(299, { error: "must be from 200 to 299" }),
+          { error: "must be a list of HTTP statuses" },
+        )
+        .min(1, { error: "must list at least one status" })
+        .max(MAX_WAIT_VALUES, {
+          error: `must list at most ${MAX_WAIT_VALUES} statuses`,
+        })
+        .optional()
+        .describe(
+          "In place of state, finished, failed and whenMissing: the 2xx statuses that mean not finished yet, such as 202.",
+        ),
+      everySeconds: positiveInt(MAX_WAIT_EVERY_SECONDS, "seconds")
+        .optional()
+        .default(DEFAULT_WAIT_EVERY_SECONDS)
+        .describe(
+          "The time between two checks, in seconds. A longer Retry-After of the API wins.",
+        ),
+      maxSeconds: positiveInt(MAX_WAIT_SECONDS, "seconds")
+        .optional()
+        .default(DEFAULT_WAIT_SECONDS)
+        .describe(
+          "The longest wait of one call, in seconds. The last answer is then returned with a note. Many MCP clients give a call up after 60 seconds.",
+        ),
+    },
+    {
+      error: "must be a mapping with state and finished, or with runningStatus",
+    },
+  )
+  .superRefine((value, ctx) => {
+    const issue = (path: (string | number)[], message: string) =>
+      ctx.addIssue({ code: "custom", path, message });
+    if (value.runningStatus !== undefined) {
+      for (const key of ["state", "finished", "failed", "whenMissing"] as const)
+        if (value[key] !== undefined)
+          issue([key], "is not used together with runningStatus");
+      return;
+    }
+    if (value.state === undefined)
+      issue([], "must have state and finished, or runningStatus");
+    else {
+      const path = parsePath(value.state);
+      if (path.ok && path.steps.some((step) => step.kind === "elements"))
+        issue(["state"], "must name one field, without '[]'");
+      if (value.finished === undefined) issue(["finished"], "is required");
+    }
+    value.failed?.forEach((one, index) => {
+      if (value.finished?.includes(one) === true)
+        issue(["failed", index], "is in finished too");
+    });
+  });
+
 const envVarName = z
   .string({ error: "must be an environment variable name" })
   .regex(ENV_VAR_NAME, {
@@ -1043,6 +1155,11 @@ const operationPolicy = z
       description:
         "What is returned of this operation's successful responses: part of a JSON one, an XML one as JSON (xmlToJson), a file (files). Error responses and other text are returned as they are. headers adds response headers, for errors too. stream reads a response that arrives in pieces.",
     }),
+    wait: operationWait.optional().meta({
+      title: "operations.<id>.wait",
+      description:
+        "For a read that says how work stands which the API finishes later, such as an export: one call checks again and again until the work is done, for up to maxSeconds. Not with a write, response.stream, api.mcp, api.graphql or api.soap.",
+    }),
     access: z
       .enum(OPERATION_ACCESS, { error: "must be read or write" })
       .optional()
@@ -1078,9 +1195,19 @@ const operationPolicy = z
         "The HTTP call this operation is, described by hand, for an API that publishes no description. With it on every entry there is no api.openapi; only api.baseUrl is needed.",
     }),
   })
+  .superRefine((value, ctx) => {
+    if (value.wait !== undefined && value.response?.stream !== undefined)
+      ctx.addIssue({
+        code: "custom",
+        path: ["wait"],
+        message:
+          "is not used together with response.stream: a stream is read as it arrives",
+      });
+  })
   .nullable()
   .transform((v): OperationPolicy => {
     const response = v?.response;
+    const wait = v?.wait;
     const shaped =
       response !== undefined &&
       (response.select !== undefined ||
@@ -1096,6 +1223,19 @@ const operationPolicy = z
       ...(v?.name !== undefined && { name: v.name }),
       ...(v?.description !== undefined && { description: v.description }),
       ...(v?.request !== undefined && { request: v.request }),
+      ...(wait !== undefined && {
+        wait: {
+          ...(wait.state !== undefined && { state: wait.state }),
+          finished: wait.finished ?? [],
+          failed: wait.failed ?? [],
+          whenMissing: wait.whenMissing ?? "finished",
+          ...(wait.runningStatus !== undefined && {
+            runningStatus: wait.runningStatus,
+          }),
+          everySeconds: wait.everySeconds,
+          maxSeconds: wait.maxSeconds,
+        },
+      }),
       ...(shaped && {
         response: {
           ...(response.select !== undefined && { select: response.select }),
@@ -4182,6 +4322,29 @@ export interface OperationPolicy {
   readonly response?: ResponseOptions;
   /** The HTTP call, described by hand, when no API description names it. */
   readonly request?: RequestSettings;
+  /** How a call waits for work that the API finishes later, when set. */
+  readonly wait?: WaitSettings;
+}
+
+/**
+ * The `wait` section of an operation that says how work stands. Either
+ * `state` or `runningStatus` is set.
+ */
+export interface WaitSettings {
+  /** The path of the field that says how the work stands. */
+  readonly state?: string;
+  /** The values of `state` that mean finished. */
+  readonly finished: readonly (string | number | boolean)[];
+  /** The values of `state` that mean failed. */
+  readonly failed: readonly (string | number | boolean)[];
+  /** What a successful answer without the field means. */
+  readonly whenMissing: "finished" | "running";
+  /** The statuses that mean "not yet", in place of `state`. */
+  readonly runningStatus?: readonly number[];
+  /** The time between two checks. A longer `Retry-After` wins. */
+  readonly everySeconds: number;
+  /** The longest wait of one call. */
+  readonly maxSeconds: number;
 }
 
 export type ToolMode = (typeof TOOL_MODES)[number];

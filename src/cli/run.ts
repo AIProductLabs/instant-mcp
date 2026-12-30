@@ -64,7 +64,7 @@ import {
   HttpListenError,
   HttpTransportAdapter,
   InboundAuthError,
-  REQUEST_TIMEOUT_MARGIN_MS,
+  requestTimeoutFor,
   requireUpstreamSecrets,
   resolveBearerTokens,
   resolveInboundAuth,
@@ -3188,7 +3188,7 @@ async function serveHttp(
     refuseWrite: (toolName) => runtime.refuseWrite(toolName),
     callerRefused: () => runtime.callerRefused(),
     ...(cors !== undefined && { corsOrigins: cors.allowedOrigins }),
-    requestTimeoutMs: config.http.timeoutMs + REQUEST_TIMEOUT_MARGIN_MS,
+    requestTimeoutMs: requestTimeoutFor(config),
   });
   let url: string;
   try {

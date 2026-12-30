@@ -10,16 +10,16 @@ Phases 2 and 3 start only if decision 1 of the specification is to build. Each i
 - [x] T002 The MCP tasks extension, its support in clients and in the SDK read
 - [x] T003 A prototype against a local API and UniProt (not merged)
 - [x] T004 spec.md, plan.md and the entry in `docs/roadmap.md`
-- [ ] T005 Review, and the seven decisions in "Decisions for the reviewer"
+- [x] T005 Review, and the seven decisions in "Decisions for the reviewer"
 
 ## Phase 2: The wait
 
-- [ ] T006 `wait` in the schema, the loader's rules, the JSON Schema, `docs/configuration.md`
-- [ ] T007 The state read before shaping; final, failed, missing and unlisted values; `runningStatus`; a followed redirect
-- [ ] T008 The pause, `Retry-After` in both forms, `maxSeconds`, the call limit, cancellation
-- [ ] T009 The time limit of a request over HTTP, and the time a platform leaves
-- [ ] T010 The note, the sentence in the tool's description, one log entry with the number of checks
-- [ ] T011 A guide in `docs/how-to/`, run against a public API
+- [x] T006 `wait` in the schema, the loader's rules, the JSON Schema, `docs/configuration.md`
+- [x] T007 The state read before shaping; final, failed, missing and unlisted values; `runningStatus`; a followed redirect
+- [x] T008 The pause, `Retry-After` in both forms, `maxSeconds`, the call limit, cancellation
+- [x] T009 The time limit of a request over HTTP, and the time a platform leaves
+- [x] T010 The note, the sentence in the tool's description, one log entry with the number of checks
+- [x] T011 A guide in `docs/how-to/`, run against a public API
 
 ## Phase 3: The next call
 

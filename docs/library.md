@@ -245,7 +245,7 @@ A runtime has `description`, `tools` (what `tools/list` returns), `callTool(name
 
 | Field | Meaning |
 | --- | --- |
-| `ok` | `true` for a 2xx response. `false` for any other response, for a [stream](configuration.md#an-answer-that-arrives-as-a-stream) that broke, and for a call that was refused or failed. For a tool of an MCP server: `false` when the tool marked its result as an error. |
+| `ok` | `true` for a 2xx response. `false` for any other response, for a [stream](configuration.md#an-answer-that-arrives-as-a-stream) that broke, for work that [failed](configuration.md#work-that-finishes-later), and for a call that was refused or failed. For a tool of an MCP server: `false` when the tool marked its result as an error. |
 | `status`, `statusText`, `contentType` | The upstream response's, when there was one. |
 | `headers` | The response headers that [`response.headers`](configuration.md#response-headers) lists, by the name as listed. Absent when the response has none of them. |
 | `body` | The response body as text, with a note when it was truncated or shaped; a binary body is summarized. For a call without a response, the error message. For a tool of an MCP server, the text of its result; there is then no `status`. |

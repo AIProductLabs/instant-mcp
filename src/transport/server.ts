@@ -23,7 +23,11 @@ import {
   type Runtime,
 } from "../runtime/index.js";
 import { CALL_TOOL, DESCRIBE_TOOL } from "../search/index.js";
-import { currentSubject, currentWriteChallenge } from "./request-context.js";
+import {
+  currentRequestDeadline,
+  currentSubject,
+  currentWriteChallenge,
+} from "./request-context.js";
 
 /** The official SDK's server class, for code outside this directory. */
 export type { Server };
@@ -186,6 +190,7 @@ export async function callRuntimeTool(
         content: [{ type: "text", text: WRITE_SCOPE_MESSAGE }],
       };
     const subject = currentSubject();
+    const deadline = currentRequestDeadline();
     const result = toMcpToolResult(
       withoutSecretFile(
         await runtime.callTool(
@@ -193,7 +198,11 @@ export async function callRuntimeTool(
           searchArguments(runtime, toolName, args, secrets),
           // The caller's identity goes to the upstream credential provider
           // only. The token that proved it is never passed on.
-          { signal, ...(subject !== undefined && { subject }) },
+          {
+            signal,
+            ...(subject !== undefined && { subject }),
+            ...(deadline !== undefined && { deadline }),
+          },
         ),
         secrets,
       ),

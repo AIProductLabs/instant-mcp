@@ -111,6 +111,13 @@ store:
 | `operations.<id>.response.stream.maxMs` | no | Stop this many milliseconds after the answer began. Integer from 1 to 300000. Default: none, and `http.timeoutMs` alone applies. |
 | `operations.<id>.response.stream.endEvent` | no | The name of the server-sent event that is the last one. Its data is returned. At most 200 characters. |
 | `operations.<id>.response.stream.endData` | no | The text of the item that marks the end, such as `[DONE]`. It is not returned. At most 200 characters. |
+| `operations.<id>.wait.state` | one of `state` and `runningStatus`, with `wait` | `wait` is for a read that says how work stands which the API finishes later: one call checks until it is done. The path of the field that says so, such as `status` or `job.state`, without `[]`. Not on a write, and not with `response.stream`, `api.mcp`, `api.graphql` or `api.soap`. See [Work that finishes later](#work-that-finishes-later), also for the rows below. |
+| `operations.<id>.wait.finished` | with `state` | List of 1 to 20 values of the field that mean finished: texts, numbers, `true` or `false`. Compared exactly, upper and lower case too. |
+| `operations.<id>.wait.failed` | no | List of at most 20 values that mean the work failed. The call is then an error. Default: none. |
+| `operations.<id>.wait.whenMissing` | no | `finished` or `running`: what a successful answer without the field means. Default `finished`. |
+| `operations.<id>.wait.runningStatus` | in place of `state` | List of the 2xx statuses that mean "not yet", such as `[202]`. Not with the four fields above. |
+| `operations.<id>.wait.everySeconds` | no | The time between two checks. Integer from 1 to 60. Default 5. A longer `Retry-After` of the API wins. |
+| `operations.<id>.wait.maxSeconds` | no | The longest wait of one call. Integer from 1 to 240. Default 45. |
 | `operations.<id>.request.method` | with `request` | `GET`, `HEAD`, `POST`, `PUT`, `PATCH` or `DELETE`. Every method except `GET` and `HEAD` is a write and needs `allowWrite: true`. See [A call described by hand](#a-call-described-by-hand), also for the rows below. |
 | `operations.<id>.request.path` | with `request` | The path under `api.baseUrl`, starting with one `/`. `{name}` is an input. No host, query, fragment, or `.` or `..` segment. |
 | `operations.<id>.request.query` | no | Map of query parameters sent with the call. |
@@ -1114,6 +1121,36 @@ A subscription that stays open between calls is not supported.
 
 Values are never transformed, renamed, or summarized, and results of several calls are never joined. `serve --api`, `serve` from the environment, and `env --config` have no way to state a `response` section; it needs a configuration file.
 
+### Work that finishes later
+
+Many APIs answer at once and finish the work later: exports, reports, video. With `wait` on the operation that says how the work stands, one call checks until it is done. [Wait for work that finishes later](how-to/wait-for-work.md) is the guide.
+
+```yaml
+operations:
+  getExport:
+    wait:
+      state: status
+      finished: [succeeded]
+      failed: [failed, cancelled]
+```
+
+For an API that answers the same `GET` with `202` until the result is there, `wait: { runningStatus: [202] }` is enough.
+
+- **The first check is made at once**, and the next `everySeconds` after an answer, or later when `Retry-After` asks for it, in seconds or as a date. Every check is an ordinary request, with its own credential and `http.timeoutMs`.
+- **The call ends** when the field has a value of `finished` or `failed`, or when an answer was reached through a redirect, which is how some APIs lead from a finished job to its result. So an address that always redirects, for example to add a final `/`, is never waited for.
+- **A failed state is an error** for the agent, though the HTTP status is `200`. It has the whole answer, without `select`, `omit` and `maxBytes`.
+- **A value in neither list means "not finished"**, and the agent is told the value. So a value you forgot, such as `expired`, is seen.
+- **When the time is over**, the last answer is returned with a line such as `[Not finished after 40 seconds and 9 checks: status is "running". Call getExport again with the same arguments.]`. The call returns as soon as no other check would begin within `maxSeconds`, so also at once when `Retry-After` is longer than what is left. A check that is on its way at the end is dropped, but the first has the whole `http.timeoutMs`.
+- **An error ends the wait** and is returned as for any call, except a `429` or `503` with a `Retry-After` that fits in the time.
+- **The field is read before `select` and `omit`**, and after `xmlToJson`, where every value is a text. An answer that is not JSON, or was cut at `http.maxResponseBytes`, is one without the field.
+- **Each check counts in [`http.maxCallsPerMinute`](#a-limit-of-calls-per-minute).** Without room for the next one, the last answer is returned.
+- **Nothing is kept between calls.** A new call checks at once, on any replica. There is no limit on all calls together. When the client cancels, no further check is made.
+- **Only a read can wait.** `wait` on a write stops startup: a write is never sent again. It is the operation that starts the work which has no `wait`.
+- **45 seconds, because clients give up at 60**: the official TypeScript SDK's client by default, and Claude Code over HTTP. Raise `maxSeconds` only for a client that waits longer. Over HTTP the server's own limit [grows with it](#request-checks-and-limits).
+- **The tool's description** gets the sentence "Waits up to 45 seconds for the work to finish."
+- **The log** has one line for the call, with `checks`, the number of requests. A failed state has the outcome `failed` and the errorCode `work-failed`.
+- **`validate`** warns when the OpenAPI document describes the answer and the field is not in it.
+
 ### An MCP server as the upstream
 
 `api.mcp` names an MCP server (over Streamable HTTP) in place of an API. The keys under `operations` are then the names of the server's tools, and the same allowlist applies: a tool that is not listed is not exposed. This reference says "operation" for both: one request to an API, or one call to a tool of an MCP server. [Use an MCP server as the upstream](how-to/use-an-mcp-server.md) goes through it step by step, with a real server, and says what has been run.
@@ -1362,7 +1399,7 @@ So to see `weather` in a client's list, name the entry: `instant-mcp install <cl
 - `http.timeoutMs` covers the whole exchange, including reading the body. A body longer than `http.maxResponseBytes` is cut off and the tool result says so.
 - Before connecting, the runtime resolves the host name and refuses private, loopback, link-local, cloud-metadata, and other reserved addresses unless `http.allowPrivateNetwork` is `true`. This is checked for every connection, including after a redirect.
 - Redirects are followed (at most 5) only when they stay on the same origin and under the base path. Any other redirect is refused.
-- A request is sent a second time in one case only: a read that the API answered with `401`, once, when a new credential could be obtained. Nothing else is retried.
+- A request is sent a second time in one case only: a read that the API answered with `401`, once, when a new credential could be obtained. Nothing else is retried. A read with [`wait`](#work-that-finishes-later) is sent until the work is done.
 - Non-2xx responses are returned to the agent as tool errors. Credentials, request headers, and bodies are not logged.
 
 ### A limit of calls per minute
@@ -1687,7 +1724,7 @@ server:
 
 - **`Host` and `Origin`.** A web page on another site can make a browser send requests to `127.0.0.1` (DNS rebinding). While the server listens on a loopback address, every request, including `/healthz`, must carry a `Host` header naming `localhost`, `127.0.0.1`, `[::1]`, or the address the server listens on, with any port. If an `Origin` header is present it must name one of those hosts too. Anything else is answered `403`. An origin listed in `server.cors.allowedOrigins` is accepted in `Origin` as well; the `Host` check stays as it is. On any other address (possible only with `server.auth`) the server is reached by names it cannot know, such as a proxy's, so these headers are not checked; the token protects `/mcp` there.
 - **Body size.** A request body larger than 4 MiB is answered `413`.
-- **Time.** A request that has no response after `http.timeoutMs` plus 5 seconds is answered `504`. The time is counted from the arrival of the request, so it includes the time its body takes to arrive. A tool call that is running at that point is cancelled, and so is one whose client disconnects. A client that takes more than 30 seconds to send its request is disconnected.
+- **Time.** A request that has no response after `http.timeoutMs` plus 5 seconds is answered `504`. When the longest [`wait.maxSeconds`](#work-that-finishes-later) is longer than `http.timeoutMs`, it is that plus 5 seconds. The time is counted from the arrival of the request, so it includes the time its body takes to arrive. A tool call that is running at that point is cancelled, and so is one whose client disconnects. A client that takes more than 30 seconds to send its request is disconnected.
 
 ### Logs
 

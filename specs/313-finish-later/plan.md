@@ -45,6 +45,19 @@ run with `application/json`, and its start was sent without the runtime.
 - The counts in "How often it occurs" are from one description for each provider, the first by name. Some are old, and an API like
   UniProt is not counted.
 
+### Tried in a client, with step 2
+
+Run on 2026-12-30: Claude Code 2.1.358 with Claude Sonnet 5.6, and a local API whose export takes 75 to 80 seconds. The
+person asked for the export and its number of rows.
+
+| Transport, `maxSeconds` | What happened |
+| --- | --- |
+| stdio, 45 | The first status call came back after 44 seconds, "Not finished". The agent called again, and had the result after 32 more. One start. |
+| HTTP, 45 | The same. |
+| HTTP, 100 | The client gave up after 60.0 seconds, and no further check was sent. The agent said that a timeout is not a failure and called the status again. One start. |
+
+No chat application was run.
+
 ## What changes in the code
 
 | Part | Change |
