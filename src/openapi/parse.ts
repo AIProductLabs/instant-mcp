@@ -22,6 +22,9 @@ export const MAX_YAML_DEPTH = 256;
 const OPEN_FLAGS =
   constants.O_RDONLY | ((constants as { O_NONBLOCK?: number }).O_NONBLOCK ?? 0);
 
+/** Not defined on Windows. A caller that must know there looks first. */
+const NO_FOLLOW = (constants as { O_NOFOLLOW?: number }).O_NOFOLLOW ?? 0;
+
 /** Read a local file, refusing anything that is not a regular file or is over `maxBytes`. */
 export async function readBoundedFile(
   path: string,
@@ -46,13 +49,20 @@ export function decodeDocument(bytes: Uint8Array): string {
 export async function readBoundedBytes(
   path: string,
   maxBytes: number,
+  options: {
+    /** Refuse a path that is itself a link, where the system can say so. */
+    readonly noFollow?: boolean;
+  } = {},
 ): Promise<Uint8Array> {
   let handle;
   try {
     // Non-blocking, so that opening a FIFO with no writer returns at once.
     // What was opened is checked on the handle below, never by path: a check
     // before the open could be about a different file than the one opened.
-    handle = await open(path, OPEN_FLAGS);
+    handle = await open(
+      path,
+      options.noFollow === true ? OPEN_FLAGS | NO_FOLLOW : OPEN_FLAGS,
+    );
   } catch (error) {
     const code = (error as NodeJS.ErrnoException).code;
     // Where a directory cannot be opened for reading at all (Windows).

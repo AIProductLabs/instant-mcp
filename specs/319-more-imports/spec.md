@@ -4,7 +4,7 @@
 
 **Created**: 2026-12-29
 
-**Status**: curl and Insomnia implemented. Bruno and HAR follow, one pull request each.
+**Status**: curl, Insomnia and Bruno implemented. HAR follows.
 
 **Input**: "People keep the same information in other tools, or have only a recorded browser session
 or a curl command."
@@ -49,6 +49,20 @@ Earlier work: [270-import-postman](../270-import-postman/spec.md), whose rules h
 3. **Given** gRPC, WebSocket or Socket.IO requests, **Then** each is listed as left out, and their hosts
    do not count as hosts of the API.
 
+### User Story 4 - Serve an API known only as a Bruno collection (Priority: P2)
+
+**Independent Test**: `npx vitest run test/import-bruno.test.ts test/property/bruno.property.test.ts`.
+
+**Acceptance Scenarios**:
+
+1. **Given** a collection as a folder of `.bru` files, a folder of `.yml` files or the exported file,
+   **When** `instant-mcp import bruno <path>` runs, **Then** all three give the same operations.
+2. **Given** a collection with a secret in every place the format allows, **Then** none is in the
+   document or on the terminal, also when a name or the docs quote one.
+3. **Given** a link in the folder, **Then** what it leads to is not read.
+4. **Given** a request whose file has a mistake, **Then** it is listed as left out, and the others are
+   imported.
+
 ## Requirements *(mandatory)*
 
 - **FR-001**: The command MUST be parsed and MUST NOT be run. No file it names may be opened, and no
@@ -59,6 +73,8 @@ Earlier work: [270-import-postman](../270-import-postman/spec.md), whose rules h
 - **FR-004**: A second command, URL or request MUST be refused, not ignored.
 - **FR-005**: The JSON output MUST have the fields and codes of `import postman --json`.
 - **FR-007**: No script or template tag may be run, and no variable of an environment filled in.
+- **FR-008**: From a folder, only regular files inside it may be read, and all of them together MUST
+  stay under the size limit of one file.
 - **FR-006** (not built): From a HAR file, only the one origin the operator states is read.
 
 ## Decisions
@@ -90,14 +106,26 @@ Of Insomnia:
   several.
 - **The OpenAPI description of a design document is not read.** The guide says to use it directly.
 
+Of Bruno:
+
+- **The folder and the YAML export.** The folder is what people have, often in Git. Bruno's older JSON
+  export is refused, with a hint: Bruno opens it.
+- **The Bru language is read by a parser of our own,** `src/bruno/bru.ts`. Bruno's is a grammar for a
+  parser library, which would be a new dependency.
+- **`.env` files are read,** only so that their values are looked for in the text.
+- **A mistake in one request leaves that one out,** as Bruno does; its lines are still searched for
+  values. A mistake in the file of a folder, or of the collection, stops the import: its headers would
+  be missing from every request.
+- **The query of the URL counts,** and `params` adds the descriptions: Bruno sends the URL.
+- **A sign-in's member decides whether it is a secret,** not its text. One we do not know is a secret.
+
 ## Limits
 
 - The syntax is that of bash. A command for the Windows command prompt or PowerShell is refused.
 - The options are those of curl 8.18, and must be written in full.
 - URL patterns of curl (`[1-9]`, `{a,b}`) are not expanded.
 - A word in the path stays as it is, as with Postman. The summary says to look.
-
-- A secret written only in an Insomnia script is not looked for, as with Postman.
+- A secret written only in an Insomnia or Bruno script is not looked for, as with Postman.
 
 ## The real run
 
@@ -110,3 +138,10 @@ imported. 12 are collections of HTTP requests, and each gave a document that loa
 a host was named. The others were refused with the reason: only gRPC, only GraphQL, an environment, and
 an OpenAPI file. The run changed the code: Insomnia once wrote version 4 as YAML that starts with a
 brace, which was taken for JSON.
+
+The 301 collections in the repository of Bruno itself (`usebruno/bruno`, branch `main`) were imported
+too: 298 folders and 3 exported files. 208 gave a document that loads, 18 of them once their hosts were
+named. The other 93 were refused with the reason: 74 have no request, and 19 have none that can be
+imported, such as only gRPC, WebSocket or GraphQL. The parser of the Bru language was compared with
+Bruno's own on the 795 `.bru` files there: 786 were read alike, and 6 are refused by both. Of the other
+3, one is refused by Bruno alone, and 2 differ in how a variable's value is shown. No API was called.

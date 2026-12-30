@@ -197,7 +197,7 @@ Printed after `instant-mcp import:`. See [Import a Postman collection](import-a-
 | `the requests go to N hosts, and a document describes one API: ...` | Add `--host` with one of the hosts listed, as it is written there, in quotes. |
 | `no request goes to a host given with --host; ...` | Write the host as the message lists it, without `https://` and without a path. |
 | `no request can be imported: ...` | The message gives the reason for the first five requests. |
-| `--out is the collection itself; name another file` | Give `--out` another name. |
+| `--out is the collection itself; name another file`, `--out is a file of the collection; ...` | Give `--out` another name. |
 | `the converted document does not load, so nothing was written: ...` | The collection has something the converter let through and the loader refuses, most often its size. Remove that request from the collection, or [open an issue](https://github.com/AIProductLabs/instant-mcp/issues). |
 
 ### Importing an Insomnia export
@@ -210,6 +210,19 @@ Printed after `instant-mcp import:`. The messages about hosts, `--out` and the c
 | `the file is not an Insomnia export: ...`, `the file is an Insomnia export with no requests, ...` | Export the collection, in Insomnia's own format: not as HAR, and not an environment or a mock server. |
 | `only Insomnia exports of version 4 and 5 are supported: ...` | Open the file in a current Insomnia and export it from there. |
 | `folders are nested deeper than 64 levels`, `a folder has more than 200 headers`, `the export has more than 5000 requests` | Export a part of the collection. |
+
+### Importing a Bruno collection
+
+Printed after `instant-mcp import:`. The messages about hosts, `--out` and the converted document are those [of a Postman collection](#importing-a-postman-collection). See [Import a Bruno collection](import-a-bruno-collection.md).
+
+| Message | What to change |
+| ------- | -------------- |
+| `the folder is not a Bruno collection: ...` | Name the folder with `bruno.json` or `opencollection.yml` in it, not one above or inside it. |
+| `the file is not a Bruno collection: ...`, `the file has no requests: ...` | Name the collection's folder, or the YAML file that Bruno exports. Bruno's older JSON export is not read. |
+| `the file is not valid YAML, ...` | Export the collection again. The file's text is not repeated: it may hold secrets. |
+| `<path> in the collection cannot be read, is a link, or is not valid` | Correct the file, or put it in place of the link. Every request in its folder depends on it. |
+| `only version 1 of the OpenCollection format is supported` | Use the collection's folder. |
+| `folders are nested deeper than 64 levels`, `a folder has more than 200 headers`, `the collection has more than 5000 requests`, `the folder has more than 20000 files` | Import a part of the collection. |
 
 ### Importing a curl command
 

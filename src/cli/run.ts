@@ -230,9 +230,9 @@ Commands:
   fetch            Download an OpenAPI document, check it, and print its SHA-256
   refresh          Download api.source.url again, or read an MCP server's
                    tool list or a GraphQL schema again, and show what changed
-  import           Write an OpenAPI document from a Postman collection, an
-                   Insomnia export or a curl command, with schemas guessed
-                   from its examples, for you to review
+  import           Write an OpenAPI document from a Postman or Bruno
+                   collection, an Insomnia export or a curl command, with
+                   schemas guessed from its examples, for you to review
   token            Print a new random token for server.auth
   install          Add a configuration to an MCP client (Claude Desktop,
                    Claude Code, Cursor, VS Code)
@@ -672,13 +672,15 @@ const IMPORT_HELP = `Usage: instant-mcp import postman <file> [--out <file>] [--
                          [--host <host>[,<host>...]] [--max-document-bytes <n>]
                          [--json]
        instant-mcp import insomnia <file> [the options of postman]
+       instant-mcp import bruno <folder or file> [the options of postman]
        instant-mcp import curl <file> [--out <file>] [--force]
                          [--max-document-bytes <n>] [--json]
 
 Write an OpenAPI document from a Postman collection (format 2.1), an Insomnia
-export (version 4 or 5) or one curl command, once. None has types or says what
-is required, so the schemas are guessed from the examples and marked
-x-inferred: review the file before use.
+export (version 4 or 5), a Bruno collection (its folder, or the YAML file that
+Bruno exports) or one curl command, once. None has types or says what is
+required, so the schemas are guessed from the examples and marked x-inferred:
+review the file before use.
 
 Nothing is run: no script, no template tag, and not the curl command.
 Credentials, saved variables, example values and example responses are not
