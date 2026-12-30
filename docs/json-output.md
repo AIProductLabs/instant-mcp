@@ -160,7 +160,7 @@ When nothing is selected, `init` writes the configuration with every operation a
 
 The fields `validate --json` has had since it was added (`configuration`, `api`, `upstream`, `tools`, `toolMode`, `searchable`, `modes`, `toolList`, `notExposed`) are unchanged and described in [Check a configuration](how-to/check-a-configuration.md#get-the-result-as-json). `ok`, `command`, `warnings` and `errors` were added, and an invalid configuration now prints `{"ok": false, ...}` with one error per problem where stdout used to be empty.
 
-With `--check-credentials` the document has `credentials`: `checked` is `true` when a token was asked for and given, with `type` and `tokenUrl` (without its query), or, for `oauth2-refresh-token`, `provider`, its name; `false` when there was nothing to ask, for a `bearer`, `header`, `query`, `cookie`, `basic`, `digest`, `wss-username` or `signed-jwt` credential or none. A token that is not given is the error `credential-unavailable`. No token is in the output.
+With `--check-credentials` the document has `credentials`: `checked` is `true` when a token was asked for and given, with `type` and `tokenUrl` (without its query), for `login` only `type`, or, for `oauth2-refresh-token`, `provider`, its name; `false` when there was nothing to ask, for a `bearer`, `header`, `query`, `cookie`, `basic`, `digest`, `wss-username` or `signed-jwt` credential or none. A token that is not given is the error `credential-unavailable`. No token is in the output.
 
 With `credentials.type: signed-jwt` the document has `signingKey`: `kind` (such as `RSA, 2048 bits`), `algorithm`, and `publicKeySha256`, the fingerprint of the public key in base64. None of them is secret.
 

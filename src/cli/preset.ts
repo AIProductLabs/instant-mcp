@@ -22,6 +22,7 @@ import {
   credentialParameters,
   DEFAULT_MAX_DOCUMENT_BYTES,
   DEFAULT_TIMEOUT_MS,
+  LOGIN_CREDENTIALS,
   OAUTH_CLIENT_CREDENTIALS,
   PERSON_CREDENTIALS,
   SIGNED_JWT,
@@ -144,6 +145,7 @@ function credentialFields(
     ref.type === OAUTH_CLIENT_CREDENTIALS ||
     ref.type === ACCOUNT_CREDENTIALS ||
     ref.type === PERSON_CREDENTIALS ||
+    ref.type === LOGIN_CREDENTIALS ||
     ref.type === SIGNED_JWT ||
     ref.type === BASIC_CREDENTIALS ||
     ref.type === DIGEST_CREDENTIALS ||
@@ -179,6 +181,12 @@ function describeCredentials(ref: CredentialsRef | undefined): string {
     return `Credentials: a token from ${ref.tokenUrl}, with the client id and secret in the environment variables ${ref.clientIdEnv} and ${ref.clientSecretEnv}`;
   if (ref.type === ACCOUNT_CREDENTIALS)
     return `Credentials: one account's sign-in at ${ref.provider.name}, ${ref.refreshTokenEnv === undefined ? "made with instant-mcp auth login" : `renewed with the refresh token in the environment variable ${ref.refreshTokenEnv}`}`;
+  if (ref.type === LOGIN_CREDENTIALS)
+    return `Credentials: a token from the API's own login${
+      credentialEnvNames(ref).length === 0
+        ? ""
+        : `, with values from the environment: ${credentialEnvNames(ref).join(" and ")}`
+    }`;
   if (ref.type === PERSON_CREDENTIALS)
     return "Credentials: the token of each person who signs in (server.auth.type: upstream)";
   if (ref.type === SIGNED_JWT)

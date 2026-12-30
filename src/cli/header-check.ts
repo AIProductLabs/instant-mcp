@@ -2,6 +2,8 @@ import type { ToolCatalog } from "../catalog/index.js";
 import {
   credentialEntries,
   credentialParameters,
+  credentialTargets,
+  LOGIN_CREDENTIALS,
   QUERY_CREDENTIAL_RISK,
   COOKIE_CREDENTIALS,
   QUERY_CREDENTIALS,
@@ -47,10 +49,17 @@ export function missingHeaderWarnings(
   );
   // A key in the query, or in a cookie, is in none of the headers named here.
   for (const { ref } of credentialEntries(config.credentials))
-    if (ref.type !== QUERY_CREDENTIALS && ref.type !== COOKIE_CREDENTIALS)
-      sent.add(
-        ref.type === "header" ? ref.header.toLowerCase() : "authorization",
-      );
+    if (
+      ref.type !== QUERY_CREDENTIALS &&
+      ref.type !== COOKIE_CREDENTIALS &&
+      ref.type !== LOGIN_CREDENTIALS &&
+      ref.type !== "header"
+    )
+      sent.add("authorization");
+  for (const { to } of credentialTargets(config.credentials)) {
+    if (to.type === "header") sent.add(to.header.toLowerCase());
+    if (to.type === "bearer") sent.add("authorization");
+  }
 
   const groups = new Map<
     string,

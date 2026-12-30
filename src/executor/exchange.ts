@@ -14,6 +14,7 @@ import {
   withCredentialCookies,
   withCredentialQuery,
 } from "./credential.js";
+import { loginMessage } from "./login.js";
 import { emptyRecord, setOwn } from "./own.js";
 import {
   HttpClientError,
@@ -31,13 +32,15 @@ export const DEFAULT_MAX_REDIRECTS = 5;
 export const REDIRECT_STATUSES = new Set([301, 302, 303, 307, 308]);
 
 const notCarried = (
-  place: "cookie" | "digest" | "envelope" | undefined,
+  place: "cookie" | "digest" | "envelope" | "header" | undefined,
 ): string =>
-  place === "cookie"
-    ? "a cookie cannot carry"
-    : place === "envelope"
-      ? "a username token cannot carry"
-      : `HTTP ${place === "digest" ? "Digest" : "Basic"} does not allow there`;
+  place === "header"
+    ? "a header cannot carry"
+    : place === "cookie"
+      ? "a cookie cannot carry"
+      : place === "envelope"
+        ? "a username token cannot carry"
+        : `HTTP ${place === "digest" ? "Digest" : "Basic"} does not allow there`;
 
 /**
  * The message for each reason a credential is unavailable. Fixed text plus,
@@ -64,6 +67,8 @@ export function unavailableMessage(reason: CredentialUnavailable): string {
       if (reason.env === undefined)
         return `there is no sign-in at ${reason.provider}, or it has ended. Run "instant-mcp auth login" for this configuration`;
       return `the sign-in at ${reason.provider} has ended. Put a new refresh token in the environment variable ${reason.env} and restart the server`;
+    case "login":
+      return `the upstream credential could not be obtained: ${loginMessage(reason.problem)}`;
     case "token-endpoint": {
       const { problem } = reason;
       const why =
@@ -408,8 +413,20 @@ export async function exchange(
     }
   };
 
+  /**
+   * Whether the upstream refused the credential of a request. One that it did
+   * not refuse is told to the provider.
+   */
+  const isRefused = ({ response, applied }: Exchange): boolean => {
+    const { status } = response;
+    if (provider?.refusedStatuses?.has(status) ?? status === 401) return true;
+    provider?.accepted?.(applied);
+    return false;
+  };
+
   let result = await limited();
-  // The one place a request is sent twice. A 401 tells the provider its
+  // The one place a request is sent twice. A 401, or what the provider lists
+  // in its place, tells the provider its
   // credential was refused, and which one, whatever the operation, so that
   // it does not hand out the same one again, and does not replace one that
   // another call has replaced already. The request is repeated only when the
@@ -417,19 +434,21 @@ export async function exchange(
   // read: a write is never sent twice.
   if (
     !("refused" in result) &&
-    result.response.status === 401 &&
+    isRefused(result) &&
     provider?.invalidate !== undefined
   ) {
     // Bounded like every other wait of the call, also for a write, which
     // waits here though it is not repeated. If the provider does not
-    // answer in time, the agent is given the 401 the upstream sent.
+    // answer in time, the agent is given what the upstream sent.
     const invalidate = provider.invalidate.bind(provider);
     const refused = result.applied;
     const renewed = await bounded((limit) =>
       invalidate({ ...context, signal: limit, refused }),
     );
-    if ("value" in renewed && renewed.value && !options.isWrite)
+    if ("value" in renewed && renewed.value && !options.isWrite) {
       result = await limited(result.url.pathname);
+      if (!("refused" in result)) isRefused(result);
+    }
   }
   return result;
 }

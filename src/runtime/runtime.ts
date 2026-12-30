@@ -1,3 +1,4 @@
+import { catalogLogin, loginAddress } from "../described/login.js";
 import {
   buildToolCatalog,
   isHttpTool,
@@ -505,6 +506,7 @@ export async function createRuntime(options: RuntimeOptions): Promise<Runtime> {
     policy,
     credentialParameters: credentialParameters(config.credentials),
     credentialCookies: credentialCookies(config.credentials),
+    ...catalogLogin(config.credentials, config.api.baseUrl),
     ...(config.api.headers !== undefined && {
       fixedHeaders: config.api.headers,
     }),
@@ -521,10 +523,12 @@ export async function createRuntime(options: RuntimeOptions): Promise<Runtime> {
       ? undefined
       : credentialProviderFor(config.credentials, process.env, undefined, {
           http: config.http,
+          api: config.api,
           ...(options.httpClient !== undefined && {
             httpClient: options.httpClient,
           }),
         }));
+  const login = loginAddress(config.credentials, config.api.baseUrl);
   // One for the runtime, and so for every caller of the process.
   const callLimiter =
     config.http.maxCallsPerMinute === undefined
@@ -569,6 +573,7 @@ export async function createRuntime(options: RuntimeOptions): Promise<Runtime> {
                     config.credentials,
                   ),
                   credentialCookies: credentialCookies(config.credentials),
+                  ...(login !== undefined && { login }),
                   ...(responses.size > 0 && { responses }),
                   ...(callLimiter !== undefined && { callLimiter }),
                   ...(options.httpClient !== undefined && {

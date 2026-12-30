@@ -142,7 +142,7 @@ export async function createServedRuntime(
             config.credentials,
             options.env ?? {},
             options.keychain,
-            { http: config.http },
+            { http: config.http, api: config.api },
           );
   const runtime = await wireRuntime({
     config,

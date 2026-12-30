@@ -25,6 +25,7 @@ import {
   MAX_DOCUMENT_BYTES_LIMIT,
   type RuntimeConfig,
   type ServerSettings,
+  LOGIN_CREDENTIALS,
   OAUTH_CLIENT_CREDENTIALS,
   PERSON_CREDENTIALS,
   SIGNED_JWT,
@@ -448,6 +449,10 @@ export async function envCommand(
   } else if (fileCredentials?.type === ACCOUNT_CREDENTIALS) {
     problems.push(
       `credentials.type: ${ACCOUNT_CREDENTIALS}: no variable states the provider, and there is no store to keep a renewed token in; from the environment the credential is a value that is sent as it is`,
+    );
+  } else if (fileCredentials?.type === LOGIN_CREDENTIALS) {
+    problems.push(
+      `credentials.type: ${LOGIN_CREDENTIALS}: no variable states a login call; from the environment the credential is a value that is sent as it is`,
     );
   } else if (fileCredentials?.type === DIGEST_CREDENTIALS) {
     problems.push(
