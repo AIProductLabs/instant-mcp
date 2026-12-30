@@ -21,8 +21,8 @@ afterAll(async () => {
   for (const fn of cleanup.splice(0).reverse()) await fn();
 });
 
-const load = (text: string) =>
-  parseConfig(parse(text), { source: "/x/instant-mcp.yaml", env: {} });
+const load = (text: string, env: Record<string, string> = {}) =>
+  parseConfig(parse(text), { source: "/x/instant-mcp.yaml", env });
 
 const issuesOf = (text: string) => {
   try {
@@ -268,6 +268,22 @@ describe.concurrent("a call that waits", () => {
       (await runtime.callTool("describe_operation", { operation: "getExport" }))
         .body,
     ).toContain("Waits up to 1 second for the work to finish.");
+  });
+
+  it("redacts a numeric credential that the API repeats as the state", async () => {
+    const upstream = await api([
+      { body: { status: 123456 }, headers: { "retry-after": "600" } },
+    ]);
+    const runtime = await createRuntime(
+      load(
+        `${doc(STATE, upstream.origin)}credentials: { type: header, header: X-Key, env: KEY }\n`,
+        { KEY: "123456" },
+      ),
+      { env: { KEY: "123456" } },
+    );
+    const result = await runtime.callTool("getExport", { id: "42" });
+    expect(result.body).toContain("status is [REDACTED].");
+    expect(result.body).not.toContain("123456");
   });
 
   it("does nothing for an operation without wait", async () => {

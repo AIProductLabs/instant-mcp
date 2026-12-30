@@ -62,7 +62,7 @@ export interface WaitEnd<T> {
   readonly last: Checked<T>;
   /** Requests of the status operation, a dropped one included. */
   readonly checks: number;
-  /** For `failed` and `unfinished`: a line for the agent. */
+  /** For `failed` and `unfinished`: a line for the agent, redacted. */
   readonly note?: string;
 }
 
@@ -101,6 +101,21 @@ export function retryAfterMs(
 const plural = (count: number, unit: string) =>
   `${count} ${unit}${count === 1 ? "" : "s"}`;
 
+/**
+ * A number of the API's as a note writes it. One with more digits than a
+ * double holds was rounded when it was read: a secret in it would no longer
+ * be found, and most of its digits would be shown.
+ */
+const numberText = (value: number): string => {
+  const text = String(value);
+  return text.length <= 15 && !text.includes("e") ? text : "a long number";
+};
+
+const secondsText = (ms: number): string => {
+  const text = numberText(Math.ceil(ms / 1000));
+  return /^\d+$/.test(text) ? plural(Number(text), "second") : "a long time";
+};
+
 /** The state as the notes write it, such as `status is "running"`. */
 function stateText<T>(
   rule: WaitSettings,
@@ -126,7 +141,9 @@ function stateText<T>(
         ? Array.isArray(value)
           ? "a list"
           : "an object"
-        : String(value);
+        : typeof value === "number"
+          ? numberText(value)
+          : String(value);
   return `${rule.state} is ${shown}`;
 }
 
@@ -193,7 +210,10 @@ export async function waitForEnd<T>(
       end: "unfinished",
       last: answer,
       checks,
-      note: `[Not finished after ${plural(seconds, "second")} and ${plural(checks, "check")}: ${stateText(rule, answer, redact)}.${why} Call ${tool ?? "this tool"} again with the same arguments.]`,
+      // The whole note: a number of the API's can be a secret too.
+      note: redact(
+        `[Not finished after ${plural(seconds, "second")} and ${plural(checks, "check")}: ${stateText(rule, answer, redact)}.${why} Call ${tool ?? "this tool"} again with the same arguments.]`,
+      ),
     };
   };
 
@@ -236,13 +256,13 @@ export async function waitForEnd<T>(
           end: "failed",
           last,
           checks,
-          note: `[The work failed: ${stateText(rule, got, redact)}.]`,
+          note: redact(`[The work failed: ${stateText(rule, got, redact)}.]`),
         };
       if (!fits)
         return unfinished(
           last,
           asked !== undefined && asked > everyMs
-            ? ` The API asks to wait ${plural(Math.ceil(asked / 1000), "second")} before the next check.`
+            ? ` The API asks to wait ${secondsText(asked)} before the next check.`
             : "",
         );
     }

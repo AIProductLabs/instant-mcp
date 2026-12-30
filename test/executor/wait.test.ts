@@ -338,6 +338,33 @@ describe("the state", () => {
     expect(result.note).not.toContain("s3c");
   });
 
+  it.each([
+    ["an unfinished state", { says: 123456 }],
+    ["a failed state", { says: 123456 }, { failed: [123456] }],
+    ["Retry-After", { says: "running", retryAfter: "123456" }],
+  ] as [string, Step, Partial<WaitSettings>?][])(
+    "does not show a secret that is a number: %s",
+    async (_name, step, settings) => {
+      const { result } = await run(
+        [step],
+        { maxSeconds: 1, ...settings },
+        { redact: (text) => text.replaceAll("123456", "[REDACTED]") },
+      );
+      expect(result.note).toContain("[REDACTED]");
+      expect(result.note).not.toContain("123456");
+    },
+  );
+
+  it("does not show a number that was rounded when it was read", async () => {
+    const long = "12345678901234567890";
+    const state = await run([{ says: Number(long) }], { maxSeconds: 1 });
+    expect(state.result.note).toContain("status is a long number.");
+    const power = await run([{ says: 1.2345e30 }], { maxSeconds: 1 });
+    expect(power.result.note).toContain("status is a long number.");
+    const asked = await run([{ says: "running", retryAfter: long }]);
+    expect(asked.result.note).toContain("to wait a long time before");
+  });
+
   it("is found by object keys only", () => {
     expect(readState({ a: { b: 1 } }, "a.b")).toEqual({
       found: true,
