@@ -13,6 +13,7 @@ import {
   MAX_DOCUMENT_BYTES_LIMIT,
   setSoapSha256,
   soapUrlProblem,
+  WSS_USERNAME_CREDENTIALS,
   type RuntimeConfig,
   type SoapApiSettings,
 } from "../config/index.js";
@@ -28,7 +29,11 @@ import {
   readWsdlFolder,
   WsdlCollectError,
 } from "../soap/collect.js";
-import { compareServices, type SoapOperationChange } from "../soap/diff.js";
+import {
+  compareServices,
+  type SoapChanges,
+  type SoapOperationChange,
+} from "../soap/diff.js";
 import { displayAddress } from "../soap/files.js";
 import {
   parseSnapshot,
@@ -482,10 +487,47 @@ function changeLines(change: SoapOperationChange): string[] {
           ...(change.inputChanged ? ["its input changed"] : []),
           ...(change.answerChanged ? ["its answer changed"] : []),
           ...(change.actionChanged ? ["its SOAP action changed"] : []),
+          ...(change.headersChanged
+            ? ["the SOAP headers it asks for changed"]
+            : []),
         ].join(", ")}`,
     ...(change.newRequired.length > 0
       ? [`    now required: ${change.newRequired.join(", ")}`]
       : []),
+    ...(change.newHeaders.length > 0
+      ? [
+          `    asks for the headers, which are not sent: ${change.newHeaders.map((name) => quote(name)).join(", ")}`,
+        ]
+      : []),
+  ];
+}
+
+/** What changed for the whole service, and what is only good to know. */
+function serviceChangeLines(changes: SoapChanges, url: string): string[] {
+  const { address, policies, newSubstitutes } = changes;
+  const shown = (value: string | null) =>
+    value === null ? "(none)" : quote(value);
+  const asked = (list: readonly string[]) =>
+    list.length === 0 ? "nothing" : list.join(", ");
+  return [
+    ...(address === null
+      ? []
+      : [
+          `The address in the WSDL changed: ${shown(address.old)} -> ${shown(address.new)}`,
+          `  Calls still go to ${url} (api.soap.url).`,
+        ]),
+    ...(policies === null
+      ? []
+      : [
+          asked(policies.old) === asked(policies.new)
+            ? "The policies of the service changed. What they ask for that is not supported did not: " +
+              asked(policies.new)
+            : `The policies of the service changed. They ask for, which is not supported: ${asked(policies.old)} -> ${asked(policies.new)}`,
+        ]),
+    ...newSubstitutes.map(
+      ({ operationId, names }) =>
+        `${operationId}: the schema has new types or elements, which are not offered: ${names.map((name) => quote(name)).join(", ")}`,
+    ),
   ];
 }
 
@@ -564,6 +606,7 @@ export async function refreshSoapCommand(
     local,
     next.service,
     new Set(config.operations.keys()),
+    config.credentials?.type === WSS_USERNAME_CREDENTIALS,
   );
   const newHash = sha256Hex(next.bytes);
   const localHash =
@@ -586,6 +629,9 @@ export async function refreshSoapCommand(
     operations: changes.operations,
     affected: changes.operations.map((change) => change.operationId),
     otherChanges: local === undefined ? null : changes.other,
+    addressChange: changes.address,
+    policiesChange: changes.policies,
+    newSubstitutes: changes.newSubstitutes,
     written: [] as string[],
   });
 
@@ -620,6 +666,7 @@ export async function refreshSoapCommand(
         lines.push(
           `The version of SOAP changed: ${local.version} -> ${next.service.version}`,
         );
+      lines.push(...serviceChangeLines(changes, soap.url));
     }
   }
   if (changes.operations.length > 0)

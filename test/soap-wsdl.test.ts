@@ -65,7 +65,7 @@ describe("a WSDL with imports, an include and a cycle", () => {
       action: "urn:example:hr/GetEmployee",
       element: { namespace: "urn:example:hr:messages", name: "GetEmployee" },
     });
-    expect(update?.headers).toEqual(["Session"]);
+    expect(update?.headers).toEqual([{ name: "Session", security: false }]);
     expect(update?.notes.leftOut).toEqual([
       "extension: (any element): it is xs:any, which has no known content",
     ]);
@@ -589,6 +589,8 @@ describe("what changed", () => {
       inputChanged: true,
       answerChanged: true,
       actionChanged: true,
+      headersChanged: true,
+      newHeaders: [],
     };
     expect(compareServices(broken, was, new Set(["Op"])).operations).toEqual([
       change,
@@ -614,6 +616,321 @@ describe("what changed", () => {
         problem: "it is gone from the WSDL",
       },
     ]);
+  });
+
+  it("names what becomes required inside a group that may be left out", () => {
+    const group = (min: string, order = "sequence") =>
+      of(
+        `${a}<xs:${order} minOccurs="0"><xs:element name="b" type="xs:string"/><xs:element name="c" type="xs:string" ${min}/></xs:${order}>`,
+      );
+    const names = (x: typeof was, y: typeof was) =>
+      compareServices(x, y, new Set(["Op"])).operations.map(
+        (o) => o.newRequired,
+      );
+    const optional = 'minOccurs="0"';
+    expect(names(group(optional), group(""))).toEqual([["c"]]);
+    // Not a new demand: it had to be given before, or need not be now.
+    expect(names(group(""), group(optional))).toEqual([[]]);
+    // A branch of a choice is asked for by nothing beside it.
+    expect(names(group(optional, "choice"), group("", "choice"))).toEqual([[]]);
+    // Inside an element that can be null, and is written as a copy.
+    const inside = (min: string) =>
+      of(
+        `<xs:element name="o" nillable="true" maxOccurs="2"><xs:complexType><xs:sequence minOccurs="0"><xs:element name="b" type="xs:string"/><xs:element name="c" type="xs:string" ${min}/></xs:sequence></xs:complexType></xs:element>`,
+      );
+    expect(names(inside(optional), inside(""))).toEqual([["o[].c"]]);
+  });
+
+  describe("types", () => {
+    const typed = (body: string, types: string) =>
+      read({
+        schemas: schema(
+          `<xs:element name="Op"><xs:complexType><xs:sequence>${body}</xs:sequence></xs:complexType></xs:element>${types}`,
+        ),
+      });
+    const changed = (x: typeof was, y: typeof was) =>
+      compareServices(x, y, new Set(["Op"])).operations.length > 0;
+    const node = (name: string, next: string, more = "") =>
+      `<xs:complexType name="${name}"><xs:sequence><xs:element name="n" type="t:${next}" minOccurs="0"/>${more}</xs:sequence></xs:complexType>`;
+    const two = (x: string, y: string) =>
+      `<xs:element name="x" type="t:${x}"/><xs:element name="y" type="t:${y}"/>`;
+
+    it("are the same when they are equal, whatever they are called", () => {
+      const one = typed(two("A", "A"), node("A", "A"));
+      for (const [body, types] of [
+        [two("A", "B"), node("A", "A") + node("B", "B")],
+        // Two that hold one another are one that holds itself.
+        [two("A", "B"), node("A", "B") + node("B", "A")],
+        [two("C", "A"), node("A", "A") + node("C", "A")],
+      ] as const)
+        expect(changed(one, typed(body, types)), types).toBe(false);
+      const extra = '<xs:element name="m" type="xs:int" minOccurs="0"/>';
+      for (const types of [
+        node("A", "A") + node("B", "B", extra),
+        // The difference is one type further.
+        node("A", "A") + node("B", "C") + node("C", "C", extra),
+      ])
+        expect(changed(one, typed(two("A", "B"), types)), types).toBe(true);
+    });
+
+    it("are compared by themselves when there is too much to compare", () => {
+      // In the answer: an input as deep as this is refused.
+      const extra = '<xs:element name="m" type="xs:int" minOccurs="0"/>';
+      const chain = Array.from({ length: 150 }, (_, i) =>
+        i < 149 ? node(`N${i}`, `N${i + 1}`) : node(`N${i}`, `N${i}`, extra),
+      ).join("");
+      const long = (x: string, y: string, beside = "") =>
+        read({
+          schemas: schema(
+            `${OP}<xs:element name="Out"><xs:complexType><xs:sequence>${two(x, y)}</xs:sequence></xs:complexType></xs:element>${chain}${beside}`,
+          ),
+          messages:
+            '<wsdl:message name="Out"><wsdl:part name="p" element="t:Out"/></wsdl:message>',
+          portType:
+            '<wsdl:operation name="Op"><wsdl:input message="t:In"/><wsdl:output message="t:Out"/></wsdl:operation>',
+        });
+      expect(long("N0", "N0").operations).toHaveLength(1);
+      expect(changed(long("N0", "N0"), long("N0", "N0"))).toBe(false);
+      expect(changed(long("N0", "N0"), long("N0", "N1"))).toBe(true);
+      // An equal type is then told apart by its name, and never missed.
+      expect(changed(long("N0", "N0"), long("N0", "M", node("M", "N1")))).toBe(
+        true,
+      );
+    });
+
+    const text = (facets: string, base = "string") =>
+      typed(
+        '<xs:element name="a" type="t:T"/>',
+        `<xs:simpleType name="T"><xs:restriction base="xs:${base}">${facets}</xs:restriction></xs:simpleType>`,
+      );
+    it("differ by what xs:whiteSpace does", () => {
+      const space = (value: string) => `<xs:whiteSpace value="${value}"/>`;
+      expect(changed(text(space("preserve")), text(space("replace")))).toBe(
+        true,
+      );
+      expect(changed(text(space("preserve")), text(""))).toBe(false);
+      expect(
+        changed(
+          text(space("replace"), "normalizedString"),
+          text("", "normalizedString"),
+        ),
+      ).toBe(false);
+    });
+
+    it("differ by each pattern, and not by the words that join them", () => {
+      const patterns = (...all: string[]) =>
+        text(all.map((p) => `<xs:pattern value="${p}"/>`).join(""));
+      expect(changed(patterns("a", "b"), patterns("a or b"))).toBe(true);
+      expect(changed(patterns("a", "b"), patterns("b", "a"))).toBe(false);
+      expect(
+        patterns("a", "b").operations[0]?.inputSchema.properties["a"],
+      ).toMatchObject({
+        description:
+          "Must match the XSD pattern a or b (not checked before the call).",
+      });
+    });
+
+    it("mentions what may newly stand in place of one, and changes nothing", () => {
+      const pet =
+        '<xs:complexType name="Pet"><xs:sequence><xs:element name="n" type="xs:string"/></xs:sequence></xs:complexType>';
+      const made = (name: string, base: string, more = "") =>
+        `<xs:complexType name="${name}" ${more}><xs:complexContent><xs:extension base="t:${base}"/></xs:complexContent></xs:complexType>`;
+      const heads =
+        '<xs:element name="H" type="xs:string"/><xs:element name="M1" substitutionGroup="t:H" type="xs:string"/>';
+      const body = '<xs:element name="p" type="t:Pet"/><xs:element ref="t:H"/>';
+      const old = typed(body, pet + made("Cat", "Pet") + heads);
+      const now = typed(
+        body,
+        pet +
+          made("Cat", "Pet") +
+          made("Hound", "Pet", 'abstract="true"') +
+          made("Dog", "Hound") +
+          heads +
+          '<xs:element name="M2" substitutionGroup="t:H" type="xs:string"/>',
+      );
+      expect(compareServices(old, now, new Set(["Op"]))).toMatchObject({
+        operations: [],
+        newSubstitutes: [
+          {
+            operationId: "Op",
+            names: ["Dog in place of Pet", "M2 in place of H"],
+          },
+        ],
+      });
+      expect(compareServices(now, old, new Set(["Op"])).newSubstitutes).toEqual(
+        [],
+      );
+    });
+  });
+
+  it("sees the headers, the address and the policies", () => {
+    const header = (part: string) =>
+      of(a, {
+        messages: `<wsdl:message name="H"><wsdl:part name="h" element="${part}"/></wsdl:message>`,
+        bound: `<wsdl:operation name="Op"><soap:operation soapAction="urn:t/Op"/><wsdl:input><soap:body use="literal"/><soap:header message="t:H" part="h" use="literal"/></wsdl:input><wsdl:output><soap:body use="literal"/></wsdl:output></wsdl:operation>`,
+      });
+    const change = (x: typeof was, y: typeof was) =>
+      compareServices(x, y, new Set(["Op"]));
+    expect(change(was, header("t:Auth")).operations).toMatchObject([
+      { headersChanged: true, newHeaders: ["Auth"], inputChanged: false },
+    ]);
+    // Another namespace is another header.
+    expect(change(header("t:Auth"), header("u:Auth")).operations).toMatchObject(
+      [{ newHeaders: ["Auth"] }],
+    );
+    expect(change(header("t:Auth"), was).operations).toMatchObject([
+      { headersChanged: true, newHeaders: [] },
+    ]);
+    expect(change(header("t:Auth"), header("t:Auth")).operations).toEqual([]);
+
+    const moved = of(a, {
+      service:
+        '<wsdl:service name="S"><wsdl:port name="P" binding="t:B"><soap:address location="https://new.example.com/s"/></wsdl:port></wsdl:service>',
+    });
+    expect(change(was, moved)).toMatchObject({
+      operations: [],
+      address: {
+        old: "https://soap.example.com/s",
+        new: "https://new.example.com/s",
+      },
+      policies: null,
+    });
+    expect(change(was, was)).toMatchObject({ address: null, policies: null });
+
+    const policy = (content: string, id = "P1") =>
+      of(a, {
+        extra: `<wsp:Policy xmlns:wsp="urn:wsp" xmlns:wsu="urn:wsu" xmlns:sp="http://docs.oasis-open.org/ws-sx/ws-securitypolicy/200702" wsu:Id="${id}">${content}</wsp:Policy>`,
+        service: `<wsdl:service name="S"><wsdl:port name="P" binding="t:B"><wsp:PolicyReference xmlns:wsp="urn:wsp" URI="#${id}"/><soap:address location="https://soap.example.com/s"/></wsdl:port></wsdl:service>`,
+      });
+    expect(change(was, policy("<sp:SignedParts/>")).policies).toEqual({
+      old: [],
+      new: ["signing"],
+    });
+    // Its name says nothing. Something that is not warned of still counts.
+    expect(
+      change(policy("<sp:SignedParts/>"), policy("<sp:SignedParts/>", "Q"))
+        .policies,
+    ).toBeNull();
+    expect(
+      change(policy(""), policy("<sp:TransportBinding/>")).policies,
+    ).toEqual({ old: [], new: [] });
+
+    // What is signed can be said by the text of an assertion alone.
+    const signed = (path: string, ns = 'xmlns:m="urn:m"', more = "") =>
+      policy(
+        `<sp:SignedElements ${ns}><sp:XPath>${path}</sp:XPath>${more}</sp:SignedElements>`,
+      );
+    const signs = signed("//m:Order/child::m:Id");
+    for (const other of [
+      signed("//m:Order/child::m:Total"),
+      signed("<![CDATA[//m:Order]]>"),
+      // The same text, about another namespace.
+      signed("//m:Order/child::m:Id", 'xmlns:m="urn:other"'),
+    ])
+      expect(change(signs, other).policies).toEqual({
+        old: ["signing"],
+        new: ["signing"],
+      });
+    for (const same of [
+      signed("\n  //m:Order/child::m:Id\n"),
+      signed("//q:Order/child::q:Id", 'xmlns:q="urn:m"'),
+      signed(
+        "//m:Order/child::m:Id",
+        'xmlns:m="urn:m"',
+        "<wsdl:documentation>Words.</wsdl:documentation>",
+      ),
+    ])
+      expect(change(signs, same).policies).toBeNull();
+    // In quotes, each space and each prefix is part of a value.
+    const both = 'xmlns:m="urn:m" xmlns:n="urn:m"';
+    const having = (literal: string) =>
+      signed(`//m:Order[@id=${literal}]`, both);
+    for (const [x, y] of [
+      ["'a  b'", "'a b'"],
+      ["'m:x'", "'n:x'"],
+      ['"m:x"', '"n:x"'],
+      [`"it's  m:x"`, `"it's  n:x"`],
+    ] as const)
+      expect(change(having(x), having(y)).policies, x).not.toBeNull();
+    // Outside them nothing changed, also after a quote that does not end.
+    expect(
+      change(
+        having("'a  b']  /m:Id[.='c'"),
+        signed("//n:Order[@id='a  b'] /n:Id[.='c']", both),
+      ).policies,
+    ).toBeNull();
+    expect(
+      change(signed("it's m:x", both), signed("it's  n:x", both)).policies,
+    ).toBeNull();
+    // A long word is read once, not once from each of its letters.
+    const started = performance.now();
+    expect(
+      change(signs, signed("a".repeat(1_000_000))).policies,
+    ).not.toBeNull();
+    expect(performance.now() - started).toBeLessThan(5000);
+  });
+
+  it("sees where a policy is attached", () => {
+    const ref = '<wsp:PolicyReference xmlns:wsp="urn:wsp" URI="#P1"/>';
+    const operation = (name: string, on = "", input = "", output = "") =>
+      `<wsdl:operation name="${name}">${on}<soap:operation soapAction="urn:t/${name}"/><wsdl:input>${input}<soap:body use="literal"/></wsdl:input><wsdl:output>${output}<soap:body use="literal"/></wsdl:output></wsdl:operation>`;
+    const service = (names: string[], bound: string) =>
+      of(a, {
+        extra:
+          '<wsp:Policy xmlns:wsp="urn:wsp" xmlns:wsu="urn:wsu" xmlns:sp="http://docs.oasis-open.org/ws-sx/ws-securitypolicy/200702" wsu:Id="P1"><sp:SignedParts/></wsp:Policy>',
+        portType: names
+          .map(
+            (n) =>
+              `<wsdl:operation name="${n}"><wsdl:input message="t:In"/><wsdl:output message="t:In"/></wsdl:operation>`,
+          )
+          .join(""),
+        bound,
+      });
+    const policies = (x: typeof was, y: typeof was) =>
+      compareServices(x, y, new Set(["Op"])).policies;
+    const signing = { old: ["signing"], new: ["signing"] };
+    const two = ["Op", "B"];
+    const one = service(two, operation("Op", ref) + operation("B"));
+    for (const other of [
+      operation("Op", ref) + operation("B", ref),
+      operation("Op") + operation("B", ref),
+      operation("Op", "", ref) + operation("B"),
+      ref + operation("Op", ref) + operation("B"),
+    ])
+      expect(policies(one, service(two, other)), other).toEqual(signing);
+    expect(
+      policies(
+        service(two, operation("Op", "", ref) + operation("B")),
+        service(two, operation("Op", "", "", ref) + operation("B")),
+      ),
+    ).toEqual(signing);
+    // However deep, a place takes no more room.
+    const deep = (n: number) =>
+      service(
+        two,
+        operation("Op", `${"<x>".repeat(n)}${ref}${"</x>".repeat(n)}`) +
+          operation("B"),
+      );
+    expect(policies(deep(50), deep(50))).toBeNull();
+    expect(policies(deep(50), deep(49))).toEqual(signing);
+    // The order of operations is none, and a new one is no change of a policy,
+    expect(
+      policies(one, service(two, operation("B") + operation("Op", ref))),
+    ).toBeNull();
+    const three = [...two, "C"];
+    const more = service(
+      three,
+      operation("Op", ref) + operation("B") + operation("C", ref),
+    );
+    expect(policies(one, more)).toBeNull();
+    expect(policies(more, one)).toBeNull();
+    // unless it asks for what none did.
+    expect(
+      policies(
+        service(two, operation("Op") + operation("B")),
+        service(three, operation("Op") + operation("B") + operation("C", ref)),
+      ),
+    ).toEqual({ old: [], new: ["signing"] });
   });
 
   it("counts what is not listed", () => {

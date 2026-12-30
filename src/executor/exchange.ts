@@ -10,6 +10,7 @@ import type { ExecutorErrorCode, OperationResult } from "./result.js";
 import {
   echoedCookieForms,
   echoedForms,
+  sendWith,
   withCredentialCookies,
   withCredentialQuery,
 } from "./credential.js";
@@ -20,6 +21,7 @@ import {
   type CredentialContext,
   type CredentialProvider,
   type CredentialUnavailable,
+  type DigestProblem,
   type HttpClient,
   type HttpResponse,
 } from "./types.js";
@@ -27,6 +29,15 @@ import {
 export const DEFAULT_MAX_REDIRECTS = 5;
 
 export const REDIRECT_STATUSES = new Set([301, 302, 303, 307, 308]);
+
+const notCarried = (
+  place: "cookie" | "digest" | "envelope" | undefined,
+): string =>
+  place === "cookie"
+    ? "a cookie cannot carry"
+    : place === "envelope"
+      ? "a username token cannot carry"
+      : `HTTP ${place === "digest" ? "Digest" : "Basic"} does not allow there`;
 
 /**
  * The message for each reason a credential is unavailable. Fixed text plus,
@@ -40,9 +51,11 @@ export function unavailableMessage(reason: CredentialUnavailable): string {
     case "keychain-missing":
       return `the upstream credential is not available (the keychain has no entry named ${reason.keychain}; store it with: instant-mcp secret set ${reason.keychain})`;
     case "env-invalid":
-      return `the upstream credential cannot be sent (the value of environment variable ${reason.env} has a character ${reason.place === "cookie" ? "a cookie cannot carry" : "HTTP Basic does not allow there"})`;
+      return `the upstream credential cannot be sent (the value of environment variable ${reason.env} has a character ${notCarried(reason.place)})`;
     case "keychain-invalid":
-      return `the upstream credential cannot be sent (the value of the keychain entry ${reason.keychain} has a character ${reason.place === "cookie" ? "a cookie cannot carry" : "HTTP Basic does not allow there"})`;
+      return `the upstream credential cannot be sent (the value of the keychain entry ${reason.keychain} has a character ${notCarried(reason.place)})`;
+    case "digest":
+      return digestMessage(reason.problem);
     case "key-unusable":
       return `the upstream credential is not available (${reason.where} ${reason.problem})`;
     case "not-obtained":
@@ -70,6 +83,19 @@ export function unavailableMessage(reason: CredentialUnavailable): string {
   }
 }
 
+function digestMessage(problem: DigestProblem): string {
+  switch (problem.kind) {
+    case "not-offered":
+      return `the upstream did not offer HTTP Digest${problem.offered.length === 0 ? "" : ` (it asks for ${problem.offered.join(" or ")})`}, so nothing made from the password was sent in answer`;
+    case "md5":
+      return "the upstream offers HTTP Digest with MD5 only, which is weak; set credentials.allowMd5: true to accept it";
+    case "unsupported":
+      return "the upstream's HTTP Digest challenge is not one that is supported (SHA-256 or MD5, with qop=auth)";
+    case "not-asked":
+      return `the upstream answered ${problem.status} to the first request of HTTP Digest, which has no body, instead of asking for a sign-in; the request with its body was not sent`;
+  }
+}
+
 /** A call that ends without a response: the error result to return. */
 export interface Refused {
   readonly refused: OperationResult;
@@ -94,7 +120,12 @@ export interface FirstRequest {
    * attempt.
    */
   readonly headers: Readonly<Record<string, string>>;
-  readonly body?: Uint8Array;
+  /**
+   * A function is called for every request that is sent, a redirected one
+   * included, with the credential: for a body that carries it. What it adds
+   * that is secret goes in {@link ExchangeOptions.secrets}.
+   */
+  readonly body?: Uint8Array | ((applied: AppliedCredential) => Uint8Array);
 }
 
 /**
@@ -260,6 +291,8 @@ export async function exchange(
     secrets.push(...Object.values(resolved.query ?? {}));
     for (const value of Object.values(resolved.cookies ?? {}))
       secrets.push(...echoedCookieForms(value));
+    if (resolved.usernameToken !== undefined)
+      secrets.push(resolved.usernameToken.password);
     return resolved;
   };
 
@@ -288,19 +321,25 @@ export async function exchange(
       }
       const remainingMs = deadline - Date.now();
       if (remainingMs <= 0) return { refused: timedOut(url.pathname) };
-      let response: HttpResponse;
+      const sent = typeof body === "function" ? body(applied) : body;
+      let response: HttpResponse | CredentialUnavailable;
       slot?.use();
       try {
-        response = await httpClient.send({
-          method,
-          // On this copy only: `url` is what is logged and reported.
-          url: withCredentialQuery(url, applied),
-          headers,
-          ...(body !== undefined && { body }),
-          timeoutMs: remainingMs,
-          maxResponseBytes: http.maxResponseBytes,
-          ...(signal !== undefined && { signal }),
-        });
+        response = await sendWith(
+          applied,
+          httpClient,
+          {
+            method,
+            // On this copy only: `url` is what is logged and reported.
+            url: withCredentialQuery(url, applied),
+            headers,
+            ...(sent !== undefined && { body: sent }),
+            timeoutMs: remainingMs,
+            maxResponseBytes: http.maxResponseBytes,
+            ...(signal !== undefined && { signal }),
+          },
+          { isWrite: options.isWrite, secrets },
+        );
       } catch (error) {
         if (error instanceof HttpClientError) {
           // The client only saw the remaining budget; report the configured one.
@@ -312,6 +351,12 @@ export async function exchange(
         }
         throw error;
       }
+      if ("unavailable" in response)
+        return refuse(
+          "credential-unavailable",
+          unavailableMessage(response),
+          url.pathname,
+        );
 
       const location = response.headers["location"];
       if (!REDIRECT_STATUSES.has(response.status) || location === undefined)

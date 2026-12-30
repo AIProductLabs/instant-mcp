@@ -7,11 +7,33 @@ import {
   sameCookieName,
   sameQueryName,
 } from "../openapi/query-name.js";
-import type { AppliedCredential } from "./types.js";
+import type {
+  AppliedCredential,
+  ChallengeOptions,
+  CredentialUnavailable,
+  HttpClient,
+  HttpRequest,
+  HttpResponse,
+} from "./types.js";
 
 /**
- * Whether two credentials put the same headers, query parameters and cookies
- * on a request. Header names are compared without regard to case, all else exactly.
+ * Sends a request that already has what `credential` adds to it: as it is,
+ * or through the credential when that answers a challenge of the server.
+ */
+export function sendWith(
+  credential: AppliedCredential,
+  client: HttpClient,
+  request: HttpRequest,
+  options: ChallengeOptions,
+): Promise<HttpResponse | CredentialUnavailable> {
+  return credential.challenge === undefined
+    ? client.send(request)
+    : credential.challenge.send(client, request, options);
+}
+
+/**
+ * Whether two credentials put the same headers, query parameters, cookies and
+ * username token on a request. Header names are compared without regard to case, all else exactly.
  */
 export function sameCredential(
   a: AppliedCredential,
@@ -27,6 +49,9 @@ export function sameCredential(
       ),
       ...Object.entries(credential.cookies ?? {}).map(
         ([name, value]) => [`cookie ${name}`, value] as const,
+      ),
+      ...Object.entries(credential.usernameToken ?? {}).map(
+        ([name, value]) => [`token ${name}`, value as string] as const,
       ),
     ]);
   const left = lower(a);

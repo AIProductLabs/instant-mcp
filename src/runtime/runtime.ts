@@ -14,6 +14,7 @@ import {
   type RuntimeConfig,
   type SoapUpstreamSettings,
   type ToolSettings,
+  WSS_USERNAME_CREDENTIALS,
 } from "../config/index.js";
 import {
   ApiExecutor,
@@ -694,6 +695,7 @@ async function defaultSource(
     const { SoapSource } = await import("../soap/source.js");
     return new SoapSource(api.soap, {
       operations: config.operations,
+      usernameToken: config.credentials?.type === WSS_USERNAME_CREDENTIALS,
       ...(api.maxDocumentBytes !== undefined && {
         maxBytes: api.maxDocumentBytes,
       }),

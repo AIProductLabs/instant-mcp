@@ -6,6 +6,7 @@ import {
   DEFAULT_MAX_DOCUMENT_BYTES,
   DEFAULT_TIMEOUT_MS,
   MAX_DOCUMENT_BYTES_LIMIT,
+  WSS_USERNAME_CREDENTIALS,
 } from "../config/index.js";
 import type { RuntimeConfig } from "../config/index.js";
 import { savedDescriptionBytes } from "../discovery/index.js";
@@ -189,6 +190,7 @@ export async function loadSoapOperations(
   const { SoapSource } = await import("../soap/source.js");
   const description = await new SoapSource(api.soap, {
     operations: config.operations,
+    usernameToken: config.credentials?.type === WSS_USERNAME_CREDENTIALS,
     ...(api.maxDocumentBytes !== undefined && {
       maxBytes: api.maxDocumentBytes,
     }),

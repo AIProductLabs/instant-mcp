@@ -14,6 +14,8 @@ import {
 import {
   ACCOUNT_CREDENTIALS,
   BASIC_CREDENTIALS,
+  DIGEST_CREDENTIALS,
+  WSS_USERNAME_CREDENTIALS,
   ConfigError,
   credentialEnvNames,
   credentialCookies,
@@ -143,7 +145,9 @@ function credentialFields(
     ref.type === ACCOUNT_CREDENTIALS ||
     ref.type === PERSON_CREDENTIALS ||
     ref.type === SIGNED_JWT ||
-    ref.type === BASIC_CREDENTIALS
+    ref.type === BASIC_CREDENTIALS ||
+    ref.type === DIGEST_CREDENTIALS ||
+    ref.type === WSS_USERNAME_CREDENTIALS
   )
     return { state: "written" };
   return { state: "written", ...valueFields(ref) };
@@ -179,8 +183,18 @@ function describeCredentials(ref: CredentialsRef | undefined): string {
     return "Credentials: the token of each person who signs in (server.auth.type: upstream)";
   if (ref.type === SIGNED_JWT)
     return "Credentials: a token signed with your private key (credentials.jwt.key says where the key is)";
-  if (ref.type === BASIC_CREDENTIALS)
-    return `Credentials: ${describeProposal({ type: ref.type })}${
+  if (
+    ref.type === BASIC_CREDENTIALS ||
+    ref.type === DIGEST_CREDENTIALS ||
+    ref.type === WSS_USERNAME_CREDENTIALS
+  )
+    return `Credentials: ${
+      ref.type === BASIC_CREDENTIALS
+        ? describeProposal({ type: ref.type })
+        : ref.type === DIGEST_CREDENTIALS
+          ? "a username and password (HTTP Digest)"
+          : "a WS-Security username token"
+    }${
       credentialEnvNames(ref).length === 0
         ? ""
         : ` from the environment: ${credentialEnvNames(ref).join(" and ")}`

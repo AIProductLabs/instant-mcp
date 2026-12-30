@@ -303,7 +303,7 @@ describe("parseConfig: invalid documents", () => {
   });
 
   it.each([
-    [{ type: "digest", env: "T" }, "credentials.type"],
+    [{ type: "ntlm", env: "T" }, "credentials.type"],
     [{ type: "bearer", env: "not-valid" }, "credentials.env"],
     [{ type: "header", env: "T" }, "credentials.header"],
     [{ type: "header", env: "T", header: "Bad Header" }, "credentials.header"],

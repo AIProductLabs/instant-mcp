@@ -2,7 +2,12 @@
 // files"): for each listed operation, what the change does to it. Meaning is
 // compared, not text. Changes of other operations are counted.
 import { requiredPaths } from "./input-schema.js";
+import { elementsOf, type Particle, type TypeModel } from "./schemas.js";
+import { keyOf } from "./tree.js";
+import { WSSE_NS } from "./username-token.js";
 import type { UsableSoapOperation, WsdlService } from "./wsdl.js";
+
+const SECURITY = keyOf({ ns: WSSE_NS, local: "Security" });
 
 /** What changed for one listed operation. Only an affected one is reported. */
 export interface SoapOperationChange {
@@ -21,6 +26,16 @@ export interface SoapOperationChange {
   readonly inputChanged: boolean;
   readonly answerChanged: boolean;
   readonly actionChanged: boolean;
+  /** Whether the binding asks for other headers. */
+  readonly headersChanged: boolean;
+  /** Headers it asks for now and did not before, and that are not sent. */
+  readonly newHeaders: readonly string[];
+}
+
+/** What a part of the WSDL was, and what it is now. */
+export interface SoapChange<T> {
+  readonly old: T;
+  readonly new: T;
 }
 
 export interface SoapChanges {
@@ -31,6 +46,21 @@ export interface SoapChanges {
     readonly removed: number;
     readonly changed: number;
   };
+  /** The address in the WSDL, which calls do not go to; null when not changed. */
+  readonly address: SoapChange<string | null> | null;
+  /**
+   * What the policies ask for that is not supported; null when no policy
+   * changed. The two are equal when what changed is something else in them.
+   */
+  readonly policies: SoapChange<readonly string[]> | null;
+  /**
+   * Types and elements that may stand in place of one a listed operation
+   * offers, and could not before. They are never offered.
+   */
+  readonly newSubstitutes: readonly {
+    readonly operationId: string;
+    readonly names: readonly string[];
+  }[];
 }
 
 const differs = (a: UsableSoapOperation, b: UsableSoapOperation) => ({
@@ -40,22 +70,110 @@ const differs = (a: UsableSoapOperation, b: UsableSoapOperation) => ({
     a.element.name !== b.element.name,
   answerChanged: a.answerShape !== b.answerShape,
   actionChanged: a.action !== b.action,
+  headersChanged: a.headerNames.join("\n") !== b.headerNames.join("\n"),
 });
+
+/**
+ * What may stand in place of the types and elements an operation offers, as
+ * `Dog in place of Pet`. Only those the input is said to offer as themselves
+ * are looked at.
+ */
+function substitutesOf({
+  messages,
+  notes,
+}: UsableSoapOperation): ReadonlySet<string> {
+  const names = new Set<string>();
+  const offered = new Set(notes.asThemselves);
+  const collect = <T>(
+    of: string,
+    first: readonly T[],
+    next: (item: T) => readonly T[],
+    nameOf: (item: T) => string | undefined,
+  ) => {
+    const seen = new Set(first);
+    for (const item of seen) {
+      const name = nameOf(item);
+      if (name !== undefined) names.add(`${name} in place of ${of}`);
+      for (const other of next(item)) seen.add(other);
+    }
+  };
+  const types = new Set<TypeModel>();
+  const visit = (part: Particle) => {
+    if (part.kind !== "element") return;
+    types.add(part.type());
+    if (part.head && offered.has(part.name))
+      collect<Particle>(
+        part.name,
+        part.instead?.() ?? [],
+        (p) => (p.kind === "group" ? [] : (p.instead?.() ?? [])),
+        (p) => (p.kind === "element" ? p.name : undefined),
+      );
+  };
+  visit(messages.request);
+  for (const type of types) {
+    if (type.kind !== "complex") continue;
+    if (type.derived && type.name !== undefined && offered.has(type.name))
+      collect<TypeModel>(
+        type.name,
+        type.derivations(),
+        (t) => (t.kind === "simple" ? [] : (t.derivations?.() ?? [])),
+        (t) => (t.kind === "complex" && !t.abstract ? t.name : undefined),
+      );
+    elementsOf(type.content).forEach(visit);
+  }
+  return names;
+}
+
+/**
+ * Whether a policy says something else or is attached elsewhere. Of the
+ * operations only those in both count, unless one asks for something new.
+ */
+function policiesDiffer(before: WsdlService, now: WsdlService): boolean {
+  const [a, b] = [before.policyShape, now.policyShape];
+  const names = ({ operations, unusable }: WsdlService) =>
+    [...operations, ...unusable].map(({ name }) => name);
+  const had = new Set(names(before));
+  return (
+    a.service !== b.service ||
+    before.policies.join() !== now.policies.join() ||
+    names(now).some(
+      (name) =>
+        had.has(name) && a.operations.get(name) !== b.operations.get(name),
+    )
+  );
+}
+
+/**
+ * The headers of an operation that another reading of it does not ask for,
+ * without the one of a username token when that is sent.
+ */
+const headersBeside = (
+  is: UsableSoapOperation,
+  was: UsableSoapOperation | undefined,
+  usernameToken: boolean,
+): string[] => {
+  const had = new Set(was?.headerNames);
+  return is.headerNames
+    .filter((name) => !had.has(name) && !(usernameToken && name === SECURITY))
+    .map((name) => name.replace(/^.*\}/s, ""));
+};
 
 /**
  * Compare a service with what it was. `before` is absent when the local
  * snapshot cannot be read: then only whether each operation can be used is
- * known.
+ * known. `usernameToken`: a WS-Security header is sent.
  */
 export function compareServices(
   before: WsdlService | undefined,
   now: WsdlService,
   listed: ReadonlySet<string>,
+  usernameToken = false,
 ): SoapChanges {
   const old = new Map(before?.operations.map((op) => [op.name, op]));
   const next = new Map(now.operations.map((op) => [op.name, op]));
   const rules = new Map(now.unusable.map((op) => [op.name, op.rule]));
   const operations: SoapOperationChange[] = [];
+  const newSubstitutes: { operationId: string; names: string[] }[] = [];
   for (const name of [...listed].sort()) {
     const is = next.get(name);
     const was = old.get(name);
@@ -71,6 +189,8 @@ export function compareServices(
         inputChanged: false,
         answerChanged: false,
         actionChanged: false,
+        headersChanged: false,
+        newHeaders: [],
       });
       continue;
     }
@@ -84,9 +204,14 @@ export function compareServices(
         inputChanged: true,
         answerChanged: true,
         actionChanged: true,
+        headersChanged: true,
+        newHeaders: headersBeside(is, undefined, usernameToken),
       });
       continue;
     }
+    const had = substitutesOf(was);
+    const names = [...substitutesOf(is)].filter((n) => !had.has(n)).sort();
+    if (names.length > 0) newSubstitutes.push({ operationId: name, names });
     const change = differs(was, is);
     if (!Object.values(change).includes(true)) continue;
     const required = requiredPaths(was.inputSchema);
@@ -98,6 +223,7 @@ export function compareServices(
         (path) => !required.has(path),
       ),
       ...change,
+      newHeaders: headersBeside(is, was, usernameToken),
     });
   }
   const names = (service: WsdlService | undefined) =>
@@ -122,5 +248,14 @@ export function compareServices(
         );
       }).length,
     },
+    address:
+      before === undefined || before.address === now.address
+        ? null
+        : { old: before.address ?? null, new: now.address ?? null },
+    policies:
+      before === undefined || !policiesDiffer(before, now)
+        ? null
+        : { old: before.policies, new: now.policies },
+    newSubstitutes,
   };
 }

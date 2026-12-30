@@ -7,9 +7,10 @@ You give the address of the WSDL, or a saved copy. Instant MCP reads the operati
 each call it writes the envelope, reads the answer as JSON, and reports a fault as an error. The agent
 never sees XML.
 
-This is in the repository and in no release yet: 0.20.0 can read a WSDL and cannot call the service.
-To try it before the next release, clone the repository, run `npm ci` and `npm run build` in it, and
-write `node <clone>/dist/cli/main.js` where this guide writes `npx instant-mcp`.
+Calls need version 0.21.0 or later. The [username token](#a-service-that-takes-a-ws-security-username-token)
+is in the repository and in no release yet. To try it before the next release, clone the repository,
+run `npm ci` and `npm run build` in it, and write `node <clone>/dist/cli/main.js` where this guide
+writes `npx instant-mcp`.
 
 The example is a public service with facts about countries. It needs no account, only reads, and
 answers over plain `http` only, which is why the commands here have `--allow-private-network`. Leave
@@ -20,9 +21,9 @@ that option out for a service with `https`. Every output on this page was printe
 
 - The WSDL: version 1.1, with document/literal messages, over SOAP 1.1 or 1.2. Most services have one
   at their address with `?wsdl` at the end.
-- If the service needs a credential: HTTP Basic, a bearer token, a key in an HTTP header, or OAuth
-  client credentials. A credential **inside** the envelope, such as a WS-Security username token or a
-  SOAP header of the service's own, cannot be sent yet.
+- If the service needs a credential: HTTP Basic, a bearer token, a key in an HTTP header, OAuth
+  client credentials, or a WS-Security username token inside the envelope. A SOAP header of the
+  service's own cannot be sent.
 
 ## Steps
 
@@ -105,6 +106,29 @@ credentials:
   env: HR_PASSWORD
 ```
 
+#### A service that takes a WS-Security username token
+
+Some services want the username and the password inside the envelope, in a `wsse:Security` header, and
+not in an HTTP header. Their documentation says "WS-Security", "UsernameToken", "PasswordText" or
+"PasswordDigest". `init` does not write this section, so write it yourself:
+
+```yaml
+credentials:
+  type: wss-username
+  passwordType: digest # PasswordDigest; or text, for PasswordText
+  usernameEnv: HR_USER
+  env: HR_PASSWORD
+```
+
+- Use the form the service asks for. When it accepts both and has `https`, either will do.
+- `text` sends the password as it is, so `api.soap.url` must be `https`. There is no option around it.
+- `digest` has a nonce and the time, new for every request. Services refuse a time that is a few
+  minutes off, so keep the machine's clock right.
+- A wrong password usually comes back as a [fault](#a-fault), often `FailedAuthentication`.
+
+The agent never sees the username or the password, and cannot give them: they are not arguments. Every
+field is in [A WS-Security username token](../configuration.md#a-ws-security-username-token).
+
 ### 4. Check it
 
 ```sh
@@ -174,13 +198,14 @@ trace of the server, goes to the agent and not to the log.
 npx instant-mcp refresh --config instant-mcp.yaml
 ```
 
-It downloads the WSDL again and says, for each listed operation, whether its input, its answer or its
-action changed. `--write` pins the new one. Until then the agent keeps the tools you approved.
+It downloads the WSDL again and says, for each listed operation, whether its input, its answer, its
+action or the headers it asks for changed. It also says when the service's address or its policies did. `--write` pins the new one. Until then the agent keeps the tools you approved.
 
 ## What it does not do
 
 - rpc/encoded and rpc/literal messages, WSDL 2.0, attachments (MIME, MTOM) and WS-Addressing.
-- WS-Security, signed or encrypted messages, and SOAP headers.
+- Signed or encrypted messages, SAML, the `Timestamp` of WS-Security, and SOAP headers of the service's
+  own.
 - A type that others extend is sent as itself: the agent cannot choose a derived one.
 
 For one call of a service without a usable WSDL,

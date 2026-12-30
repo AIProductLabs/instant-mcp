@@ -1,6 +1,7 @@
 import {
   ACCOUNT_CREDENTIALS,
   BASIC_CREDENTIALS,
+  DIGEST_CREDENTIALS,
   COOKIE_CREDENTIALS,
   cookieValueProblem,
   DEFAULT_TIMEOUT_MS,
@@ -9,6 +10,8 @@ import {
   QUERY_CREDENTIALS,
   SIGNED_JWT,
   TOGETHER_CREDENTIALS,
+  type CredentialSource,
+  WSS_USERNAME_CREDENTIALS,
   type CredentialsRef,
   type HttpSettings,
   type ValueCredentialsRef,
@@ -18,7 +21,9 @@ import {
   type Keychain,
   type SecretName,
 } from "../keychain/index.js";
-import { BASIC_PART, BasicCredentialProvider } from "./basic-credentials.js";
+import { DigestCredentialProvider } from "./digest-credentials.js";
+import { PairCredentialProvider } from "./pair-credentials.js";
+import { PAIR_PART } from "./username-password.js";
 import { OAuthClientCredentialsProvider } from "./client-credentials.js";
 import { sameCredential } from "./credential.js";
 import { SignedJwtProvider } from "./signed-token.js";
@@ -273,10 +278,12 @@ export function credentialProviderFor(
     });
   if (ref.type === SIGNED_JWT)
     return new SignedJwtProvider(ref.jwt, env, keychain);
-  if (ref.type === BASIC_CREDENTIALS)
-    return new BasicCredentialProvider(ref, (source) =>
-      valueProviderFor({ type: "header", header: BASIC_PART, ...source }),
-    );
+  const partProviderFor = (source: CredentialSource) =>
+    valueProviderFor({ type: "header", header: PAIR_PART, ...source });
+  if (ref.type === BASIC_CREDENTIALS || ref.type === WSS_USERNAME_CREDENTIALS)
+    return new PairCredentialProvider(ref, partProviderFor);
+  if (ref.type === DIGEST_CREDENTIALS)
+    return new DigestCredentialProvider(ref, partProviderFor);
   if (ref.type === TOGETHER_CREDENTIALS)
     return new TogetherCredentialProvider(ref.all.map(valueProviderFor));
   return valueProviderFor(ref);

@@ -51,6 +51,19 @@ credentials:
 Store the username and the password as they are: Instant MCP joins and encodes them. See
 [Username and password](../configuration.md#username-and-password).
 
+For an API that takes them with HTTP Digest, as many devices and cameras do, use `digest`. The
+password is never sent, only a hash made from it:
+
+```yaml
+credentials:
+  type: digest
+  username: my-account
+  env: MY_API_PASSWORD
+```
+
+If a call then answers that the API offers MD5 only, add `allowMd5: true` after reading
+[HTTP Digest](../configuration.md#http-digest).
+
 For an API that accepts its key only in the URL (`?api_key=...`):
 
 ```yaml

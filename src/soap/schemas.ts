@@ -16,6 +16,7 @@ import {
   builtinType,
   jsonValue,
   listOf,
+  narrowed as narrowedLimits,
   restrict,
   type SimpleType,
 } from "./simple.js";
@@ -841,9 +842,16 @@ export class Schemas {
           // The limits of both.
           text = {
             ...narrowed,
-            facets: { ...text.facets, ...narrowed.facets },
+            facets: narrowedLimits(text, narrowed.facets),
             // Once each: its type can be made from this very text.
-            patterns: [...new Set([...text.patterns, ...narrowed.patterns])],
+            patterns: [
+              ...new Map(
+                [...text.patterns, ...narrowed.patterns].map((step) => [
+                  JSON.stringify(step),
+                  step,
+                ]),
+              ).values(),
+            ],
             ...(narrowed.values === undefined &&
               text.values !== undefined && { values: text.values }),
           };

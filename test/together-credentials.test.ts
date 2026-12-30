@@ -392,10 +392,10 @@ describe("init", () => {
   });
 
   it.each([
-    [["key", "digest"], "digest (HTTP authentication)"],
+    [["key", "digest"], "digest (HTTP Digest)"],
     [["basic", "key"], "basic (HTTP basic)"],
     [["token", "auth"], "auth (API key in the Authorization header)"],
-    [["basic", "digest"], "digest (HTTP authentication)"],
+    [["basic", "digest"], "digest (HTTP Digest)"],
   ])(
     "says what is missing for %j, and writes no section",
     async (names, missing) => {
