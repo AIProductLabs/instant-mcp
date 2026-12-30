@@ -20,6 +20,7 @@ import {
   type QName,
   type XmlNode,
 } from "./tree.js";
+import { WSSE_NS } from "./username-token.js";
 
 const BINDINGS: Readonly<Record<string, SoapVersion>> = {
   "http://schemas.xmlsoap.org/wsdl/soap/": "1.1",
@@ -44,8 +45,8 @@ export interface UsableSoapOperation {
   readonly messages: SoapMessages;
   readonly inputSchema: SoapInputSchema;
   readonly notes: InputNotes;
-  /** Headers the binding asks for, by name. None is sent. */
-  readonly headers: readonly string[];
+  /** Headers the binding asks for. */
+  readonly headers: readonly SoapHeader[];
   /** What the request and the answer are, for `refresh`: a hash of each. */
   readonly inputShape: string;
   readonly answerShape: string;
@@ -369,7 +370,7 @@ function readOperations(
     readonly action: string;
     readonly body: ElementPart;
     readonly answer?: ElementPart;
-    readonly headers: readonly string[];
+    readonly headers: readonly SoapHeader[];
   }[] = [];
   const style = extension(binding, "binding")?.node.attributes.get("style");
   const bound = childrenOf(binding, WSDL_NS, "operation");
@@ -490,11 +491,18 @@ function readOperations(
   return { operations, unusable };
 }
 
+/** A header a binding asks for, by the element it has. */
+export interface SoapHeader {
+  readonly name: string;
+  /** True for the header of WS-Security. */
+  readonly security: boolean;
+}
+
 /** The headers a binding asks for, by the element each has. */
 function headersOf(
   input: XmlNode | undefined,
   messages: ReadonlyMap<string, Named>,
-): string[] {
+): SoapHeader[] {
   return (input?.children ?? []).flatMap((node) => {
     if (!Object.hasOwn(BINDINGS, node.ns) || node.local !== "header") return [];
     const name = node.attributes.get("part") ?? "";
@@ -503,6 +511,16 @@ function headersOf(
       WSDL_NS,
       "part",
     ).find((p) => p.attributes.get("name") === name);
-    return [part?.attributes.get("element")?.replace(/^.*:/, "") ?? name];
+    const element = part?.attributes.get("element");
+    const known =
+      part === undefined || element === undefined
+        ? undefined
+        : resolveQName(part, element);
+    return [
+      {
+        name: element?.replace(/^.*:/, "") ?? name,
+        security: known?.ns === WSSE_NS && known.local === "Security",
+      },
+    ];
   });
 }

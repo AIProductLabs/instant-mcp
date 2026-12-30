@@ -30,7 +30,9 @@ import {
   type ExecutorErrorCode,
   type OperationResult,
 } from "../executor/result.js";
+import { escapeXml } from "../executor/xml.js";
 import type {
+  AppliedCredential,
   CredentialProvider,
   ExecuteOptions,
   ExecutionLogEntry,
@@ -49,8 +51,9 @@ import {
   type SoapAnswer,
   type SoapFault,
 } from "./answer.js";
-import { writeEnvelope } from "./envelope.js";
+import { writeBody, writeEnvelope } from "./envelope.js";
 import { messagesOf } from "./source.js";
+import { writeUsernameToken } from "./username-token.js";
 import type { SoapMessages } from "./wsdl.js";
 
 /** The line added to an error of a write that reached the service. */
@@ -264,19 +267,29 @@ export class SoapExecutor {
         "request-rejected",
         `the SOAP operation ${quote(operationId)} was not read from a WSDL, so nothing says how to write its request`,
       );
-    let body: Uint8Array;
+    let content: string;
     try {
-      body = new TextEncoder().encode(
-        writeEnvelope(
-          operation.soapVersion,
-          messages.request,
-          this.#checked(operation, args ?? {}),
-        ),
+      content = writeBody(
+        messages.request,
+        this.#checked(operation, args ?? {}),
       );
     } catch (error) {
       if (!(error instanceof ArgumentError)) throw error;
       return reject("invalid-arguments", error.message);
     }
+
+    // Written for each request: a username token is never sent twice.
+    const body = ({ usernameToken }: AppliedCredential): Uint8Array => {
+      let header: string | undefined;
+      if (usernameToken !== undefined) {
+        const token = writeUsernameToken(usernameToken);
+        secrets.push(...token.secrets);
+        header = token.header;
+      }
+      return new TextEncoder().encode(
+        writeEnvelope(operation.soapVersion, content, header),
+      );
+    };
 
     const exchanged = await exchange({
       request: {
@@ -349,7 +362,12 @@ export class SoapExecutor {
     log: (entry: LogEntry) => void,
   ): OperationResult {
     const { maxResponseBytes } = this.#options.http;
-    const forms = [...encodedForms(secrets), ...xmlInJson(secrets)];
+    const forms = [
+      ...encodedForms(secrets),
+      ...xmlInJson(secrets),
+      // As the envelope had them: a page can quote the request as its text.
+      ...secrets.map(escapeXml),
+    ];
     // Also as XML writes them: a value can hold a piece of XML as its text.
     const clean = (text: string) => redactXml(text, forms);
     const sizes = {

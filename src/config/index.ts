@@ -26,6 +26,10 @@ export {
 export {
   ACCOUNT_CREDENTIALS,
   BASIC_CREDENTIALS,
+  WSS_USERNAME_CREDENTIALS,
+  wssValueProblem,
+  type WssPasswordType,
+  type WssUsernameCredentialsRef,
   basicValueProblem,
   importOrigin,
   MAX_IMPORT_ORIGINS,
