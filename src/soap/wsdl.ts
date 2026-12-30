@@ -22,6 +22,7 @@ import {
   type QName,
   type XmlNode,
 } from "./tree.js";
+import { WSSE_NS } from "./username-token.js";
 
 const BINDINGS: Readonly<Record<string, SoapVersion>> = {
   "http://schemas.xmlsoap.org/wsdl/soap/": "1.1",
@@ -46,9 +47,9 @@ export interface UsableSoapOperation {
   readonly messages: SoapMessages;
   readonly inputSchema: SoapInputSchema;
   readonly notes: InputNotes;
-  /** Headers the binding asks for, by name. None is sent. */
-  readonly headers: readonly string[];
-  /** The same with their namespaces, in a fixed order. For `refresh`. */
+  /** Headers the binding asks for. */
+  readonly headers: readonly SoapHeader[];
+  /** Their names with their namespaces, in a fixed order. For `refresh`. */
   readonly headerNames: readonly string[];
   /** What the request and the answer are, for `refresh`: a hash of each. */
   readonly inputShape: string;
@@ -577,13 +578,23 @@ function readOperations(
       messages: { request: body, ...(answer !== undefined && { answer }) },
       inputSchema: input.schema,
       notes: input.notes,
-      headers: headers.map(({ local }) => local),
+      headers: headers.map(({ ns, local }) => ({
+        name: local,
+        security: ns === WSSE_NS && local === "Security",
+      })),
       headerNames: [...new Set(headers.map(keyOf))].sort(),
       inputShape,
       answerShape,
     });
   }
   return { operations, unusable };
+}
+
+/** A header a binding asks for, by the element it has. */
+export interface SoapHeader {
+  readonly name: string;
+  /** True for the header of WS-Security. */
+  readonly security: boolean;
 }
 
 /** The headers a binding asks for, by the element each has. */

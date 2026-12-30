@@ -248,14 +248,22 @@ class BodyWriter {
 }
 
 /**
- * The request of a call. `args` must fit the operation's input schema; what
- * that schema cannot carry is checked here. Throws {@link ArgumentError}.
+ * The content of the request's body. `args` must fit the operation's input
+ * schema; what that schema cannot carry is checked here. Throws
+ * {@link ArgumentError}.
+ */
+export function writeBody(request: ElementPart, args: Fields): string {
+  return new BodyWriter().root(request, args);
+}
+
+/**
+ * The envelope around a body from {@link writeBody}. `header` is one header
+ * block, written by this server; `soap` is the envelope's prefix in it.
  */
 export function writeEnvelope(
   version: SoapVersion,
-  request: ElementPart,
-  args: Fields,
+  body: string,
+  header?: string,
 ): string {
-  const body = new BodyWriter().root(request, args);
-  return `<?xml version="1.0" encoding="utf-8"?><soap:Envelope xmlns:soap="${ENVELOPE_NS[version]}"><soap:Body>${body}</soap:Body></soap:Envelope>`;
+  return `<?xml version="1.0" encoding="utf-8"?><soap:Envelope xmlns:soap="${ENVELOPE_NS[version]}">${header === undefined ? "" : `<soap:Header>${header}</soap:Header>`}<soap:Body>${body}</soap:Body></soap:Envelope>`;
 }

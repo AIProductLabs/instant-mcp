@@ -34,4 +34,4 @@ a spec directory of its own.
 
 - [x] T012 The kind, the WSDL and its snapshot
 - [x] T013 Calls
-- [ ] T014 WS-Security username tokens
+- [x] T014 WS-Security username tokens

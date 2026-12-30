@@ -13,6 +13,7 @@ import {
   MAX_DOCUMENT_BYTES_LIMIT,
   setSoapSha256,
   soapUrlProblem,
+  WSS_USERNAME_CREDENTIALS,
   type RuntimeConfig,
   type SoapApiSettings,
 } from "../config/index.js";
@@ -605,6 +606,7 @@ export async function refreshSoapCommand(
     local,
     next.service,
     new Set(config.operations.keys()),
+    config.credentials?.type === WSS_USERNAME_CREDENTIALS,
   );
   const newHash = sha256Hex(next.bytes);
   const localHash =

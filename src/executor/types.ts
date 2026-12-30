@@ -2,6 +2,7 @@
  * Internal boundaries of the API executor (see docs/architecture.md,
  * "Provider boundaries"): outbound HTTP, credentials, cache, and logging.
  */
+import type { WssPasswordType } from "../config/index.js";
 import type { HttpMethod } from "../openapi/index.js";
 import type { StreamedItems } from "./stream.js";
 
@@ -150,6 +151,19 @@ export interface AppliedCredential {
   readonly query?: Readonly<Record<string, string>>;
   /** Cookies to add to the `Cookie` header, by name. Sent as they are. */
   readonly cookies?: Readonly<Record<string, string>>;
+  /**
+   * What a WS-Security username token is made of. The executor of SOAP
+   * operations writes the token in the envelope of each request; no other
+   * executor is given one.
+   */
+  readonly usernameToken?: UsernameToken;
+}
+
+/** A username, a password, and how a username token carries the password. */
+export interface UsernameToken {
+  readonly username: string;
+  readonly password: string;
+  readonly passwordType: WssPasswordType;
 }
 
 /**
@@ -171,18 +185,18 @@ export type CredentialUnavailable =
       readonly keychain: string;
     }
   | {
-      /** The variable's value is one HTTP Basic, or a cookie, cannot carry. */
+      /** The variable's value is one HTTP Basic, a cookie or an envelope cannot carry. */
       readonly unavailable: "env-invalid";
       readonly env: string;
-      /** Set for a cookie. */
-      readonly place?: "cookie";
+      /** Set for a cookie and an envelope. */
+      readonly place?: "cookie" | "envelope";
     }
   | {
-      /** The keychain entry's value is one HTTP Basic, or a cookie, cannot carry. */
+      /** The keychain entry's value is one HTTP Basic, a cookie or an envelope cannot carry. */
       readonly unavailable: "keychain-invalid";
       readonly keychain: string;
-      /** Set for a cookie. */
-      readonly place?: "cookie";
+      /** Set for a cookie and an envelope. */
+      readonly place?: "cookie" | "envelope";
     }
   | {
       /** The credential could not be obtained for this request. */

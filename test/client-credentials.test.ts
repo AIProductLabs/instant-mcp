@@ -242,7 +242,7 @@ describe("configuration: credentials of type oauth2-client-credentials", () => {
         }),
       )[0]?.message,
     ).toBe(
-      "type must be 'bearer', 'header', 'query', 'cookie', 'basic', 'oauth2-client-credentials', 'oauth2-refresh-token' or 'person'",
+      "type must be 'bearer', 'header', 'query', 'cookie', 'basic', 'wss-username', 'oauth2-client-credentials', 'oauth2-refresh-token' or 'person'",
     );
   });
 });
