@@ -1597,6 +1597,14 @@ npx instant-mcp import curl ./request.sh --out openapi.yaml
 
 Writes an OpenAPI document with one operation from one curl command, for a person to review. The guide is [Import a curl command](how-to/import-a-curl-command.md). The command is read as bash would read it and never run; no file it names is opened. `$NAME` in the path becomes a path parameter. Schemas are guessed and marked, credentials and values are left out, and the document has no `servers`, as with `import postman`. The options are those of `import postman` without `--host`. With every format, a `<file>` of `-` is standard input.
 
+### `instant-mcp import har <file> --origin <origin>`
+
+```sh
+npx instant-mcp import har ./session.har --origin https://api.example.com --out openapi.yaml
+```
+
+Writes an OpenAPI document from a HAR file, a session recorded in a browser, for a person to review. The guide is [Import a HAR file](how-to/import-a-har-file.md). Only the requests to `--origin` are imported: the scheme, host and port of the API, without a path. It is required. Everything else in the file is read only so that its values can be removed from the document, and no other origin is printed. Requests for pages, scripts, styles, images and fonts, and those a browser makes itself (`OPTIONS` before a call to another site), are left out. A number, an email address, an id, or the name of a user in a path becomes a path parameter. Requests to the same method and path become one operation with the parameters of all. Schemas are guessed and marked, credentials and values are left out, and the document has no `servers`, as with `import postman`. The other options are those of `import postman` without `--host`.
+
 ### The pin
 
 When `api.source.sha256` is set, `validate` and `serve` compute the SHA-256 of the file at `api.openapi` and exit with status 1 if it differs. The message names the expected and the actual hash. The hash is taken over the bytes of the file, so any edit changes it, including reformatting. If you edit the file on purpose, review the change and put the new hash in the configuration.

@@ -224,6 +224,18 @@ Printed after `instant-mcp import:`. The messages about hosts, `--out` and the c
 | `only version 1 of the OpenCollection format is supported` | Use the collection's folder. |
 | `folders are nested deeper than 64 levels`, `a folder has more than 200 headers`, `the collection has more than 5000 requests`, `the folder has more than 20000 files` | Import a part of the collection. |
 
+### Importing a HAR file
+
+Printed after `instant-mcp import:`. The messages about `--out` and the converted document are those [of a Postman collection](#importing-a-postman-collection). See [Import a HAR file](import-a-har-file.md).
+
+| Message | What to change |
+| ------- | -------------- |
+| `--origin is required with har: ...` | Give the API's scheme and host, such as `https://api.example.com`, with the port if it has one and without a path. |
+| `no request in the file goes to the origin given with --origin: ...` | Copy the origin from a request in the browser's Network panel. The message does not list the origins of the file: they say which sites you visited. |
+| `the requests to that origin are only for pages, scripts, styles, images or fonts: ...` | Look in the Network panel, under Fetch/XHR, for the host the page gets its data from. |
+| `the file is not valid JSON`, `the file is not a HAR file: ...` | Save the session again, as HAR. The file's text is not repeated: it holds secrets. |
+| `the HAR file is larger than N bytes; ...` | Record only the calls you need, or raise the limit, to 64 MiB at most. |
+
 ### Importing a curl command
 
 Printed after `instant-mcp import:`. The command is never quoted: it may hold secrets. See [Import a curl command](import-a-curl-command.md).

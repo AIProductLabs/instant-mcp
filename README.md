@@ -254,6 +254,7 @@ Until 1.0 the configuration schema may still change, in a minor version and with
 | `import curl`: write an OpenAPI file from one curl command, to review    | Available after 0.19.0; see [Import a curl command](docs/how-to/import-a-curl-command.md) |
 | `import insomnia`: write an OpenAPI file from an Insomnia export, to review | Available after 0.19.0; see [Import an Insomnia export](docs/how-to/import-an-insomnia-export.md) |
 | `import bruno`: write an OpenAPI file from a Bruno collection, to review | Available after 0.19.0; see [Import a Bruno collection](docs/how-to/import-a-bruno-collection.md) |
+| `import har`: write an OpenAPI file from the calls to one API in a recorded browser session, to review | Available after 0.19.0; see [Import a HAR file](docs/how-to/import-a-har-file.md) |
 | Bearer, header and username-and-password (HTTP Basic) credentials        | Available                                                               |
 | An API key in the query, for APIs that accept it nowhere else            | Available after 0.14.1; see [A key in the query](docs/configuration.md#a-key-in-the-query) |
 | Cookie parameters, every OpenAPI parameter style, and an API key in a cookie | Available after 0.17.0; see [Parameters](docs/configuration.md#parameters) |
