@@ -15,7 +15,7 @@ import {
 import { CurlImportError, shellWords } from "./words.js";
 
 /** Headers a browser adds to every request, which say nothing about the API. */
-const BROWSER_HEADERS =
+export const BROWSER_HEADERS =
   /^(?:dnt|origin|priority|referer|sec-.*|upgrade-insecure-requests)$/i;
 
 interface Option {

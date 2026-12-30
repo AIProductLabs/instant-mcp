@@ -18,7 +18,7 @@ import {
   READ_METHODS,
   type HttpMethod,
 } from "../openapi/types.js";
-import { jsonSchema, parseExample, textSchema } from "./infer.js";
+import { joinSchemas, jsonSchema, parseExample, textSchema } from "./infer.js";
 import { isCredentialName, Secrets } from "./secrets.js";
 import {
   decodedField,
@@ -173,6 +173,21 @@ export function parseCollection(text: string): JsonObject {
   return root;
 }
 
+/**
+ * What a reader knows of a recorded session: its paths and names hold values,
+ * and it has no names for its requests, which come again and again.
+ */
+export interface Recorded {
+  /** The one host, which the operator stated: it is no secret. */
+  readonly host: string;
+  /** True when a segment of a path is a value. */
+  readonly isValue: (segments: readonly string[], index: number) => boolean;
+  /** True when the name of a field is a value. */
+  readonly isValueName: (name: string) => boolean;
+  /** True for a header or a query parameter that only the session had. */
+  readonly isSessionName: (name: string) => boolean;
+}
+
 interface Found {
   readonly name: string;
   readonly folders: readonly string[];
@@ -294,6 +309,7 @@ class RequestConverter {
   constructor(
     private readonly secrets: Secrets,
     label: string,
+    private readonly recorded?: Recorded,
   ) {
     this.label = label;
   }
@@ -325,6 +341,7 @@ class RequestConverter {
     name.length > MAX_NAME_LENGTH ||
     hasUnsafeNameChars(name) ||
     name.includes("{{") ||
+    this.recorded?.isValueName(name) === true ||
     this.secrets.within(name);
 
   /** The path template and its parameters, or the reason there is none. */
@@ -365,7 +382,11 @@ class RequestConverter {
         continue;
       }
       const literal = segment.replace(/\{\{?[^{}]*\}\}?/g, "");
-      if (this.secrets.within(literal) || isExampleNumber(segment)) {
+      if (
+        this.secrets.within(literal) ||
+        (this.recorded?.isValue(address.segments, index) ??
+          isExampleNumber(segment))
+      ) {
         const name = parameter(
           `segment ${index}`,
           previous === "" ? "value" : `${previous}_value`,
@@ -456,6 +477,7 @@ class RequestConverter {
       if (
         place !== "form" &&
         (isCredentialName(name) ||
+          this.recorded?.isSessionName(name) === true ||
           (from !== undefined && isCredentialName(from)))
       ) {
         this.drop(
@@ -736,6 +758,51 @@ function sharePaths<T extends Placed>(
   });
 }
 
+/** Adds to an operation what another request with its method and path has. */
+function joinOperations(into: JsonObject, other: JsonObject): void {
+  const keyOf = ({ in: place, name }: JsonObject): string =>
+    `${text(place)} ${place === "header" ? text(name).toLowerCase() : text(name)}`;
+  const parameters = new Map(
+    objects(into["parameters"]).map((it) => [keyOf(it), it]),
+  );
+  for (const it of objects(other["parameters"])) {
+    const known = parameters.get(keyOf(it));
+    const same =
+      known !== undefined &&
+      (known["schema"] as JsonObject)["type"] ===
+        (it["schema"] as JsonObject)["type"];
+    // A value that is a number once and a word once is text.
+    if (!same)
+      parameters.set(keyOf(it), {
+        ...(known ?? it),
+        ...(known !== undefined && { schema: { type: "string" } }),
+      });
+  }
+  if (parameters.size > 0) into["parameters"] = [...parameters.values()];
+  const body = other["requestBody"] as JsonObject | undefined;
+  const known = into["requestBody"] as JsonObject | undefined;
+  if (body === undefined) return;
+  if (known === undefined) {
+    into["requestBody"] = body;
+    return;
+  }
+  type Content = Record<string, { schema: JsonObject }>;
+  const content = { ...(known["content"] as Content) };
+  for (const [type, { schema }] of Object.entries(body["content"] as Content))
+    content[type] = {
+      schema:
+        content[type] === undefined
+          ? schema
+          : joinSchemas(content[type].schema, schema),
+    };
+  into["requestBody"] = { ...known, content };
+}
+
+/** Each thing there is to say, once. */
+const distinct = (entries: readonly LeftOut[]): LeftOut[] => [
+  ...new Map(entries.map((entry) => [JSON.stringify(entry), entry])).values(),
+];
+
 /**
  * Converts a collection. With `hosts`, only the requests to those hosts are
  * taken. Without, all must go to one: a document describes one API, and a
@@ -749,15 +816,22 @@ export function convertCollection(
     readonly source?: string;
     /** What a request without a name is called in the lists. */
     readonly unnamed?: string;
+    /** For a recorded session: a request is called by its method and path. */
+    readonly recorded?: Recorded;
   } = {},
 ): ConvertedCollection {
+  const { recorded } = options;
   const secrets = new Secrets(root);
   const tally: Tally = { scripts: 0, authBlocks: 0 };
   const found = requests(root, tally);
   const label = (value: string): string =>
     secrets.line(value, 120) ?? "(no name)";
   const hostLabel = (host: string): string =>
-    host === "" ? "(no host)" : (secrets.host(host, 120) ?? "(no host)");
+    host === ""
+      ? "(no host)"
+      : host === recorded?.host
+        ? host
+        : (secrets.host(host, 120) ?? "(no host)");
 
   const addressed = found.map((entry) => ({
     ...entry,
@@ -807,7 +881,7 @@ export function convertCollection(
   const check: LeftOut[] = [];
   const hosts = new Set<string>();
   const imported = new Map<string, number>();
-  const taken = new Map<string, string>();
+  const taken = new Map<string, { request: string; operation: JsonObject }>();
   const operations: {
     method: HttpMethod;
     template: string;
@@ -816,21 +890,33 @@ export function convertCollection(
     id: string | undefined;
   }[] = [];
   for (const entry of addressed) {
-    const request =
-      secrets.line(entry.name, 120) ?? options.unnamed ?? "(no name)";
-    const skip = (code: ReasonCode, reason: string) =>
-      leftOut.push({ request, code, reason });
     const { address } = entry;
     const rawMethod = isObject(entry.request)
       ? (entry.request["method"] ?? "GET")
       : "GET";
     const method = text(rawMethod).toUpperCase();
+    const calledByPath = (): string | undefined => {
+      if (recorded === undefined || address === undefined) return undefined;
+      const path = new RequestConverter(secrets, "", recorded).path(address);
+      const verb = METHODS.has(method) ? method : "(another method)";
+      return path instanceof Refusal ? verb : `${verb} ${path.template}`;
+    };
+    const request =
+      secrets.line(entry.name, 120) ??
+      calledByPath() ??
+      options.unnamed ??
+      "(no name)";
+    const skip = (code: ReasonCode, reason: string) =>
+      leftOut.push({ request, code, reason });
+    // Only a reader of another format writes these (src/insomnia, src/bruno,
+    // src/har).
+    const given = isObject(entry.request) ? entry.request : {};
+    if (given["notHttp"] === true) {
+      skip("not-http", "it is a gRPC, WebSocket or Socket.IO request");
+      continue;
+    }
     if (address === undefined) {
-      // Only a reader of another format writes these (src/insomnia, src/bruno).
-      const given = isObject(entry.request) ? entry.request : {};
-      if (given["notHttp"] === true)
-        skip("not-http", "it is a gRPC, WebSocket or Socket.IO request");
-      else if (given["unreadable"] === true)
+      if (given["unreadable"] === true)
         skip("unreadable", "its file is not a request that can be read");
       else skip("no-url", "it has no URL");
       continue;
@@ -843,7 +929,7 @@ export function convertCollection(
       skip("unsupported-method", "its method is not one OpenAPI describes");
       continue;
     }
-    const converter = new RequestConverter(secrets, request);
+    const converter = new RequestConverter(secrets, request, recorded);
     const result = converter.operation(entry, method as HttpMethod, address);
     if (result instanceof Refusal) {
       skip(result.code, result.reason);
@@ -851,14 +937,22 @@ export function convertCollection(
     }
     const same = `${method} ${shapeOf(result.template)}`;
     const first = taken.get(same);
+    if (first !== undefined && recorded !== undefined) {
+      joinOperations(first.operation, result.operation);
+      dropped.push(...converter.dropped);
+      check.push(...converter.check);
+      const key = hostKey(address.host);
+      imported.set(key, (imported.get(key) ?? 0) + 1);
+      continue;
+    }
     if (first !== undefined) {
       skip(
         "duplicate-request",
-        `it has the method and path of "${first}", which was imported`,
+        `it has the method and path of "${first.request}", which was imported`,
       );
       continue;
     }
-    taken.set(same, request);
+    taken.set(same, { request, operation: result.operation });
     dropped.push(...converter.dropped);
     check.push(...converter.check);
     hosts.add(hostLabel(address.host));
@@ -937,9 +1031,13 @@ export function convertCollection(
       host: hostName(perHost.get(key)?.host ?? ""),
       requests: n,
     })),
-    leftOut,
-    dropped,
-    check,
+    ...(recorded === undefined
+      ? { leftOut, dropped, check }
+      : {
+          leftOut: distinct(leftOut),
+          dropped: distinct(dropped),
+          check: distinct(check),
+        }),
     ...tally,
   };
 }

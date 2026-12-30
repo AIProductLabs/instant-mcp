@@ -14,6 +14,7 @@ import {
   readBrunoFolder,
 } from "../bruno/index.js";
 import { CurlImportError, parseCurl } from "../curl/index.js";
+import { HarImportError, parseHar } from "../har/index.js";
 import {
   InsomniaImportError,
   parseInsomnia,
@@ -38,7 +39,13 @@ import { alreadyExists, exists, replaceFile } from "./fetch.js";
 import { apiFields, CommandOutput } from "./output.js";
 import type { CliDeps, CliIo } from "./run.js";
 
-export const IMPORT_FORMATS = ["postman", "curl", "insomnia", "bruno"] as const;
+export const IMPORT_FORMATS = [
+  "postman",
+  "curl",
+  "insomnia",
+  "bruno",
+  "har",
+] as const;
 export type ImportFormat = (typeof IMPORT_FORMATS)[number];
 export const isImportFormat = (name: unknown): name is ImportFormat =>
   (IMPORT_FORMATS as readonly unknown[]).includes(name);
@@ -62,6 +69,8 @@ const FORMATS: Readonly<
       readonly convert: (
         text: string,
         hosts: readonly string[] | undefined,
+        /** Of a HAR file, which has requests to many sites. */
+        origin: string,
       ) => ConvertedCollection;
       /** Of a format that can be a folder. */
       readonly convertFolder?: (
@@ -127,6 +136,17 @@ const FORMATS: Readonly<
     values: "environments, variables, example values and saved examples",
     goTo: "The requests go to",
   },
+  har: {
+    input: "the HAR file",
+    convert: (text, _hosts, origin) => {
+      const { collection, recorded } = parseHar(text, origin);
+      return convertCollection(collection, { source: "a HAR file", recorded });
+    },
+    auth: "auth block(s)",
+    values:
+      "requests to other origins, and those for pages, scripts, styles, images and fonts\n  - cookies, the values that were sent, and the answers",
+    goTo: "The requests go to",
+  },
 };
 
 export interface ImportArgs {
@@ -137,6 +157,8 @@ export interface ImportArgs {
   readonly force: boolean;
   /** Import only the requests to these hosts. */
   readonly hosts?: readonly string[];
+  /** For a HAR file: import only the requests to this origin. */
+  readonly origin?: string;
   readonly maxDocumentBytes?: number;
   readonly json?: boolean;
 }
@@ -255,12 +277,17 @@ export async function importCommand(
       const bytes = fromInput
         ? await readInput(deps.stdin ?? process.stdin, maxBytes)
         : await readBoundedBytes(source, maxBytes);
-      converted = format.convert(new TextDecoder().decode(bytes), args.hosts);
+      converted = format.convert(
+        new TextDecoder().decode(bytes),
+        args.hosts,
+        args.origin ?? "",
+      );
     }
   } catch (error) {
     if (
       error instanceof BrunoImportError ||
       error instanceof CurlImportError ||
+      error instanceof HarImportError ||
       error instanceof InsomniaImportError
     )
       return fail(error.code, error.message);
@@ -356,7 +383,7 @@ export async function importCommand(
     ]),
     "",
     `${format.goTo} ${hosts.join(", ")}. The file does not say so: give the base URL yourself.`,
-    `Next: instant-mcp init ${args.out ?? DEFAULT_IMPORT_FILE} --base-url <url>`,
+    `Next: instant-mcp init ${args.out ?? DEFAULT_IMPORT_FILE} --base-url ${args.origin ?? "<url>"}`,
   ]);
   return output.end(0);
 }

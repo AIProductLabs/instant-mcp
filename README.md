@@ -126,10 +126,10 @@ is not in the version on npm yet. `npx instant-mcp --version` prints the version
 
 <!-- x-release-please-start-version -->
 
-The documentation as it was for version 0.19.0 is in
+The documentation as it was for version 0.20.0 is in
 [`docs/` at that version's tag][released-docs].
 
-[released-docs]: https://github.com/AIProductLabs/instant-mcp/tree/v0.19.0/docs
+[released-docs]: https://github.com/AIProductLabs/instant-mcp/tree/v0.20.0/docs
 
 <!-- x-release-please-end -->
 
@@ -254,6 +254,7 @@ Until 1.0 the configuration schema may still change, in a minor version and with
 | `import curl`: write an OpenAPI file from one curl command, to review    | Available after 0.19.0; see [Import a curl command](docs/how-to/import-a-curl-command.md) |
 | `import insomnia`: write an OpenAPI file from an Insomnia export, to review | Available after 0.19.0; see [Import an Insomnia export](docs/how-to/import-an-insomnia-export.md) |
 | `import bruno`: write an OpenAPI file from a Bruno collection, to review | Available after 0.19.0; see [Import a Bruno collection](docs/how-to/import-a-bruno-collection.md) |
+| `import har`: write an OpenAPI file from the calls to one API in a recorded browser session, to review | Available after 0.19.0; see [Import a HAR file](docs/how-to/import-a-har-file.md) |
 | Bearer, header and username-and-password (HTTP Basic) credentials        | Available                                                               |
 | An API key in the query, for APIs that accept it nowhere else            | Available after 0.14.1; see [A key in the query](docs/configuration.md#a-key-in-the-query) |
 | Cookie parameters, every OpenAPI parameter style, and an API key in a cookie | Available after 0.17.0; see [Parameters](docs/configuration.md#parameters) |
@@ -277,7 +278,7 @@ Until 1.0 the configuration schema may still change, in a minor version and with
 | `response`: return only the fields of a result that an agent needs | Available since 0.5.0; see [Return only the fields an agent needs](docs/how-to/shape-a-response.md) |
 | `server.auth.type: oauth`: people sign in through your identity provider | Preview: verified with Claude Desktop and Auth0 only ([#88](https://github.com/AIProductLabs/instant-mcp/issues/88)) |
 | `credentials.type: oauth2-client-credentials`: get and renew a short-lived token for the upstream API | Available after 0.5.0; see [Call an API that issues short-lived tokens](docs/how-to/use-oauth-client-credentials.md) |
-| `credentials.type: oauth2-refresh-token`: renew one account's sign-in for the upstream API, from a refresh token you give | Available after 0.5.0; see [One account's refresh token](docs/configuration.md#one-accounts-refresh-token) |
+| `credentials.type: oauth2-refresh-token`: renew one account's sign-in for the upstream API, from a refresh token you give | Available after 0.20.0; see [One account's refresh token](docs/configuration.md#one-accounts-refresh-token) |
 | [Claude Desktop extension](docs/how-to/install-in-claude-desktop.md) (`instant-mcp.mcpb`): install from a file, with a form | Attached to each release since 0.5.0; installed by hand in Claude Desktop and a tool called, with 0.7.0 |
 | Container image `ghcr.io/aiproductlabs/instant-mcp` (amd64 and arm64)    | Published with each release since 0.4.0; see [Run with Docker](docs/how-to/run-with-docker.md) |
 | Deploy recipe for Fly.io: a `fly.toml` for the published image, and what every deployment needs | In the repository, in [`deploy/fly/`](deploy/fly/README.md) and [Deploy to a host](docs/deploy.md); not yet run against a Fly.io account |
