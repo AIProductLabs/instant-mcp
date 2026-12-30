@@ -1398,7 +1398,6 @@
                       "additionalProperties": false
                     },
                     "body": {
-                      "description": "What is sent as the body. Not with GET.",
                       "type": "object",
                       "properties": {
                         "json": {
@@ -1442,7 +1441,8 @@
                             }
                           ]
                         }
-                      ]
+                      ],
+                      "description": "What is sent as the body. Not with GET."
                     }
                   },
                   "additionalProperties": false,
@@ -1699,6 +1699,114 @@
                     ]
                   },
                   "uniqueItems": true
+                },
+                "logout": {
+                  "description": "The call that ends a session, sent with the tokens when the server stops and after a token was replaced. It is not a tool. Default: none is sent.",
+                  "type": "object",
+                  "properties": {
+                    "method": {
+                      "default": "POST",
+                      "description": "The HTTP method. Default: POST.",
+                      "type": "string",
+                      "enum": [
+                        "GET",
+                        "POST",
+                        "PUT",
+                        "DELETE"
+                      ]
+                    },
+                    "path": {
+                      "type": "string",
+                      "allOf": [
+                        {
+                          "type": "string",
+                          "pattern": "^\\/(?!\\/)"
+                        },
+                        {
+                          "type": "string",
+                          "pattern": "^[^?#]*$"
+                        }
+                      ],
+                      "description": "The path under api.baseUrl, starting with '/'."
+                    },
+                    "query": {
+                      "description": "Query parameters.",
+                      "type": "object",
+                      "propertyNames": {
+                        "type": "string",
+                        "minLength": 1
+                      },
+                      "additionalProperties": {
+                        "type": "string",
+                        "description": "Fixed text. The tokens are added by the server."
+                      }
+                    },
+                    "headers": {
+                      "description": "Headers of the logout, beside those of api.headers.",
+                      "type": "object",
+                      "propertyNames": {
+                        "type": "string",
+                        "maxLength": 128,
+                        "pattern": "^[!#$%&'*+.^_`|~0-9A-Za-z-]+$"
+                      },
+                      "additionalProperties": {
+                        "type": "string",
+                        "description": "Fixed text. The tokens are added by the server."
+                      }
+                    },
+                    "body": {
+                      "type": "object",
+                      "properties": {
+                        "json": {
+                          "description": "A JSON body: any value. It is fixed."
+                        },
+                        "form": {
+                          "description": "A form body (application/x-www-form-urlencoded).",
+                          "minProperties": 1,
+                          "type": "object",
+                          "propertyNames": {
+                            "type": "string",
+                            "minLength": 1
+                          },
+                          "additionalProperties": {
+                            "type": "string",
+                            "description": "Fixed text. The tokens are added by the server."
+                          }
+                        }
+                      },
+                      "additionalProperties": false,
+                      "allOf": [
+                        {
+                          "oneOf": [
+                            {
+                              "type": "object",
+                              "properties": {
+                                "json": {}
+                              },
+                              "required": [
+                                "json"
+                              ]
+                            },
+                            {
+                              "type": "object",
+                              "properties": {
+                                "form": {}
+                              },
+                              "required": [
+                                "form"
+                              ]
+                            }
+                          ]
+                        }
+                      ],
+                      "description": "What is sent as the body. Not with GET."
+                    }
+                  },
+                  "required": [
+                    "path"
+                  ],
+                  "additionalProperties": false,
+                  "title": "credentials.logout"
                 }
               },
               "required": [

@@ -96,7 +96,8 @@ export function runtimeState(runtime: Runtime): RuntimeState {
  * With `api.mcp` the tools are those of the snapshot, requests go only to
  * `api.mcp.url`, and nothing is requested here: the MCP server is first
  * contacted when a tool is called. Call `close()` on the runtime when it is
- * no longer used, to end the session the MCP server may have assigned.
+ * no longer used, to end the session the MCP server may have assigned, or
+ * to send the logout of `credentials.type: login`.
  *
  * Rejects with `OpenApiLoadError` when the description cannot be loaded,
  * with `CatalogError` when the configuration cannot be applied to it, and

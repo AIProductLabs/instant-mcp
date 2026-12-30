@@ -130,6 +130,8 @@ repeats the token in a response, the result shows `[REDACTED]` in its place.
 - [Add an API key or token](add-credentials.md): for an API that gives you a long-lived secret
 - [Call an API that wants a token signed with a private key](sign-in-with-a-private-key.md)
 - [Call the API as one account that signs in](sign-in-as-one-account.md)
+- [Call an API that you sign in to with a password](sign-in-with-a-login-call.md): for an API with
+  a login call of its own
 - [`credentials` fields](../configuration.md#fields)
 - [Use an API on your own network](private-network.md)
 - [Fix common errors](fix-common-errors.md#other-codes)

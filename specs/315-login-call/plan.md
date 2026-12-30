@@ -24,6 +24,23 @@ accounts. The prototype is in commit 0369a74 and removed in the next. It is a sm
 | P7 | Wrong passwords (curl) | Pi-hole: `401`, then `429` when they come fast. Metabase 0.66: `401`, and from the eleventh **also `401`** for "Too many attempts", with a wait that grows, for the right password too. |
 | P8 | Stated lifetimes (curl) | Pi-hole: `validity` in JSON and `Max-Age`, 1800 both. qBittorrent: `Expires` in an hour. Metabase: `Max-Age` on another cookie than the session's, so only a cookie in `tokens` is asked. |
 
+### The run of phase 3
+
+On 2026-12-30, the built `validate` and `serve` commands over stdio with the client of the MCP SDK, through a proxy on
+loopback that counted requests. Pi-hole FTL 6.9.1, qBittorrent 5.3.2, Metabase 0.66.4.1, and `vcsim`, which is VMware's
+simulator and not vCenter. The same at all four:
+
+| What was done | What happened |
+| --- | --- |
+| `validate --check-credentials` | One login, one logout with a `2xx` |
+| Ten calls at once, then the client closed | One login, ten answers, one logout. The token was good before it and refused after it. |
+| `SIGTERM` alone | One logout |
+| The session ended from outside, then a read | A refusal (`403` at qBittorrent, else `401`), one login, and the answer. The logout for the old token came after `http.timeoutMs`. |
+| A wrong password, 20 calls | One login, and no call |
+
+qBittorrent answered `401` to the right password when its port was mapped to another one: it compares the port in `Host`
+with its own.
+
 ### Read, not run
 
 Through a web search on 2026-12-30, which gave extracts and not the whole pages. **To be read in full, or tried, before
@@ -38,7 +55,7 @@ the guide names them.**
 
 ### Not verified
 
-- Proxmox, vCenter, Splunk and Synology were not run. The example for Proxmox in the specification is from the table above.
+- Proxmox, vCenter itself, Splunk and Synology were not run. The example for Proxmox in the specification is from the table above.
 - A lifetime counted from the last use was not measured at any server.
 - No JSON login was run that answers a wrong password with `200`, and no PHP or Java application that sets a cookie on a
   failed login. Both are known habits, and the tests make a server that has them.

@@ -19,7 +19,12 @@ import {
 import { isJsonType } from "../openapi/media-type.js";
 import { parsePath } from "../response/path.js";
 import { readSetCookie, type SetCookie } from "./set-cookie.js";
-import { statedLifetimeMs, tokenTimes } from "./credential.js";
+import {
+  statedLifetimeMs,
+  tokenTimes,
+  withCredentialCookies,
+  withCredentialQuery,
+} from "./credential.js";
 import { TokenKeeper, type HeldToken, type NotObtained } from "./held-token.js";
 import { NodeHttpClient } from "./node-http-client.js";
 import { emptyRecord, setOwn } from "./own.js";
@@ -48,6 +53,10 @@ const MAX_PAUSE_MS = 5 * 60_000;
 /** The pause an API asks for (`Retry-After`), within limits. */
 const MIN_WAIT_MS = 60_000;
 const MAX_WAIT_MS = 15 * 60_000;
+/** The time all logouts have when the server stops. */
+const CLOSE_MS = 5_000;
+/** Nothing of a logout's answer is read. */
+const MAX_LOGOUT_RESPONSE_BYTES = 64 * 1024;
 /** A 4xx that says "not now" and nothing of the password. */
 const NOT_NOW: ReadonlySet<number> = new Set([408, 425, 429]);
 
@@ -88,6 +97,8 @@ export class LoginProvider implements CredentialProvider {
   readonly refusedStatuses: ReadonlySet<number>;
   readonly #ref: LoginCredentialsRef;
   readonly #login: DescribedLogin;
+  /** `api.headers`, for what goes to the API's own origin. */
+  readonly #originHeaders: Readonly<Record<string, string>>;
   readonly #apiHeaders: Readonly<Record<string, string>>;
   readonly #sources: ReadonlyMap<string, CredentialProvider>;
   readonly #timeoutMs: number;
@@ -99,8 +110,17 @@ export class LoginProvider implements CredentialProvider {
   #renewedAt = -Infinity;
   /** Logins in a row that got no answer. */
   #unanswered = 0;
-  /** The token before the held one, while a call may still carry it. */
-  #previous: { readonly token: Token; readonly until: number } | undefined;
+  /** The tokens before the held one, while a call may still carry them. */
+  #replaced: { readonly token: Token; readonly until: number }[] = [];
+  /** The replaced tokens that are still to be logged out. */
+  readonly #waiting = new Map<Token, NodeJS.Timeout>();
+  /** The logouts on their way, and every token that had one. */
+  readonly #logouts = new Set<Promise<unknown>>();
+  readonly #loggedOut = new WeakSet<Token>();
+  /** Ends what is on its way when the time to stop is over. */
+  readonly #over = new AbortController();
+  #closing: Promise<void> | undefined;
+  #logoutStatus: number | undefined;
 
   constructor(
     ref: LoginCredentialsRef,
@@ -113,9 +133,10 @@ export class LoginProvider implements CredentialProvider {
       throw new Error(`credentials.type: ${LOGIN_CREDENTIALS} is not valid`);
     this.#ref = ref;
     this.#login = described.login;
+    this.#originHeaders = options.headers ?? {};
     this.#apiHeaders =
       described.login.url.origin === new URL(options.baseUrl).origin
-        ? (options.headers ?? {})
+        ? this.#originHeaders
         : {};
     this.#sources = new Map(
       [...ref.secrets].map(([name, source]) => [name, providerFor(source)]),
@@ -138,12 +159,20 @@ export class LoginProvider implements CredentialProvider {
   async resolve(
     context: CredentialRequest,
   ): Promise<AppliedCredential | CredentialUnavailable> {
+    // Asked again after each wait: the server may have stopped meanwhile, and
+    // a token that was logged out, or is about to be, is given to no call.
+    if (this.#closing !== undefined) return { unavailable: "not-obtained" };
     const values = await this.#read(context);
+    if (this.#closing !== undefined) return { unavailable: "not-obtained" };
     if ("unavailable" in values) return values.unavailable;
-    return this.#keeper.resolve(values.read);
+    const answer = await this.#keeper.resolve(values.read);
+    return this.#closing === undefined
+      ? answer
+      : { unavailable: "not-obtained" };
   }
 
   async invalidate(context: RefusedCredentialRequest): Promise<boolean> {
+    if (this.#closing !== undefined) return false;
     const { refused, ...request } = context;
     const outcome = this.#keeper.refused(refused, (held) => {
       const now = this.#now();
@@ -164,28 +193,114 @@ export class LoginProvider implements CredentialProvider {
     this.#accepted.add(applied);
   }
 
+  /**
+   * Sends the logout for every token there is, for five seconds at most.
+   * What fails is ignored. Without `logout` it does nothing.
+   */
+  close(): Promise<void> {
+    if (this.#login.logout === undefined) return Promise.resolve();
+    return (this.#closing ??= this.#close());
+  }
+
+  /**
+   * What the logout of the held token answered in {@link close}. Undefined
+   * when there was no token or no answer.
+   */
+  get logoutStatus(): number | undefined {
+    return this.#logoutStatus;
+  }
+
+  async #close(): Promise<void> {
+    let timer: NodeJS.Timeout | undefined;
+    const over = new Promise<void>((resolve) => {
+      timer = setTimeout(() => {
+        this.#over.abort();
+        resolve();
+      }, CLOSE_MS);
+    });
+    await Promise.race([over, this.#logOutAll()]);
+    clearTimeout(timer);
+  }
+
+  async #logOutAll(): Promise<void> {
+    for (const [token, timer] of this.#waiting) {
+      clearTimeout(timer);
+      this.#endReplaced(token);
+    }
+    const end = async () => {
+      const { token } = this.#keeper;
+      if (token !== undefined && !this.#loggedOut.has(token))
+        this.#logoutStatus = await this.#logOut(token);
+    };
+    // A login that is on its way gives a session too.
+    await Promise.all([end(), this.#keeper.pending?.then(end)]);
+    await Promise.all(this.#logouts);
+  }
+
+  /** Logs a replaced token out, unless the API gave the same one again. */
+  #endReplaced(token: Token): void {
+    this.#waiting.delete(token);
+    const held = this.#keeper.token;
+    if (token.values.some((value) => held?.values.includes(value) === true))
+      return;
+    void this.#logOut(token);
+  }
+
+  /** Sends one logout. Never rejects, and gives the status of its answer. */
+  #logOut(token: Token): Promise<number | undefined> {
+    this.#loggedOut.add(token);
+    const sent = this.#sendLogout(token.applied).catch(() => undefined);
+    this.#logouts.add(sent);
+    return sent.finally(() => this.#logouts.delete(sent));
+  }
+
+  async #sendLogout(applied: AppliedCredential): Promise<number | undefined> {
+    const { logout } = this.#login;
+    if (logout === undefined) return undefined;
+    const { method, url, headers, body } = logout;
+    const sent = emptyRecord<string>();
+    for (const [name, value] of [
+      ...Object.entries(this.#originHeaders),
+      ...headers,
+      ...Object.entries(applied.headers),
+    ])
+      setOwn(sent, name.toLowerCase(), value);
+    const cookie = withCredentialCookies(undefined, applied);
+    if (cookie !== undefined) sent["cookie"] = cookie;
+    if (body !== undefined) sent["content-type"] = body.contentType;
+    sent["user-agent"] = `instant-mcp/${readVersion()}`;
+    sent["accept"] = "application/json, */*;q=0.5";
+    const { status } = await this.#httpClient.send({
+      method,
+      url: withCredentialQuery(url, applied),
+      headers: sent,
+      ...(body !== undefined && { body: describedBody(body, {}) }),
+      timeoutMs: this.#timeoutMs,
+      maxResponseBytes: MAX_LOGOUT_RESPONSE_BYTES,
+      signal: this.#over.signal,
+    });
+    return status;
+  }
+
   /** What the login is given, as it is now and as it was, and every token. */
   secrets(): readonly string[] {
     const { token, pendingKey } = this.#keeper;
-    const previous =
-      this.#previous !== undefined && this.#now() < this.#previous.until
-        ? this.#previous.token
-        : undefined;
+    this.#forgetReplaced();
+    const tokens = [
+      ...(token === undefined ? [] : [token]),
+      ...this.#replaced.map((old) => old.token),
+    ];
     const now = [...this.#sources.values()].flatMap((source) =>
       source.secrets({}),
     );
-    const given = [token?.key, previous?.key, pendingKey].flatMap((values) =>
+    const keys = [...tokens.map(({ key }) => key), pendingKey];
+    const given = keys.flatMap((values) =>
       values === undefined
         ? []
         : [...Object.values(values), ...this.#pair(values)],
     );
     return [
-      ...new Set([
-        ...now,
-        ...given,
-        ...(token?.values ?? []),
-        ...(previous?.values ?? []),
-      ]),
+      ...new Set([...now, ...given, ...tokens.flatMap(({ values }) => values)]),
     ];
   }
 
@@ -198,7 +313,19 @@ export class LoginProvider implements CredentialProvider {
   }
 
   #replacing(token: Token): void {
-    this.#previous = { token, until: this.#now() + this.#timeoutMs };
+    this.#forgetReplaced();
+    this.#replaced.push({ token, until: this.#now() + this.#timeoutMs });
+    if (this.#login.logout === undefined || this.#loggedOut.has(token)) return;
+    // Until then a call that is on its way may still carry it. It does not
+    // keep the process running: what is left is sent by `close`.
+    const timer = setTimeout(() => this.#endReplaced(token), this.#timeoutMs);
+    timer.unref();
+    this.#waiting.set(token, timer);
+  }
+
+  #forgetReplaced(): void {
+    const now = this.#now();
+    this.#replaced = this.#replaced.filter(({ until }) => now < until);
   }
 
   async #read(
@@ -239,6 +366,12 @@ export class LoginProvider implements CredentialProvider {
 
   /** Makes one login. Never rejects, and never passes on what it answered. */
   async #request(values: Values): Promise<Token | NotObtained> {
+    // A call that waited while the server stopped makes no session.
+    if (this.#closing !== undefined)
+      return {
+        why: () => ({ unavailable: "not-obtained" }),
+        retryAt: -Infinity,
+      };
     const { method, url, headers, basic, body } = this.#login;
     const sent = emptyRecord<string>();
     for (const [name, value] of Object.entries(this.#apiHeaders))
@@ -265,6 +398,7 @@ export class LoginProvider implements CredentialProvider {
         ...(body !== undefined && { body: describedBody(body, values) }),
         timeoutMs: this.#timeoutMs,
         maxResponseBytes: MAX_LOGIN_RESPONSE_BYTES,
+        signal: this.#over.signal,
       });
     } catch (error) {
       return this.#pause({

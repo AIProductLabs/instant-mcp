@@ -25,6 +25,7 @@ Each phase after the first is one pull request. Phases 2 and 3 start after the s
 
 ## Phase 3: Logout and guide
 
-- [ ] T014 Logout when the server stops and after a token was replaced
-- [ ] T015 `docs/how-to/`: the guide, which names an API key first, with links from the neighbouring guides
-- [ ] T016 A run by hand of the released commands against Pi-hole and qBittorrent, and one API of "Read, not run"
+- [x] T014 Logout when the server stops and after a token was replaced
+- [x] T015 `docs/how-to/`: the guide, which names an API key first, with links from the neighbouring guides
+- [x] T016 A run by hand of the built commands against Pi-hole and qBittorrent, and Metabase and the vCenter simulator `vcsim`
+  in place of an API of "Read, not run": see "The run of phase 3" in plan.md

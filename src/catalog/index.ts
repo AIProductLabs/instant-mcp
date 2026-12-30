@@ -3,7 +3,7 @@
 // definitions. Only allowlisted operations that policy allows become tools;
 // policy is checked again at invocation (see src/policy).
 import type { OperationPolicy, ToolSettings } from "../config/index.js";
-import { isLoginOperation, type LoginAddress } from "../described/login.js";
+import { ownOperation, type LoginAddresses } from "../described/login.js";
 import {
   isHttpOperation,
   operationKind,
@@ -225,10 +225,13 @@ export interface BuildToolCatalogOptions<
    */
   readonly credentialCookies?: readonly string[];
   /**
-   * The login of `credentials.type: login`, and the address it is under. An
-   * operation that is the login is refused: its answer has the token.
+   * The login and the logout of `credentials.type: login`, and the address
+   * they are under. An operation that is one of them is refused.
    */
-  readonly login?: { readonly address: LoginAddress; readonly baseUrl: string };
+  readonly login?: {
+    readonly addresses: LoginAddresses;
+    readonly baseUrl: string;
+  };
   /**
    * `tools.names`: how a name is derived from an operationId. With `strict`,
    * names are also compared without case.
@@ -307,12 +310,17 @@ export function buildToolCatalog<O extends Operation = NormalizedOperation>(
   for (const id of [...operations.keys()].sort()) {
     const found = byId.get(id);
     if (found === undefined) continue;
-    if (
-      options.login !== undefined &&
-      isLoginOperation(options.login.address, found, options.login.baseUrl)
-    ) {
+    const own =
+      options.login === undefined
+        ? undefined
+        : ownOperation(options.login.addresses, found, options.login.baseUrl);
+    if (own !== undefined) {
       issues.push(
-        `allowlisted operationId ${quote(id)} is the login that credentials.request makes, which is not a tool: its answer has the token. Remove it from operations`,
+        `allowlisted operationId ${quote(id)} is ${
+          own === "login"
+            ? "the login that credentials.request makes, which is not a tool: its answer has the token"
+            : "the logout that credentials.logout makes, which is not a tool: it would end the session of every caller"
+        }. Remove it from operations`,
       );
       continue;
     }

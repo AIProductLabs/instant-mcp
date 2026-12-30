@@ -6,7 +6,9 @@
 **Goal:** you sign in to the API once, in your browser, and Instant MCP keeps that sign-in and
 renews its short-lived access tokens, also after a restart.
 
-This is for an API with an OAuth sign-in page and no long-lived token to copy.
+This is for an API with an OAuth sign-in page and no long-lived token to copy. For an API whose own
+login call takes a username and a password, see
+[Call an API that you sign in to with a password](sign-in-with-a-login-call.md).
 
 ## When to choose which
 
