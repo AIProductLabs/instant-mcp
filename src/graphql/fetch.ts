@@ -10,7 +10,9 @@ import {
   NodeHttpClient,
   echoedForms,
   redact,
+  sendWith,
   unavailableMessage,
+  type AppliedCredential,
   type CredentialProvider,
   type HttpClient,
 } from "../executor/index.js";
@@ -113,10 +115,12 @@ async function introspect(options: FetchSchemaOptions): Promise<FetchedSchema> {
   });
   const secrets: string[] = [];
   const provider = options.credentialProvider;
+  let applied: AppliedCredential = { headers: {} };
   if (provider !== undefined) {
     const resolved = await provider.resolve({ signal });
     if ("unavailable" in resolved)
       return failed("credential-unavailable", unavailableMessage(resolved));
+    applied = resolved;
     for (const [name, value] of Object.entries(resolved.headers)) {
       headers[name.toLowerCase()] = value;
       secrets.push(...echoedForms(value));
@@ -128,20 +132,25 @@ async function introspect(options: FetchSchemaOptions): Promise<FetchedSchema> {
     new NodeHttpClient({ allowPrivateNetwork: http.allowPrivateNetwork });
   let response;
   try {
-    response = await client.send({
-      method: "POST",
-      url: new URL(url),
-      headers,
-      body: new TextEncoder().encode(
-        JSON.stringify({
-          query: INTROSPECTION_QUERY,
-          operationName: INTROSPECTION_OPERATION,
-        }),
-      ),
-      timeoutMs: http.timeoutMs,
-      maxResponseBytes: options.maxBytes,
-      signal,
-    });
+    response = await sendWith(
+      applied,
+      client,
+      {
+        method: "POST",
+        url: new URL(url),
+        headers,
+        body: new TextEncoder().encode(
+          JSON.stringify({
+            query: INTROSPECTION_QUERY,
+            operationName: INTROSPECTION_OPERATION,
+          }),
+        ),
+        timeoutMs: http.timeoutMs,
+        maxResponseBytes: options.maxBytes,
+        signal,
+      },
+      { isWrite: false, secrets },
+    );
   } catch (error) {
     if (!(error instanceof HttpClientError)) throw error;
     return failed(
@@ -153,6 +162,8 @@ async function introspect(options: FetchSchemaOptions): Promise<FetchedSchema> {
           : `cannot reach the GraphQL endpoint (${error.code})`,
     );
   }
+  if ("unavailable" in response)
+    return failed("credential-unavailable", unavailableMessage(response));
   if (response.status >= 300 && response.status < 400)
     return failed(
       "redirect-refused",

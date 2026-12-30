@@ -850,7 +850,10 @@ function describeScheme(
       return { name, kind: "HTTP bearer token", proposal: { type: "bearer" } };
     if (scheme === "basic")
       return { name, kind: "HTTP basic", proposal: { type: "basic" } };
-    return { name, kind: "HTTP authentication" };
+    return {
+      name,
+      kind: scheme === "digest" ? "HTTP Digest" : "HTTP authentication",
+    };
   }
   if (type === "apiKey") {
     const header = raw["name"];

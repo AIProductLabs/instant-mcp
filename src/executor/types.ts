@@ -152,11 +152,38 @@ export interface AppliedCredential {
   /** Cookies to add to the `Cookie` header, by name. Sent as they are. */
   readonly cookies?: Readonly<Record<string, string>>;
   /**
+   * Set when what is sent depends on the request and on a challenge of the
+   * server (HTTP Digest). Every request then goes through it, and `headers`
+   * is empty.
+   */
+  readonly challenge?: ChallengeCredential;
+  /**
    * What a WS-Security username token is made of. The executor of SOAP
    * operations writes the token in the envelope of each request; no other
    * executor is given one.
    */
   readonly usernameToken?: UsernameToken;
+}
+
+/** A credential that answers a challenge, for each request anew. */
+export interface ChallengeCredential {
+  /**
+   * Sends `request` with `client`, with the requests the handshake needs
+   * before it. All of them go to the address of `request` and share its time
+   * limit. Rejects with what `client` rejects with.
+   */
+  send(
+    client: HttpClient,
+    request: HttpRequest,
+    options: ChallengeOptions,
+  ): Promise<HttpResponse | CredentialUnavailable>;
+}
+
+export interface ChallengeOptions {
+  /** A write's body is sent once at most, whatever the server answers. */
+  readonly isWrite: boolean;
+  /** Filled with what is sent and must not be shown. */
+  readonly secrets: string[];
 }
 
 /** A username, a password, and how a username token carries the password. */
@@ -185,18 +212,18 @@ export type CredentialUnavailable =
       readonly keychain: string;
     }
   | {
-      /** The variable's value is one HTTP Basic, a cookie or an envelope cannot carry. */
+      /** The variable's value is one HTTP Basic, HTTP Digest, a cookie or an envelope cannot carry. */
       readonly unavailable: "env-invalid";
       readonly env: string;
-      /** Set for a cookie and an envelope. */
-      readonly place?: "cookie" | "envelope";
+      /** Absent for HTTP Basic. */
+      readonly place?: "cookie" | "digest" | "envelope";
     }
   | {
-      /** The keychain entry's value is one HTTP Basic, a cookie or an envelope cannot carry. */
+      /** The keychain entry's value is one HTTP Basic, HTTP Digest, a cookie or an envelope cannot carry. */
       readonly unavailable: "keychain-invalid";
       readonly keychain: string;
-      /** Set for a cookie and an envelope. */
-      readonly place?: "cookie" | "envelope";
+      /** Absent for HTTP Basic. */
+      readonly place?: "cookie" | "digest" | "envelope";
     }
   | {
       /** The credential could not be obtained for this request. */
@@ -214,7 +241,26 @@ export type CredentialUnavailable =
       /** A token endpoint did not give a token. */
       readonly unavailable: "token-endpoint";
       readonly problem: TokenEndpointProblem;
+    }
+  | {
+      /** The server's answer is not one HTTP Digest can go on from. */
+      readonly unavailable: "digest";
+      readonly problem: DigestProblem;
     };
+
+/**
+ * Why no HTTP Digest sign-in was made, without anything the server sent but
+ * a status code and the names of schemes from a fixed list.
+ */
+export type DigestProblem =
+  /** It asks for a sign-in, and not with Digest. */
+  | { readonly kind: "not-offered"; readonly offered: readonly string[] }
+  /** It offers MD5 only, which the configuration does not allow. */
+  | { readonly kind: "md5" }
+  /** Its Digest challenge has no form that is supported. */
+  | { readonly kind: "unsupported" }
+  /** It did not ask for a sign-in, and the request has a body still to send. */
+  | { readonly kind: "not-asked"; readonly status: number };
 
 /**
  * How a token request failed, without anything the endpoint sent but its

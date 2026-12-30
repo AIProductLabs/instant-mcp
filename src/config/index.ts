@@ -26,6 +26,7 @@ export {
 export {
   ACCOUNT_CREDENTIALS,
   BASIC_CREDENTIALS,
+  DIGEST_CREDENTIALS,
   WSS_USERNAME_CREDENTIALS,
   wssValueProblem,
   type WssPasswordType,
@@ -80,6 +81,7 @@ export {
   type ApiSettings,
   type ApiSourcePin,
   type BasicCredentialsRef,
+  type DigestCredentialsRef,
   type BearerAuthRef,
   type ClaimValue,
   samePlace,

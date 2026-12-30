@@ -15,6 +15,7 @@ import { toolNameFor } from "../catalog/index.js";
 import {
   ACCOUNT_CREDENTIALS,
   BASIC_CREDENTIALS,
+  DIGEST_CREDENTIALS,
   WSS_USERNAME_CREDENTIALS,
   ConfigError,
   DEFAULT_MAX_DOCUMENT_BYTES,
@@ -442,6 +443,10 @@ export async function envCommand(
   } else if (fileCredentials?.type === ACCOUNT_CREDENTIALS) {
     problems.push(
       `credentials.type: ${ACCOUNT_CREDENTIALS}: no variable states the provider, and there is no store to keep a renewed token in; from the environment the credential is a value that is sent as it is`,
+    );
+  } else if (fileCredentials?.type === DIGEST_CREDENTIALS) {
+    problems.push(
+      `credentials.type: ${DIGEST_CREDENTIALS}: no variable states HTTP Digest; from the environment the credential is a value that is sent as it is`,
     );
   } else if (fileCredentials?.type === TOGETHER_CREDENTIALS) {
     problems.push(
