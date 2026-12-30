@@ -70,9 +70,13 @@ export function describeRecord(key: RecordKey): string {
 /**
  * What a record's value is bound to: changing any of these in the file, or
  * moving the ciphertext to another record, makes it fail to decrypt. The
- * last-used time is left out, because a read changes it.
+ * last-used time is left out, because a read changes it. `keepUnused` is
+ * left out too: a version that does not know it drops it, and must still
+ * read the record. Whoever can take it away could delete the record.
  */
-function boundData(record: Omit<RecordInfo, "keyId" | "lastUsedAt">): Buffer {
+function boundData(
+  record: Omit<RecordInfo, "keyId" | "lastUsedAt" | "keepUnused">,
+): Buffer {
   return Buffer.from(
     JSON.stringify([
       FORMAT,
@@ -98,6 +102,7 @@ function info(record: StoredRecord): RecordInfo {
     updatedAt: record.updatedAt,
     lastUsedAt: record.lastUsedAt,
     ...(record.expiresAt !== undefined && { expiresAt: record.expiresAt }),
+    ...(record.keepUnused === true && { keepUnused: true }),
   };
 }
 
@@ -196,6 +201,7 @@ function parseDocument(path: string, text: string): StoreDocument {
     }
     const { keyId, nonce, data, createdAt, updatedAt, lastUsedAt, expiresAt } =
       r;
+    const { keepUnused } = r;
     if (
       typeof keyId !== "string" ||
       !KEY_ID.test(keyId) ||
@@ -204,7 +210,8 @@ function parseDocument(path: string, text: string): StoreDocument {
       !isTime(createdAt) ||
       !isTime(updatedAt) ||
       !isTime(lastUsedAt) ||
-      (expiresAt !== undefined && !isTime(expiresAt))
+      (expiresAt !== undefined && !isTime(expiresAt)) ||
+      (keepUnused !== undefined && keepUnused !== true)
     )
       throw bad;
     const id = idOf(key);
@@ -221,6 +228,7 @@ function parseDocument(path: string, text: string): StoreDocument {
       updatedAt,
       lastUsedAt,
       ...(expiresAt !== undefined && { expiresAt }),
+      ...(keepUnused === true && { keepUnused }),
     });
   }
   return { records: out, change: change ?? 0 };
@@ -357,7 +365,8 @@ export interface FileSecretStoreOptions {
   /** `shared`: how long a change waits for the lock. For tests. */
   readonly lockWaitMs?: number;
   /**
-   * A record whose value was not read or written for this long is gone.
+   * A record whose value was not read or written for this long is gone,
+   * unless it was written with `keepUnused`.
    * Absent: a record is kept until its expiry.
    */
   readonly unusedMs?: number;
@@ -536,7 +545,7 @@ export class FileSecretStore implements SecretStore {
     checkExpiry(options.expiresAt);
     this.#requireKeys();
     await this.#change((draft) => {
-      this.#seal(draft, checked, value, options.expiresAt);
+      this.#seal(draft, checked, value, options);
       return { changed: true, result: 0 };
     });
   }
@@ -598,7 +607,7 @@ export class FileSecretStore implements SecretStore {
           const checked = checkKey(key);
           checkValue(value);
           checkExpiry(options.expiresAt);
-          this.#seal(draft, checked, value, options.expiresAt);
+          this.#seal(draft, checked, value, options);
           changed = true;
         },
         delete: (key) => {
@@ -784,7 +793,7 @@ export class FileSecretStore implements SecretStore {
     draft: Map<string, StoredRecord>,
     key: RecordKey,
     value: string,
-    expiresAt: number | undefined,
+    { expiresAt, keepUnused }: PutOptions,
   ): void {
     const keys = this.#requireKeys();
     const id = idOf(key);
@@ -803,6 +812,7 @@ export class FileSecretStore implements SecretStore {
       ...bound,
       ...seal(keys.primary, value, boundData(bound)),
       lastUsedAt: now,
+      ...(keepUnused === true && { keepUnused }),
     });
   }
 
@@ -872,6 +882,7 @@ export class FileSecretStore implements SecretStore {
     return (
       (record.expiresAt !== undefined && record.expiresAt <= now) ||
       (this.#unusedMs !== undefined &&
+        record.keepUnused !== true &&
         record.lastUsedAt + this.#unusedMs <= now)
     );
   }

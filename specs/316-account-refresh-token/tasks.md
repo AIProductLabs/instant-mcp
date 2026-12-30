@@ -9,15 +9,15 @@ Each phase after the first is one pull request. Phases 2 to 5 start after the sp
 - [x] T001 The parts of #183 and #184 read, and what they lack
 - [x] T002 A prototype: one account, two processes, a failed write (not merged)
 - [x] T003 spec.md, plan.md and the entry in `docs/roadmap.md`
-- [ ] T004 Review, and the eight decisions in "Decisions for the reviewer"
+- [x] T004 Review, and the eight decisions in "Decisions for the reviewer"
 
 ## Phase 2: Shared parts
 
-- [ ] T005 The lease and taking it over, tested with two child processes: a slow provider, a holder that was killed, and a
+- [x] T005 The lease and taking it over, tested with two child processes: a slow provider, a holder that was killed, and a
       holder whose write failed
-- [ ] T006 Tokens kept in memory and written again when the store cannot be written, for both modes
-- [ ] T007 `UpstreamClient`: no secret, `clientAuthentication`, a token endpoint alone, a given redirect URI, no identity
-- [ ] T008 The account's record: its binding, the digest of the given token, the ended marks that are not
+- [x] T006 Tokens kept in memory and written again when the store cannot be written, for both modes
+- [x] T007 `UpstreamClient`: no secret, `clientAuthentication`, a token endpoint alone, a given redirect URI, no identity
+- [x] T008 The account's record: its binding, the digest of the given token, the ended marks that are not
       deleted when unused, and every row of "What an answer does to the store"
 
 ## Phase 3: The type, with a given token

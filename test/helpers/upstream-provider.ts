@@ -43,6 +43,13 @@ export interface UpstreamProviderOptions {
   readonly sendIss?: boolean;
   /** Replaces members of the discovery document. */
   readonly discovery?: Readonly<Record<string, unknown>>;
+  /**
+   * How the client says who it is, at the token and revocation endpoints.
+   * `none`: it was registered without a secret, and one is refused.
+   * Default: `basic` for an OpenID provider, `body` otherwise, and `body`
+   * at the revocation endpoint.
+   */
+  readonly clientAuthentication?: "basic" | "body" | "none";
   /** The scopes granted, whatever is asked for. Default: those asked for. */
   readonly grantScopes?: readonly string[];
 }
@@ -183,9 +190,19 @@ export async function startUpstreamProvider(
     });
 
   /** The client's id and secret, from Basic or from the body. */
-  const authenticated = (req: Recorded, form: URLSearchParams): boolean => {
+  const authenticated = (
+    req: Recorded,
+    form: URLSearchParams,
+    how = options.clientAuthentication ?? (oidc ? "basic" : "body"),
+  ): boolean => {
     const header = req.headers.authorization;
-    if (oidc) {
+    if (how === "none")
+      return (
+        header === undefined &&
+        form.get("client_id") === clientId &&
+        !form.has("client_secret")
+      );
+    if (how === "basic") {
       if (header === undefined || !header.startsWith("Basic ")) return false;
       const [id, secret] = Buffer.from(header.slice(6), "base64")
         .toString("utf8")
@@ -376,10 +393,7 @@ export async function startUpstreamProvider(
 
     if (url.pathname === "/revoke" && req.method === "POST") {
       const form = new URLSearchParams(req.body);
-      if (
-        form.get("client_id") !== clientId ||
-        form.get("client_secret") !== clientSecret
-      )
+      if (!authenticated(req, form, options.clientAuthentication ?? "body"))
         return oauthError(res, "invalid_client", 401);
       const token = form.get("token") ?? "";
       revoked.push(token);

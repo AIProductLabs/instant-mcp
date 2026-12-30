@@ -90,6 +90,7 @@ Records of the server itself, encrypted like the others. The **sign-in** (kind `
 | Refresh token, access token, when obtained, when it expires, scopes | As for a person in #183. With the access token there, a restart asks for nothing. |
 | The token endpoint or issuer, and the client id | **The refresh token is sent only to the provider and client it came from.** After either is changed in the configuration, the sign-in is not used. |
 | A SHA-256 digest of the given token it started from | To tell a new given token from the old one |
+| An id made when a person signs in, and kept over renewals | To tell a new sign-in from one that was only renewed |
 | The account's id, with `identity` | To show it |
 
 And the **ended marks** (kind `auth.account-ended`), a record each: for each given token that the provider refused or that
@@ -118,12 +119,16 @@ The first row that fits decides.
 | --- | --- | --- |
 | Records of another provider or client | Either | As if there were nothing |
 | An ended mark for this given token | Set | No request. The call says that a new token is needed. |
+| A given token that a later sign-in took the place of (see below), and a sign-in | Set | The stored one is used |
 | A sign-in that started from this given token | Set | **The stored one is used.** It is newer. |
 | Any other sign-in, or none | Set | The operator gave a new token. It is used. What comes back replaces a sign-in that is there. |
 | A sign-in | Not named | The stored one is used |
 | No sign-in | Not named | The call says to run `instant-mcp auth login` |
 
 `auth login` is refused while `refreshTokenEnv` is named, so there is never a question of which one counts.
+A server that was started before the variable was taken out of the configuration still has it. So a mark is also left
+for a given token when a new sign-in replaces the one that started from it, and when its renewal finds a sign-in that
+was stored since. With such a mark the stored sign-in is used, and the given token is not sent.
 
 ## Renewal
 
@@ -143,11 +148,14 @@ Claude Code each start their own copy of a stdio server, with one configuration 
 - **A process that finds a lease waits**, within the call's own time limit, and reads the store again. It uses the
   tokens the other one stored.
 - **After taking the lease the store is read again.** If the refresh token there is no longer the one that was to
-  be sent, nothing is sent.
+  be sent, nothing is sent. Nor is a given token when a person signed in since the renewal was asked for: that
+  sign-in is used, and the given token gets a mark (see "Which token is used"). A sign-in that another process only
+  renewed meanwhile still gives way to a new given token.
 - **A lease older than 30 seconds may be taken over.** Reading a discovery document and the token request are each
   given up after 10, so no request is still running. The process that takes over writes its own lease, **waits five
   seconds, and reads the store again** before it sends anything. Its own write has shown that the store can be
-  written, so a process that holds newer tokens writes them in that time (see below), and they are used.
+  written, so a process that holds newer tokens writes them in that time (see below), and they are used. When that wait is cut short,
+  the lease stays, so the next process waits as well.
 
 ### The new refresh token is kept first
 
@@ -189,6 +197,8 @@ since. The first row that fits decides.
   nothing and fails.
 - **A given token can be refused before anything from it was stored.** It gets its mark all the same.
 - **A new given token that is refused does not cost the old sign-in.** With the variable set back, the old one is used.
+- **`auth logout` turns every mark of a refusal into its own.** Otherwise a process that still holds newer tokens of a
+  refused sign-in would store them after the logout, by the third row.
 - **A mark left by a refusal also has the digest of the token that was refused**, which the third row compares.
   Without a given token such a mark is left too, for that row only.
 
