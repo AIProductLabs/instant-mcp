@@ -38,12 +38,16 @@ export class TogetherCredentialProvider implements CredentialProvider {
     }
     const query = parts.flatMap((part) => Object.entries(part.query ?? {}));
     const cookies = parts.flatMap((part) => Object.entries(part.cookies ?? {}));
+    const soap = parts.flatMap((part) =>
+      Object.entries(part.soapHeaders ?? {}),
+    );
     const applied: AppliedCredential = {
       headers: Object.fromEntries(
         parts.flatMap((part) => Object.entries(part.headers)),
       ),
       ...(query.length > 0 && { query: Object.fromEntries(query) }),
       ...(cookies.length > 0 && { cookies: Object.fromEntries(cookies) }),
+      ...(soap.length > 0 && { soapHeaders: Object.fromEntries(soap) }),
     };
     this.#parts.set(applied, parts);
     return applied;

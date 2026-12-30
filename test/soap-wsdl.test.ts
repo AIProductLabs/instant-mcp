@@ -65,7 +65,9 @@ describe("a WSDL with imports, an include and a cycle", () => {
       action: "urn:example:hr/GetEmployee",
       element: { namespace: "urn:example:hr:messages", name: "GetEmployee" },
     });
-    expect(update?.headers).toEqual([{ name: "Session", security: false }]);
+    expect(update?.headers).toMatchObject([
+      { name: "Session", security: false },
+    ]);
     expect(update?.notes.leftOut).toEqual([
       "extension: (any element): it is xs:any, which has no known content",
     ]);

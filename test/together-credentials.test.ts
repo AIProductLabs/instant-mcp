@@ -171,7 +171,7 @@ describe("configuration: a list of credentials", () => {
     [
       [PAIR[0], { type: "basic", username: "u", env: "B" }],
       "credentials[1].type",
-      "'bearer', 'header', 'query' or 'cookie' in a list",
+      "'bearer', 'header', 'query', 'cookie' or 'soap-header' in a list",
     ],
     [[PAIR[0], { type: "person" }], "credentials[1].type", "in a list"],
     [{ type: "together", all: PAIR }, "credentials.type", "type must be"],

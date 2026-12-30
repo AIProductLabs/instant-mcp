@@ -31,13 +31,15 @@ export const DEFAULT_MAX_REDIRECTS = 5;
 export const REDIRECT_STATUSES = new Set([301, 302, 303, 307, 308]);
 
 const notCarried = (
-  place: "cookie" | "digest" | "envelope" | undefined,
+  place: "cookie" | "digest" | "envelope" | "soap-header" | undefined,
 ): string =>
   place === "cookie"
     ? "a cookie cannot carry"
     : place === "envelope"
       ? "a username token cannot carry"
-      : `HTTP ${place === "digest" ? "Digest" : "Basic"} does not allow there`;
+      : place === "soap-header"
+        ? "a SOAP header cannot carry"
+        : `HTTP ${place === "digest" ? "Digest" : "Basic"} does not allow there`;
 
 /**
  * The message for each reason a credential is unavailable. Fixed text plus,
@@ -291,6 +293,7 @@ export async function exchange(
       secrets.push(...echoedCookieForms(value));
     if (resolved.usernameToken !== undefined)
       secrets.push(resolved.usernameToken.password);
+    secrets.push(...Object.values(resolved.soapHeaders ?? {}));
     return resolved;
   };
 

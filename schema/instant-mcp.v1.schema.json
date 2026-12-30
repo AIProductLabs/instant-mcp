@@ -186,6 +186,22 @@
               "items": {
                 "type": "string"
               }
+            },
+            "headers": {
+              "description": "SOAP headers with a fixed value, for the operations whose binding in the WSDL asks for them. The key is the header's element, or a path to an element in it, such as RequesterCredentials/Credentials/Subject; the value is not a secret. The agent does not see them and cannot change them. A secret goes in credentials with type: soap-header.",
+              "type": "object",
+              "propertyNames": {
+                "type": "string",
+                "maxLength": 512,
+                "pattern": "^[^\\s/:{}@]+(?:\\/[^\\s/:{}@]+)*$"
+              },
+              "additionalProperties": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 2048,
+                "description": "The value of the element named by the key. It is not a secret: use credentials.type: soap-header for one."
+              },
+              "maxProperties": 50
             }
           },
           "required": [
@@ -936,6 +952,61 @@
               "properties": {
                 "type": {
                   "type": "string",
+                  "const": "soap-header",
+                  "description": "Sends the secret in the SOAP header named by credentials.element. Only with api.soap."
+                },
+                "env": {
+                  "description": "Name of the environment variable that holds the secret. The secret itself never goes in this file. Give env or keychain, not both.",
+                  "type": "string",
+                  "pattern": "^[A-Za-z_][A-Za-z0-9_]*$"
+                },
+                "keychain": {
+                  "description": "Name of an entry in the operating system's keychain, as <service>/<account>, stored with 'instant-mcp secret set'. For a server on a desktop; where there is no keychain (a container, a host), use env. Give env or keychain, not both.",
+                  "type": "string",
+                  "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,63}\\/[A-Za-z0-9][A-Za-z0-9._-]{0,63}$"
+                },
+                "element": {
+                  "type": "string",
+                  "maxLength": 512,
+                  "pattern": "^[^\\s/:{}@]+(?:\\/[^\\s/:{}@]+)*$",
+                  "description": "The SOAP header's element as the WSDL names it, or a path to an element in it, for example DeveloperToken or RequesterCredentials/Credentials/Password. It is sent with the operations whose binding asks for the header."
+                }
+              },
+              "required": [
+                "type",
+                "element"
+              ],
+              "additionalProperties": false,
+              "allOf": [
+                {
+                  "oneOf": [
+                    {
+                      "type": "object",
+                      "properties": {
+                        "env": {}
+                      },
+                      "required": [
+                        "env"
+                      ]
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "keychain": {}
+                      },
+                      "required": [
+                        "keychain"
+                      ]
+                    }
+                  ]
+                }
+              ]
+            },
+            {
+              "type": "object",
+              "properties": {
+                "type": {
+                  "type": "string",
                   "const": "basic",
                   "description": "Sends a username and a password as \"Authorization: Basic <base64 of username:password>\", encoded as UTF-8."
                 },
@@ -1468,7 +1539,7 @@
           ]
         },
         {
-          "description": "Several credentials that are all sent with every request, for an API that asks for two together. Each is 'bearer', 'header', 'query' or 'cookie', with its own env or keychain, and no two go in the same header, query parameter or cookie.",
+          "description": "Several credentials that are all sent with every request, for an API that asks for two together. Each is 'bearer', 'header', 'query', 'cookie' or 'soap-header', with its own env or keychain, and no two go in the same place.",
           "minItems": 2,
           "maxItems": 8,
           "type": "array",
@@ -1658,6 +1729,61 @@
                 "required": [
                   "type",
                   "cookie"
+                ],
+                "additionalProperties": false,
+                "allOf": [
+                  {
+                    "oneOf": [
+                      {
+                        "type": "object",
+                        "properties": {
+                          "env": {}
+                        },
+                        "required": [
+                          "env"
+                        ]
+                      },
+                      {
+                        "type": "object",
+                        "properties": {
+                          "keychain": {}
+                        },
+                        "required": [
+                          "keychain"
+                        ]
+                      }
+                    ]
+                  }
+                ]
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "type": {
+                    "type": "string",
+                    "const": "soap-header",
+                    "description": "Sends the secret in the SOAP header named by credentials.element. Only with api.soap."
+                  },
+                  "env": {
+                    "description": "Name of the environment variable that holds the secret. The secret itself never goes in this file. Give env or keychain, not both.",
+                    "type": "string",
+                    "pattern": "^[A-Za-z_][A-Za-z0-9_]*$"
+                  },
+                  "keychain": {
+                    "description": "Name of an entry in the operating system's keychain, as <service>/<account>, stored with 'instant-mcp secret set'. For a server on a desktop; where there is no keychain (a container, a host), use env. Give env or keychain, not both.",
+                    "type": "string",
+                    "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,63}\\/[A-Za-z0-9][A-Za-z0-9._-]{0,63}$"
+                  },
+                  "element": {
+                    "type": "string",
+                    "maxLength": 512,
+                    "pattern": "^[^\\s/:{}@]+(?:\\/[^\\s/:{}@]+)*$",
+                    "description": "The SOAP header's element as the WSDL names it, or a path to an element in it, for example DeveloperToken or RequesterCredentials/Credentials/Password. It is sent with the operations whose binding asks for the header."
+                  }
+                },
+                "required": [
+                  "type",
+                  "element"
                 ],
                 "additionalProperties": false,
                 "allOf": [

@@ -1,6 +1,8 @@
 // What `refresh` says when a WSDL changed (specs/271-soap-wsdl, "The other
 // files"): for each listed operation, what the change does to it. Meaning is
 // compared, not text. Changes of other operations are counted.
+import { NO_SOAP_HEADERS, type SentSoapHeaders } from "../config/index.js";
+import { isSent } from "./headers.js";
 import { requiredPaths } from "./input-schema.js";
 import { elementsOf, type Particle, type TypeModel } from "./schemas.js";
 import { keyOf } from "./tree.js";
@@ -145,29 +147,34 @@ function policiesDiffer(before: WsdlService, now: WsdlService): boolean {
 
 /**
  * The headers of an operation that another reading of it does not ask for,
- * without the one of a username token when that is sent.
+ * without those that are sent.
  */
 const headersBeside = (
   is: UsableSoapOperation,
   was: UsableSoapOperation | undefined,
-  usernameToken: boolean,
+  sent: SentSoapHeaders,
 ): string[] => {
   const had = new Set(was?.headerNames);
   return is.headerNames
-    .filter((name) => !had.has(name) && !(usernameToken && name === SECURITY))
-    .map((name) => name.replace(/^.*\}/s, ""));
+    .filter((key) => !had.has(key))
+    .map((key) => ({
+      name: key.replace(/^.*\}/s, ""),
+      security: key === SECURITY,
+    }))
+    .filter((header) => !isSent(sent, header))
+    .map(({ name }) => name);
 };
 
 /**
  * Compare a service with what it was. `before` is absent when the local
  * snapshot cannot be read: then only whether each operation can be used is
- * known. `usernameToken`: a WS-Security header is sent.
+ * known. `sent`: the headers the configuration sends.
  */
 export function compareServices(
   before: WsdlService | undefined,
   now: WsdlService,
   listed: ReadonlySet<string>,
-  usernameToken = false,
+  sent: SentSoapHeaders = NO_SOAP_HEADERS,
 ): SoapChanges {
   const old = new Map(before?.operations.map((op) => [op.name, op]));
   const next = new Map(now.operations.map((op) => [op.name, op]));
@@ -205,7 +212,7 @@ export function compareServices(
         answerChanged: true,
         actionChanged: true,
         headersChanged: true,
-        newHeaders: headersBeside(is, undefined, usernameToken),
+        newHeaders: headersBeside(is, undefined, sent),
       });
       continue;
     }
@@ -223,7 +230,7 @@ export function compareServices(
         (path) => !required.has(path),
       ),
       ...change,
-      newHeaders: headersBeside(is, was, usernameToken),
+      newHeaders: headersBeside(is, was, sent),
     });
   }
   const names = (service: WsdlService | undefined) =>

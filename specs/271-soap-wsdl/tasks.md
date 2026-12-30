@@ -35,3 +35,4 @@ a spec directory of its own.
 - [x] T012 The kind, the WSDL and its snapshot
 - [x] T013 Calls
 - [x] T014 WS-Security username tokens
+- [x] T015 SOAP headers of a service's own ([305-soap-headers](../305-soap-headers/spec.md))
