@@ -40,6 +40,7 @@ import {
 } from "../index.js";
 import {
   credentialProviderFor,
+  LoginProvider,
   unavailableMessage,
 } from "../executor/index.js";
 import {
@@ -205,7 +206,7 @@ export interface CliDeps {
   readonly cwd?: string;
   /** The stdio transport. Default: stdio on the current process. */
   readonly transport?: () => TransportAdapter;
-  /** Stops an HTTP `serve` when aborted, as SIGTERM and SIGINT do. */
+  /** Stops `serve` over HTTP, or with a logout, when aborted, as SIGTERM and SIGINT do. */
   readonly signal?: AbortSignal;
   /** Time limit for one description download by `init`. Default 30 seconds. */
   readonly downloadTimeoutMs?: number;
@@ -2787,14 +2788,31 @@ async function checkCredentials(
     };
   }
   if (ref.type === LOGIN_CREDENTIALS) {
-    const answer = await credentialProviderFor(ref, env, keychain, {
+    const provider = credentialProviderFor(ref, env, keychain, {
       http: config.http,
       api: config.api,
-    }).resolve({ signal: AbortSignal.timeout(config.http.timeoutMs) });
+    });
+    const answer = await provider.resolve({
+      signal: AbortSignal.timeout(config.http.timeoutMs),
+    });
     if ("unavailable" in answer) return { failed: unavailableMessage(answer) };
+    const line = "Credentials: the login gave every token. It was one sign-in";
+    const fields = { type: ref.type, checked: true };
+    if (ref.logout === undefined || !(provider instanceof LoginProvider))
+      return { line: `${line}, and the tokens are dropped`, fields };
+    await provider.close();
+    const { logoutStatus } = provider;
     return {
-      line: "Credentials: the login gave every token. It was one sign-in, and the tokens are dropped",
-      fields: { type: ref.type, checked: true },
+      line: `${line}, and the logout ${
+        logoutStatus === undefined
+          ? "got no answer"
+          : `answered ${logoutStatus}`
+      }${
+        logoutStatus !== undefined && logoutStatus < 400
+          ? ""
+          : ", so the session may not have ended"
+      }`,
+      fields: { ...fields, logoutStatus: logoutStatus ?? null },
     };
   }
   if (ref.type === SIGNED_JWT) {
@@ -2973,8 +2991,37 @@ async function serve(
   io.stderr(
     `instant-mcp serve: serving ${runtime.tools.length} tool(s) over stdio${searchNote(runtime)}\n`,
   );
-  await adapter.serve(server);
+  // A client may stop the server with a signal alone, which would leave the
+  // session at the API open.
+  const { credentials } = config;
+  const logsOut =
+    credentials?.type === LOGIN_CREDENTIALS && credentials.logout !== undefined;
+  // An adapter that does not serve yet has nothing to close, so a stop that
+  // came before would be lost.
+  if (logsOut && deps.signal?.aborted) return 0;
+  const off = logsOut ? onStop(deps, () => void adapter.close()) : undefined;
+  try {
+    await adapter.serve(server);
+  } finally {
+    off?.();
+  }
   return 0;
+}
+
+/**
+ * Calls `stop` at the first SIGTERM, SIGINT or abort of the caller's signal.
+ * A second signal ends the process. Gives what takes it back.
+ */
+function onStop(deps: CliDeps, stop: () => void): () => void {
+  process.once("SIGTERM", stop);
+  process.once("SIGINT", stop);
+  deps.signal?.addEventListener("abort", stop, { once: true });
+  if (deps.signal?.aborted) stop();
+  return () => {
+    process.off("SIGTERM", stop);
+    process.off("SIGINT", stop);
+    deps.signal?.removeEventListener("abort", stop);
+  };
 }
 
 interface ManagedArgs {
@@ -3217,16 +3264,11 @@ async function serveHttp(
     io.stderr("instant-mcp serve: shutting down\n");
     closing = adapter.close();
   };
-  process.once("SIGTERM", stop);
-  process.once("SIGINT", stop);
-  deps.signal?.addEventListener("abort", stop, { once: true });
-  if (deps.signal?.aborted) stop();
+  const off = onStop(deps, stop);
   try {
     await adapter.closed();
   } finally {
-    process.off("SIGTERM", stop);
-    process.off("SIGINT", stop);
-    deps.signal?.removeEventListener("abort", stop);
+    off();
   }
   const cutOff = (await closing) ?? 0;
   if (cutOff > 0)

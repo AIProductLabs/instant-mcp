@@ -241,7 +241,7 @@ const result = await runtime.callTool("point", { latitude: 39.7, longitude: -104
 
 A configuration with `credentials.type: oauth2-refresh-token` is refused with `ConfigError`: the renewed tokens are kept in a store on disk, which only `instant-mcp serve` opens.
 
-A runtime has `description`, `tools` (what `tools/list` returns), `callTool(name, args, options)` and `close()`, which ends the session of an MCP server that is the upstream and does nothing for an API. `callTool` resolves to a result that belongs to no protocol (`OperationResult`); `createMcpServer` turns it into an MCP tool result. It rejects with `UnknownToolError` for a name that is not a listed tool. `options.signal` cancels the upstream request.
+A runtime has `description`, `tools` (what `tools/list` returns), `callTool(name, args, options)` and `close()`, which ends the session of an MCP server that is the upstream, sends the logout of `credentials.type: login` when the configuration has one, and does nothing for any other API. `callTool` resolves to a result that belongs to no protocol (`OperationResult`); `createMcpServer` turns it into an MCP tool result. It rejects with `UnknownToolError` for a name that is not a listed tool. `options.signal` cancels the upstream request.
 
 | Field | Meaning |
 | --- | --- |

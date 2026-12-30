@@ -91,7 +91,8 @@ credentials:
 
 Store the cookie's value alone, without `session_id=`. Instant MCP does not keep the cookies the API
 sets, so a session that ends has to be replaced in the variable. Use a key or a token instead if the
-API offers one. See [A secret in a cookie](../configuration.md#a-secret-in-a-cookie).
+API offers one. If the API has a login call that sets the cookie, the server can make it:
+[Call an API that you sign in to with a password](sign-in-with-a-login-call.md). See [A secret in a cookie](../configuration.md#a-secret-in-a-cookie).
 
 For an API that gives you a client id and secret and issues short-lived tokens, use
 `type: oauth2-client-credentials`:
@@ -104,6 +105,9 @@ token for an access token, as for a Google service account, use `type: oauth2-jw
 
 For an API that you sign in to in a browser, use `type: oauth2-refresh-token`:
 [Call the API as one account that signs in](sign-in-as-one-account.md).
+
+For an API that has only a login call with a username and a password, use `type: login`:
+[Call an API that you sign in to with a password](sign-in-with-a-login-call.md).
 
 `env` is the variable's name; choose any name. The value is sent as it is, so store only the token
 or key, without a `Bearer` or `Basic` prefix. It is sent with every operation.

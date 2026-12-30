@@ -388,6 +388,11 @@ export interface CredentialProvider {
    */
   accepted?(applied: AppliedCredential): void;
   /**
+   * Called when the server stops: ends what the provider holds at the API,
+   * in a few seconds at most. It gives no credential after it. Never rejects.
+   */
+  close?(): Promise<void>;
+  /**
    * Values to redact from the log line and the result of this request,
    * besides the values `resolve` returned.
    */
