@@ -6,6 +6,13 @@ import { stat, writeFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import { stringify } from "yaml";
 import { DEFAULT_MAX_DOCUMENT_BYTES } from "../config/index.js";
+import {
+  BrunoImportError,
+  convertBruno,
+  parseBruno,
+  plainVariables,
+  readBrunoFolder,
+} from "../bruno/index.js";
 import { CurlImportError, parseCurl } from "../curl/index.js";
 import {
   InsomniaImportError,
@@ -19,6 +26,7 @@ import {
   readBoundedBytes,
   type ApiDescription,
 } from "../openapi/index.js";
+import type { JsonObject } from "../openapi/refs.js";
 import {
   convertCollection,
   parseCollection,
@@ -30,11 +38,20 @@ import { alreadyExists, exists, replaceFile } from "./fetch.js";
 import { apiFields, CommandOutput } from "./output.js";
 import type { CliDeps, CliIo } from "./run.js";
 
-export const IMPORT_FORMATS = ["postman", "curl", "insomnia"] as const;
+export const IMPORT_FORMATS = ["postman", "curl", "insomnia", "bruno"] as const;
 export type ImportFormat = (typeof IMPORT_FORMATS)[number];
 export const isImportFormat = (name: unknown): name is ImportFormat =>
   (IMPORT_FORMATS as readonly unknown[]).includes(name);
 export const DEFAULT_IMPORT_FILE = "openapi.yaml";
+
+const convertedBruno = (
+  collection: JsonObject,
+  hosts: readonly string[] | undefined,
+): ConvertedCollection =>
+  convertCollection(collection, {
+    source: "a Bruno collection",
+    ...(hosts !== undefined && { hosts: hosts.map(plainVariables) }),
+  });
 
 /** What differs between the formats: how one is read, and its words. */
 const FORMATS: Readonly<
@@ -46,6 +63,16 @@ const FORMATS: Readonly<
         text: string,
         hosts: readonly string[] | undefined,
       ) => ConvertedCollection;
+      /** Of a format that can be a folder. */
+      readonly convertFolder?: (
+        path: string,
+        maxBytes: number,
+        hosts: readonly string[] | undefined,
+      ) => Promise<{
+        readonly converted: ConvertedCollection;
+        /** The files that were read. */
+        readonly files: readonly string[];
+      }>;
       readonly auth: string;
       readonly values: string;
       readonly goTo: string;
@@ -84,6 +111,20 @@ const FORMATS: Readonly<
       }),
     auth: "authentication block(s)",
     values: "environments, cookies, example values and saved examples",
+    goTo: "The requests go to",
+  },
+  bruno: {
+    input: "the collection",
+    convert: (text, hosts) => convertedBruno(parseBruno(text), hosts),
+    convertFolder: async (path, maxBytes, hosts) => {
+      const folder = await readBrunoFolder(path, maxBytes);
+      return {
+        converted: convertedBruno(convertBruno(folder), hosts),
+        files: folder.files,
+      };
+    },
+    auth: "auth block(s)",
+    values: "environments, variables, example values and saved examples",
     goTo: "The requests go to",
   },
 };
@@ -132,6 +173,15 @@ async function sameFile(a: string, b: string): Promise<boolean> {
     return false;
   }
 }
+
+/** False when it is not there too: reading it says so. */
+const isDirectory = async (path: string): Promise<boolean> => {
+  try {
+    return (await stat(path)).isDirectory();
+  } catch {
+    return false;
+  }
+};
 
 /** All of standard input, with the limit a file has. */
 async function readInput(
@@ -186,12 +236,30 @@ export async function importCommand(
   const maxBytes = args.maxDocumentBytes ?? DEFAULT_MAX_DOCUMENT_BYTES;
   let converted: ConvertedCollection;
   try {
-    const bytes = fromInput
-      ? await readInput(deps.stdin ?? process.stdin, maxBytes)
-      : await readBoundedBytes(source, maxBytes);
-    converted = format.convert(new TextDecoder().decode(bytes), args.hosts);
+    if (
+      format.convertFolder !== undefined &&
+      !fromInput &&
+      (await isDirectory(source))
+    ) {
+      const folder = await format.convertFolder(source, maxBytes, args.hosts);
+      // Only an output that exists can be one of them.
+      if (await exists(out))
+        for (const file of folder.files)
+          if (await sameFile(out, file))
+            return fail(
+              "output-is-input",
+              `--out is a file of ${format.input}; name another file`,
+            );
+      converted = folder.converted;
+    } else {
+      const bytes = fromInput
+        ? await readInput(deps.stdin ?? process.stdin, maxBytes)
+        : await readBoundedBytes(source, maxBytes);
+      converted = format.convert(new TextDecoder().decode(bytes), args.hosts);
+    }
   } catch (error) {
     if (
+      error instanceof BrunoImportError ||
       error instanceof CurlImportError ||
       error instanceof InsomniaImportError
     )

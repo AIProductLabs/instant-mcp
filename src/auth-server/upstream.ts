@@ -26,7 +26,7 @@ import {
   type JWTVerifyGetKey,
 } from "jose";
 import { readVersion } from "../cli/version.js";
-import type { UpstreamAuthRef, UpstreamProvider } from "../config/index.js";
+import type { UpstreamProvider } from "../config/index.js";
 import { statedLifetimeMs } from "../executor/credential.js";
 import { NodeHttpClient } from "../executor/node-http-client.js";
 import {
@@ -167,6 +167,38 @@ export interface SignedIn {
   readonly tokens: UpstreamTokens;
 }
 
+/**
+ * The provider, and this client's registration there. Per-person sign-in
+ * always has a secret and an identity ({@link UpstreamProvider}); one
+ * account's sign-in may have neither, and needs no authorization endpoint
+ * when nobody signs in here (specs/316-account-refresh-token).
+ */
+export interface OAuthProvider extends Omit<
+  UpstreamProvider,
+  "clientSecretEnv" | "identity"
+> {
+  /** Absent: a client that was registered without a secret. */
+  readonly clientSecretEnv?: string;
+  /**
+   * How the secret is sent. Absent: as the discovery document says, and in
+   * the body when the endpoints are written out.
+   */
+  readonly clientAuthentication?: "basic" | "body";
+  /** Absent: nobody's identity is read, and {@link UpstreamClient.exchange} finishes a sign-in. */
+  readonly identity?: UpstreamProvider["identity"];
+}
+
+/** What an {@link UpstreamClient} is configured with. */
+export interface UpstreamClientConfig {
+  readonly provider: OAuthProvider;
+  /** Allow plain http, and a provider on a private or loopback address. */
+  readonly allowPrivateNetwork: boolean;
+  /** This server's URL. The redirect URI is {@link UPSTREAM_CALLBACK_PATH} at its origin. */
+  readonly publicUrl?: string;
+  /** The redirect URI itself, in place of one made from `publicUrl`. */
+  readonly redirectUri?: string;
+}
+
 export interface UpstreamClientOptions {
   /** Default: {@link NodeHttpClient} honoring `allowPrivateNetwork`. */
   readonly httpClient?: HttpClient;
@@ -177,7 +209,8 @@ export interface UpstreamClientOptions {
 }
 
 interface Endpoints {
-  readonly authorization: URL;
+  /** Absent when the configuration names none: nobody signs in here. */
+  readonly authorization?: URL;
   readonly token: URL;
   /** Only from a discovery document. */
   readonly jwks?: URL;
@@ -328,9 +361,9 @@ function subjectOf(value: unknown): string | undefined {
  * to the token and revocation endpoints only.
  */
 export class UpstreamClient {
-  /** The redirect URI registered at the provider. */
-  readonly redirectUri: string;
-  readonly #provider: UpstreamProvider;
+  /** The redirect URI registered at the provider. Undefined: nobody signs in here. */
+  readonly redirectUri: string | undefined;
+  readonly #provider: OAuthProvider;
   readonly #env: Env;
   readonly #allowPrivateNetwork: boolean;
   readonly #httpClient: HttpClient;
@@ -347,10 +380,7 @@ export class UpstreamClient {
   #loadingKeys: Promise<boolean> | undefined;
 
   constructor(
-    auth: Pick<
-      UpstreamAuthRef,
-      "publicUrl" | "provider" | "allowPrivateNetwork"
-    >,
+    auth: UpstreamClientConfig,
     env: Env = process.env,
     options: UpstreamClientOptions = {},
   ) {
@@ -362,7 +392,11 @@ export class UpstreamClient {
       new NodeHttpClient({ allowPrivateNetwork: auth.allowPrivateNetwork });
     this.#now = options.now ?? (() => Date.now());
     this.#timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS;
-    this.redirectUri = `${new URL(auth.publicUrl).origin}${UPSTREAM_CALLBACK_PATH}`;
+    this.redirectUri =
+      auth.redirectUri ??
+      (auth.publicUrl === undefined
+        ? undefined
+        : `${new URL(auth.publicUrl).origin}${UPSTREAM_CALLBACK_PATH}`);
   }
 
   /** Whether a removed person's tokens can be revoked at the provider. */
@@ -372,7 +406,7 @@ export class UpstreamClient {
 
   /** The client secret as the environment has it now, to redact. */
   secrets(): readonly string[] {
-    const secret = this.#secret();
+    const { secret } = this.#secret();
     return secret === undefined ? [] : [secret];
   }
 
@@ -384,10 +418,12 @@ export class UpstreamClient {
   async begin(): Promise<SignInStart | UpstreamProblem> {
     const endpoints = await this.#discover();
     if (isProblem(endpoints)) return endpoints;
+    if (endpoints.authorization === undefined || this.redirectUri === undefined)
+      return { step: "callback", problem: "not-configured" };
     const state = random(32);
     const codeVerifier = random(32);
     const nonce =
-      this.#provider.identity.idToken === true ? random(32) : undefined;
+      this.#provider.identity?.idToken === true ? random(32) : undefined;
     const url = new URL(endpoints.authorization);
     for (const [name, value] of Object.entries(
       this.#provider.authorizationParams,
@@ -428,6 +464,50 @@ export class UpstreamClient {
     callback: URLSearchParams,
     started: Pick<SignInStart, "state" | "codeVerifier" | "nonce">,
   ): Promise<SignedIn | UpstreamProblem> {
+    const { identity: configured } = this.#provider;
+    // Before the code is used: it works once.
+    if (configured === undefined)
+      return { step: "identity", problem: "not-configured" };
+    const answer = await this.#exchange(callback, started);
+    if (isProblem(answer)) return answer;
+    const identity = await this.#identity(
+      configured,
+      answer.endpoints,
+      answer.tokens,
+      answer.idToken,
+      started.nonce,
+    );
+    if (isProblem(identity)) return identity;
+    const subject = subjectOf(own(identity.json, configured.subject));
+    if (subject === undefined)
+      return { step: "identity", problem: "no-subject" };
+    return { subject, claims: claimsOf(identity.json), tokens: answer.tokens };
+  }
+
+  /**
+   * As {@link complete}, without asking who signed in: for a provider whose
+   * configuration names no `identity`.
+   */
+  async exchange(
+    callback: URLSearchParams,
+    started: Pick<SignInStart, "state" | "codeVerifier">,
+  ): Promise<UpstreamTokens | UpstreamProblem> {
+    const answer = await this.#exchange(callback, started);
+    return isProblem(answer) ? answer : answer.tokens;
+  }
+
+  /** Checks the answer to a sign-in and exchanges its code. */
+  async #exchange(
+    callback: URLSearchParams,
+    started: Pick<SignInStart, "state" | "codeVerifier">,
+  ): Promise<
+    | {
+        readonly endpoints: Endpoints;
+        readonly tokens: UpstreamTokens;
+        readonly idToken?: string;
+      }
+    | UpstreamProblem
+  > {
     const step = "callback" as const;
     const state = callback.get("state");
     if (state === null || !sameText(state, started.state))
@@ -454,6 +534,8 @@ export class UpstreamClient {
     const code = callback.get("code");
     if (code === null || code === "" || code.length > MAX_TOKEN_LENGTH)
       return { step, problem: "invalid-response" };
+    if (this.redirectUri === undefined)
+      return { step, problem: "not-configured" };
 
     const answer = await this.#token(endpoints, {
       grant_type: "authorization_code",
@@ -461,20 +543,7 @@ export class UpstreamClient {
       redirect_uri: this.redirectUri,
       code_verifier: started.codeVerifier,
     });
-    if (isProblem(answer)) return answer;
-    const identity = await this.#identity(
-      endpoints,
-      answer.tokens,
-      answer.idToken,
-      started.nonce,
-    );
-    if (isProblem(identity)) return identity;
-    const subject = subjectOf(
-      own(identity.json, this.#provider.identity.subject),
-    );
-    if (subject === undefined)
-      return { step: "identity", problem: "no-subject" };
-    return { subject, claims: claimsOf(identity.json), tokens: answer.tokens };
+    return isProblem(answer) ? answer : { endpoints, ...answer };
   }
 
   /**
@@ -505,22 +574,19 @@ export class UpstreamClient {
     const step = "revocation" as const;
     const endpoint = this.#provider.revocationEndpoint;
     if (endpoint === undefined) return { step, problem: "not-configured" };
-    const secret = this.#secret();
-    if (secret === undefined)
-      return {
-        step,
-        problem: "secret-unset",
-        env: this.#provider.clientSecretEnv,
-      };
-    // The secret goes in the body, as it does for a provider whose
-    // endpoints are written out: a discovery document rarely says how this
-    // endpoint takes it. Not run against a real provider yet (#186).
-    const response = await this.#post(step, new URL(endpoint), {
-      token,
-      token_type_hint: hint,
-      client_id: this.#provider.clientId,
-      client_secret: secret,
-    });
+    // The secret goes in the body unless the configuration says otherwise,
+    // as it does for a provider whose endpoints are written out: a
+    // discovery document rarely says how this endpoint takes it. Not run
+    // against a real provider yet (#186).
+    const client = this.#authentication("body");
+    if ("unset" in client)
+      return { step, problem: "secret-unset", env: client.unset };
+    const response = await this.#post(
+      step,
+      new URL(endpoint),
+      { token, token_type_hint: hint, ...client.form },
+      client.headers,
+    );
     if ("problem" in response) return response;
     if (response.status === 200) return true;
     const error = errorCode(own(parseJsonObject(response) ?? {}, "error"));
@@ -529,11 +595,45 @@ export class UpstreamClient {
       : { step, problem: "refused", error, status: response.status };
   }
 
-  #secret(): string | undefined {
+  /** The secret, or the variable that should hold it. Neither: the client has none. */
+  #secret(): { readonly secret?: string; readonly unset?: string } {
     const name = this.#provider.clientSecretEnv;
+    if (name === undefined) return {};
     // Own keys only, as the config loader reads the environment.
     const value = Object.hasOwn(this.#env, name) ? this.#env[name] : undefined;
-    return typeof value === "string" && value !== "" ? value : undefined;
+    return typeof value === "string" && value !== ""
+      ? { secret: value }
+      : { unset: name };
+  }
+
+  /**
+   * How a request says which client sends it: the id and the secret, in the
+   * body or as HTTP Basic, or the id alone in the body for a client without
+   * a secret (RFC 6749, 2.3.1 and 3.2.1).
+   */
+  #authentication(otherwise: "basic" | "body"):
+    | {
+        readonly form: Readonly<Record<string, string>>;
+        readonly headers: Readonly<Record<string, string>>;
+      }
+    | { readonly unset: string } {
+    const { secret, unset } = this.#secret();
+    if (unset !== undefined) return { unset };
+    const { clientId, clientAuthentication } = this.#provider;
+    if (secret === undefined)
+      return { form: { client_id: clientId }, headers: {} };
+    if ((clientAuthentication ?? otherwise) === "body")
+      return {
+        form: { client_id: clientId, client_secret: secret },
+        headers: {},
+      };
+    const basic = `${formEncode(clientId)}:${formEncode(secret)}`;
+    return {
+      form: {},
+      headers: {
+        authorization: `Basic ${Buffer.from(basic).toString("base64")}`,
+      },
+    };
   }
 
   /** A URL the provider is asked at: https, unless the operator allowed otherwise. */
@@ -566,9 +666,16 @@ export class UpstreamClient {
       const token = this.#endpointUrl(provider.tokenEndpoint);
       // The loader checked both; this is for a caller that built its own.
       return Promise.resolve(
-        authorization === undefined || token === undefined
+        token === undefined ||
+          (authorization === undefined &&
+            provider.authorizationEndpoint !== undefined)
           ? { step, problem: "not-configured" }
-          : { authorization, token, secretIn: "body", issRequired: false },
+          : {
+              ...(authorization !== undefined && { authorization }),
+              token,
+              secretIn: "body",
+              issRequired: false,
+            },
       );
     }
     const known = this.#endpoints;
@@ -645,27 +752,15 @@ export class UpstreamClient {
   > {
     const step = "token" as const;
     const bad: Failed<"token"> = { step, problem: "invalid-response" };
-    const secret = this.#secret();
-    if (secret === undefined)
-      return {
-        step,
-        problem: "secret-unset",
-        env: this.#provider.clientSecretEnv,
-      };
-    const clientId = this.#provider.clientId;
-    const basic = endpoints.secretIn === "basic";
+    const client = this.#authentication(endpoints.secretIn);
+    if ("unset" in client)
+      return { step, problem: "secret-unset", env: client.unset };
     const askedAt = this.#now();
     const response = await this.#post(
       step,
       endpoints.token,
-      basic ? form : { ...form, client_id: clientId, client_secret: secret },
-      basic
-        ? {
-            authorization: `Basic ${Buffer.from(
-              `${formEncode(clientId)}:${formEncode(secret)}`,
-            ).toString("base64")}`,
-          }
-        : {},
+      { ...form, ...client.form },
+      client.headers,
     );
     if ("problem" in response) return response;
     const answer = parseJsonObject(response);
@@ -713,13 +808,13 @@ export class UpstreamClient {
 
   /** Who signed in: the verified ID token, or the configured endpoint's answer. */
   async #identity(
+    identity: UpstreamProvider["identity"],
     endpoints: Endpoints,
     tokens: UpstreamTokens,
     idToken: string | undefined,
     nonce: string | undefined,
   ): Promise<Answered | Failed> {
     const step = "identity" as const;
-    const { identity } = this.#provider;
     if (identity.idToken !== true) {
       const url = this.#endpointUrl(identity.endpoint);
       if (url === undefined) return { step, problem: "not-configured" };

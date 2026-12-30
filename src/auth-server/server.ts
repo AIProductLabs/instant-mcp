@@ -151,7 +151,13 @@ export class AuthorizationServer {
     this.credentials = new PersonCredentialProvider({
       store: this.#people,
       upstream: this.#upstream,
+      notify: options.notify,
     });
+  }
+
+  /** Finishes the renewals that run. Before the store is closed. */
+  close(): Promise<void> {
+    return this.credentials.close();
   }
 
   /**

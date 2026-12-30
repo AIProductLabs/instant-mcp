@@ -87,6 +87,14 @@ export default defineConfig({
           functions: 99,
           lines: 98,
         },
+        // The Bruno import: where a collection keeps its values, and that
+        // nothing outside its folder is read.
+        "src/bruno/**": {
+          statements: 97,
+          branches: 92,
+          functions: 99,
+          lines: 98,
+        },
         // The connection to an MCP upstream: the one place a request to it
         // is made, and the client that keeps its session.
         "src/mcp-upstream/**": {

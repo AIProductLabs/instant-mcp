@@ -31,11 +31,19 @@ export interface RecordInfo extends RecordKey {
   readonly lastUsedAt: number;
   /** After this time the record is gone. Absent: it does not expire. */
   readonly expiresAt?: number;
+  /** Set on a record that is kept however long it is not used. */
+  readonly keepUnused?: true;
 }
 
 export interface PutOptions {
   /** Milliseconds since the epoch after which the record is gone. */
   readonly expiresAt?: number;
+  /**
+   * Keep the record however long it is not used, also in a store that
+   * deletes unused records. For one that says something must not happen
+   * again: nothing reads it until it is needed.
+   */
+  readonly keepUnused?: boolean;
 }
 
 export interface ListFilter {
