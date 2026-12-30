@@ -13,7 +13,7 @@ import type {
   RequestSettings,
 } from "../config/schema.js";
 import {
-  credentialEntries,
+  credentialTargets,
   isUnquotedReference,
   QUERY_CREDENTIALS,
   UNQUOTED_REFERENCE,
@@ -57,11 +57,11 @@ const FORM_TYPE = "application/x-www-form-urlencoded";
 const RAW_TYPE = "application/octet-stream";
 const READS: ReadonlySet<string> = new Set(["GET", "HEAD"]);
 /** What `api.headers` accepts as a value. */
-const HEADER_VALUE = /^[\x21-\x7e]([\t\x20-\x7e]*[\x21-\x7e])?$/;
+export const HEADER_VALUE = /^[\x21-\x7e]([\t\x20-\x7e]*[\x21-\x7e])?$/;
 const MAX_HEADER_VALUE_LENGTH = 2048;
 
 /** True for text with half a surrogate pair, which has no UTF-8 form. */
-function isBroken(text: string): boolean {
+export function isBroken(text: string): boolean {
   return /[\uD800-\uDFFF]/u.test(text);
 }
 
@@ -114,14 +114,10 @@ export function describeOperation(
   // Where the credentials go, each with the field that says so.
   const secretParameters: { name: string; field: string }[] = [];
   const secretHeaders = new Map<string, string>();
-  for (const { path, ref } of credentialEntries(credentials)) {
-    if (ref.type === QUERY_CREDENTIALS)
-      secretParameters.push({
-        name: ref.parameter,
-        field: `${path}.parameter`,
-      });
-    if (ref.type === "header")
-      secretHeaders.set(ref.header.toLowerCase(), `${path}.header`);
+  for (const { field, to } of credentialTargets(credentials)) {
+    if (to.type === QUERY_CREDENTIALS)
+      secretParameters.push({ name: to.parameter, field });
+    if (to.type === "header") secretHeaders.set(to.header.toLowerCase(), field);
   }
   for (const [name, value] of Object.entries(request.query ?? {})) {
     const path = ["query", name];
@@ -223,7 +219,8 @@ export function describeOperation(
   };
 }
 
-function readBody(
+/** Reads `body` into a template. `use` is told of each input in it. */
+export function readBody(
   body: NonNullable<RequestSettings["body"]>,
   inputs: ReadonlyMap<string, RequestInput>,
   use: (name: string, where: Use) => void,

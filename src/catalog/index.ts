@@ -3,6 +3,7 @@
 // definitions. Only allowlisted operations that policy allows become tools;
 // policy is checked again at invocation (see src/policy).
 import type { OperationPolicy, ToolSettings } from "../config/index.js";
+import { isLoginOperation, type LoginAddress } from "../described/login.js";
 import {
   isHttpOperation,
   operationKind,
@@ -224,6 +225,11 @@ export interface BuildToolCatalogOptions<
    */
   readonly credentialCookies?: readonly string[];
   /**
+   * The login of `credentials.type: login`, and the address it is under. An
+   * operation that is the login is refused: its answer has the token.
+   */
+  readonly login?: { readonly address: LoginAddress; readonly baseUrl: string };
+  /**
    * `tools.names`: how a name is derived from an operationId. With `strict`,
    * names are also compared without case.
    */
@@ -301,6 +307,15 @@ export function buildToolCatalog<O extends Operation = NormalizedOperation>(
   for (const id of [...operations.keys()].sort()) {
     const found = byId.get(id);
     if (found === undefined) continue;
+    if (
+      options.login !== undefined &&
+      isLoginOperation(options.login.address, found, options.login.baseUrl)
+    ) {
+      issues.push(
+        `allowlisted operationId ${quote(id)} is the login that credentials.request makes, which is not a tool: its answer has the token. Remove it from operations`,
+      );
+      continue;
+    }
     const operation = withAccess(found, operations.get(id), issues);
     const decision = policy.evaluate(operation);
     if (!decision.allowed) {

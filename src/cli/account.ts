@@ -6,6 +6,7 @@ import type { Account } from "../auth-server/account.js";
 import { commandLine } from "../clients/shared.js";
 import {
   ACCOUNT_CREDENTIALS,
+  LOGIN_CREDENTIALS,
   credentialKeychainPlaces,
   UPSTREAM_AUTH,
   type AccountCredentialsRef,
@@ -94,15 +95,20 @@ export function sharedAccountWarning(
   runtime: Runtime,
 ): string | undefined {
   const ref = config.credentials;
-  if (ref?.type !== ACCOUNT_CREDENTIALS) return undefined;
+  if (ref?.type !== ACCOUNT_CREDENTIALS && ref?.type !== LOGIN_CREDENTIALS)
+    return undefined;
   const writes = runtime.catalog.tools.filter(
     ({ operation }) => operation.isWrite,
   ).length;
-  return (
-    `every caller acts as the one account that signed in at ${ref.provider.name}` +
-    (writes === 0
+  const also =
+    writes === 0
       ? ""
-      : `, also in the ${writes} write operation(s) that are allowed`) +
+      : `, also in the ${writes} write operation(s) that are allowed`;
+  // An API with a login of its own has no sign-in for each person to offer.
+  if (ref.type === LOGIN_CREDENTIALS)
+    return `every caller acts as the one account that credentials.request signs in${also}`;
+  return (
+    `every caller acts as the one account that signed in at ${ref.provider.name}${also}` +
     `. For each person's own access use server.auth.type: ${UPSTREAM_AUTH}`
   );
 }
@@ -264,7 +270,7 @@ export async function withCredential<T>(
       credentialKeychainPlaces(credentials).length === 0
         ? undefined
         : (deps.keychain ?? systemKeychain()),
-      { http },
+      { http, ...(config !== undefined && { api: config.api }) },
     ),
   );
 }
