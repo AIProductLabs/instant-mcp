@@ -99,7 +99,9 @@ For an API that gives you a client id and secret and issues short-lived tokens, 
 [Call an API that issues short-lived tokens](use-oauth-client-credentials.md).
 
 For an API that takes a token you sign with your own private key, such as App Store Connect, use
-`type: signed-jwt`: [A signed token](../configuration.md#a-signed-token).
+`type: signed-jwt`: [A signed token](../configuration.md#a-signed-token). For one that exchanges such a
+token for an access token, as for a Google service account, use `type: oauth2-jwt-bearer`:
+[A signed token for an access token](../configuration.md#a-signed-token-for-an-access-token).
 
 For an API that you sign in to in a browser, use `type: oauth2-refresh-token`:
 [Call the API as one account that signs in](sign-in-as-one-account.md).

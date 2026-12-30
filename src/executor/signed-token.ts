@@ -4,6 +4,7 @@
  * `credentials.type: signed-jwt`, which sends it as the bearer token.
  */
 import { constants } from "node:fs";
+import { randomUUID } from "node:crypto";
 import { open } from "node:fs/promises";
 import { SignJWT } from "jose";
 import type { PrivateKeyRef, SignedTokenRef } from "../config/index.js";
@@ -147,11 +148,16 @@ export interface SignedToken {
   readonly expiresAt: number;
 }
 
-/** Signs a token with the configured claims, dated from `now` (milliseconds). */
+/**
+ * Signs a token with the configured claims, dated from `now` (milliseconds).
+ * One that is used `once`, as an assertion is, also has `nbf` and a `jti` of
+ * its own: some servers accept each `jti` a single time.
+ */
 export async function signToken(
   ref: SignedTokenRef,
   key: SigningKey,
   now: number,
+  { once = false }: { readonly once?: boolean } = {},
 ): Promise<SignedToken> {
   const issuedAt = Math.floor(now / 1000) - ISSUED_BACK_SECONDS;
   const expiresAt = issuedAt + ref.lifetimeSeconds;
@@ -162,6 +168,7 @@ export async function signToken(
     ...(ref.subject !== undefined && { sub: ref.subject }),
     ...(ref.audience !== undefined && { aud: ref.audience }),
     iat: issuedAt,
+    ...(once && { nbf: issuedAt, jti: randomUUID() }),
     exp: expiresAt,
   })
     .setProtectedHeader({

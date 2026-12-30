@@ -85,7 +85,9 @@ This is the only network request `validate` makes. The API itself is not called.
 - **The token request.** `POST` to `tokenUrl` with `grant_type=client_credentials`, the scopes and
   the audience in the form body, and the client id and secret in an HTTP Basic `Authorization`
   header (`client_secret_basic`, which every authorization server must support). A redirect is not
-  followed, so the secret goes to `tokenUrl` and nowhere else.
+  followed, so the secret goes to `tokenUrl` and nowhere else. A provider that wants a token signed
+  with your private key in place of the secret gets it with `jwt`: see
+  [A signed token for an access token](../configuration.md#a-signed-token-for-an-access-token).
 
 ## What is refused
 
@@ -102,7 +104,8 @@ This is the only network request `validate` makes. The API itself is not called.
   other than `Bearer`, or a token with characters that cannot go in a header.
 
 When no token can be obtained, the tool call is an error with a fixed message and the API is not
-called. The message gives the token endpoint's status code and nothing else it said.
+called. The message gives the token endpoint's status code, its error code when that is one of RFC 6749
+(such as `invalid_client`), and nothing else it said.
 
 ## Check it worked
 

@@ -216,7 +216,7 @@ tools.
 
 ### 4. Check that a token can be obtained
 
-Only for the two OAuth types and `type: login`. With `credentials.type: oauth2-client-credentials`, `validate --check-credentials` asks the
+Only for the OAuth types and `type: login`. With `credentials.type: oauth2-client-credentials` or `oauth2-jwt-bearer`, `validate --check-credentials` asks the
 token endpoint for a token, which is the one network request `validate` makes, and exits 1 when
 none is given. See
 [Call an API that issues short-lived tokens](use-oauth-client-credentials.md#3-check-that-a-token-is-given).
