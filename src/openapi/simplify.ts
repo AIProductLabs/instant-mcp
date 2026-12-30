@@ -94,6 +94,12 @@ function anyValue(schema: JsonObject, definitions: JsonObject): JsonObject {
   return out;
 }
 
+interface Cut extends Simplified {
+  readonly levels: ReadonlyMap<string, number>;
+  /** The deepest level there is. */
+  readonly deepest: number;
+}
+
 /** The schema with everything optional below `limit` levels simplified. */
 function cutAt(
   root: JsonObject,
@@ -101,13 +107,18 @@ function cutAt(
   limit: number,
   /** Where each definition is first used, when nothing is simplified. */
   levels: ReadonlyMap<string, number>,
-): (Simplified & { readonly levels: ReadonlyMap<string, number> }) | undefined {
+  /** The work ends, with no result, when the schema is larger than this. */
+  maxNodes: number,
+): Cut | undefined {
   const parts: string[] = [];
   /** The definitions to write, by the level where each is first used. */
   const waiting: { name: string; target: Json; path: string }[][] = [];
   const written = new Map<string, Json>();
   const writtenAt = new Map<string, number>();
   let exact = true;
+  let deepest = 0;
+  /** At most the values written so far. */
+  let nodes = 0;
 
   const walk = (
     schema: Json,
@@ -115,7 +126,8 @@ function cutAt(
     path: string,
     optional: boolean,
   ): Json => {
-    if (!isObject(schema)) return schema;
+    if (++nodes > maxNodes || !isObject(schema)) return schema;
+    deepest = Math.max(deepest, level);
     const found = follow(schema, definitions);
     // A reference to what is written anyway takes no room.
     const isWritten =
@@ -139,6 +151,11 @@ function cutAt(
     const out: JsonObject = {};
     let alternatives: Json | undefined;
     for (const [key, value] of Object.entries(others)) {
+      if (typeof value !== "object" || value === null) {
+        nodes++;
+        define(out, key, value);
+        continue;
+      }
       const one = { [key]: value };
       const [child] = schemaChildren(one);
       if (child === undefined) {
@@ -184,7 +201,7 @@ function cutAt(
   const schema = walk(root, 0, "", false) as JsonObject;
   // A definition is written for the least deep place that uses it. The list
   // grows while it is read, never before the level being read.
-  for (let level = 0; level < waiting.length; level++) {
+  for (let level = 0; level < waiting.length && nodes <= maxNodes; level++) {
     const here = waiting[level] ?? [];
     for (let i = 0; i < here.length; i++) {
       const next = here[i];
@@ -194,13 +211,14 @@ function cutAt(
       written.set(next.name, walk(next.target, level, next.path, false));
     }
   }
-  if (!exact) return undefined;
+  if (!exact || nodes > maxNodes) return undefined;
   return {
     schema: (written.size === 0
       ? schema
       : { ...schema, $defs: Object.fromEntries(written) }) as JsonSchema,
     parts: [...new Set(parts)],
     levels: writtenAt,
+    deepest,
   };
 }
 
@@ -216,10 +234,10 @@ export function simplifySchema(
   if (!isObject(schema)) return undefined;
   const { $defs, ...root } = schema as JsonObject;
   const definitions = isObject($defs) ? $defs : {};
-  const levels = cutAt(root, definitions, Infinity, new Map())?.levels;
-  if (levels === undefined) return undefined;
+  const whole = cutAt(root, definitions, Infinity, new Map(), Infinity);
+  if (whole === undefined) return undefined;
   const fits = (limit: number): Simplified | undefined => {
-    const cut = cutAt(root, definitions, limit, levels);
+    const cut = cutAt(root, definitions, limit, whole.levels, maxNodes);
     return cut !== undefined && sizeOf(cut.schema as Json, maxNodes) <= maxNodes
       ? cut
       : undefined;
@@ -227,8 +245,8 @@ export function simplifySchema(
   let low = least;
   let best = fits(low);
   if (best === undefined) return undefined;
-  // No more levels than there are values in the schema.
-  let high = sizeOf(schema as Json) + 1;
+  // Below the deepest level there is nothing to simplify.
+  let high = whole.deepest + 2;
   while (high - low > 1) {
     const middle = Math.floor((low + high) / 2);
     const cut = fits(middle);
