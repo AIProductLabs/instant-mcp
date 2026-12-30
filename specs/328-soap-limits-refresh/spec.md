@@ -35,7 +35,7 @@ told, and changes that `refresh` missed or reported for nothing.
 - **`xs:whiteSpace`** `replace` is told from `preserve`, and **patterns** are compared by step and alternative.
 - **Headers** are compared by name and namespace. A change affects the operation.
 - **The address and the policies** are of the service, and affect no operation. Policies are compared whole,
-  without their own names.
+  also the text of an assertion, such as an XPath, but without their own names, prefixes and documentation.
 - **New types and elements that may stand in place of an offered one** are mentioned, and affect no operation.
 
 ## Not done, with the reason

@@ -18,6 +18,7 @@ import {
   childrenOf,
   keyOf,
   resolveQName,
+  textIn,
   type QName,
   type XmlNode,
 } from "./tree.js";
@@ -262,7 +263,11 @@ function policiesOf(
                       !isPolicy || (name !== "Name" && !name.endsWith("}Id")),
                   )
                   .sort(([a], [b]) => (a < b ? -1 : 1)),
-                node.children.map(hashOf).sort(),
+                textIn(node),
+                node.children
+                  .filter(({ local }) => local !== "documentation")
+                  .map(hashOf)
+                  .sort(),
               ]),
             )
             .digest("hex");

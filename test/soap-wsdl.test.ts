@@ -814,6 +814,39 @@ describe("what changed", () => {
     expect(
       change(policy(""), policy("<sp:TransportBinding/>")).policies,
     ).toEqual({ old: [], new: [] });
+
+    // What is signed can be said by the text of an assertion alone.
+    const signed = (path: string, ns = 'xmlns:m="urn:m"', more = "") =>
+      policy(
+        `<sp:SignedElements ${ns}><sp:XPath>${path}</sp:XPath>${more}</sp:SignedElements>`,
+      );
+    const signs = signed("//m:Order/child::m:Id");
+    for (const other of [
+      signed("//m:Order/child::m:Total"),
+      signed("<![CDATA[//m:Order]]>"),
+      // The same text, about another namespace.
+      signed("//m:Order/child::m:Id", 'xmlns:m="urn:other"'),
+    ])
+      expect(change(signs, other).policies).toEqual({
+        old: ["signing"],
+        new: ["signing"],
+      });
+    for (const same of [
+      signed("\n  //m:Order/child::m:Id\n"),
+      signed("//q:Order/child::q:Id", 'xmlns:q="urn:m"'),
+      signed(
+        "//m:Order/child::m:Id",
+        'xmlns:m="urn:m"',
+        "<wsdl:documentation>Words.</wsdl:documentation>",
+      ),
+    ])
+      expect(change(signs, same).policies).toBeNull();
+    // A long word is read once, not once from each of its letters.
+    const started = performance.now();
+    expect(
+      change(signs, signed("a".repeat(1_000_000))).policies,
+    ).not.toBeNull();
+    expect(performance.now() - started).toBeLessThan(5000);
   });
 
   it("counts what is not listed", () => {
