@@ -23,7 +23,7 @@ First look for an OpenAPI file from the API's owner. It is better than a convert
 
 ### 1. Convert the description
 
-Follow the part for your format, then go to [step 2](#2-check-the-result).
+Follow the part for your format. Each ends with a file `openapi.json` in the current folder. Then go to [step 2](#2-check-the-result).
 
 #### RAML
 
@@ -92,7 +92,7 @@ docker run --rm --user "$(id -u):$(id -g)" \
   jq 'del(.paths[][] | objects | .operationId)' openapi.json > openapi-fixed.json
   ```
 
-  Use `openapi-fixed.json` in the next steps.
+  Then replace `openapi.json` with it: `mv openapi-fixed.json openapi.json`.
 
 - The texts in the WADL's `doc` elements and the shape of a request body are lost. The agent then has only the
   path to go by, so write a `description` for each operation you list.
@@ -104,12 +104,14 @@ In the folder with `main.tsp`:
 ```sh
 npm install --save-dev @typespec/compiler@1.19.0 @typespec/http@1.19.0 @typespec/openapi3@1.19.0
 npx tsp compile main.tsp --emit @typespec/openapi3 \
-  --option "@typespec/openapi3.emitter-output-dir=$PWD/openapi"
+  --option "@typespec/openapi3.emitter-output-dir=$PWD" \
+  --option "@typespec/openapi3.output-file=openapi.json"
 ```
 
 - A project that has a `package.json` already names the libraries it needs: use `npm install` and its own versions.
-- With `@versioned` there is one file for each version, such as `openapi.1.0.0.yaml`. When the version's value is an
-  empty text, `validate` says that `info.version` must not be empty: give it a value.
+- With `@versioned`, `openapi.json` holds the last version only. For another one, use
+  `output-file=openapi.{version}.json`, which writes a file for each, and copy the one you want to `openapi.json`.
+- When a version's value is an empty text, `validate` says that `info.version` must not be empty: give it a value.
 
 #### Smithy
 
@@ -138,9 +140,10 @@ next to the folder with the model, here `model`, and name your own service:
 
 ```sh
 smithy build
+cp build/smithy/source/openapi/Shop.openapi.json openapi.json
 ```
 
-The result is `build/smithy/source/openapi/Shop.openapi.json`.
+The file in `build` is named after the service.
 
 - This is for a service with the protocol `restJson1`. For `alloy#simpleRestJson`, which smithy4s uses, set that as
   `protocol` and add `com.disneystreaming.alloy:alloy-core:0.3.43` and
