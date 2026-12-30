@@ -18,6 +18,11 @@ import { MAX_DESCRIPTION_LENGTH, sanitizeText } from "../openapi/sanitize.js";
 import { unlistedHeaderProblem } from "./response-header.js";
 import { SECRET_NAME_PATTERN } from "../keychain/types.js";
 import {
+  readSigningKey,
+  SIGNING_ALGORITHMS,
+  type SigningAlgorithm,
+} from "../executor/private-key.js";
+import {
   MAX_PATH_LENGTH,
   parsePath,
   type ResponseOptions,
@@ -1190,6 +1195,12 @@ export const PERSON_CREDENTIALS = "person";
 export const ACCOUNT_CREDENTIALS = "oauth2-refresh-token";
 
 /**
+ * The `credentials.type` that signs a token with a private key and sends it
+ * as the bearer token. See specs/314-signed-tokens.
+ */
+export const SIGNED_JWT = "signed-jwt";
+
+/**
  * The `server.auth.type` in which Instant MCP is the authorization server
  * for its own `/mcp` and signs each person in at the API's provider. See
  * specs/136-per-person-upstream and specs/182-per-person-config.
@@ -1296,6 +1307,207 @@ const BASIC_SOURCES = {
     },
   ],
 };
+
+/** The shortest and the longest life of a signed token, in seconds. */
+const MIN_JWT_LIFETIME_SECONDS = 120;
+const MAX_JWT_LIFETIME_SECONDS = 3600;
+const DEFAULT_JWT_LIFETIME_SECONDS = 300;
+/** The most entries of `credentials.jwt.claims`. */
+export const MAX_JWT_CLAIMS = 32;
+
+/** Claims with a field of their own, or that Instant MCP sets itself. */
+const RESERVED_JWT_CLAIMS = new Set([
+  "iss",
+  "sub",
+  "aud",
+  "iat",
+  "nbf",
+  "exp",
+  "jti",
+]);
+
+const jwtText = (what: string) =>
+  z
+    .string({ error: `must be ${what}` })
+    .min(1, { error: "must not be empty" })
+    .max(MAX_AUTH_VALUE_LENGTH, { error: "is too long" });
+
+const KEY_PLACES = ["file", "env", "keychain"] as const;
+
+const privateKey = z
+  .strictObject(
+    {
+      file: z
+        .string({ error: "must be a path" })
+        .min(1, { error: "must not be empty" })
+        .max(MAX_AUTH_VALUE_LENGTH, { error: "is too long to be a path" })
+        // Without this a key pasted here is looked for as a file, and its
+        // text would be the path in a message.
+        .refine((v) => !/[\r\n{]|-----BEGIN/.test(v), {
+          error:
+            "must be the path of a file; the key itself never goes in this file",
+        })
+        .optional()
+        .describe(
+          "Path of a file that holds the private key, relative to this file. Give file, env or keychain, one of them.",
+        ),
+      env: envVarName
+        .optional()
+        .describe(
+          "Name of the environment variable that holds the private key. Line breaks may be written as \\n. The key itself never goes in this file.",
+        ),
+      keychain: keychainName
+        .optional()
+        .describe(
+          "Name of an entry in the operating system's keychain that holds the private key as one line, as <service>/<account>.",
+        ),
+      id: jwtText("a key id")
+        .optional()
+        .describe(
+          "The token's kid header, which tells the server which public key to check with. Default: the id in a JWK or a Google key file, if there is one.",
+        ),
+      algorithm: z
+        .enum(SIGNING_ALGORITHMS, {
+          error: `must be one of ${SIGNING_ALGORITHMS.join(", ")}: a token is signed with a private key, never with a shared secret or not at all`,
+        })
+        .optional()
+        .describe(
+          "The signing algorithm. Default: RS256 for an RSA key, and for the others the one that fits.",
+        ),
+      certificateSha256: z
+        .string({ error: "must be a SHA-256 thumbprint" })
+        .regex(
+          /^(?:[A-Za-z0-9_-]{43}|(?:[0-9A-Fa-f]{2}:?){31}[0-9A-Fa-f]{2})$/,
+          {
+            error:
+              "must be the certificate's SHA-256 thumbprint: 64 hexadecimal digits, with or without colons, or 43 characters of base64url",
+          },
+        )
+        .optional()
+        .describe(
+          "The SHA-256 thumbprint of the certificate that belongs to the key, sent as the x5t#S256 header, for a server that asks for it (Microsoft Entra). It is not a secret.",
+        ),
+    },
+    {
+      error:
+        "must be a mapping with file, env or keychain, which says where the key is",
+    },
+  )
+  .meta({
+    allOf: [{ oneOf: KEY_PLACES.map(oneSource) }],
+  })
+  .superRefine((value, ctx) => {
+    const given = KEY_PLACES.filter((place) => value[place] !== undefined);
+    if (given.length !== 1)
+      ctx.addIssue({
+        code: "custom",
+        message:
+          given.length === 0
+            ? "must have file, env or keychain, which says where the key is"
+            : `must have one of file, env and keychain, not ${given.join(" and ")}`,
+      });
+  });
+
+const signedToken = z.strictObject(
+  {
+    key: privateKey.meta({
+      title: "credentials.jwt.key",
+      description: "Where the private key is.",
+    }),
+    issuer: jwtText("text").optional().describe("The token's iss claim."),
+    subject: jwtText("text").optional().describe("The token's sub claim."),
+    audience: jwtText("text")
+      .optional()
+      .describe(
+        "The token's aud claim: who the token is for, exactly as the API's documentation writes it.",
+      ),
+    claims: z
+      .record(
+        jwtText("a claim name"),
+        z
+          .union(
+            [
+              z.string().max(MAX_AUTH_VALUE_LENGTH),
+              z.number(),
+              z.boolean(),
+              z.array(z.string().max(MAX_AUTH_VALUE_LENGTH)).max(64),
+            ],
+            {
+              error:
+                "must be a text, a number, true or false, or a list of texts",
+            },
+          )
+          .describe("The value of the claim named by the key."),
+        { error: "must be a mapping of claim names to values" },
+      )
+      .refine((v) => Object.keys(v).length <= MAX_JWT_CLAIMS, {
+        error: `must not have more than ${MAX_JWT_CLAIMS} entries`,
+      })
+      .superRefine((value, ctx) => {
+        for (const name of Object.keys(value))
+          if (RESERVED_JWT_CLAIMS.has(name))
+            ctx.addIssue({
+              code: "custom",
+              path: [name],
+              message:
+                "must not be set here: iss, sub and aud are issuer, subject and audience, and iat, nbf, exp and jti are set for each token",
+            });
+      })
+      .optional()
+      .default({})
+      .describe(
+        "Further claims, as they are. They are not secret, and no tool argument changes them.",
+      ),
+    lifetimeSeconds: z
+      .int({ error: "must be a whole number of seconds" })
+      .min(MIN_JWT_LIFETIME_SECONDS, {
+        error: `must be at least ${MIN_JWT_LIFETIME_SECONDS}`,
+      })
+      .max(MAX_JWT_LIFETIME_SECONDS, {
+        error: `must be at most ${MAX_JWT_LIFETIME_SECONDS}`,
+      })
+      .optional()
+      .default(DEFAULT_JWT_LIFETIME_SECONDS)
+      .describe(
+        `How long a token lives, from its iat claim to its exp claim. Default ${DEFAULT_JWT_LIFETIME_SECONDS}.`,
+      ),
+    type: jwtText("text")
+      .optional()
+      .default("JWT")
+      .describe("The token's typ header. Default JWT."),
+  },
+  { error: "must be a mapping with key and the token's claims" },
+);
+
+function signedTokenRef(value: z.output<typeof signedToken>): SignedTokenRef {
+  const { key, issuer, subject, audience, ...rest } = value;
+  const place =
+    key.file !== undefined
+      ? { file: key.file }
+      : key.env !== undefined
+        ? { env: key.env }
+        : { keychain: key.keychain ?? "" };
+  const thumbprint = key.certificateSha256;
+  return {
+    ...rest,
+    key: {
+      ...place,
+      ...(key.id !== undefined && { id: key.id }),
+      ...(key.algorithm !== undefined && { algorithm: key.algorithm }),
+      ...(thumbprint !== undefined && {
+        certificateSha256:
+          thumbprint.length === 43
+            ? thumbprint
+            : Buffer.from(thumbprint.replaceAll(":", ""), "hex").toString(
+                "base64url",
+              ),
+      }),
+    },
+    ...(issuer !== undefined && { issuer }),
+    ...(subject !== undefined && { subject }),
+    ...(audience !== undefined && { audience }),
+  };
+}
 
 const basicCredentials = z
   .strictObject({
@@ -1984,6 +2196,18 @@ const oneCredential = z
       }),
       z.strictObject({
         type: z
+          .literal(SIGNED_JWT)
+          .describe(
+            'Signs a token (JWT) with your private key and sends it as "Authorization: Bearer <token>", for an API that accepts one directly. It is signed again shortly before it expires.',
+          ),
+        jwt: signedToken.meta({
+          title: "credentials.jwt",
+          description:
+            "The key, and what the token says. issuer or subject is required.",
+        }),
+      }),
+      z.strictObject({
+        type: z
           .literal(PERSON_CREDENTIALS)
           .describe(
             `Sends the upstream token of the person who signed in, as "Authorization: Bearer <token>". Only with server.auth.type: ${UPSTREAM_AUTH}, which obtains that token and keeps it in the store. It names no variable: there is no shared secret.`,
@@ -1991,7 +2215,7 @@ const oneCredential = z
       }),
     ],
     {
-      error: `type must be 'bearer', 'header', '${QUERY_CREDENTIALS}', '${COOKIE_CREDENTIALS}', '${BASIC_CREDENTIALS}', '${DIGEST_CREDENTIALS}', '${WSS_USERNAME_CREDENTIALS}', '${OAUTH_CLIENT_CREDENTIALS}', '${ACCOUNT_CREDENTIALS}' or '${PERSON_CREDENTIALS}'`,
+      error: `type must be 'bearer', 'header', '${QUERY_CREDENTIALS}', '${COOKIE_CREDENTIALS}', '${BASIC_CREDENTIALS}', '${DIGEST_CREDENTIALS}', '${WSS_USERNAME_CREDENTIALS}', '${OAUTH_CLIENT_CREDENTIALS}', '${ACCOUNT_CREDENTIALS}', '${SIGNED_JWT}' or '${PERSON_CREDENTIALS}'`,
     },
   )
   .superRefine((value, ctx) => {
@@ -2002,6 +2226,15 @@ const oneCredential = z
       value.type === PERSON_CREDENTIALS
     )
       return;
+    if (value.type === SIGNED_JWT) {
+      if (value.jwt.issuer === undefined && value.jwt.subject === undefined)
+        ctx.addIssue({
+          code: "custom",
+          path: ["jwt", "issuer"],
+          message: "is required, unless subject is given",
+        });
+      return;
+    }
     if (value.type === ACCOUNT_CREDENTIALS) {
       const { issuer, tokenEndpoint, authorizationEndpoint } = value.provider;
       if (
@@ -2032,6 +2265,8 @@ const oneCredential = z
   })
   .transform((value): CredentialsRef => {
     if (value.type === PERSON_CREDENTIALS) return { type: value.type };
+    if (value.type === SIGNED_JWT)
+      return { type: value.type, jwt: signedTokenRef(value.jwt) };
     if (value.type === ACCOUNT_CREDENTIALS)
       return {
         type: value.type,
@@ -3490,6 +3725,57 @@ export interface AccountCredentialsRef {
   readonly keychain?: undefined;
 }
 
+/** Where a private key is, and how it signs. Exactly one place is set. */
+export type PrivateKeyRef = (
+  | {
+      /** An absolute path once a configuration file was loaded. */
+      readonly file: string;
+      readonly env?: undefined;
+      readonly keychain?: undefined;
+    }
+  | {
+      readonly env: string;
+      readonly file?: undefined;
+      readonly keychain?: undefined;
+    }
+  | {
+      readonly keychain: string;
+      readonly file?: undefined;
+      readonly env?: undefined;
+    }
+) & {
+  /** The `kid` header. Absent: the one the key's text states, if any. */
+  readonly id?: string;
+  /** Absent: the usual one of the key. */
+  readonly algorithm?: SigningAlgorithm;
+  /** The `x5t#S256` header, in base64url. */
+  readonly certificateSha256?: string;
+};
+
+/** What a signed token says, and the key it is signed with. */
+export interface SignedTokenRef {
+  readonly key: PrivateKeyRef;
+  readonly issuer?: string;
+  readonly subject?: string;
+  readonly audience?: string;
+  /** Further claims. May be empty. */
+  readonly claims: Readonly<
+    Record<string, string | number | boolean | readonly string[]>
+  >;
+  readonly lifetimeSeconds: number;
+  /** The `typ` header. */
+  readonly type: string;
+}
+
+/** A token signed with a private key and sent as the bearer token. */
+export interface SignedJwtCredentialsRef {
+  readonly type: typeof SIGNED_JWT;
+  readonly jwt: SignedTokenRef;
+  /** Never set: the key's place is in `jwt.key`. */
+  readonly env?: undefined;
+  readonly keychain?: undefined;
+}
+
 /**
  * The upstream token of the person who signed in, with
  * `server.auth.type: upstream`. The section names nothing else.
@@ -3508,6 +3794,7 @@ export type CredentialsRef =
   | WssUsernameCredentialsRef
   | OAuthClientCredentialsRef
   | AccountCredentialsRef
+  | SignedJwtCredentialsRef
   | PersonCredentialsRef
   | TogetherCredentialsRef;
 
@@ -3630,6 +3917,22 @@ function places(
   { path, ref }: CredentialEntry,
   source: "env" | "keychain",
 ): CredentialPlace[] {
+  if (ref.type === SIGNED_JWT) {
+    const { key } = ref.jwt;
+    const held = key[source];
+    return held === undefined
+      ? []
+      : [
+          {
+            path: `${path}.jwt.key.${source}`,
+            name: held,
+            problem: (value: string) => {
+              const read = readSigningKey(value, key.algorithm);
+              return read.ok ? undefined : read.problem;
+            },
+          },
+        ];
+  }
   const name = ref[source];
   if (
     ref.type !== BASIC_CREDENTIALS &&

@@ -27,6 +27,7 @@ import {
   type ServerSettings,
   OAUTH_CLIENT_CREDENTIALS,
   PERSON_CREDENTIALS,
+  SIGNED_JWT,
   COOKIE_CREDENTIALS,
   QUERY_CREDENTIALS,
   TOGETHER_CREDENTIALS,
@@ -440,6 +441,10 @@ export async function envCommand(
     problems.push(
       "credentials: no variable states a token endpoint; from the environment the credential is a value that is sent as it is",
     );
+  } else if (fileCredentials?.type === SIGNED_JWT) {
+    problems.push(
+      `credentials.type: ${SIGNED_JWT}: no variable states what a signed token says; from the environment the credential is a value that is sent as it is`,
+    );
   } else if (fileCredentials?.type === ACCOUNT_CREDENTIALS) {
     problems.push(
       `credentials.type: ${ACCOUNT_CREDENTIALS}: no variable states the provider, and there is no store to keep a renewed token in; from the environment the credential is a value that is sent as it is`,
@@ -571,6 +576,7 @@ export async function envCommand(
     fileCredentials !== undefined &&
     fileCredentials.type !== OAUTH_CLIENT_CREDENTIALS &&
     fileCredentials.type !== TOGETHER_CREDENTIALS &&
+    fileCredentials.type !== SIGNED_JWT &&
     fileCredentials.type !== PERSON_CREDENTIALS
   )
     notes.push(
