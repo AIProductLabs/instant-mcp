@@ -89,6 +89,7 @@ function collect(entry: JsonObject, values: RecordedValues): void {
   values.body(text(sent["text"]), text(sent["mimeType"]));
   for (const { name, value, fileName } of objects(sent["params"])) {
     values.field(text(name), text(value));
+    // Some browsers write them encoded, beside the text. Only looked for.
     values.field(text(name), decodedField(text(value)));
     values.field("", text(fileName));
   }
@@ -160,13 +161,15 @@ function bodyOf(request: JsonObject, type: string): JsonObject | undefined {
   )
     return { mode: "graphql" };
   if (isFormType(type) || written === "")
+    // The text is as it was sent. The parameters were read from it, and are
+    // not decoded again.
     return {
       mode: "urlencoded",
       urlencoded:
         written === ""
           ? params.map(({ name, value }) => ({
-              key: decodedField(text(name)),
-              value: decodedField(text(value)),
+              key: text(name),
+              value: text(value),
             }))
           : splitPairs(written.trim()),
     };

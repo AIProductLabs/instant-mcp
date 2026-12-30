@@ -491,6 +491,30 @@ describe("a request", () => {
     ]);
   });
 
+  it("has the names and types of a form decoded once", () => {
+    const mimeType = "application/x-www-form-urlencoded";
+    const form = (sent: object) =>
+      convert(entry("/a", { method: "POST", sent: { mimeType, ...sent } }))
+        .operations[0]?.body;
+    const params = fields({ "user+tag": "1%2E5", "a%2Eb": "1", "c d": "x+y" });
+    const text = "user%2Btag=1%252E5&a%252Eb=1&c+d=x%2By";
+    const [string, number] = [{ type: "string" }, { type: "number" }];
+    const properties = { "user+tag": string, "a%2Eb": number, "c d": string };
+    const body = { [mimeType]: { schema: { type: "object", properties } } };
+    expect(form({ params })).toEqual(body);
+    expect(form({ text })).toEqual(body);
+    // Both, with the parameters as Chrome writes them.
+    const raw = fields({ "user%2Btag": "1%252E5" });
+    expect(form({ text, params: raw })).toEqual(body);
+  });
+
+  it("has the names of its query decoded once", () => {
+    const { operations } = convert(entry("/a?a%2Bb=1&c%252Ed=1%252E5&e+f=3"));
+    expect(operations[0]?.parameters).toEqual([
+      ...["query a+b: number", "query c%2Ed: string", "query e f: number"],
+    ]);
+  });
+
   it("may have JSON that was sent and not recorded", () => {
     const headers = { "Content-Type": "application/json" };
     const { operations, check } = convert(
