@@ -89,7 +89,12 @@ import {
   publicUrl,
   reachableUrl,
 } from "./connect.js";
-import { checkAccount, serveAccount, sharedAccountWarning } from "./account.js";
+import {
+  checkAccount,
+  missingSignInWarning,
+  serveAccount,
+  sharedAccountWarning,
+} from "./account.js";
 import { parseOrigin } from "../har/index.js";
 import { exists, fetchCommand, refreshCommand } from "./fetch.js";
 import {
@@ -209,8 +214,13 @@ export interface CliDeps {
    * Default: a hidden prompt on a terminal, otherwise all of standard input.
    */
   readonly readSecret?: (prompt: string) => Promise<string | undefined>;
-  /** What `import <format> -` reads. Default: standard input. */
+  /** What `import <format> -` and `auth login --no-browser` read. Default: standard input. */
   readonly stdin?: AsyncIterable<Uint8Array | string>;
+  /** Opens an address for `auth login`, and resolves to whether it could. */
+  readonly openBrowser?: (
+    url: string,
+    env: Readonly<Record<string, string | undefined>>,
+  ) => Promise<boolean>;
 }
 
 const defaultIo: CliIo = {
@@ -257,8 +267,10 @@ Commands:
                    replace its key, or delete one owner's records
   secret           Store an API token in the operating system's keychain,
                    delete it, or list the names stored
-  auth             With per-person sign-in: list who has signed in, remove a
-                   person, or replace the key that signs access tokens
+  auth             Sign in at the API's provider as the one account a server
+                   uses, see that sign-in, or end it. With per-person
+                   sign-in: list who has signed in, remove a person, or
+                   replace the key that signs access tokens
 
 init, presets, operations, validate, fetch, refresh and import take --json: stdout is
 then one JSON document, also on failure (see docs/json-output.md).
@@ -950,16 +962,35 @@ Options:
   -h, --help                      Show help
 `;
 
-const AUTH_HELP = `Usage: instant-mcp auth list --config <path>
+const AUTH_HELP = `Usage: instant-mcp auth login --config <path> [--no-browser]
+       instant-mcp auth status --config <path>
+       instant-mcp auth logout --config <path>
+       instant-mcp auth list --config <path>
        instant-mcp auth remove <subject> --config <path>
        instant-mcp auth rotate-key --config <path> [--now]
 
-Look after what per-person sign-in (server.auth.type: upstream) keeps in the
-encrypted store: each person's upstream tokens, their sign-ins, and the key
-that signs the access tokens Instant MCP issues. No action prints a token or
-a key. Each needs the store's key in the environment (store.keyEnv), and
-works with or without a server running on the same store: a running server
-sees a change at its next request.
+Look after the sign-ins that the encrypted store keeps. No action prints a
+token or a key. Each needs the store's key in the environment
+(store.keyEnv), and works with or without a server running on the same
+store: a running server sees a change at its next request.
+
+For one account that every call acts as (credentials.type:
+oauth2-refresh-token):
+
+  login       Open the provider's sign-in page in the browser, wait up to
+              five minutes, and store the sign-in in place of any there. The
+              answer comes back to a loopback address of this computer. Not
+              with credentials.refreshTokenEnv.
+  status      Print whether there is a sign-in, since when, for which
+              account and scopes, and when the access token expires. Asks
+              nothing of the provider, and reads only.
+  logout      Delete the sign-in, and revoke it at the provider when
+              credentials.provider.revocationEndpoint is set. The token in
+              credentials.refreshTokenEnv is not used again either.
+
+For per-person sign-in (server.auth.type: upstream): each person's upstream
+tokens, their sign-ins, and the key that signs the access tokens Instant MCP
+issues:
 
   list        Print the subject of everyone whose tokens are kept, when they
               signed in, when their tokens were last used, and how many
@@ -974,11 +1005,14 @@ sees a change at its next request.
               withdrawn at once and every access token in use is refused:
               use that when the store or its key may have been copied.
 
-One server instance uses a store. These commands beside it are not a second
-instance.
+With per-person sign-in one server instance uses a store. These commands
+beside it are not a second instance.
 
 Options:
   -c, --config <path>             Configuration file (YAML or JSON)
+      --no-browser                login: print the address to open, and take
+                                  the address the browser ended at, pasted
+                                  here, for a browser on another computer
       --now                       rotate-key: withdraw the old key at once
   -h, --help                      Show help
 `;
@@ -1017,6 +1051,7 @@ Options:
 
 type OptionName =
   | "config"
+  | "no-browser"
   | "owner"
   | "max-document-bytes"
   | "transport"
@@ -1260,7 +1295,7 @@ const COMMANDS: Readonly<Record<string, CommandSpec>> = {
   },
   auth: {
     help: AUTH_HELP,
-    options: ["config", "now"],
+    options: ["config", "now", "no-browser"],
     positional: "action",
     secondPositional: true,
     checksOwnArguments: true,
@@ -1375,6 +1410,7 @@ async function runCommand(
         owner: { type: "string" },
         manage: { type: "boolean" },
         now: { type: "boolean" },
+        "no-browser": { type: "boolean" },
       },
     });
   } catch (err) {
@@ -1760,6 +1796,8 @@ async function runCommand(
     }
     if (values.now !== undefined && positional !== "rotate-key")
       return usage("--now is only used with auth rotate-key");
+    if (values["no-browser"] !== undefined && positional !== "login")
+      return usage("--no-browser is only used with auth login");
     if (values.config === undefined || values.config === "")
       return usage("--config is required");
     return authCommand(
@@ -1768,6 +1806,9 @@ async function runCommand(
         config: values.config,
         ...(subject !== undefined && { subject }),
         ...(values.now !== undefined && { now: values.now }),
+        ...(values["no-browser"] !== undefined && {
+          noBrowser: values["no-browser"],
+        }),
       },
       io,
       deps,
@@ -2824,6 +2865,11 @@ async function validate(
   if (shared !== undefined) {
     out.warn({ code: "shared-account", message: shared });
     io.stderr(`instant-mcp validate: warning: ${shared}\n`);
+  }
+  const missing = await missingSignInWarning(config, credentials.env);
+  if (missing !== undefined) {
+    out.warn({ code: "no-sign-in", message: missing });
+    io.stderr(`instant-mcp validate: warning: ${missing}\n`);
   }
   for (const line of missingHeaderWarnings(config, runtime.catalog)) {
     out.warn({ code: "header-not-configured", message: line });

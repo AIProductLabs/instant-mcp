@@ -27,16 +27,16 @@ Each phase after the first is one pull request. Phases 2 to 5 start after the sp
 - [x] T011 The message for a sign-in that ended, and `docs/how-to/fix-common-errors.md`
 - [x] T012 The refusals in "Where it does not work"
 
-`refreshTokenEnv` is required until `auth login` exists, and `provider` takes
-only the fields a renewal uses. T014 makes the first optional and adds
+In this phase `refreshTokenEnv` was required, and `provider` took only the
+fields a renewal uses. T014 made the first optional and added
 `authorizationEndpoint`, `scopes`, `authorizationParams`, `identity` and
 `redirectUri`.
 
 ## Phase 4: Signing in
 
-- [ ] T013 The loopback listener and starting a browser
-- [ ] T014 `auth login`, with `--no-browser` and a pasted address
-- [ ] T015 `auth status` and `auth logout`
+- [x] T013 The loopback listener and starting a browser
+- [x] T014 `auth login`, with `--no-browser` and a pasted address
+- [x] T015 `auth status` and `auth logout`
 
 ## Phase 5: Guide
 

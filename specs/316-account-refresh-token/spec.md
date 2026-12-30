@@ -92,6 +92,7 @@ Records of the server itself, encrypted like the others. The **sign-in** (kind `
 | A SHA-256 digest of the given token it started from | To tell a new given token from the old one |
 | An id made when a person signs in, and kept over renewals | To tell a new sign-in from one that was only renewed |
 | The account's id, with `identity` | To show it |
+| When the person signed in, or the given token was first used | To show it. A renewal does not change it. |
 
 And the **ended marks** (kind `auth.account-ended`), a record each: for each given token that the provider refused or that
 `auth logout` ended, its digest, which of the two it was, and when. A mark holds no token. It stays beside a sign-in
@@ -207,8 +208,9 @@ since. The first row that fits decides.
 - **Only `invalid_grant`, and GitHub's `bad_refresh_token`, say that a grant ended.** The table above says what follows.
 - **Any other failure ends nothing**: a wrong client secret, a provider that is down, a timeout.
 - **The tool call says what to do.** `not-obtained` is too little here, since a person can repair it. A new
-  reason gives fixed text: `the sign-in at Example has ended. Run "instant-mcp auth login" for this
-  configuration`, or `… put a new refresh token in EXAMPLE_REFRESH_TOKEN`.
+  reason gives fixed text: `there is no sign-in at Example, or it has ended. Run "instant-mcp auth login" for this
+  configuration`, or `the sign-in at Example has ended. Put a new refresh token in the environment variable
+  EXAMPLE_REFRESH_TOKEN and restart the server`.
 - **The server keeps running**, and starts without a sign-in too, with a warning. An MCP client shows a server
   that stops as broken, with no reason. A running server sees a new sign-in at the next call.
 

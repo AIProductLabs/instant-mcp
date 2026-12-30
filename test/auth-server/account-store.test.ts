@@ -403,6 +403,82 @@ it("says so when a record is not one it reads", async () => {
   await expect((await f.open("given-1")).grant()).rejects.toThrow(StoreError);
 });
 
+describe("what auth status reads", () => {
+  it("names the account and the beginning, which a renewal does not change", async () => {
+    const f = file();
+    const store = await f.open();
+    expect(await store.status()).toEqual({ next: "nothing" });
+    await store.putSignIn({ ...tokens(), scopes: ["read"] }, "account-7");
+    const first = {
+      account: "account-7",
+      since: START,
+      scopes: ["read"],
+      expiresAt: START + HOUR,
+    };
+    expect(await store.status()).toEqual({ signIn: first, next: "stored" });
+    f.now += DAY;
+    await store.renewGrant(await had(store), renewed(f.now));
+    expect((await store.status()).signIn).toMatchObject({
+      account: "account-7",
+      since: START,
+      expiresAt: START + DAY + HOUR,
+    });
+  });
+
+  it("begins again with a given token, for an account that is not known", async () => {
+    const f = file();
+    await (await f.open()).putSignIn(tokens(), "account-7");
+    f.now += DAY;
+    const store = await f.open("given-1");
+    expect(await store.status()).toMatchObject({
+      signIn: { account: "account-7" },
+      next: "given",
+    });
+    await store.renewGrant(await had(store), renewed(f.now));
+    const { signIn, next } = await store.status();
+    expect(next).toBe("stored");
+    expect(signIn?.since).toBe(START + DAY);
+    expect(signIn).not.toHaveProperty("account");
+  });
+
+  it("says why a given token is not used", async () => {
+    const f = file();
+    const refused = await f.open("given-1");
+    await refused.endGrant(await had(refused));
+    expect(await refused.status()).toEqual({ next: "refused" });
+    const ended = await f.open("given-2");
+    await ended.logout("given-2");
+    expect(await ended.status()).toEqual({ next: "logout" });
+  });
+
+  it("reads a sign-in that was stored without the time it began", async () => {
+    const f = file();
+    const store = await f.open();
+    const signedIn = tokens();
+    await store.putSignIn(signedIn);
+    const raw = await f.raw();
+    const record = (await raw.list()).find(
+      (r) => r.kind === ACCOUNT_KINDS.signIn,
+    );
+    if (record === undefined) throw new Error("no record");
+    const { since, ...old } = JSON.parse(
+      (await raw.get(record)) ?? "",
+    ) as Record<string, unknown>;
+    expect(since).toBe(START);
+    await raw.put(record, JSON.stringify(old));
+    const again = await f.open();
+    expect(await next(again)).toBe(signedIn.refreshToken);
+    expect((await again.status()).signIn).not.toHaveProperty("since");
+  });
+
+  it("shows that the store can be written, and leaves nothing", async () => {
+    const f = file();
+    const store = await f.open();
+    await store.checkWritable();
+    expect(await (await f.raw()).list()).toEqual([]);
+  });
+});
+
 describe("the lease of a renewal", () => {
   const LEASE = { kind: ACCOUNT_KINDS.lease, owner: "", name: "1" };
 

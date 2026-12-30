@@ -5,16 +5,27 @@ import {
   type UpstreamProblem,
 } from "../auth-server/upstream.js";
 import {
+  ACCOUNT_CREDENTIALS,
   ConfigError,
   LocalFileConfigProvider,
   UPSTREAM_AUTH,
   type RuntimeConfig,
 } from "../config/index.js";
 import { FileSecretStore, readStoreKeys, StoreError } from "../store/index.js";
+import {
+  ACCOUNT_ACTIONS,
+  accountAuthCommand,
+  type AccountAction,
+} from "./account-auth.js";
 import type { CliDeps, CliIo } from "./run.js";
 import { exact, time, unusedMs } from "./store.js";
 
-export const AUTH_ACTIONS = ["list", "remove", "rotate-key"] as const;
+export const AUTH_ACTIONS = [
+  ...ACCOUNT_ACTIONS,
+  "list",
+  "remove",
+  "rotate-key",
+] as const;
 export type AuthAction = (typeof AUTH_ACTIONS)[number];
 
 export function isAuthAction(value: string): value is AuthAction {
@@ -28,6 +39,12 @@ export interface AuthArgs {
   readonly subject?: string;
   /** `rotate-key`: withdraw the old key at once. */
   readonly now?: boolean;
+  /** `login`: do not start a browser. */
+  readonly noBrowser?: boolean;
+}
+
+function isAccountAction(action: AuthAction): action is AccountAction {
+  return (ACCOUNT_ACTIONS as readonly string[]).includes(action);
 }
 
 const MINUTE_MS = 60_000;
@@ -46,9 +63,10 @@ function table(rows: readonly (readonly string[])[]): string[] {
 }
 
 /**
- * `instant-mcp auth <action>`: who has signed in, removing one of them, and
- * replacing the key that signs access tokens, for a configuration with
- * `server.auth.type: upstream`. Each works with or without a server running
+ * `instant-mcp auth <action>`. `login`, `status` and `logout` are for one
+ * account's sign-in (./account-auth.ts). The others are who has signed in,
+ * removing one of them, and replacing the key that signs access tokens, for
+ * a configuration with `server.auth.type: upstream`. Each works with or without a server running
  * on the same store; a running server sees a change at its next request. No
  * action prints a token or a key.
  */
@@ -75,11 +93,36 @@ export async function authCommand(
     if (!(error instanceof ConfigError)) throw error;
     return fail(error.message);
   }
+  const { credentials } = config;
+  if (isAccountAction(args.action)) {
+    if (credentials?.type !== ACCOUNT_CREDENTIALS)
+      return fail(
+        `${config.source} does not use one account's sign-in (credentials.type: ${ACCOUNT_CREDENTIALS})${
+          config.server.auth?.type === UPSTREAM_AUTH
+            ? ". With per-person sign-in each person signs in from their own client; `instant-mcp auth list` shows who has"
+            : ", so there is nobody to sign in"
+        }`,
+      );
+    return accountAuthCommand(
+      {
+        action: args.action,
+        ...(args.noBrowser !== undefined && { noBrowser: args.noBrowser }),
+      },
+      config,
+      credentials,
+      io,
+      deps,
+    );
+  }
   const auth = config.server.auth;
   const settings = config.store;
   if (auth?.type !== UPSTREAM_AUTH || settings === undefined)
     return fail(
-      `${config.source} does not use per-person sign-in (server.auth.type: ${UPSTREAM_AUTH}), so there is nobody to list and no signing key`,
+      `${config.source} does not use per-person sign-in (server.auth.type: ${UPSTREAM_AUTH}), so there is nobody to list and no signing key${
+        credentials?.type === ACCOUNT_CREDENTIALS
+          ? ". For its one account use auth login, status or logout"
+          : ""
+      }`,
     );
 
   let store: FileSecretStore | undefined;

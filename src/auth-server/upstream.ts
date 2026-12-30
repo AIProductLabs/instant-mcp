@@ -997,6 +997,11 @@ const STEP_NAMES: Readonly<Record<UpstreamStep, string>> = {
 export function describeUpstreamProblem(
   problem: UpstreamProblem,
   providerName: string,
+  /** The settings to name, by the section the provider is configured in. */
+  settings = {
+    network: "server.auth.allowPrivateNetwork",
+    provider: "server.auth.provider",
+  },
 ): string {
   const what = `${providerName}'s ${STEP_NAMES[problem.step]}`;
   switch (problem.problem) {
@@ -1004,7 +1009,7 @@ export function describeUpstreamProblem(
       return `the client secret is not available (environment variable ${problem.env} is unset or empty)`;
     case "unreachable":
       return problem.code === "blocked-destination"
-        ? `the address of ${what} is private, loopback, link-local, or reserved; set server.auth.allowPrivateNetwork to allow it`
+        ? `the address of ${what} is private, loopback, link-local, or reserved; set ${settings.network} to allow it`
         : problem.code === "timeout"
           ? `${what} did not answer in time`
           : `${what} could not be reached (${problem.code})`;
@@ -1027,7 +1032,7 @@ export function describeUpstreamProblem(
     case "id-token":
       return `${providerName} gave no ID token that verifies against its keys, issuer and this client`;
     case "no-subject":
-      return `the identity ${providerName} gave has no usable value for the claim named by server.auth.provider.identity.subject`;
+      return `the identity ${providerName} gave has no usable value for the claim named by ${settings.provider}.identity.subject`;
     case "not-configured":
       return `the configuration names no ${STEP_NAMES[problem.step]} for ${providerName}`;
   }

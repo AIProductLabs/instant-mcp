@@ -79,6 +79,8 @@ const CREDENTIALS = {
     name: "Example",
     tokenEndpoint: "https://auth.example.com/token",
     clientId: "client-1",
+    scopes: [],
+    authorizationParams: {},
   },
   refreshTokenEnv: "EXAMPLE_REFRESH_TOKEN",
 };
@@ -160,6 +162,56 @@ describe("configuration: credentials of type oauth2-refresh-token", () => {
     ]);
   });
 
+  it("needs an address to sign in at without refreshTokenEnv", () => {
+    const signingIn = (provider: Record<string, unknown>) => {
+      const doc = document(provider);
+      const credentials: Partial<typeof doc.credentials> = {
+        ...doc.credentials,
+      };
+      delete credentials.refreshTokenEnv;
+      return { ...doc, credentials };
+    };
+    expect(issuesOf(() => parse(signingIn({}), {}))).toEqual([
+      {
+        path: "credentials.provider.authorizationEndpoint",
+        message:
+          "is required without refreshTokenEnv: instant-mcp auth login opens it to sign in",
+      },
+    ]);
+    const more = {
+      authorizationEndpoint: "https://auth.example.com/authorize",
+      scopes: ["read", "offline_access"],
+      authorizationParams: { prompt: "consent" },
+      identity: { endpoint: "https://api.example.com/me", subject: "id" },
+      redirectUri: "http://localhost:8765/callback",
+    };
+    const { credentials } = parse(signingIn(more), {});
+    expect(credentials).toEqual({
+      type: CREDENTIALS.type,
+      provider: { ...CREDENTIALS.provider, ...more },
+    });
+    expect(credentials && credentialEnvNames(credentials)).toEqual([]);
+    const issuer = { issuer: "https://auth.example.com" };
+    expect(
+      parse(signingIn({ ...issuer, tokenEndpoint: undefined }), {}).credentials,
+    ).toMatchObject({ provider: issuer });
+    // Each address is held to https.
+    expect(
+      issuesOf(() =>
+        parse(
+          signingIn({
+            authorizationEndpoint: "http://auth.example.com/authorize",
+            identity: { endpoint: "http://api.example.com/me", subject: "id" },
+          }),
+          {},
+        ),
+      ).map(({ path }) => path),
+    ).toEqual([
+      "credentials.provider.authorizationEndpoint",
+      "credentials.provider.identity.endpoint",
+    ]);
+  });
+
   it("requires a store (FR-001)", () => {
     const issues = issuesOf(() => parse(document({}, { store: undefined })));
     expect(issues.map(({ path }) => path)).toEqual(["store"]);
@@ -184,7 +236,7 @@ describe("configuration: credentials of type oauth2-refresh-token", () => {
   });
 
   const PROVIDER = "credentials.provider";
-  it.each([
+  it.each<[string, Record<string, unknown>, string]>([
     [
       "both an issuer and an endpoint",
       { issuer: "https://auth.example.com" },
@@ -195,6 +247,39 @@ describe("configuration: credentials of type oauth2-refresh-token", () => {
       { tokenEndpoint: undefined },
       "credentials.provider.tokenEndpoint",
     ],
+    [
+      "an issuer and one of the endpoints",
+      {
+        issuer: "https://auth.example.com",
+        tokenEndpoint: undefined,
+        authorizationEndpoint: "https://auth.example.com/authorize",
+      },
+      PROVIDER,
+    ],
+    [
+      "an ID token without the issuer whose keys verify it",
+      { identity: { idToken: true, subject: "sub" } },
+      "credentials.provider.identity.idToken",
+    ],
+    [
+      "a parameter that is set here",
+      { authorizationParams: { state: "x" } },
+      "credentials.provider.authorizationParams.state",
+    ],
+    ...[
+      "https://127.0.0.1:8765/callback",
+      "http://127.0.0.1/callback",
+      "http://localhost:0/callback",
+      "http://localhost:65536/callback",
+      "http://192.168.1.2:8765/callback",
+      "http://localhost.example.com:8765/callback",
+      "http://localhost:8765@example.com/callback",
+      "http://localhost:8765/callback?x=1",
+    ].map((redirectUri): [string, Record<string, unknown>, string] => [
+      `the redirect URI ${redirectUri}`,
+      { redirectUri },
+      "credentials.provider.redirectUri",
+    ]),
     [
       "a way to send a secret that there is not",
       { clientAuthentication: "basic" },

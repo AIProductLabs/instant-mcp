@@ -33,22 +33,27 @@ export interface Account {
 /** The credential of the account a configuration names. Makes no request. */
 export function openAccount(options: AccountOptions): Account {
   const { ref, env } = options;
-  const provider = { ...ref.provider, scopes: [], authorizationParams: {} };
+  const { provider, refreshTokenEnv } = ref;
   const upstream = new UpstreamClient(
     { provider, allowPrivateNetwork: options.allowPrivateNetwork },
     env,
   );
   // Own keys only, as the configuration's own check reads it.
   const givenToken = () =>
-    Object.hasOwn(env, ref.refreshTokenEnv)
-      ? env[ref.refreshTokenEnv]
+    refreshTokenEnv !== undefined && Object.hasOwn(env, refreshTokenEnv)
+      ? env[refreshTokenEnv]
       : undefined;
   const ended = (): CredentialUnavailable => {
-    const env = ref.refreshTokenEnv;
+    if (refreshTokenEnv === undefined)
+      return { unavailable: "sign-in-ended", provider: provider.name };
     const given = givenToken();
     return given === undefined || given === ""
-      ? { unavailable: "env-unset", env }
-      : { unavailable: "sign-in-ended", provider: ref.provider.name, env };
+      ? { unavailable: "env-unset", env: refreshTokenEnv }
+      : {
+          unavailable: "sign-in-ended",
+          provider: provider.name,
+          env: refreshTokenEnv,
+        };
   };
   const store = new AccountStore(options.store, { provider, givenToken });
   return {

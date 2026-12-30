@@ -46,6 +46,8 @@ export function unavailableMessage(reason: CredentialUnavailable): string {
     case "not-obtained":
       return "the upstream credential could not be obtained";
     case "sign-in-ended":
+      if (reason.env === undefined)
+        return `there is no sign-in at ${reason.provider}, or it has ended. Run "instant-mcp auth login" for this configuration`;
       return `the sign-in at ${reason.provider} has ended. Put a new refresh token in the environment variable ${reason.env} and restart the server`;
     case "token-endpoint": {
       const { problem } = reason;

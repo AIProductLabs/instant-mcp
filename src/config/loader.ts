@@ -406,13 +406,16 @@ function accountIssues(
   const { credentials } = parsed;
   if (credentials?.type !== ACCOUNT_CREDENTIALS) return [];
   const issues: ConfigIssue[] = [];
-  if (!parsed.http.allowPrivateNetwork)
-    for (const key of [
-      "issuer",
-      "tokenEndpoint",
-      "revocationEndpoint",
-    ] as const) {
-      const url = credentials.provider[key];
+  if (!parsed.http.allowPrivateNetwork) {
+    const { provider } = credentials;
+    const urls = {
+      issuer: provider.issuer,
+      authorizationEndpoint: provider.authorizationEndpoint,
+      tokenEndpoint: provider.tokenEndpoint,
+      revocationEndpoint: provider.revocationEndpoint,
+      "identity.endpoint": provider.identity?.endpoint,
+    };
+    for (const [key, url] of Object.entries(urls)) {
       if (url !== undefined && new URL(url).protocol !== "https:")
         issues.push({
           path: `credentials.provider.${key}`,
@@ -420,6 +423,7 @@ function accountIssues(
             "must use https; plain http is accepted only with http.allowPrivateNetwork: true",
         });
     }
+  }
   if (parsed.store === undefined)
     issues.push({
       path: "store",

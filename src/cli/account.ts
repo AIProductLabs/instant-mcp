@@ -106,6 +106,56 @@ export function sharedAccountWarning(
   );
 }
 
+/**
+ * What `validate` says when a call would find no usable sign-in. A warning:
+ * a configuration is also validated where nobody signs in, such as in CI.
+ * Undefined also when it cannot be told, without the store's key.
+ */
+export async function missingSignInWarning(
+  config: RuntimeConfig,
+  env: Env,
+): Promise<string | undefined> {
+  const { credentials: ref, store: settings } = config;
+  if (ref?.type !== ACCOUNT_CREDENTIALS || settings === undefined)
+    return undefined;
+  let store: FileSecretStore | undefined;
+  try {
+    let keys;
+    try {
+      keys = readStoreKeys(settings.keyEnv, env);
+    } catch (error) {
+      if (!(error instanceof StoreError)) throw error;
+    }
+    store = await FileSecretStore.open({
+      path: settings.path,
+      ...(keys !== undefined && { keys }),
+      unusedMs: unusedMs(settings),
+      shared: true,
+      readOnly: true,
+    });
+    if (
+      store.existed &&
+      (keys === undefined ||
+        store.unreadable().some(({ code }) => code === "unknown-key"))
+    )
+      return undefined;
+    const { openAccount } = await import("../auth-server/account.js");
+    const missing = await openAccount({
+      ref,
+      allowPrivateNetwork: config.http.allowPrivateNetwork,
+      store,
+      env,
+      notify: () => undefined,
+    }).missing();
+    return missing === undefined ? undefined : unavailableMessage(missing);
+  } catch (error) {
+    if (!(error instanceof StoreError)) throw error;
+    return undefined;
+  } finally {
+    await store?.close();
+  }
+}
+
 /** `serve` on the store it opened: the account's credential for the runtime. */
 export async function serveAccount(
   ref: AccountCredentialsRef,
@@ -157,7 +207,11 @@ export async function checkAccount(
     );
     if (result === "renewed") return undefined;
     return result === "not-stored"
-      ? `${ref.provider.name} gave new tokens, and they could not be stored, so the sign-in may be lost. Make the store writable, and put a new refresh token in ${ref.refreshTokenEnv} if the next check fails`
+      ? `${ref.provider.name} gave new tokens, and they could not be stored, so the sign-in may be lost. Make the store writable. If the next check fails, ${
+          ref.refreshTokenEnv === undefined
+            ? 'run "instant-mcp auth login"'
+            : `put a new refresh token in ${ref.refreshTokenEnv}`
+        }`
       : unavailableMessage(result);
   } catch (error) {
     if (!(error instanceof StoreError)) throw error;

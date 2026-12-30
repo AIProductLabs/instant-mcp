@@ -50,6 +50,8 @@ export interface UpstreamProviderOptions {
    * at the revocation endpoint.
    */
   readonly clientAuthentication?: "basic" | "body" | "none";
+  /** false: no refresh token is given, as without `offline_access`. */
+  readonly refreshToken?: boolean;
   /** The scopes granted, whatever is asked for. Default: those asked for. */
   readonly grantScopes?: readonly string[];
 }
@@ -236,7 +238,8 @@ export async function startUpstreamProvider(
       scope: issued.scopes.join(options.scopeSeparator ?? " "),
     };
     // A provider that does not rotate sends the refresh token once.
-    if (more.refreshToken === undefined) body["refresh_token"] = refreshToken;
+    if (more.refreshToken === undefined && options.refreshToken !== false)
+      body["refresh_token"] = refreshToken;
     if (options.expiresIn !== null)
       body["expires_in"] = options.expiresIn ?? 3600;
     if (oidc && more.nonce !== undefined)

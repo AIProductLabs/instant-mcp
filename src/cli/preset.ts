@@ -172,7 +172,7 @@ function describeCredentials(ref: CredentialsRef | undefined): string {
   if (ref.type === OAUTH_CLIENT_CREDENTIALS)
     return `Credentials: a token from ${ref.tokenUrl}, with the client id and secret in the environment variables ${ref.clientIdEnv} and ${ref.clientSecretEnv}`;
   if (ref.type === ACCOUNT_CREDENTIALS)
-    return `Credentials: one account's sign-in at ${ref.provider.name}, renewed with the refresh token in the environment variable ${ref.refreshTokenEnv}`;
+    return `Credentials: one account's sign-in at ${ref.provider.name}, ${ref.refreshTokenEnv === undefined ? "made with instant-mcp auth login" : `renewed with the refresh token in the environment variable ${ref.refreshTokenEnv}`}`;
   if (ref.type === PERSON_CREDENTIALS)
     return "Credentials: the token of each person who signs in (server.auth.type: upstream)";
   if (ref.type === BASIC_CREDENTIALS)

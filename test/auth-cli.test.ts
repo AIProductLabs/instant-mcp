@@ -683,9 +683,16 @@ describe("instant-mcp auth, what it refuses", () => {
       const result = await cli(["auth", ...args], d.env);
       expect(result.code).toBe(2);
       expect(result.err).toContain(`instant-mcp auth: ${message}`);
-      expect(result.err).toContain("Usage: instant-mcp auth list");
+      expect(result.err).toContain("Usage: instant-mcp auth login");
     };
-    await usage([], "<action> is required: one of list, remove, rotate-key");
+    await usage(
+      [],
+      "<action> is required: one of login, status, logout, list, remove, rotate-key",
+    );
+    await usage(
+      ["status", "--no-browser", "--config", d.config],
+      "--no-browser is only used with auth login",
+    );
     await usage(["revoke"], "unknown action 'revoke'");
     await usage(["list"], "--config is required");
     await usage(["remove", "--config", d.config], "<subject> is required");
