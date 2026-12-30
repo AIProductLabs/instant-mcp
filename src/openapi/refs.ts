@@ -7,6 +7,7 @@ import {
   ReferenceGraph,
   type DefinitionNames,
 } from "./definitions.js";
+import { simplifySchema } from "./simplify.js";
 import type { JsonSchema } from "./types.js";
 import {
   hasUnsafeNameChars,
@@ -22,6 +23,9 @@ export class UnsupportedConstructError extends Error {
   override readonly name = "UnsupportedConstructError";
 }
 
+/** Written out, the schema has more nodes than one may have. */
+class SchemaTooLargeError extends UnsupportedConstructError {}
+
 export type Json =
   null | boolean | number | string | Json[] | { [key: string]: Json };
 export type JsonObject = { [key: string]: Json };
@@ -31,7 +35,7 @@ export function isObject(value: unknown): value is JsonObject {
 }
 
 /** Assign without invoking the `__proto__` setter on untrusted keys. */
-function define(
+export function define(
   target: Record<string, unknown>,
   key: string,
   value: unknown,
@@ -300,6 +304,12 @@ export class SchemaBudgetError extends Error {
 /** Nodes emitted so far across every schema inlined from one document. */
 export interface SchemaBudget {
   used: number;
+  /**
+   * Nodes of the schemas that were written a second time, to make them
+   * smaller. When as many as `maxTotalSchemaNodes` are used, the next schema
+   * that is too large is refused; the document still loads.
+   */
+  rewritten?: number;
 }
 
 export interface SchemaInlineOptions {
@@ -314,6 +324,27 @@ export interface SchemaInlineOptions {
   readonly budget: SchemaBudget;
   /** Shared by the schemas of one operation. */
   readonly names: DefinitionNames;
+  /** False: a schema that is too large is refused, not made smaller. */
+  readonly rewrite?: boolean;
+  /** Called with the parts of a schema that had to be simplified. */
+  readonly onSimplified?: (parts: readonly string[]) => void;
+}
+
+/** How much larger than the limit a schema may be before it is simplified. */
+const MAX_SIMPLIFIED_FACTOR = 10;
+
+/** What a type may take, in characters, to be repeated and not referred to. */
+const MAX_REPEATED_LENGTH = 60;
+
+/** True for a type such as `{ type: string }`: a reference is not shorter. */
+function isShort(schema: JsonObject): boolean {
+  let length = 0;
+  for (const [key, value] of Object.entries(schema)) {
+    if (typeof value === "object" && value !== null) return false;
+    length += key.length + (typeof value === "string" ? value.length : 5);
+    if (key === "$ref" || length > MAX_REPEATED_LENGTH) return false;
+  }
+  return true;
 }
 
 /** One graph for each document, read once for all of its operations. */
@@ -351,12 +382,51 @@ const TEXT_ANNOTATIONS: ReadonlyMap<string, (value: unknown) => unknown> =
  * the result's `$defs` and referred to. It is still inlined where it applies
  * to a value at most `exposed` levels inside the whole one, so that what reads
  * the result finds the types there without following a reference.
+ *
+ * A schema that is too large this way is written again with every type once
+ * in `$defs`. If it still is, its deepest optional parts accept any value
+ * (specs/344-large-schemas).
  */
 export function inlineSchema(
   schema: Json,
   options: SchemaInlineOptions,
   exposed = 0,
 ): JsonSchema {
+  const { limits, budget } = options;
+  try {
+    return writeSchema(schema, options, exposed, limits.maxSchemaNodes).schema;
+  } catch (error) {
+    if (!(error instanceof SchemaTooLargeError) || options.rewrite === false)
+      throw error;
+    const left = limits.maxTotalSchemaNodes - (budget.rewritten ?? 0);
+    const most = Math.min(left, limits.maxSchemaNodes * MAX_SIMPLIFIED_FACTOR);
+    let written: ReturnType<typeof writeSchema>;
+    try {
+      written = writeSchema(schema, options, exposed, most, true);
+    } catch (again) {
+      // The limit to name is the one for a schema, not the one for this try.
+      throw again instanceof SchemaTooLargeError ? error : again;
+    }
+    if (written.nodes <= limits.maxSchemaNodes) return written.schema;
+    const simplified = simplifySchema(
+      written.schema,
+      limits.maxSchemaNodes,
+      exposed + 1,
+    );
+    if (simplified === undefined) throw error;
+    options.onSimplified?.(simplified.parts);
+    return simplified.schema;
+  }
+}
+
+/** `once`: write every type once, not only those that contain themselves. */
+function writeSchema(
+  schema: Json,
+  options: SchemaInlineOptions,
+  exposed: number,
+  maxNodes: number,
+  once = false,
+): { readonly schema: JsonSchema; readonly nodes: number } {
   const { root, openapi30, limits, budget, names } = options;
   const graph = graphOf(options);
   let nodes = 0;
@@ -366,12 +436,14 @@ export function inlineSchema(
 
   // Every emitted node, schema or copied data, is charged to both budgets.
   const charge = (depth: number): void => {
-    if (++nodes > limits.maxSchemaNodes) {
-      throw new UnsupportedConstructError(
+    if (++nodes > maxNodes) {
+      throw new SchemaTooLargeError(
         `schema expands to more than ${limits.maxSchemaNodes} nodes`,
       );
     }
-    if (++budget.used > limits.maxTotalSchemaNodes) {
+    // What is written again was charged when it turned out too large.
+    if (once) budget.rewritten = (budget.rewritten ?? 0) + 1;
+    else if (++budget.used > limits.maxTotalSchemaNodes) {
       throw new SchemaBudgetError(
         `schemas expand to more than ${limits.maxTotalSchemaNodes} nodes in total`,
       );
@@ -381,6 +453,33 @@ export function inlineSchema(
         `schema nesting exceeds ${limits.maxDepth} levels`,
       );
     }
+  };
+
+  const ends = new Map<string, { ref: string; resolved: Json }>();
+  /**
+   * What a reference leads to. When every type is written once, one that only
+   * refers to another one is passed over, however many there are in a row.
+   */
+  const targetOf = (ref: string): { ref: string; resolved: Json } => {
+    const passed: string[] = [];
+    let end = ends.get(ref);
+    for (let at = ref; end === undefined;) {
+      const resolved = resolvePointer(root, at);
+      passed.push(at);
+      const next = isObject(resolved) ? resolved["$ref"] : undefined;
+      if (
+        once &&
+        isObject(resolved) &&
+        typeof next === "string" &&
+        (openapi30 || Object.keys(resolved).length === 1) &&
+        !graph.isEndless(resolved)
+      ) {
+        end = ends.get(next);
+        at = next;
+      } else end = { ref: at, resolved };
+    }
+    for (const at of passed) ends.set(at, end);
+    return end;
   };
 
   /** Deep copy of plain JSON data (enum, default, example, ...). */
@@ -419,8 +518,7 @@ export function inlineSchema(
     }
 
     if (typeof value["$ref"] === "string") {
-      const ref = value["$ref"];
-      const resolved = resolvePointer(root, ref);
+      const { ref, resolved } = targetOf(value["$ref"]);
       let target: JsonSchema;
       if (isObject(resolved) && graph.isEndless(resolved)) {
         throw new UnsupportedConstructError(
@@ -429,7 +527,7 @@ export function inlineSchema(
       } else if (
         level > exposed &&
         isObject(resolved) &&
-        graph.isRecursive(resolved)
+        (graph.isRecursive(resolved) || (once && !isShort(resolved)))
       ) {
         const name = names.nameOf(resolved, ref);
         if (!definitions.has(name)) {
@@ -453,6 +551,8 @@ export function inlineSchema(
 
     const out: Record<string, unknown> = {};
     for (const [key, item] of Object.entries(value)) {
+      // Nothing refers to these: every reference is resolved.
+      if (once && DEFINITION_KEYWORDS.has(key)) continue;
       const inner = DEFINITION_KEYWORDS.has(key)
         ? Infinity
         : SAME_PLACE_KEYWORDS.has(key)
@@ -539,8 +639,15 @@ export function inlineSchema(
   const out = visit(schema, 0, 0);
   for (let next = pending.pop(); next !== undefined; next = pending.pop())
     definitions.set(next.name, visit(next.target, 0, Infinity));
-  if (definitions.size === 0 || typeof out === "boolean") return out;
+  if (definitions.size === 0 || typeof out === "boolean")
+    return { schema: out, nodes };
   // Every reference is resolved, so a `$defs` of the description's own is not
   // referred to, and its place is free.
-  return { ...out, $defs: Object.fromEntries(definitions) } as JsonSchema;
+  return {
+    schema: {
+      ...out,
+      $defs: Object.fromEntries(definitions),
+    } as JsonSchema,
+    nodes,
+  };
 }

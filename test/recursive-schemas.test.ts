@@ -403,9 +403,9 @@ describe("limits", () => {
     const body = ref("T0");
     const { input } = only(load(schemas, { body }));
     expect(Object.keys(input["$defs"] as object)).toHaveLength(30);
-    const small = load(schemas, { body, limits: { maxSchemaNodes: 500 } });
+    const small = load(schemas, { body, limits: { maxSchemaNodes: 20 } });
     expect(small.operations).toEqual([]);
-    expect(small.warnings[0]?.message).toMatch(/more than 500 nodes/);
+    expect(small.warnings[0]?.message).toMatch(/more than 20 nodes/);
   });
 
   it("reads a ring of 20,000 schemas without recursing", () => {
@@ -417,8 +417,9 @@ describe("limits", () => {
       ]),
     );
     const { operations, warnings } = load(schemas, { body: ref("T0") });
-    expect(operations).toEqual([]);
-    expect(warnings[0]?.message).toMatch(/more than 10000 nodes/);
+    // Too large, so what is far down the ring accepts any value.
+    expect(operations).toHaveLength(1);
+    expect(warnings.map((w) => w.code)).toEqual(["schema-simplified"]);
   });
 
   it("refuses arguments nested too deeply", () => {

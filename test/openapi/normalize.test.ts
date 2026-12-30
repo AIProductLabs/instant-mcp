@@ -683,8 +683,11 @@ describe("normalizeOpenApiDocument: $ref handling", () => {
         { components: { schemas } },
       ),
     );
-    expect(api.operations).toEqual([]);
-    expect(api.warnings[0]?.message).toMatch(/more than 10000 nodes/);
+    // Too large written out, so each schema is written once.
+    expect(api.warnings).toEqual([]);
+    expect(
+      JSON.stringify(api.operations[0]?.requestBody?.schema).length,
+    ).toBeLessThan(5_000);
   });
 
   it("bounds schema depth", () => {

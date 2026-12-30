@@ -343,6 +343,9 @@ These follow `Cannot build the tool catalog:`.
 
 - `warning: POST /upload skipped: ...`, and other `warning:` lines, do not stop
   anything. They name parts of the description that were left out.
+- `warning: POST /pages: the input schema is too large, so these parts accept any value and only the
+  API checks them: ...` means the tool works, with less said about the parts it names. See
+  [Very large schemas](../configuration.md#very-large-schemas).
 - `Not exposed (1): deletePet: write operation; set allowWrite: true to expose it` in the output
   of `validate` means the allowlist names a write that has not been opted in. See
   [Allow a write operation safely](allow-a-write.md).

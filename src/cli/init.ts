@@ -1270,6 +1270,9 @@ export async function initCommand(
     return fail(failure.code, failure.message);
   }
 
+  for (const { code, message } of description.warnings)
+    if (code === "schema-simplified")
+      io.stderr(`instant-mcp init: warning: ${message}\n`);
   const count = description.warnings.length;
   if (count > 0) {
     io.stderr(
