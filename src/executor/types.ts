@@ -289,6 +289,18 @@ export type DigestProblem =
   /** It did not ask for a sign-in, and the request has a body still to send. */
   | { readonly kind: "not-asked"; readonly status: number };
 
+/** The error codes of a token endpoint (RFC 6749, 5.2). */
+export const TOKEN_ERROR_CODES = [
+  "invalid_request",
+  "invalid_client",
+  "invalid_grant",
+  "unauthorized_client",
+  "unsupported_grant_type",
+  "invalid_scope",
+] as const;
+
+export type TokenErrorCode = (typeof TOKEN_ERROR_CODES)[number];
+
 /**
  * How a login failed (`credentials.type: login`), without anything the API
  * sent but its status code. `env` and `keychain` name where the values it was
@@ -323,10 +335,17 @@ export type LoginProblem =
 
 /**
  * How a token request failed, without anything the endpoint sent but its
- * status code.
+ * status code and an error code from {@link TOKEN_ERROR_CODES}.
  */
 export type TokenEndpointProblem =
-  | { readonly kind: "status"; readonly status: number }
+  | {
+      readonly kind: "status";
+      readonly status: number;
+      /** Set when the answer names one of the listed codes. */
+      readonly error?: TokenErrorCode;
+      /** Set when the request carried a token signed here. */
+      readonly signed?: true;
+    }
   | { readonly kind: "unreachable"; readonly code: HttpClientErrorCode }
   | { readonly kind: "invalid-response" }
   /** The answer took longer to arrive than the token it carried lives. */

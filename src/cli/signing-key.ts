@@ -5,7 +5,7 @@
  */
 import {
   ConfigError,
-  SIGNED_JWT,
+  signedTokenOf,
   type RuntimeConfig,
   type SignedTokenRef,
 } from "../config/index.js";
@@ -36,8 +36,8 @@ export async function checkSigningKey(
   env: Env,
   keychain: Keychain | undefined,
 ): Promise<CheckedKey | undefined> {
-  if (config.credentials?.type !== SIGNED_JWT) return undefined;
-  const ref = config.credentials.jwt;
+  const ref = signedTokenOf(config.credentials);
+  if (ref === undefined) return undefined;
   const { file } = ref.key;
   let exposed: string | undefined;
   if (file !== undefined) {

@@ -7,6 +7,7 @@ import {
   DEFAULT_TIMEOUT_MS,
   LOGIN_CREDENTIALS,
   OAUTH_CLIENT_CREDENTIALS,
+  OAUTH_JWT_BEARER,
   PERSON_CREDENTIALS,
   QUERY_CREDENTIALS,
   SIGNED_JWT,
@@ -293,8 +294,11 @@ export function credentialProviderFor(
       httpClient: options.httpClient,
     }),
   };
-  if (ref.type === OAUTH_CLIENT_CREDENTIALS)
-    return new OAuthClientCredentialsProvider(ref, env, requests);
+  if (ref.type === OAUTH_CLIENT_CREDENTIALS || ref.type === OAUTH_JWT_BEARER)
+    return new OAuthClientCredentialsProvider(ref, env, {
+      ...requests,
+      ...(keychain !== undefined && { keychain }),
+    });
   if (ref.type === SIGNED_JWT)
     return new SignedJwtProvider(ref.jwt, env, keychain);
   const partProviderFor = (source: CredentialSource) =>

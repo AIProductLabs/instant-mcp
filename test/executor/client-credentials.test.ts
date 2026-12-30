@@ -66,7 +66,7 @@ async function tokenEndpoint(
 
 function ref(
   tokenUrl: string,
-  more: Partial<OAuthClientCredentialsRef> = {},
+  more: Partial<Pick<OAuthClientCredentialsRef, "scopes" | "audience">> = {},
 ): OAuthClientCredentialsRef {
   return {
     type: "oauth2-client-credentials",
@@ -168,11 +168,10 @@ describe("oauth2-client-credentials: obtaining the token", () => {
     expect(request?.headers.authorization).toBe(
       `Basic ${Buffer.from("id+with+space:s%2B%2F%3D").toString("base64")}`,
     );
-    expect(Object.fromEntries(new URLSearchParams(request?.body))).toEqual({
-      grant_type: "client_credentials",
-      scope: "read:items read:orders",
-      audience: "https://api.example.com",
-    });
+    // As it was before a signed token could stand in for the secret.
+    expect(request?.body).toBe(
+      "grant_type=client_credentials&scope=read%3Aitems+read%3Aorders&audience=https%3A%2F%2Fapi.example.com",
+    );
     expect(api.requests[0]?.headers.authorization).toBe(
       "Bearer access-token-1",
     );
@@ -653,7 +652,7 @@ describe("oauth2-client-credentials: secrets stay out of results and logs", () =
     expect(provider.secrets()).toEqual([NEW_SECRET, "access-token-2"]);
   });
 
-  it("says nothing the token endpoint said when it refuses the client", async () => {
+  it("says only the status and a known error code when the endpoint refuses the client", async () => {
     const tokens = await tokenEndpoint(() => ({
       status: 401,
       body: {
@@ -667,7 +666,7 @@ describe("oauth2-client-credentials: secrets stay out of results and logs", () =
     const result = await executor.execute(read, {});
     expect(result.ok).toBe(false);
     expect(textOf(result)).toBe(
-      "Error (credential-unavailable): the upstream credential could not be obtained: the token endpoint answered 401",
+      "Error (credential-unavailable): the upstream credential could not be obtained: the token endpoint answered 401 (invalid_client)",
     );
     expect(api.requests).toHaveLength(0);
     expect(logs).toEqual([
@@ -678,7 +677,23 @@ describe("oauth2-client-credentials: secrets stay out of results and logs", () =
     ]);
     const shown = textOf(result) + JSON.stringify(logs);
     expect(shown).not.toContain(CLIENT_SECRET);
-    expect(shown).not.toContain("invalid_client");
+    expect(shown).not.toContain("bad secret");
+  });
+
+  it.each([
+    ["a code that is not in RFC 6749", { error: "MARKER_code" }],
+    ["a code that is not a text", { error: ["invalid_client"] }],
+    [
+      "an inherited code",
+      JSON.parse('{"__proto__":{"error":"invalid_grant"}}'),
+    ],
+    ["no JSON", "MARKER invalid_client"],
+  ] as const)("shows the status alone for %s", async (_name, body) => {
+    const tokens = await tokenEndpoint(() => ({ status: 400, body }));
+    expect(await providerFor(ref(tokens.url)).resolve()).toEqual({
+      unavailable: "token-endpoint",
+      problem: { kind: "status", status: 400 },
+    });
   });
 
   it.each([

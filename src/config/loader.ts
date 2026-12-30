@@ -14,8 +14,9 @@ import {
   credentialTargets,
   LOGIN_CREDENTIALS,
   OAUTH_CLIENT_CREDENTIALS,
+  OAUTH_JWT_BEARER,
   PERSON_CREDENTIALS,
-  SIGNED_JWT,
+  signedTokenOf,
   COOKIE_CREDENTIALS,
   QUERY_CREDENTIALS,
   SOAP_HEADER_CREDENTIALS,
@@ -180,7 +181,8 @@ export function parseConfig(
   const parsed = result.data;
   const credentials = parsed.credentials;
   if (
-    credentials?.type === OAUTH_CLIENT_CREDENTIALS &&
+    (credentials?.type === OAUTH_CLIENT_CREDENTIALS ||
+      credentials?.type === OAUTH_JWT_BEARER) &&
     !parsed.http.allowPrivateNetwork &&
     new URL(credentials.tokenUrl).protocol !== "https:"
   ) {
@@ -373,12 +375,10 @@ export function parseConfig(
 
 /** The credentials with the path of a key file made absolute. */
 function withKeyPath(ref: CredentialsRef, base: string): CredentialsRef {
-  if (ref.type !== SIGNED_JWT || ref.jwt.key.file === undefined) return ref;
-  const { key } = ref.jwt;
-  return {
-    ...ref,
-    jwt: { ...ref.jwt, key: { ...key, file: resolve(base, key.file) } },
-  };
+  const jwt = signedTokenOf(ref);
+  if (jwt?.key.file === undefined) return ref;
+  const key = { ...jwt.key, file: resolve(base, jwt.key.file) };
+  return { ...ref, jwt: { ...jwt, key } } as CredentialsRef;
 }
 
 /** Mappings whose keys Zod's record parser would drop without a message. */
