@@ -41,7 +41,8 @@ credentials:
 - **What can be known at startup is checked then**: that the path names one value, that a fixed value is of its
   type, and that nothing the header requires is missing. A secret is held against its type at each call, since it
   is read then; the message names the path and never the value.
-- **An element that may repeat is written once.**
+- **An element that may repeat is written once.** One that must be there more than once cannot be sent, and a
+  path to it, or through it, stops startup.
 - **Text is sent as given**, and a number or `true` in the form the type has (`"0042"` for an `xs:int` is `42`).
 - **No `mustUnderstand`.** The WSDL does not say it, and a service that needs its header reads it anyway.
 - **`Security` of WS-Security is not one of these**: `wss-username` writes it. Fixed headers may stand beside it.

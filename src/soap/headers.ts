@@ -112,6 +112,11 @@ function locate(root: ElementPart, path: string, usability: Usability): Place {
         part = inner;
         type = part.type();
         usable();
+        // The writer of a body leaves this to the input schema.
+        if (part.min > 1)
+          throw new SoapHeaderError(
+            `${quote(path)} cannot be sent: the WSDL requires ${quote(name)} at least ${part.min} times, and a header has it once`,
+          );
         steps.push({ field: name, list: part.max > 1 });
         continue;
       }

@@ -32,6 +32,17 @@ const SCHEMAS = schema(`
 <xs:element name="Token" type="xs:string" nillable="true"/>
 <xs:element name="Account" type="xs:int"/>
 <xs:element name="Anything"><xs:complexType><xs:sequence><xs:any/></xs:sequence></xs:complexType></xs:element>
+<xs:element name="Pairs"><xs:complexType><xs:sequence>
+  <xs:element name="Key" type="xs:string" minOccurs="2" maxOccurs="2"/>
+</xs:sequence></xs:complexType></xs:element>
+<xs:element name="Groups"><xs:complexType><xs:sequence>
+  <xs:element name="Group" minOccurs="0" maxOccurs="unbounded"><xs:complexType><xs:sequence>
+    <xs:element name="One" type="xs:string"/>
+  </xs:sequence></xs:complexType></xs:element>
+  <xs:element name="Twice" minOccurs="2" maxOccurs="unbounded"><xs:complexType><xs:sequence>
+    <xs:element name="One" type="xs:string"/>
+  </xs:sequence></xs:complexType></xs:element>
+</xs:sequence></xs:complexType></xs:element>
 <xs:element name="Requester"><xs:complexType><xs:sequence>
   <xs:element name="Site" type="xs:string" fixed="US"/>
   <xs:element name="Credentials"><xs:complexType><xs:sequence>
@@ -41,7 +52,7 @@ const SCHEMAS = schema(`
   </xs:sequence><xs:attribute name="level" type="xs:int"/></xs:complexType></xs:element>
 </xs:sequence></xs:complexType></xs:element>`);
 
-const PARTS = ["Token", "Account", "Requester", "Anything"];
+const PARTS = ["Token", "Account", "Requester", "Anything", "Pairs", "Groups"];
 const operation = (name: string, headers: readonly string[]) =>
   `<wsdl:operation name="${name}"><soap:operation soapAction=""/><wsdl:input>${headers
     .map((h) => `<soap:header message="t:H" part="${h}" use="literal"/>`)
@@ -384,6 +395,21 @@ describe("a header that cannot be sent as configured", () => {
       '"Anything/x" cannot be sent',
     ],
     [
+      "has a value the WSDL requires more than once",
+      { headers: { "Pairs/Key": "x" } },
+      '"Pairs/Key" cannot be sent: the WSDL requires "Key" at least 2 times',
+    ],
+    [
+      "is inside a part the WSDL requires more than once",
+      { headers: { "Groups/Twice/One": "x" } },
+      '"Groups/Twice/One" cannot be sent: the WSDL requires "Twice" at least 2 times',
+    ],
+    [
+      "leaves out a part the WSDL requires more than once",
+      { headers: { "Groups/Group/One": "x" } },
+      'the SOAP header "Groups" cannot be written: it must have Twice',
+    ],
+    [
       "is that of WS-Security",
       { headers: { Security: "x" } },
       "use credentials.type: wss-username",
@@ -464,7 +490,7 @@ describe("the commands", () => {
     });
     expect(status, text).toBe(0);
     expect(text).toContain(
-      'asks for the SOAP headers "Requester", "Anything", "Security", which will not be sent',
+      'asks for the SOAP headers "Requester", "Anything", "Pairs", "Groups", "Security", which will not be sent',
     );
     expect(text).not.toContain("to<k>");
   });
