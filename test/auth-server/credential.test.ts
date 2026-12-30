@@ -1069,6 +1069,88 @@ describe("a renewal that was on its way while the store changed", () => {
     expect(await f.people.grant("1024025")).toEqual(bob);
   });
 
+  it("keeps trying to store an answer while others keep failing to be stored", async () => {
+    const attempts = new Map<string, number>();
+    const credentials = new PersonCredentialProvider({
+      store: {
+        ...LEASED,
+        grant: (subject) =>
+          Promise.resolve({
+            subject,
+            accessToken: `access-${subject}`,
+            refreshToken: `refresh-${subject}`,
+            expiresAt: START,
+            scopes: [],
+            claims: {},
+          }),
+        renewGrant: ({ subject }) => {
+          attempts.set(subject, (attempts.get(subject) ?? 0) + 1);
+          return Promise.reject(new StoreError("io", "no"));
+        },
+        endGrant: () => Promise.resolve("ended"),
+      },
+      upstream: {
+        canRevoke: false,
+        secrets: () => [],
+        refresh: (token) =>
+          Promise.resolve({ accessToken: `new-${token}`, obtainedAt: START }),
+        revoke: () => Promise.resolve(true),
+      },
+      now: () => START,
+      retryMs: 100,
+    });
+    // Every answer comes well before the next attempt is due.
+    for (let person = 1; person <= 15; person += 1) {
+      await credentials.resolve({ subject: String(person), signal });
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    }
+    expect(attempts.get("1")).toBeGreaterThan(1);
+    await credentials.close();
+  });
+
+  it("stores an answer while a revocation for someone else takes long", async () => {
+    const f = await fixture();
+    await f.signIn(ALICE);
+    await f.signIn(BOB);
+    f.now = START + HOUR;
+    const broken = new Set(["583231", "1024025"]);
+    let asked = false;
+    let revoked = () => {};
+    const store = failing(f.people, () => false);
+    const credentials = new PersonCredentialProvider({
+      store: {
+        ...store,
+        renewGrant: (previous, next, lease) =>
+          broken.has(previous.subject)
+            ? Promise.reject(new StoreError("io", "no"))
+            : store.renewGrant(previous, next, lease),
+      },
+      upstream: {
+        canRevoke: true,
+        secrets: () => [],
+        refresh: (token) => f.client.refresh(token),
+        revoke: () => {
+          asked = true;
+          return new Promise((resolve) => (revoked = () => resolve(true)));
+        },
+      },
+      now: () => f.now,
+      retryMs: 10,
+    });
+    await credentials.resolve({ subject: "583231", signal });
+    const his = tokenOf(
+      await credentials.resolve({ subject: "1024025", signal }),
+    );
+    await f.people.removePerson("583231");
+    broken.delete("583231");
+    await until(() => asked);
+    broken.delete("1024025");
+    while ((await f.people.grant("1024025"))?.accessToken !== his)
+      await new Promise((resolve) => setTimeout(resolve, 5));
+    revoked();
+    await credentials.close();
+  });
+
   it("waits for a revocation that is on its way when it stops", async () => {
     const f = await fixture();
     await f.signIn(ALICE);

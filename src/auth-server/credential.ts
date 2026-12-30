@@ -636,16 +636,18 @@ export class PersonCredentialProvider implements CredentialProvider {
     return attempt;
   }
 
-  /** Tries again after a while, whether or not anyone calls. */
+  /**
+   * Tries again after a while, whether or not anyone calls. The timer is one
+   * for everybody, so nobody's answer puts off the attempts for the others:
+   * one that is running stays, and the next does not wait for these to end.
+   */
   #schedule(): void {
-    if (this.#closing.signal.aborted) return;
-    clearTimeout(this.#retry);
+    if (this.#closing.signal.aborted || this.#retry !== undefined) return;
     this.#retry = setTimeout(() => {
-      void Promise.all(
-        [...this.#held.keys()].map((s) => this.#storeHeld(s)),
-      ).then(() => {
-        if (this.#held.size > 0) this.#schedule();
-      });
+      this.#retry = undefined;
+      if (this.#held.size === 0) return;
+      for (const subject of this.#held.keys()) void this.#storeHeld(subject);
+      this.#schedule();
     }, this.#retryMs);
     // Not a reason to keep the process: `close` tries once more.
     this.#retry.unref();
