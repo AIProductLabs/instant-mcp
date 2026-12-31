@@ -24,6 +24,7 @@ import {
   errorResult,
   noopLogger,
 } from "../executor/index.js";
+import type { NextCall } from "../executor/next-call.js";
 import { emptyRecord, setOwn } from "../executor/own.js";
 import type {
   ExecuteOptions,
@@ -527,6 +528,7 @@ export async function createRuntime(options: RuntimeOptions): Promise<Runtime> {
       policy.wait === undefined ? [] : [[id, policy.wait] as const],
     ),
   );
+  const nextCalls = nextCallsOf(config, catalog);
   const accepts = new Map(
     [...config.operations].flatMap(([id, { accept }]) =>
       accept === undefined ? [] : [[id, accept] as const],
@@ -595,6 +597,7 @@ export async function createRuntime(options: RuntimeOptions): Promise<Runtime> {
                   ...(login !== undefined && { login }),
                   ...(responses.size > 0 && { responses }),
                   ...(waits.size > 0 && { waits }),
+                  ...(nextCalls.size > 0 && { nextCalls }),
                   ...(callLimiter !== undefined && { callLimiter }),
                   ...(options.httpClient !== undefined && {
                     httpClient: options.httpClient,
@@ -617,6 +620,46 @@ export async function createRuntime(options: RuntimeOptions): Promise<Runtime> {
     options.logger,
     config.tools,
   );
+}
+
+/**
+ * What the note after each start names: the tools, as this configuration
+ * gives them to the agent. A start whose status operation policy keeps out
+ * of the catalog has none.
+ */
+function nextCallsOf(
+  config: RuntimeConfig,
+  catalog: ToolCatalog<Operation>,
+): ReadonlyMap<string, NextCall> {
+  const byId = new Map(
+    catalog.tools.map((tool) => [tool.operation.operationId, tool]),
+  );
+  // As `exposeTools` does it: the status operation is a read.
+  const { tools } = config;
+  const searched = (id: string) =>
+    tools?.mode === "search" && !tools.direct.includes(id);
+  const out = new Map<string, NextCall>();
+  for (const [id, { continuesIn: rule }] of config.operations) {
+    if (rule === undefined) continue;
+    const start = byId.get(id);
+    const next = byId.get(rule.operation);
+    if (
+      start === undefined ||
+      next === undefined ||
+      !isHttpTool(start) ||
+      !isHttpTool(next)
+    )
+      continue;
+    const wait = config.operations.get(rule.operation)?.wait;
+    out.set(id, {
+      rule,
+      start,
+      next,
+      ...(searched(rule.operation) && { through: CALL_TOOL }),
+      ...(wait !== undefined && { waitsSeconds: wait.maxSeconds }),
+    });
+  }
+  return out;
 }
 
 /**

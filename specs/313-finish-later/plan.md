@@ -58,6 +58,16 @@ person asked for the export and its number of rows.
 
 No chat application was run.
 
+### Tried in a client, with step 3
+
+Run on 2026-12-30: Claude Code 2.1.358 with Claude Sonnet 5.6 over stdio, and a local API whose export takes 16 seconds, with
+`maxSeconds: 10`. The person asked for the export and its number of rows. Once for each row:
+
+| Tool mode, source | What happened |
+| --- | --- |
+| direct, `json: id` | The agent called `getExport` with the arguments of the note, and again after "Not finished". One start. |
+| search, `address` in `Location` | The same through `call_operation`, without a search or a description first. One start. |
+
 ## What changes in the code
 
 | Part | Change |

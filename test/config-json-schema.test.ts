@@ -425,6 +425,23 @@ describe("the schema and the loader agree", () => {
     "a running status that is not a 2xx": base({
       operations: { listPets: { wait: { runningStatus: [404] } } },
     }),
+    "a continuesIn without an operation": base({
+      operations: {
+        listPets: { continuesIn: { arguments: { id: { json: "id" } } } },
+        getPet: null,
+      },
+    }),
+    "a source of an argument with an unknown field": base({
+      operations: {
+        listPets: {
+          continuesIn: {
+            operation: "getPet",
+            arguments: { id: { body: "id" } },
+          },
+        },
+        getPet: null,
+      },
+    }),
     "a response header that is not a name": base({
       operations: { listPets: { response: { headers: ["a b"] } } },
     }),
@@ -752,6 +769,20 @@ describe("the schema and the loader agree", () => {
     }),
     "a wait with neither state nor runningStatus": base({
       operations: { listPets: { wait: {} } },
+    }),
+    "a source of an argument that names two places": base({
+      operations: {
+        listPets: {
+          continuesIn: {
+            operation: "getPet",
+            arguments: { id: { json: "id", header: "X-Id" } },
+          },
+        },
+        getPet: null,
+      },
+    }),
+    "a continuesIn that names no listed operation": base({
+      operations: { listPets: { continuesIn: { operation: "getPet" } } },
     }),
     "headers with an MCP server": base({
       api: {

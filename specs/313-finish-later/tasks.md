@@ -23,7 +23,7 @@ Phases 2 and 3 start only if decision 1 of the specification is to build. Each i
 
 ## Phase 3: The next call
 
-- [ ] T012 `continuesIn` in the schema, and the loader's rules
-- [ ] T013 Arguments from a field, a header, an argument and an address, with a test for each refusal
-- [ ] T014 The note, in both tool modes, and the added sentence when a start gets no answer
-- [ ] T015 The guide and `docs/configuration.md`
+- [x] T012 `continuesIn` in the schema, and the loader's rules
+- [x] T013 Arguments from a field, a header, an argument and an address, with a test for each refusal
+- [x] T014 The note, in both tool modes, and the added sentence when a start gets no answer
+- [x] T015 The guide and `docs/configuration.md`

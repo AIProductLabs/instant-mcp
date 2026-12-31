@@ -250,6 +250,7 @@ Until 1.0 the configuration schema may still change, in a minor version and with
 | Response headers you choose, such as `Link`, so an agent can read the next page | Available after 0.17.0; see [Let the agent read the next page](docs/how-to/follow-pages.md) |
 | An answer that arrives as a stream (server-sent events, lines of JSON), read up to a limit | Available after 0.18.0; see [Read an answer that arrives as a stream](docs/how-to/read-a-stream.md) |
 | One call that waits until an export, a report or another job is done | Available after 0.22.0; see [Wait for work that finishes later](docs/how-to/wait-for-work.md) |
+| The answer of a call that starts such work names the next call, with its arguments | Available after 0.23.0; see [Name the next call](docs/how-to/wait-for-work.md#4-name-the-next-call) |
 | Google Discovery documents, for Google APIs that publish no OpenAPI description | Available after 0.10.0; see [Google Discovery documents](docs/configuration.md#google-discovery-documents) |
 | `import postman`: write an OpenAPI file from a Postman collection, to review | Available after 0.14.1; see [Import a Postman collection](docs/how-to/import-a-postman-collection.md). `--json` on it: available after 0.19.0 |
 | `import curl`: write an OpenAPI file from one curl command, to review    | Available after 0.19.0; see [Import a curl command](docs/how-to/import-a-curl-command.md) |

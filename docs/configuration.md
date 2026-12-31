@@ -119,6 +119,13 @@ store:
 | `operations.<id>.wait.runningStatus` | in place of `state` | List of the 2xx statuses that mean "not yet", such as `[202]`. Not with the four fields above. |
 | `operations.<id>.wait.everySeconds` | no | The time between two checks. Integer from 1 to 60. Default 5. A longer `Retry-After` of the API wins. |
 | `operations.<id>.wait.maxSeconds` | no | The longest wait of one call. Integer from 1 to 240. Default 45. |
+| `operations.<id>.continuesIn.operation` | with `continuesIn` | `continuesIn` is for an operation that starts work which the API finishes later: its answer names the next call. The id of the operation that says how the work stands. It must be listed under `operations`, and be a read. Not with `wait` or `response.stream` on the same operation, and not with `api.mcp`, `api.graphql` or `api.soap`. See [Naming the next call](#naming-the-next-call), also for the rows below. |
+| `operations.<id>.continuesIn.arguments` | unless `address` has every required one | Where the value of each argument of that operation's tool is, by the argument's name. At most 50. |
+| `operations.<id>.continuesIn.arguments.<id>.json` | one of `json`, `header` and `argument` | The path of a field of the start's JSON answer, such as `id` or `job.id`, without `[]`. |
+| `operations.<id>.continuesIn.arguments.<id>.header` | one of the three | A header of the start's answer. Not one that carries a credential or a cookie. |
+| `operations.<id>.continuesIn.arguments.<id>.argument` | one of the three | The value the agent gave the start under this argument name, such as a project. |
+| `operations.<id>.continuesIn.address.json` | one of `json` and `header`, with `address` | `address` is for an API that gives a link in place of an id: the path of the field that has it. The arguments are read out of the address, which is never requested. |
+| `operations.<id>.continuesIn.address.header` | one of the two | The header that has the address, such as `Location`. |
 | `operations.<id>.accept` | no | The `Accept` header of this operation's request, in place of `api.accept` and of what `response.files` or `response.stream` asks for. The same rules. See [The Accept header](#the-accept-header). |
 | `operations.<id>.request.method` | with `request` | `GET`, `HEAD`, `POST`, `PUT`, `PATCH` or `DELETE`. Every method except `GET` and `HEAD` is a write and needs `allowWrite: true`. See [A call described by hand](#a-call-described-by-hand), also for the rows below. |
 | `operations.<id>.request.path` | with `request` | The path under `api.baseUrl`, starting with one `/`. `{name}` is an input. No host, query, fragment, or `.` or `..` segment. |
@@ -1175,11 +1182,46 @@ For an API that answers the same `GET` with `202` until the result is there, `wa
 - **The field is read before `select` and `omit`**, and after `xmlToJson`, where every value is a text. An answer that is not JSON, or was cut at `http.maxResponseBytes`, is one without the field.
 - **Each check counts in [`http.maxCallsPerMinute`](#a-limit-of-calls-per-minute).** Without room for the next one, the last answer is returned.
 - **Nothing is kept between calls.** A new call checks at once, on any replica. There is no limit on all calls together. When the client cancels, no further check is made.
-- **Only a read can wait.** `wait` on a write stops startup: a write is never sent again. It is the operation that starts the work which has no `wait`.
+- **Only a read can wait.** `wait` on a write stops startup: a write is never sent again. The operation that starts the work can have [`continuesIn`](#naming-the-next-call).
 - **45 seconds, because clients give up at 60**: the official TypeScript SDK's client by default, and Claude Code over HTTP. Raise `maxSeconds` only for a client that waits longer. Over HTTP the server's own limit [grows with it](#request-checks-and-limits).
 - **The tool's description** gets the sentence "Waits up to 45 seconds for the work to finish."
 - **The log** has one line for the call, with `checks`, the number of requests. A failed state has the outcome `failed` and the errorCode `work-failed`.
 - **`validate`** warns when the OpenAPI document describes the answer and the field is not in it.
+
+#### Naming the next call
+
+With `continuesIn` on the operation that starts the work, its answer says which call comes next, with the arguments, so the agent does not guess and does not start the work twice.
+
+```yaml
+operations:
+  createExport:
+    allowWrite: true
+    continuesIn:
+      operation: getExport
+      arguments:
+        exportId: { json: id }
+  getExport:
+    wait:
+      state: status
+      finished: [succeeded]
+```
+
+```text
+{"id":"42","status":"queued"}
+
+[The work may go on after this answer. Do not call createExport again for it. Call getExport with {"exportId":"42"}: it waits up to 45 seconds for the end.]
+```
+
+- **The start is sent once, and its answer is returned at once.** `select` and `omit` apply to it; the values are read before. The line is added to every `2xx`, whatever the state in it.
+- **For an API that gives a link**, write `address: { header: Location }` or `address: { json: links.self }`. It is compared with the origin, the base path and the path of the status operation, and the arguments of the path and the query are read out of it. An entry in `arguments` wins.
+- **An address is never requested.** One of another origin, scheme or path, with user info, with a `.` or `..` segment (also as `%2e`) or with a backslash gives no arguments. Nor can one be compared when a segment of the operation's path has two variables; that stops startup.
+- **An id is untrusted text.** It is in the line only if it is a text or a number of at most 200 characters, on one line, without hidden characters, and the status tool would take it. One that holds the credential is left out.
+- **A number above 2^53 is not in the line**, because a client that reads it as a number changes it. The line says to take it from the answer.
+- **When an argument was not found**, the line says which, names the status tool, and says not to start again to find out. An optional argument whose source is an `argument` the agent did not give is left out.
+- **When no answer came within `http.timeoutMs`**, the error says that the work may have started.
+- **With `tools.mode: search`** the line names `call_operation` when the status operation is reached through it.
+- **Startup stops** when the status operation is a write, when an argument is not one of its tool, or when nothing says where a required one is.
+- **`validate`** warns when the OpenAPI document describes the answer and a `json` path is not in it.
 
 ### An MCP server as the upstream
 

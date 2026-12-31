@@ -1008,6 +1008,16 @@ describe("env --config", () => {
       '"listPets" has a wait section',
     ],
     [
+      "an operation with a continuesIn section",
+      [
+        "operations:",
+        "  listPets:",
+        "    continuesIn: { operation: getPet, arguments: { petId: { json: id } } }",
+        "  getPet:",
+      ],
+      '"listPets" has a continuesIn section',
+    ],
+    [
       "an operation with its own Accept header",
       ["operations:", "  listPets:", "    accept: application/json"],
       '"listPets" has accept',

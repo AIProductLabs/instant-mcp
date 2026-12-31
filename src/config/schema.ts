@@ -735,6 +735,108 @@ const operationWait = z
     });
   });
 
+/** Most entries in `continuesIn.arguments`. */
+export const MAX_CONTINUES_ARGUMENTS = 50;
+
+/** The path of one field, and not of every element of a list. */
+const fieldPath = responsePath
+  .superRefine((value, ctx) => {
+    const path = parsePath(value);
+    if (path.ok && path.steps.some((step) => step.kind === "elements"))
+      ctx.addIssue({
+        code: "custom",
+        message: "must name one field, without '[]'",
+      });
+  })
+  .meta({ minLength: 1, maxLength: MAX_PATH_LENGTH });
+
+const readHeader = z
+  .string({ error: "must be an HTTP header name" })
+  .regex(HEADER_NAME, { error: "must be a valid HTTP header name" })
+  .max(MAX_HEADER_NAME_LENGTH, { error: "is too long" })
+  .refine(
+    (value) =>
+      value.toLowerCase() === "content-type" ||
+      unlistedHeaderProblem(value) === undefined,
+    { error: "must not be a header that carries a credential or a cookie" },
+  );
+
+const jsonField = fieldPath
+  .optional()
+  .describe(
+    "A field of the JSON answer: object keys joined by '.', without '[]'. It is read before response.select and omit, and after xmlToJson.",
+  );
+const answerHeader = readHeader
+  .optional()
+  .describe("A header of the answer, such as Location.");
+
+/** Exactly one of the keys of a place a value is read from. */
+const onePlace =
+  (names: string) =>
+  (value: Readonly<Record<string, unknown>>, ctx: z.core.$RefinementCtx) => {
+    const given = Object.values(value).filter((one) => one !== undefined);
+    if (given.length !== 1)
+      ctx.addIssue({ code: "custom", message: `must have one of ${names}` });
+  };
+
+const argumentSource = z
+  .strictObject(
+    {
+      json: jsonField,
+      header: answerHeader,
+      argument: z
+        .string({ error: "must be the name of an argument" })
+        .min(1, { error: "must not be empty" })
+        .optional()
+        .describe(
+          "The value the agent gave this operation under this argument name, such as a project.",
+        ),
+    },
+    { error: "must be a mapping with json, header or argument" },
+  )
+  .superRefine(onePlace("json, header and argument"))
+  .describe(
+    "Where the value of this argument is: one of json, header and argument.",
+  );
+
+const addressSource = z
+  .strictObject(
+    { json: jsonField, header: answerHeader },
+    { error: "must be a mapping with json or header" },
+  )
+  .superRefine(onePlace("json and header"));
+
+/** Which call says how the work stands that this operation starts. */
+const operationContinuesIn = z.strictObject(
+  {
+    operation: z
+      .string({ error: "must be an operationId listed under operations" })
+      .min(1, { error: "must not be empty" })
+      .describe(
+        "The operation that says how the work stands, by its id under operations. It must be a read.",
+      ),
+    arguments: z
+      .record(
+        z.string().min(1, { error: "the argument name must not be empty" }),
+        argumentSource,
+        { error: "must be a mapping of argument names to where the value is" },
+      )
+      .refine((v) => Object.keys(v).length <= MAX_CONTINUES_ARGUMENTS, {
+        error: `must have at most ${MAX_CONTINUES_ARGUMENTS} arguments`,
+      })
+      .optional()
+      .describe(
+        "For each argument of that operation's tool, where its value is: json (a field of the answer), header (a header of the answer) or argument (what the agent gave this operation).",
+      ),
+    address: addressSource
+      .optional()
+      .describe(
+        "Where the answer has an address of that operation, for an API that gives a link in place of an id. The path and query arguments are read out of it. It is never requested, and one of another origin or path gives no arguments. An entry in arguments wins.",
+      ),
+  },
+  { error: "must be a mapping with operation, and arguments or address" },
+);
+
 const envVarName = z
   .string({ error: "must be an environment variable name" })
   .regex(ENV_VAR_NAME, {
@@ -1177,6 +1279,11 @@ const operationPolicy = z
       description:
         "For a read that says how work stands which the API finishes later, such as an export: one call checks again and again until the work is done, for up to maxSeconds. Not with a write, response.stream, api.mcp, api.graphql or api.soap.",
     }),
+    continuesIn: operationContinuesIn.optional().meta({
+      title: "operations.<id>.continuesIn",
+      description:
+        "For an operation that starts work the API finishes later: the operation that says how the work stands, and where its arguments are. The answer is returned at once, with a note that names the next call. Not with wait, response.stream, api.mcp, api.graphql or api.soap.",
+    }),
     access: z
       .enum(OPERATION_ACCESS, { error: "must be read or write" })
       .optional()
@@ -1225,6 +1332,21 @@ const operationPolicy = z
         message:
           "is not used together with response.stream: a stream is read as it arrives",
       });
+    if (value.continuesIn === undefined) return;
+    if (value.wait !== undefined)
+      ctx.addIssue({
+        code: "custom",
+        path: ["continuesIn"],
+        message:
+          "is not used together with wait: continuesIn is for the operation that starts the work, wait for the one that says how it stands",
+      });
+    if (value.response?.stream !== undefined)
+      ctx.addIssue({
+        code: "custom",
+        path: ["continuesIn"],
+        message:
+          "is not used together with response.stream: a stream is read as it arrives",
+      });
   })
   .nullable()
   .transform((v): OperationPolicy => {
@@ -1257,6 +1379,15 @@ const operationPolicy = z
           }),
           everySeconds: wait.everySeconds,
           maxSeconds: wait.maxSeconds,
+        },
+      }),
+      ...(v?.continuesIn !== undefined && {
+        continuesIn: {
+          operation: v.continuesIn.operation,
+          arguments: new Map(Object.entries(v.continuesIn.arguments ?? {})),
+          ...(v.continuesIn.address !== undefined && {
+            address: v.continuesIn.address,
+          }),
         },
       }),
       ...(shaped && {
@@ -4354,6 +4485,32 @@ export interface OperationPolicy {
   readonly request?: RequestSettings;
   /** How a call waits for work that the API finishes later, when set. */
   readonly wait?: WaitSettings;
+  /** The call that says how the work stands that this one starts, when set. */
+  readonly continuesIn?: ContinuesInSettings;
+}
+
+/** Where the start's answer has an address. One of the two is set. */
+export interface AddressSource {
+  /** The path of a field of the JSON answer. */
+  readonly json?: string | undefined;
+  /** The name of a header of the answer. */
+  readonly header?: string | undefined;
+}
+
+/** Where the value of an argument is. One of the three is set. */
+export interface ArgumentSource extends AddressSource {
+  /** The name of an argument of the start. */
+  readonly argument?: string | undefined;
+}
+
+/** The `continuesIn` section of an operation that starts work. */
+export interface ContinuesInSettings {
+  /** The id of the operation that says how the work stands. */
+  readonly operation: string;
+  /** By the name of an argument of that operation's tool. */
+  readonly arguments: ReadonlyMap<string, ArgumentSource>;
+  /** An address the other arguments are read out of. Never requested. */
+  readonly address?: AddressSource;
 }
 
 /**

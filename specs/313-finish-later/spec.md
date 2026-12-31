@@ -4,8 +4,8 @@
 
 **Created**: 2026-12-30
 
-**Status**: Accepted, with the recommendations in "Decisions for the reviewer". `wait` is built (#366);
-`continuesIn` is not.
+**Status**: Accepted, with the recommendations in "Decisions for the reviewer". `wait` (#366) and
+`continuesIn` (#367) are built.
 
 **Input**: "Many APIs answer `202 Accepted` and finish the work later: exports, reports, video, provisioning. The agent
 must find the status operation, call it again and guess how long to wait."
@@ -140,6 +140,8 @@ Refused when the configuration is loaded, with the reason:
 - an argument the status tool does not have, or a required one with no source
 - the same value in `finished` and `failed`
 - `wait` on a write, or together with `response.stream`
+- `continuesIn` together with `wait` or `response.stream`, or one that names its own operation
+- an `address` when a segment of the status operation's path has two variables, which cannot be told apart
 - either section with `api.mcp`, `api.graphql` or `api.soap`
 
 `validate` warns when a description has a schema for the answer and `state`, or a `json` path, is not in it.
@@ -149,7 +151,7 @@ Refused when the configuration is loaded, with the reason:
 - **It is returned as today**, with one note after it. `select` and `omit` apply to the answer; the values are read before.
 - **The start is sent once.** It is a write, and the rule that a write is never repeated is unchanged.
 - **The note is added to a `2xx` in which every argument was found.** If one was not, the note says which, names the status
-  tool, and says not to start again to find out.
+  tool, and says not to start again to find out. An optional argument taken from one the agent did not give is left out.
 - **When no answer came in time**, the error adds that the work may have started.
 - **An id is untrusted text.** It is put in the note only if it is a text or a number of at most 200 characters on one line,
   without hidden characters, and valid for the argument's schema. It is written as JSON, and redacted as the answer is.

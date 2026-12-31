@@ -226,12 +226,55 @@ export function parseConfig(
           : [],
       ),
     );
-    if (listed.length > 0) throw new ConfigError(source, listed);
+    const read = [...parsed.operations].flatMap(([id, { continuesIn }]) =>
+      [
+        ...[...(continuesIn?.arguments ?? [])].map(
+          ([name, from]) => [["arguments", name], from] as const,
+        ),
+        [["address"], continuesIn?.address] as const,
+      ].flatMap(([path, from]) =>
+        from?.header?.toLowerCase() === used
+          ? [
+              {
+                path: formatPath([
+                  "operations",
+                  id,
+                  "continuesIn",
+                  ...path,
+                  "header",
+                ]),
+                message: `must not be the header named by ${field}, which carries the credential`,
+              },
+            ]
+          : [],
+      ),
+    );
+    if (listed.length + read.length > 0)
+      throw new ConfigError(source, [...listed, ...read]);
   }
   // First: with an MCP server, per-person sign-in is not half configured,
   // it is not available.
   const upstream = mcpUpstreamIssues(parsed);
   if (upstream.length > 0) throw new ConfigError(source, upstream);
+  // What the two operations are, and their arguments, the catalog checks.
+  const next = [...parsed.operations].flatMap(([id, { continuesIn }]) => {
+    if (continuesIn === undefined) return [];
+    const message =
+      continuesIn.operation === id
+        ? "must be another operation: the one that says how the work stands"
+        : parsed.operations.has(continuesIn.operation)
+          ? undefined
+          : "must be an operationId listed under operations";
+    return message === undefined
+      ? []
+      : [
+          {
+            path: `${formatPath(["operations", id])}.continuesIn.operation`,
+            message,
+          },
+        ];
+  });
+  if (next.length > 0) throw new ConfigError(source, next);
   const pairing = personSignInIssues(parsed);
   if (pairing.length > 0) throw new ConfigError(source, pairing);
   const described = [...parsed.operations].flatMap(([id, policy]) => {
@@ -674,6 +717,11 @@ function mcpUpstreamIssues(
           path: `${formatPath(["operations", id])}.wait`,
           message: `is not used with ${graphql !== undefined ? "api.graphql" : "api.mcp"}: only an operation of an HTTP API is checked again`,
         });
+      if (policy.continuesIn !== undefined)
+        issues.push({
+          path: `${formatPath(["operations", id])}.continuesIn`,
+          message: `is not used with ${graphql !== undefined ? "api.graphql" : "api.mcp"}: only an operation of an HTTP API names the next call`,
+        });
       if (policy.response?.xmlToJson === true)
         issues.push({
           path: `${formatPath(["operations", id])}.response.xmlToJson`,
@@ -776,6 +824,12 @@ function soapIssues(
         path: `${formatPath(["operations", id])}.wait`,
         message:
           "is not used with api.soap: only an operation of an HTTP API is checked again",
+      });
+    if (policy.continuesIn !== undefined)
+      issues.push({
+        path: `${formatPath(["operations", id])}.continuesIn`,
+        message:
+          "is not used with api.soap: only an operation of an HTTP API names the next call",
       });
     if (policy.response?.xmlToJson !== undefined)
       issues.push({
