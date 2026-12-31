@@ -272,12 +272,12 @@ Until 1.0 the configuration schema may still change, in a minor version and with
 | `install` and `uninstall`: add the server to Claude Desktop, Claude Code, Cursor, or VS Code | Available since 0.4.0 |
 | Claude Code plugin: add this repository as a plugin marketplace and install `instant-mcp`, which asks for the API URL | Available; the plugin starts the version on npm. See [Install the Claude Code plugin](docs/how-to/install-in-claude-code.md) |
 | `connect`: print the steps to add a server to each client; [client compatibility table](docs/clients.md) | Available since 0.5.0 |
-| `api.mcp`, `init --mcp`, `operations --mcp`: an MCP server that already exists as the upstream, in place of an API, with its tool definitions pinned | In the repository after 0.7.0, in no release yet. Run by hand against five public MCP servers on 2026-12-11, none with a credential or a write; see [Use an MCP server as the upstream](docs/how-to/use-an-mcp-server.md) |
+| `api.mcp`, `init --mcp`, `operations --mcp`: an MCP server that already exists as the upstream, in place of an API, with its tool definitions pinned | Available since 0.8.0. Run by hand against five public MCP servers on 2026-12-11, none with a credential or a write; see [Use an MCP server as the upstream](docs/how-to/use-an-mcp-server.md) |
 | `serve --api`: run from an API URL with no configuration file            | Available                                                               |
 | `serve` from environment variables alone, and `env` to print them for a configuration | Available since 0.5.0; see [Configure a hosted server from environment variables](docs/how-to/configure-from-environment.md) |
 | `serve --log-file` and `stats`: a report of which exposed tools an agent uses, from the server's own log | Available after 0.5.0; see [See which tools are used](docs/how-to/see-which-tools-are-used.md) |
 | `credentials.keychain` and `secret`: read the API token from the macOS Keychain, Windows Credential Manager or the Secret Service, so that it is in no file | Available after 0.5.0; see [Keep an API token in the keychain](docs/how-to/keep-a-token-in-the-keychain.md) |
-| `store`: an encrypted local file for secrets obtained while the server runs, and the `store` command | Available after 0.5.0; no credential type uses it yet. See [Keep secrets between restarts](docs/how-to/keep-secrets-between-restarts.md) |
+| `store`: an encrypted local file for secrets obtained while the server runs, and the `store` command | Available after 0.5.0; used by per-person sign-in and by one account's sign-in. See [Keep secrets between restarts](docs/how-to/keep-secrets-between-restarts.md) |
 | `serve --transport http`: Streamable HTTP on loopback, `/healthz`        | Available                                                               |
 | `server.auth`: bearer token for the HTTP transport, `token` command      | Available                                                               |
 | `tools.mode: search`: serve a large allowlist through three tools | Available since 0.5.0; see [Serve a large API through three tools](docs/how-to/serve-a-large-api.md) |
@@ -289,7 +289,7 @@ Until 1.0 the configuration schema may still change, in a minor version and with
 | [Claude Desktop extension](docs/how-to/install-in-claude-desktop.md) (`instant-mcp.mcpb`): install from a file, with a form | Attached to each release since 0.5.0; installed by hand in Claude Desktop and a tool called, with 0.7.0 |
 | Container image `ghcr.io/aiproductlabs/instant-mcp` (amd64 and arm64)    | Published with each release since 0.4.0; see [Run with Docker](docs/how-to/run-with-docker.md) |
 | Deploy recipe for Fly.io: a `fly.toml` for the published image, and what every deployment needs | In the repository, in [`deploy/fly/`](deploy/fly/README.md) and [Deploy to a host](docs/deploy.md); not yet run against a Fly.io account |
-| AWS Lambda function behind a function URL or an API Gateway HTTP API: the `instant-mcp/lambda` entry and an AWS SAM template | In the repository, in [`deploy/lambda/`](deploy/lambda/README.md); run in Lambda's runtime image, not yet deployed to an AWS account |
+| AWS Lambda function behind a function URL or an API Gateway HTTP API: the `instant-mcp/lambda` entry and an AWS SAM template | Entry available since 0.7.0; the template is in the repository, in [`deploy/lambda/`](deploy/lambda/README.md). Run in Lambda's runtime image, not yet deployed to an AWS account |
 
 ## Links
 

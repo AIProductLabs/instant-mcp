@@ -21,9 +21,7 @@ Use it for a service that publishes an MCP server and no API description, or whe
 is the supported way in. When the service has an OpenAPI description, [start from that](start-from-an-api-url.md):
 an API call has a method that says whether it writes, and nothing between you and the API.
 
-This is in the repository and in no release yet: 0.7.0 does not have it. To try it before the next
-release, clone the repository, run `npm ci` and `npm run build` in it, and write
-`node <clone>/dist/cli/main.js` where this guide writes `npx instant-mcp`.
+This needs version 0.8.0 or later.
 
 The example is the [Microsoft Learn MCP server](https://learn.microsoft.com/api/mcp), which
 searches and fetches Microsoft's documentation and needs no token. Every output on this page was

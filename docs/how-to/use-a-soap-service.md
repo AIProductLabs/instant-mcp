@@ -8,10 +8,7 @@ each call it writes the envelope, reads the answer as JSON, and reports a fault 
 never sees XML.
 
 Calls need version 0.21.0 or later. The [username token](#a-service-that-takes-a-ws-security-username-token)
-and the [headers of a service's own](#a-service-with-headers-of-its-own) are in the repository and in
-no release yet. To try them before the next release, clone the repository, run `npm ci` and
-`npm run build` in it, and write `node <clone>/dist/cli/main.js` where this guide writes
-`npx instant-mcp`.
+and the [headers of a service's own](#a-service-with-headers-of-its-own) need 0.22.0 or later.
 
 The example is a public service with facts about countries. It needs no account, only reads, and
 answers over plain `http` only, which is why the commands here have `--allow-private-network`. Leave
