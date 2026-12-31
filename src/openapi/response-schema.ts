@@ -20,8 +20,9 @@ export interface DocumentedResponse {
   readonly schemas: readonly Json[];
 }
 
-/** `application/json` and every `+json` type, as the executor treats them. */
-export const JSON_RESPONSE_TYPE = /^application\/(json|[^;\s]*\+json)\s*(;|$)/i;
+/** `application/json`, AWS's two names for it and every `+json` type, as the executor treats them. */
+export const JSON_RESPONSE_TYPE =
+  /^application\/(json|x-amz-json-1\.[01]|[^;\s]*\+json)\s*(;|$)/i;
 
 // A media type range a JSON response falls under: any type, or any
 // application type.

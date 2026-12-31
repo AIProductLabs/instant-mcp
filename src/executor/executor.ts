@@ -41,7 +41,12 @@ import { decodeXml } from "../xml/decode.js";
 import { DEFAULT_ACCEPT } from "./accept.js";
 import { emptyRecord, setOwn } from "./own.js";
 import { acceptFiles, fileRule, type FileRule } from "./file.js";
-import { DEFAULT_MAX_REDIRECTS, exchange, type Exchange } from "./exchange.js";
+import {
+  DEFAULT_MAX_REDIRECTS,
+  exchange,
+  withClock,
+  type Exchange,
+} from "./exchange.js";
 import { ACCEPT_STREAM, streamReading, type StreamRule } from "./stream.js";
 import {
   readState,
@@ -504,11 +509,12 @@ export class ApiExecutor {
         given: checked.args,
         redact: (text) => redact(text, encodedForms(secrets)),
       });
-    if (note === undefined) return rendered.result;
+    const result = withClock(rendered.result, sent);
+    if (note === undefined) return result;
     return {
-      ...rendered.result,
-      ok: rendered.result.ok && !failed,
-      body: `${rendered.result.body}\n\n${note}`,
+      ...result,
+      ok: result.ok && !failed,
+      body: `${result.body}\n\n${note}`,
     };
   }
 

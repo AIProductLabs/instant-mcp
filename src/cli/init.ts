@@ -29,6 +29,7 @@ import {
   configSchemaUrl,
   credentialCookies,
   credentialParameters,
+  signerHeaders,
   DEFAULT_MAX_DOCUMENT_BYTES,
   DEFAULT_TIMEOUT_MS,
   parseConfig,
@@ -836,6 +837,7 @@ export function buildConfiguration(
         description,
         operations: config.operations,
         credentialParameters: credentialParameters(config.credentials),
+        signerHeaders: signerHeaders(config.credentials),
         credentialCookies: credentialCookies(config.credentials),
       });
       const size = toolListSize(catalog.tools);

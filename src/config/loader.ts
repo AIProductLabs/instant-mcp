@@ -7,11 +7,13 @@ import { describeOperation } from "../described/describe.js";
 import { describeLogin } from "../described/login.js";
 import {
   ACCOUNT_CREDENTIALS,
+  AWS_CREDENTIALS,
   DIGEST_CREDENTIALS,
   configDocumentSchema,
   credentialEntries,
   credentialEnvPlaces,
   credentialTargets,
+  takenByCredential,
   LOGIN_CREDENTIALS,
   OAUTH_CLIENT_CREDENTIALS,
   OAUTH_JWT_BEARER,
@@ -200,7 +202,8 @@ export function parseConfig(
     const wrong = loginIssues(parsed, credentials);
     if (wrong.length > 0) throw new ConfigError(source, wrong);
   }
-  for (const { field, to } of credentialTargets(credentials)) {
+  for (const target of credentialTargets(credentials)) {
+    const { to } = target;
     if (to.type !== "header") continue;
     const used = to.header.toLowerCase();
     const same = Object.keys(parsed.api.headers ?? {}).filter(
@@ -211,16 +214,18 @@ export function parseConfig(
         source,
         same.map((name) => ({
           path: formatPath(["api", "headers", name]),
-          message: `must not be the header named by ${field}, which carries the credential`,
+          message: takenByCredential(target, "header"),
         })),
       );
+    // What only a request is signed with, an answer may have.
+    if (target.signer === true) continue;
     const listed = [...parsed.operations].flatMap(([id, { response }]) =>
       (response?.headers ?? []).flatMap((name, index) =>
         name.toLowerCase() === used
           ? [
               {
                 path: `${formatPath(["operations", id])}.response.headers[${index}]`,
-                message: `must not be the header named by ${field}, which carries the credential`,
+                message: takenByCredential(target, "header"),
               },
             ]
           : [],
@@ -243,7 +248,7 @@ export function parseConfig(
                   ...path,
                   "header",
                 ]),
-                message: `must not be the header named by ${field}, which carries the credential`,
+                message: takenByCredential(target, "header"),
               },
             ]
           : [],
@@ -799,6 +804,11 @@ function mcpUpstreamIssues(
       message: `${PERSON_CREDENTIALS} is not supported with api.mcp: an MCP server is called with one credential for the deployment`,
     });
   issues.push(...headerCredentialOnly(parsed.credentials, "api.mcp"));
+  if (parsed.credentials?.type === AWS_CREDENTIALS)
+    issues.push({
+      path: "credentials.type",
+      message: `${AWS_CREDENTIALS} is not supported with api.mcp: an MCP server takes a credential in a header, with bearer, header or basic`,
+    });
   if (parsed.credentials?.type === DIGEST_CREDENTIALS)
     issues.push({
       path: "credentials.type",

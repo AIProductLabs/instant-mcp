@@ -16,6 +16,7 @@ import {
   type CredentialProvider,
   type HttpClient,
 } from "../executor/index.js";
+import { clockNote } from "../executor/exchange.js";
 import { emptyRecord } from "../executor/own.js";
 import { DescriptionFetchError, downloadDescription } from "../fetch/index.js";
 import { quote, sanitizeLine } from "../openapi/sanitize.js";
@@ -131,6 +132,7 @@ async function introspect(options: FetchSchemaOptions): Promise<FetchedSchema> {
     options.httpClient ??
     new NodeHttpClient({ allowPrivateNetwork: http.allowPrivateNetwork });
   let response;
+  const sentAt = Date.now();
   try {
     response = await sendWith(
       applied,
@@ -180,15 +182,17 @@ async function introspect(options: FetchSchemaOptions): Promise<FetchedSchema> {
   } catch {
     body = undefined;
   }
-  if (response.status < 200 || response.status >= 300)
+  if (response.status < 200 || response.status >= 300) {
+    const clock = clockNote(applied, response, sentAt, Date.now());
     return failed(
       "upstream-status",
       `the GraphQL endpoint answered the introspection query with ${response.status}${firstError(body, secrets)}${
         response.status === 401 || response.status === 403
           ? "; it may need a credential: name one with --token-env or --keychain"
           : ""
-      }. If it does not allow introspection, give the address of a published schema with --schema-url`,
+      }. If it does not allow introspection, give the address of a published schema with --schema-url${clock === undefined ? "" : ` ${clock}`}`,
     );
+  }
   if (body === undefined)
     return failed(
       "invalid-response",

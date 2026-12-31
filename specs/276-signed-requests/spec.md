@@ -4,8 +4,9 @@
 
 **Created**: 2026-12-31
 
-**Status**: Proposed. This document and [plan.md](plan.md) are the deliverable of #276: a specification with a
-recommendation, for a decision. No runtime code changes with them.
+**Status**: Decision 1 accepted: `aws-sigv4` is built as designed. The first step is AIProductLabs/instant-mcp#380
+(FR-001 to FR-008 and FR-012); the second step (FR-009) is not built. The general `hmac` type and RFC 9421 are not
+built and wait for a named API. This document and [plan.md](plan.md) were the deliverable of #276, without runtime code.
 
 **Input**: "Some APIs want each request signed with a secret that is never sent. AWS uses Signature Version 4; others
 have their own HMAC scheme. No credential type can do this today."

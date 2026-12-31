@@ -9,7 +9,7 @@ import {
 } from "../openapi/query-name.js";
 import type {
   AppliedCredential,
-  ChallengeOptions,
+  PerRequestOptions,
   CredentialUnavailable,
   HttpClient,
   HttpRequest,
@@ -18,17 +18,17 @@ import type {
 
 /**
  * Sends a request that already has what `credential` adds to it: as it is,
- * or through the credential when that answers a challenge of the server.
+ * or through the credential when that is made for each request.
  */
 export function sendWith(
   credential: AppliedCredential,
   client: HttpClient,
   request: HttpRequest,
-  options: ChallengeOptions,
+  options: PerRequestOptions,
 ): Promise<HttpResponse | CredentialUnavailable> {
-  return credential.challenge === undefined
+  return credential.perRequest === undefined
     ? client.send(request)
-    : credential.challenge.send(client, request, options);
+    : credential.perRequest.send(client, request, options);
 }
 
 /**

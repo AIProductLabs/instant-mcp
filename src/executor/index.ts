@@ -78,8 +78,6 @@ export {
   type AppliedCredential,
   type CachedResult,
   type CacheProvider,
-  type ChallengeCredential,
-  type ChallengeOptions,
   type CredentialContext,
   type CredentialProvider,
   type CredentialRequest,
@@ -94,6 +92,8 @@ export {
   type HttpRequest,
   type HttpResponse,
   type HttpStreamResponse,
+  type PerRequestCredential,
+  type PerRequestOptions,
   type StreamingHttpClient,
   type TokenEndpointProblem,
 } from "./types.js";

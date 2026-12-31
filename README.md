@@ -259,6 +259,7 @@ Until 1.0 the configuration schema may still change, in a minor version and with
 | `import har`: write an OpenAPI file from the calls to one API in a recorded browser session, to review | Available after 0.19.0; see [Import a HAR file](docs/how-to/import-a-har-file.md) |
 | Bearer, header and username-and-password (HTTP Basic) credentials        | Available                                                               |
 | HTTP Digest credentials, for devices and older services                  | Available after 0.21.0; see [HTTP Digest](docs/configuration.md#http-digest) |
+| Signed requests for AWS (Signature Version 4): SQS, S3, IoT Core, private APIs behind API Gateway | Available after 0.24.0, and not yet run against AWS with a real key; see [Call an AWS service](docs/how-to/call-an-aws-service.md) |
 | Sign-in through an API's own login call, for a token or a session cookie | Available after 0.21.0; see [Call an API that you sign in to with a password](docs/how-to/sign-in-with-a-login-call.md) |
 | A WS-Security username token, for a SOAP service that takes the password inside the envelope | Available after 0.21.0; see [A WS-Security username token](docs/configuration.md#a-ws-security-username-token) |
 | The SOAP headers a service defines itself, with fixed values and with secrets | Available after 0.21.0; see [SOAP headers of a service's own](docs/configuration.md#soap-headers-of-a-services-own) |

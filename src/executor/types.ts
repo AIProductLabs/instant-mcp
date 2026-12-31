@@ -158,11 +158,11 @@ export interface AppliedCredential {
   /** Cookies to add to the `Cookie` header, by name. Sent as they are. */
   readonly cookies?: Readonly<Record<string, string>>;
   /**
-   * Set when what is sent depends on the request and on a challenge of the
-   * server (HTTP Digest). Every request then goes through it, and `headers`
-   * is empty.
+   * Set when what is sent depends on the request: an answer to a challenge of
+   * the server (HTTP Digest), or a signature (AWS). Every request then goes
+   * through it, and `headers` is empty.
    */
-  readonly challenge?: ChallengeCredential;
+  readonly perRequest?: PerRequestCredential;
   /**
    * What a WS-Security username token is made of. The executor of SOAP
    * operations writes the token in the envelope of each request; no other
@@ -177,21 +177,26 @@ export interface AppliedCredential {
   readonly soapHeaders?: Readonly<Record<string, string>>;
 }
 
-/** A credential that answers a challenge, for each request anew. */
-export interface ChallengeCredential {
+/** A credential that is made for each request anew. */
+export interface PerRequestCredential {
   /**
-   * Sends `request` with `client`, with the requests the handshake needs
-   * before it. All of them go to the address of `request` and share its time
+   * Set when it is valid for a short time only, by the server's clock: a
+   * refusal is then looked at for clocks that differ.
+   */
+  readonly usesClock?: true;
+  /**
+   * Sends `request` with `client`, with the requests a handshake needs
+   * before it. Nothing changes the request after this. All of them go to the address of `request` and share its time
    * limit. Rejects with what `client` rejects with.
    */
   send(
     client: HttpClient,
     request: HttpRequest,
-    options: ChallengeOptions,
+    options: PerRequestOptions,
   ): Promise<HttpResponse | CredentialUnavailable>;
 }
 
-export interface ChallengeOptions {
+export interface PerRequestOptions {
   /** A write's body is sent once at most, whatever the server answers. */
   readonly isWrite: boolean;
   /** Filled with what is sent and must not be shown. */
@@ -224,20 +229,20 @@ export type CredentialUnavailable =
       readonly keychain: string;
     }
   | {
-      /** The variable's value is one HTTP Basic, HTTP Digest, a cookie, a header or an envelope cannot carry. */
+      /** The variable's value is one HTTP Basic, HTTP Digest, a cookie, a header, an envelope or an AWS signature cannot carry. */
       readonly unavailable: "env-invalid";
       readonly env: string;
       /** Absent for HTTP Basic. */
       readonly place?:
-        "cookie" | "digest" | "envelope" | "header" | "soap-header";
+        "aws-key" | "cookie" | "digest" | "envelope" | "header" | "soap-header";
     }
   | {
-      /** The keychain entry's value is one HTTP Basic, HTTP Digest, a cookie, a header or an envelope cannot carry. */
+      /** The keychain entry's value is one HTTP Basic, HTTP Digest, a cookie, a header, an envelope or an AWS signature cannot carry. */
       readonly unavailable: "keychain-invalid";
       readonly keychain: string;
       /** Absent for HTTP Basic. */
       readonly place?:
-        "cookie" | "digest" | "envelope" | "header" | "soap-header";
+        "aws-key" | "cookie" | "digest" | "envelope" | "header" | "soap-header";
     }
   | {
       /** The private key a token is signed with cannot be used. */

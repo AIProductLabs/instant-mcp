@@ -220,6 +220,11 @@ export interface BuildToolCatalogOptions<
    */
   readonly fixedHeaders?: Readonly<Record<string, string>>;
   /**
+   * The headers a signature of the request sets. Like a fixed header, one is
+   * not an argument of any tool.
+   */
+  readonly signerHeaders?: readonly string[];
+  /**
    * The query parameters that carry credentials. A query parameter of the
    * same name is not an argument of any tool.
    */
@@ -259,7 +264,10 @@ export function buildToolCatalog<O extends Operation = NormalizedOperation>(
   const policy = options.policy ?? new AllowlistPolicyProvider(operations);
   const issues: string[] = [];
   const fixed = new Set(
-    Object.keys(options.fixedHeaders ?? {}).map((name) => name.toLowerCase()),
+    [
+      ...Object.keys(options.fixedHeaders ?? {}),
+      ...(options.signerHeaders ?? []),
+    ].map((name) => name.toLowerCase()),
   );
 
   const byId = new Map<string, O>();

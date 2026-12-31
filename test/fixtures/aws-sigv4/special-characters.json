@@ -1,0 +1,178 @@
+{
+  "signedBy": "botocore 1.40.72",
+  "time": "2026-12-31T12:00:00Z",
+  "baseUrl": "https://api.example.com/base",
+  "region": "eu-west-1",
+  "accessKeyId": "AKIDEXAMPLE",
+  "secretAccessKey": "wJalrXUtnFEMI/K7MDENG+bPxRfiCYEXAMPLEKEY",
+  "cases": [
+    {
+      "name": "execute-api: reserved in the path",
+      "service": "execute-api",
+      "key": "a b+c*(1)!'~é&=.json",
+      "authorization": "AWS4-HMAC-SHA256 Credential=AKIDEXAMPLE/20261231/eu-west-1/execute-api/aws4_request, SignedHeaders=host;x-amz-date, Signature=2af6ed953f55d4adc4cc2a74c67f6611ccd4863235938d497a98123a74ba2a7f"
+    },
+    {
+      "name": "execute-api: more in the path",
+      "service": "execute-api",
+      "key": "x:y@z,1;2$3",
+      "authorization": "AWS4-HMAC-SHA256 Credential=AKIDEXAMPLE/20261231/eu-west-1/execute-api/aws4_request, SignedHeaders=host;x-amz-date, Signature=937c52a067d849ba78c22cd8155d76d4761c752dcdddd09f87358142d08445da"
+    },
+    {
+      "name": "execute-api: unicode in the path",
+      "service": "execute-api",
+      "key": "日本 🚀",
+      "authorization": "AWS4-HMAC-SHA256 Credential=AKIDEXAMPLE/20261231/eu-west-1/execute-api/aws4_request, SignedHeaders=host;x-amz-date, Signature=54eb31214fcc68d4e894f6c93afb2eb565944e3f724651f57df5f612697ea735"
+    },
+    {
+      "name": "execute-api: percent in the path",
+      "service": "execute-api",
+      "key": "100% \"q\" <>[]{}|^`",
+      "authorization": "AWS4-HMAC-SHA256 Credential=AKIDEXAMPLE/20261231/eu-west-1/execute-api/aws4_request, SignedHeaders=host;x-amz-date, Signature=ce4b82348bab95e8c4de74a1ab866bbb823dc9271b244a8934c0b9916c9de1a0"
+    },
+    {
+      "name": "execute-api: plain in the path",
+      "service": "execute-api",
+      "key": "plain-._~",
+      "authorization": "AWS4-HMAC-SHA256 Credential=AKIDEXAMPLE/20261231/eu-west-1/execute-api/aws4_request, SignedHeaders=host;x-amz-date, Signature=2f07930192a1bd70b229eec5c81b25fe51d747542c52834663848da496b2b2ed"
+    },
+    {
+      "name": "execute-api: query",
+      "service": "execute-api",
+      "key": "k",
+      "query": {
+        "q": "a b+c*(1)!'~é&=/?",
+        "empty": "",
+        "B": "2",
+        "a-b": "x%20y",
+        "a": "日本 🚀"
+      },
+      "authorization": "AWS4-HMAC-SHA256 Credential=AKIDEXAMPLE/20261231/eu-west-1/execute-api/aws4_request, SignedHeaders=host;x-amz-date, Signature=2b29d0ee3aeb2015ae83a2f34d3a99d1cd07a1d1eee226b4b1a988b76c26c6d2"
+    },
+    {
+      "name": "execute-api: body, type and session token",
+      "service": "execute-api",
+      "key": "a b*",
+      "query": {
+        "z": "(1)",
+        "Z": "!"
+      },
+      "body": "{\"text\":\"é (*)\"}",
+      "contentType": "application/json",
+      "sessionToken": "IQoJb3JpZ2luX2VjEXAMPLE//token+with/signs==",
+      "authorization": "AWS4-HMAC-SHA256 Credential=AKIDEXAMPLE/20261231/eu-west-1/execute-api/aws4_request, SignedHeaders=content-type;host;x-amz-date;x-amz-security-token, Signature=7bd4e57086ae7cbab1b058453ec69c01b84a4150219d85d5892b0875adef8268"
+    },
+    {
+      "name": "sqs: reserved in the path",
+      "service": "sqs",
+      "key": "a b+c*(1)!'~é&=.json",
+      "authorization": "AWS4-HMAC-SHA256 Credential=AKIDEXAMPLE/20261231/eu-west-1/sqs/aws4_request, SignedHeaders=host;x-amz-date, Signature=c2ab0ffe0754c3b251fa38fdf9a3be328209070cc56110ff16d6b3ef0943e5b4"
+    },
+    {
+      "name": "sqs: more in the path",
+      "service": "sqs",
+      "key": "x:y@z,1;2$3",
+      "authorization": "AWS4-HMAC-SHA256 Credential=AKIDEXAMPLE/20261231/eu-west-1/sqs/aws4_request, SignedHeaders=host;x-amz-date, Signature=65bfadd9956b2d2b86181e7e4d1d62f87cd5e4a45699ac63970f65ce27265160"
+    },
+    {
+      "name": "sqs: unicode in the path",
+      "service": "sqs",
+      "key": "日本 🚀",
+      "authorization": "AWS4-HMAC-SHA256 Credential=AKIDEXAMPLE/20261231/eu-west-1/sqs/aws4_request, SignedHeaders=host;x-amz-date, Signature=44d0d5183aa2f92bc169c9ff46c2feb72eef8c80d153f2799c89eee71f957a08"
+    },
+    {
+      "name": "sqs: percent in the path",
+      "service": "sqs",
+      "key": "100% \"q\" <>[]{}|^`",
+      "authorization": "AWS4-HMAC-SHA256 Credential=AKIDEXAMPLE/20261231/eu-west-1/sqs/aws4_request, SignedHeaders=host;x-amz-date, Signature=898f4931e109695a063a1778fa17dedcf2f2a9cc32506de621bc644678d710da"
+    },
+    {
+      "name": "sqs: plain in the path",
+      "service": "sqs",
+      "key": "plain-._~",
+      "authorization": "AWS4-HMAC-SHA256 Credential=AKIDEXAMPLE/20261231/eu-west-1/sqs/aws4_request, SignedHeaders=host;x-amz-date, Signature=1ee99a80fa08761afd1dc3ba8976d96ea273022b3d19cc5facc8dcbeb6958949"
+    },
+    {
+      "name": "sqs: query",
+      "service": "sqs",
+      "key": "k",
+      "query": {
+        "q": "a b+c*(1)!'~é&=/?",
+        "empty": "",
+        "B": "2",
+        "a-b": "x%20y",
+        "a": "日本 🚀"
+      },
+      "authorization": "AWS4-HMAC-SHA256 Credential=AKIDEXAMPLE/20261231/eu-west-1/sqs/aws4_request, SignedHeaders=host;x-amz-date, Signature=597b4c024306a507fac29e837e16c283b38ed84b9466b445090e12c39aebd7ed"
+    },
+    {
+      "name": "sqs: body, type and session token",
+      "service": "sqs",
+      "key": "a b*",
+      "query": {
+        "z": "(1)",
+        "Z": "!"
+      },
+      "body": "{\"text\":\"é (*)\"}",
+      "contentType": "application/json",
+      "sessionToken": "IQoJb3JpZ2luX2VjEXAMPLE//token+with/signs==",
+      "authorization": "AWS4-HMAC-SHA256 Credential=AKIDEXAMPLE/20261231/eu-west-1/sqs/aws4_request, SignedHeaders=content-type;host;x-amz-date;x-amz-security-token, Signature=40864e4a77a491dfd295c33d4ed4290ce962afe02d3d47a634f325112eb85fc3"
+    },
+    {
+      "name": "s3: reserved in the path",
+      "service": "s3",
+      "key": "a b+c*(1)!'~é&=.json",
+      "authorization": "AWS4-HMAC-SHA256 Credential=AKIDEXAMPLE/20261231/eu-west-1/s3/aws4_request, SignedHeaders=host;x-amz-content-sha256;x-amz-date, Signature=0f9d14ecdc6fa9ef23bc3c2df683448a5581868784fae485e50156e8d90d5306"
+    },
+    {
+      "name": "s3: more in the path",
+      "service": "s3",
+      "key": "x:y@z,1;2$3",
+      "authorization": "AWS4-HMAC-SHA256 Credential=AKIDEXAMPLE/20261231/eu-west-1/s3/aws4_request, SignedHeaders=host;x-amz-content-sha256;x-amz-date, Signature=7f8bcbe59cb1f9311196abf48a9d1b028e6829df15ac5ca4c6c9e7868177cec2"
+    },
+    {
+      "name": "s3: unicode in the path",
+      "service": "s3",
+      "key": "日本 🚀",
+      "authorization": "AWS4-HMAC-SHA256 Credential=AKIDEXAMPLE/20261231/eu-west-1/s3/aws4_request, SignedHeaders=host;x-amz-content-sha256;x-amz-date, Signature=111e982b8d4133d39a9e3011b0d2ffabef6e7fe073d9f9dc6c693f1813824c84"
+    },
+    {
+      "name": "s3: percent in the path",
+      "service": "s3",
+      "key": "100% \"q\" <>[]{}|^`",
+      "authorization": "AWS4-HMAC-SHA256 Credential=AKIDEXAMPLE/20261231/eu-west-1/s3/aws4_request, SignedHeaders=host;x-amz-content-sha256;x-amz-date, Signature=1770ce8e180ffda437b8f8f80262ebe57d701a5b78cdd2d12bd52a9fc29a8e8a"
+    },
+    {
+      "name": "s3: plain in the path",
+      "service": "s3",
+      "key": "plain-._~",
+      "authorization": "AWS4-HMAC-SHA256 Credential=AKIDEXAMPLE/20261231/eu-west-1/s3/aws4_request, SignedHeaders=host;x-amz-content-sha256;x-amz-date, Signature=80b36e7aad548b07d0ed18a16480aecef0ad6d7fa06b69cfadc003ffe8968d6a"
+    },
+    {
+      "name": "s3: query",
+      "service": "s3",
+      "key": "k",
+      "query": {
+        "q": "a b+c*(1)!'~é&=/?",
+        "empty": "",
+        "B": "2",
+        "a-b": "x%20y",
+        "a": "日本 🚀"
+      },
+      "authorization": "AWS4-HMAC-SHA256 Credential=AKIDEXAMPLE/20261231/eu-west-1/s3/aws4_request, SignedHeaders=host;x-amz-content-sha256;x-amz-date, Signature=549a3ddffa177381a9835eaf2f3a4de47e403e150d543d30108949319647c9e7"
+    },
+    {
+      "name": "s3: body, type and session token",
+      "service": "s3",
+      "key": "a b*",
+      "query": {
+        "z": "(1)",
+        "Z": "!"
+      },
+      "body": "{\"text\":\"é (*)\"}",
+      "contentType": "application/json",
+      "sessionToken": "IQoJb3JpZ2luX2VjEXAMPLE//token+with/signs==",
+      "authorization": "AWS4-HMAC-SHA256 Credential=AKIDEXAMPLE/20261231/eu-west-1/s3/aws4_request, SignedHeaders=content-type;host;x-amz-content-sha256;x-amz-date;x-amz-security-token, Signature=1ec991dcae185f61a4122ecada4b795a0340b7d40e1783791023d75b17b1a0e6"
+    }
+  ]
+}

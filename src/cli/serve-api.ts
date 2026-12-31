@@ -663,7 +663,7 @@ export async function prepareApi(
       notes.push(
         `no credential is sent: the description asks for ${credentials.schemes
           .map((s) => `${s.name} (${s.kind})`)
-          .join(", ")}, which instant-mcp cannot send`,
+          .join(", ")}, which this command cannot set up`,
       );
     if (envValue(env, DEFAULT_TOKEN_ENV) !== undefined)
       notes.push(

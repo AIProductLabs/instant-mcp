@@ -17,6 +17,7 @@ import {
   DEFAULT_MAX_REDIRECTS,
   exchange,
   postRedirect,
+  withClock,
 } from "../executor/exchange.js";
 import { setOwn } from "../executor/own.js";
 import { NodeHttpClient } from "../executor/node-http-client.js";
@@ -342,13 +343,16 @@ export class SoapExecutor {
       );
     }
     if ("refused" in exchanged) return exchanged.refused;
-    return this.#answer(
-      operation,
-      messages,
-      exchanged.response,
-      exchanged.url,
-      secrets,
-      log,
+    return withClock(
+      this.#answer(
+        operation,
+        messages,
+        exchanged.response,
+        exchanged.url,
+        secrets,
+        log,
+      ),
+      exchanged,
     );
   }
 

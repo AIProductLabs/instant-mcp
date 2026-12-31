@@ -1,5 +1,6 @@
 import type { ToolCatalog } from "../catalog/index.js";
 import {
+  AWS_CREDENTIALS,
   credentialEntries,
   credentialParameters,
   credentialTargets,
@@ -22,6 +23,8 @@ const MAX_NAMED_OPERATIONS = 5;
 export function credentialInUrlWarning(
   config: RuntimeConfig,
 ): string | undefined {
+  // A signature is never in the URL: its names there are only kept free.
+  if (config.credentials?.type === AWS_CREDENTIALS) return undefined;
   const names = credentialParameters(config.credentials);
   if (names.length === 0) return undefined;
   const one = names.length === 1;

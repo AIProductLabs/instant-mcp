@@ -9,6 +9,7 @@ import {
 import {
   credentialCookies,
   credentialParameters,
+  signerHeaders,
   type GraphqlUpstreamSettings,
   type McpUpstreamSettings,
   type ResponseOptions,
@@ -511,6 +512,7 @@ export async function createRuntime(options: RuntimeOptions): Promise<Runtime> {
     operations: config.operations,
     policy,
     credentialParameters: credentialParameters(config.credentials),
+    signerHeaders: signerHeaders(config.credentials),
     credentialCookies: credentialCookies(config.credentials),
     ...catalogLogin(config.credentials, config.api.baseUrl),
     ...(config.api.headers !== undefined && {

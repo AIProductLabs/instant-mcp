@@ -15,6 +15,7 @@ import { toolNameFor } from "../catalog/index.js";
 import {
   ACCOUNT_CREDENTIALS,
   BASIC_CREDENTIALS,
+  AWS_CREDENTIALS,
   DIGEST_CREDENTIALS,
   SOAP_HEADER_CREDENTIALS,
   WSS_USERNAME_CREDENTIALS,
@@ -473,6 +474,10 @@ export async function envCommand(
   } else if (fileCredentials?.type === LOGIN_CREDENTIALS) {
     problems.push(
       `credentials.type: ${LOGIN_CREDENTIALS}: no variable states a login call; from the environment the credential is a value that is sent as it is`,
+    );
+  } else if (fileCredentials?.type === AWS_CREDENTIALS) {
+    problems.push(
+      `credentials.type: ${AWS_CREDENTIALS}: no variable states the region and the service a request is signed for; from the environment the credential is a value that is sent as it is`,
     );
   } else if (fileCredentials?.type === DIGEST_CREDENTIALS) {
     problems.push(

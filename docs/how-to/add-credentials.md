@@ -64,6 +64,9 @@ credentials:
 If a call then answers that the API offers MD5 only, add `allowMd5: true` after reading
 [HTTP Digest](../configuration.md#http-digest).
 
+For AWS, which wants each request signed with an access key, use `aws-sigv4`: see
+[Call an AWS service](call-an-aws-service.md).
+
 For an API that accepts its key only in the URL (`?api_key=...`):
 
 ```yaml

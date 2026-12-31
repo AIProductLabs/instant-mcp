@@ -150,8 +150,8 @@ The file in `build` is named after the service.
   `com.disneystreaming.alloy:alloy-openapi_2.13:0.3.43` to the dependencies.
 - Add the libraries your model itself uses to `dependencies` too.
 - The file has no address, so `baseUrl` is yours to fill in.
-- Most AWS services want requests signed with Signature Version 4, which Instant MCP does not do
-  ([#276](https://github.com/AIProductLabs/instant-mcp/issues/276)).
+- Most AWS services want requests signed with Signature Version 4. In releases after 0.24.0,
+  `credentials.type: aws-sigv4` does that: see [Call an AWS service](call-an-aws-service.md).
 
 ### 2. Check the result
 

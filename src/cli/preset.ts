@@ -14,6 +14,7 @@ import {
 import {
   ACCOUNT_CREDENTIALS,
   BASIC_CREDENTIALS,
+  AWS_CREDENTIALS,
   DIGEST_CREDENTIALS,
   SOAP_HEADER_CREDENTIALS,
   WSS_USERNAME_CREDENTIALS,
@@ -21,6 +22,7 @@ import {
   credentialEnvNames,
   credentialCookies,
   credentialParameters,
+  signerHeaders,
   DEFAULT_MAX_DOCUMENT_BYTES,
   DEFAULT_TIMEOUT_MS,
   LOGIN_CREDENTIALS,
@@ -152,6 +154,7 @@ function credentialFields(
     ref.type === SIGNED_JWT ||
     ref.type === BASIC_CREDENTIALS ||
     ref.type === DIGEST_CREDENTIALS ||
+    ref.type === AWS_CREDENTIALS ||
     ref.type === WSS_USERNAME_CREDENTIALS
   )
     return { state: "written" };
@@ -204,6 +207,7 @@ function describeCredentials(ref: CredentialsRef | undefined): string {
   if (
     ref.type === BASIC_CREDENTIALS ||
     ref.type === DIGEST_CREDENTIALS ||
+    ref.type === AWS_CREDENTIALS ||
     ref.type === WSS_USERNAME_CREDENTIALS
   )
     return `Credentials: ${
@@ -211,7 +215,9 @@ function describeCredentials(ref: CredentialsRef | undefined): string {
         ? describeProposal({ type: ref.type })
         : ref.type === DIGEST_CREDENTIALS
           ? "a username and password (HTTP Digest)"
-          : "a WS-Security username token"
+          : ref.type === AWS_CREDENTIALS
+            ? `AWS keys that sign each request for ${ref.service} in ${ref.region}`
+            : "a WS-Security username token"
     }${
       credentialEnvNames(ref).length === 0
         ? ""
@@ -413,6 +419,7 @@ export async function initPresetCommand(
       description,
       operations: config.operations,
       credentialParameters: credentialParameters(config.credentials),
+      signerHeaders: signerHeaders(config.credentials),
       credentialCookies: credentialCookies(config.credentials),
       ...(config.api.headers !== undefined && {
         fixedHeaders: config.api.headers,

@@ -253,7 +253,7 @@ describe("the first request", () => {
       signal: new AbortController().signal,
     });
     if ("unavailable" in applied) throw new Error("unavailable");
-    await applied.challenge?.send(
+    await applied.perRequest?.send(
       new NodeHttpClient({ allowPrivateNetwork: true }),
       {
         method: "GET",
