@@ -50,6 +50,11 @@ can name a command that `npx instant-mcp` does not have yet. The rule that keeps
 - **Release promptly.** Once a `feat:` commit is on `main`, merge the
   [release pull request](#releasing) as soon as its checks pass. Do not hold it to collect more
   features.
+- **Name the version, not the state.** For a feature that is not released yet, write "in releases
+  after X.Y.Z", where X.Y.Z is the version in `package.json`. That is true before the release and
+  after it. Do not write "in no release yet", "being built" or "before the next release": nobody
+  comes back to change it. `test/docs-release-state.test.ts` fails on such words in the README,
+  `docs/`, `examples/`, `deploy/`, `plugin/` and `presets/`.
 - **Say which version the documentation describes.** The README section
   [Which version this page describes](README.md#which-version-this-page-describes) tells a reader
   that `main` may be ahead of npm and links to `docs/` at the tag of the last release. Release

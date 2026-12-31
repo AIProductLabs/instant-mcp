@@ -26,9 +26,7 @@ which shows what each part is for.
   the `instant-mcp` clone.
 - You need `instant-mcp` 0.3.0 or later. Version 0.1.0 cannot load this configuration: it has no
   `api.maxDocumentBytes` or `api.source`, and no `fetch` command. Check with
-  `npx instant-mcp --version`. If npm does not have 0.3.0 yet,
-  [build from source](../../docs/getting-started.md#build-from-source) and use
-  `node instant-mcp/dist/cli/main.js` wherever this page says `npx instant-mcp`.
+  `npx instant-mcp --version`.
 - You need a GitHub account to create a token.
 
 ## 1. Download the API description
