@@ -103,11 +103,13 @@ operations:
   that is sent and builds nothing from the arguments.
 - **These headers**: `host`, `content-type` when there is one, and every `x-amz-*`. Not `user-agent` or `accept`, which a proxy
   may change.
-- **Path**: encoded once more than it is sent, as AWS wants for all services but S3. For `s3`, encoded once.
+- **Path**: encoded once more than it is sent, as AWS wants for all services but S3. For `s3`, `s3express`, `s3-outposts` and
+  `s3-object-lambda`, encoded once.
 - **Query**: each name and value decoded, encoded again by AWS's rule and sorted, for signing only. The query that is sent stays as
   it was. The rule differs from ours: `!`, `(`, `)` and `*` are encoded.
-- **Body**: its SHA-256. For `s3` it is also sent, as `x-amz-content-sha256`. A body is always in memory here, so `UNSIGNED-PAYLOAD`
-  is never needed.
+- **Body**: its SHA-256. For S3's four names and `aoss` (OpenSearch Serverless) it is also sent, as `x-amz-content-sha256`, which
+  they require. VPC Lattice (`vpc-lattice-svcs`) does not check a body and requires `UNSIGNED-PAYLOAD` in that header. The signer
+  owns the header, so each service that requires it is in one table in `src/executor/aws-sigv4.ts`.
 - **In the `Authorization` header only.** A signature in the query ends up in logs.
 - **Names that the signer owns are refused** in `api.headers`, in a described call, and left out of a tool's inputs when a description has
   them: `Authorization`, `X-Amz-Date`, `X-Amz-Security-Token`, `X-Amz-Content-Sha256`, and the `X-Amz-*` query parameters of a

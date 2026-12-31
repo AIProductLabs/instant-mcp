@@ -131,6 +131,8 @@ role's keys.
 | S3 | `https://<bucket>.s3.<region>.amazonaws.com` | `s3` | `GET /{key}`. An input cannot have a `/`, so write folders in the `path`. |
 | AWS IoT Core, to publish | `https://<id>-ats.iot.<region>.amazonaws.com` | `iotdata` | `POST /topics/{topic}`. Fix the topic if the policy allows more than one. |
 | AppSync | The API's address, in `api.graphql.url` | `appsync` | With [`api.graphql`](../configuration.md#a-graphql-endpoint-as-the-upstream) |
+| OpenSearch Serverless | The collection's address | `aoss` | A search is a `POST`, so it needs `allowWrite: true` |
+| VPC Lattice | The service's address | `vpc-lattice-svcs` | The body is not signed: AWS does not support it there |
 | DynamoDB | `https://dynamodb.<region>.amazonaws.com` | `dynamodb` | `X-Amz-Target: DynamoDB_20120810.GetItem`, with `application/x-amz-json-1.0` |
 
 An API with a domain of its own is signed in the same way: `region` and `service` are never read from the address.
@@ -173,8 +175,8 @@ The emulators ran in containers on the same machine.
 | `takeOrder` | **Amazon SQS itself, with a made-up key** | Refused, as it must be. AWS refuses such a key before it looks at the signature. |
 | The line about the clock | Amazon SQS itself, with a made-up key and a clock 20 minutes behind, then ahead | Refused, and the answer said which way the clock is off |
 
-**Not run against AWS with a real key: any service.** API Gateway, Lambda function URLs, AppSync and DynamoDB were not called at all,
-and no service was given a session token. If you use one of them, please
+**Not run against AWS with a real key: any service.** API Gateway, Lambda function URLs, AppSync, DynamoDB, OpenSearch Serverless and VPC Lattice
+were not called at all, and no service was given a session token. If you use one of them, please
 [say how it went](https://github.com/AIProductLabs/instant-mcp/issues), without any key.
 
 ## Related

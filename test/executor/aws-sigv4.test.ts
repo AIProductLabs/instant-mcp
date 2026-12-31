@@ -210,16 +210,62 @@ describe("signRequest", () => {
     expect(headers["accept"]).toBe("*/*");
   });
 
-  it("sends the hash of the body to S3 only", () => {
-    const body = new TextEncoder().encode("abc");
-    expect(
-      signed("https://a.example/", "s3", { body }).headers[
-        "x-amz-content-sha256"
-      ],
-    ).toBe(sha256Hex("abc"));
-    expect(
-      signed("https://a.example/", "sqs", { body }).headers,
-    ).not.toHaveProperty("x-amz-content-sha256");
+  const hashHeader = (service: string, body?: string) =>
+    signed("https://a.example/", service, {
+      ...(body !== undefined && { body: new TextEncoder().encode(body) }),
+    }).headers["x-amz-content-sha256"];
+
+  it.each(["s3", "s3express", "s3-outposts", "s3-object-lambda", "aoss"])(
+    "sends the hash of the body to %s, also without a body",
+    (service) => {
+      expect(hashHeader(service, "abc")).toBe(sha256Hex("abc"));
+      expect(hashHeader(service)).toBe(sha256Hex(""));
+      expect(
+        signed("https://a.example/", service).headers["authorization"],
+      ).toContain("SignedHeaders=host;x-amz-content-sha256;x-amz-date,");
+    },
+  );
+
+  it("tells VPC Lattice that the body is not signed, and signs that text", () => {
+    expect(hashHeader("vpc-lattice-svcs", "abc")).toBe("UNSIGNED-PAYLOAD");
+    const authorization = (body: string) =>
+      signed("https://a.example/", "vpc-lattice-svcs", {
+        body: new TextEncoder().encode(body),
+      }).headers["authorization"];
+    expect(authorization("abc")).toBe(authorization("other"));
+  });
+
+  it("sends no hash to a service that does not ask for it", () => {
+    for (const service of ["sqs", "es", "execute-api", "lambda"])
+      expect(hashHeader(service, "abc")).toBeUndefined();
+  });
+
+  it("signs the path of OpenSearch Serverless by the common rule", () => {
+    const url = "https://a.example/logs*%20a/_search";
+    const headers = {
+      host: "a.example",
+      "x-amz-content-sha256": sha256Hex(""),
+      "x-amz-date": "19700101T000000Z",
+    };
+    const expected = (path: string, service: string) =>
+      authorize(
+        {
+          method: "GET",
+          path,
+          query: "",
+          headers: Object.entries(headers),
+          bodyHash: sha256Hex(""),
+        },
+        KEYS,
+        { region: "r", service },
+        "19700101T000000Z",
+      ).authorization;
+    expect(signed(url, "aoss").headers["authorization"]).toBe(
+      expected("/logs%2A%2520a/_search", "aoss"),
+    );
+    expect(signed(url, "s3-outposts").headers["authorization"]).toBe(
+      expected("/logs%2A%20a/_search", "s3-outposts"),
+    );
   });
 
   it("changes neither the address nor the body that is sent", () => {

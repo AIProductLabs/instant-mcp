@@ -5,8 +5,32 @@ import { createHash, createHmac } from "node:crypto";
 import type { HttpRequest } from "./types.js";
 
 const ALGORITHM = "AWS4-HMAC-SHA256";
-/** The one service whose path is not encoded again, and that wants the hash. */
-const S3 = "s3";
+const UNSIGNED = "UNSIGNED-PAYLOAD";
+
+interface ServiceRules {
+  /** The path is signed as an object's key: encoded once, not normalized. */
+  readonly keyPath?: true;
+  /** What `x-amz-content-sha256` says. Without it, the header is not sent. */
+  readonly contentHash?: "body" | typeof UNSIGNED;
+}
+
+const S3_RULES: ServiceRules = { keyPath: true, contentHash: "body" };
+
+/**
+ * The services that differ from the common rules, by the name they are signed
+ * with. The header with the hash belongs to the signer, so nobody can add it
+ * in a configuration: a service that requires it must be here.
+ */
+const SERVICE_RULES: ReadonlyMap<string, ServiceRules> = new Map([
+  ["s3", S3_RULES],
+  ["s3express", S3_RULES],
+  ["s3-outposts", S3_RULES],
+  ["s3-object-lambda", S3_RULES],
+  // OpenSearch Serverless: the header is required, also without a body.
+  ["aoss", { contentHash: "body" }],
+  // VPC Lattice cannot check the hash of a body and requires this text.
+  ["vpc-lattice-svcs", { contentHash: UNSIGNED }],
+]);
 
 export interface AwsKeys {
   readonly accessKeyId: string;
@@ -30,7 +54,7 @@ export interface SignableRequest {
   readonly query: string;
   /** Every header to sign. One that is given twice is joined, in order. */
   readonly headers: readonly (readonly [name: string, value: string])[];
-  /** SHA-256 of the body, in hexadecimal. */
+  /** SHA-256 of the body, in hexadecimal, or the text that stands for it. */
   readonly bodyHash: string;
 }
 
@@ -85,7 +109,7 @@ function normalize(path: string): string {
 
 /**
  * The path as AWS wants it signed. `path` is the one that is sent, so it is
- * encoded once already. Every service but S3 wants it encoded once more.
+ * encoded once already. Every service but S3's wants it encoded once more.
  */
 export function canonicalPath(
   path: string,
@@ -198,21 +222,26 @@ export function signRequest(
   readonly signature: string;
 } {
   const { url } = request;
-  const s3 = scope.service === S3;
+  const { keyPath = false, contentHash } =
+    SERVICE_RULES.get(scope.service) ?? {};
   const time = awsTime(now);
-  const bodyHash = sha256Hex(request.body ?? "");
+  const bodyHash =
+    contentHash === UNSIGNED ? UNSIGNED : sha256Hex(request.body ?? "");
   const headers: Record<string, string> = {
     ...request.headers,
     "x-amz-date": time,
     ...(keys.sessionToken !== undefined && {
       "x-amz-security-token": keys.sessionToken,
     }),
-    ...(s3 && { "x-amz-content-sha256": bodyHash }),
+    ...(contentHash !== undefined && { "x-amz-content-sha256": bodyHash }),
   };
   const { authorization, signature } = authorize(
     {
       method: request.method,
-      path: canonicalPath(url.pathname, { encodeAgain: !s3, normalize: !s3 }),
+      path: canonicalPath(url.pathname, {
+        encodeAgain: !keyPath,
+        normalize: !keyPath,
+      }),
       query: url.search.slice(1),
       headers: [
         ["host", url.host],
