@@ -50,6 +50,7 @@ import {
   type StateRead,
   type WaitClock,
 } from "./wait.js";
+import { NextCallReader, startedNote, type NextCall } from "./next-call.js";
 
 export { DEFAULT_MAX_REDIRECTS, unavailableMessage } from "./exchange.js";
 
@@ -90,6 +91,11 @@ export interface ApiExecutorOptions {
    * call of it checks until the work is done. Only for reads.
    */
   readonly waits?: ReadonlyMap<string, WaitSettings>;
+  /**
+   * What each operation with a `continuesIn` section says of the next call,
+   * by operationId. Its answer is returned at once, with a note.
+   */
+  readonly nextCalls?: ReadonlyMap<string, NextCall>;
   /** The clock of the waits. Default: the system's. */
   readonly waitClock?: WaitClock;
   /**
@@ -161,6 +167,7 @@ export class ApiExecutor {
   private readonly files = new Map<string, FileRule>();
   private readonly headers = new Map<string, readonly string[]>();
   private readonly streams = new Map<string, StreamRule>();
+  private readonly nextCalls = new Map<string, NextCallReader>();
 
   constructor(private readonly options: ApiExecutorOptions) {
     this.base = new URL(options.baseUrl);
@@ -182,6 +189,11 @@ export class ApiExecutor {
       if (response.stream !== undefined)
         this.streams.set(operationId, response.stream);
     }
+    for (const [operationId, next] of options.nextCalls ?? [])
+      this.nextCalls.set(
+        operationId,
+        new NextCallReader(next, this.base, this.validator),
+      );
   }
 
   execute(
@@ -426,7 +438,15 @@ export class ApiExecutor {
     }
     if ("refusal" in sent) {
       const { code, message, path } = sent.refusal;
-      return reject(code, message, path, checks);
+      const start = this.options.nextCalls?.get(operation.operationId);
+      return reject(
+        code,
+        start !== undefined && code === "timeout"
+          ? `${message}. ${startedNote(start)}`
+          : message,
+        path,
+        checks,
+      );
     }
     const { response, method, url } = sent;
 
@@ -472,6 +492,18 @@ export class ApiExecutor {
       }),
       ...(checks !== undefined && { checks }),
     });
+    const next = this.nextCalls.get(operation.operationId);
+    if (next !== undefined && ok)
+      note = next.note({
+        // Read before `select` and `omit`.
+        json: next.readsJson
+          ? await this.parsed(response, operation.operationId, parseJsonExact)
+          : undefined,
+        headers: response.headers,
+        url,
+        given: checked.args,
+        redact: (text) => redact(text, encodedForms(secrets)),
+      });
     if (note === undefined) return rendered.result;
     return {
       ...rendered.result,
@@ -515,20 +547,31 @@ export class ApiExecutor {
     path: string,
     operationId: string,
   ): Promise<StateRead> {
-    if (response.truncated) return { found: false };
+    const answer = await this.parsed(
+      response,
+      operationId,
+      (text) => JSON.parse(text) as unknown,
+    );
+    return readState(answer, path);
+  }
+
+  /** An answer as a value, or undefined when it is not whole or has none. */
+  private async parsed(
+    response: HttpResponse,
+    operationId: string,
+    parse: (text: string) => unknown,
+  ): Promise<unknown> {
+    if (response.truncated) return undefined;
     if (needsXmlReader(response, this.shapers.get(operationId))) {
       const { xmlToJson } = await import("../xml/read.js");
       const type = response.headers["content-type"] ?? "";
       const read = xmlToJson(decodeXml(response.body, type).text);
-      return read.ok ? readState(read.value, path) : { found: false };
+      return read.ok ? read.value : undefined;
     }
     try {
-      return readState(
-        JSON.parse(new TextDecoder().decode(response.body)) as unknown,
-        path,
-      );
+      return parse(new TextDecoder().decode(response.body));
     } catch {
-      return { found: false };
+      return undefined;
     }
   }
 }

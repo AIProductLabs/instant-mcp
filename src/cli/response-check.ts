@@ -14,7 +14,7 @@ import { quote } from "../openapi/sanitize.js";
 import { parsePath, type PathStep } from "../response/index.js";
 
 /**
- * One warning for each `select`, `omit` or `wait.state` path that cannot match the
+ * One warning for each `select`, `omit`, `wait.state` or `continuesIn` path that cannot match the
  * successful JSON response the description documents for its operation. An
  * operation with `xmlToJson` or `stream` gives none: its paths are those of
  * the XML, or of the list of items. An
@@ -81,6 +81,19 @@ export function responsePathWarnings(
       warnings.push(
         `operations.${operationKey(id)}.wait.state: path ${quote(state)} matches nothing in ${where}; check its spelling`,
       );
+    const next = policy.continuesIn;
+    for (const [at, from] of [
+      ...[...(next?.arguments ?? [])].map(
+        ([name, one]) => [`arguments.${operationKey(name)}`, one] as const,
+      ),
+      ["address", next?.address] as const,
+    ]) {
+      const read = from?.json === undefined ? undefined : parsePath(from.json);
+      if (read?.ok === true && isMiss(read.steps))
+        warnings.push(
+          `operations.${operationKey(id)}.continuesIn.${at}.json: path ${quote(from?.json)} matches nothing in ${where}; check its spelling`,
+        );
+    }
     if (policy.response === undefined) continue;
     // Nor of a stream: its paths are those of the list of items.
     if (policy.response.stream !== undefined) continue;

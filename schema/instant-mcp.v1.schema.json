@@ -505,6 +505,73 @@
                 },
                 "additionalProperties": false
               },
+              "continuesIn": {
+                "title": "operations.<id>.continuesIn",
+                "description": "For an operation that starts work the API finishes later: the operation that says how the work stands, and where its arguments are. The answer is returned at once, with a note that names the next call. Not with wait, response.stream, api.mcp, api.graphql or api.soap.",
+                "type": "object",
+                "properties": {
+                  "operation": {
+                    "type": "string",
+                    "minLength": 1,
+                    "description": "The operation that says how the work stands, by its id under operations. It must be a read."
+                  },
+                  "arguments": {
+                    "description": "For each argument of that operation's tool, where its value is: json (a field of the answer), header (a header of the answer) or argument (what the agent gave this operation).",
+                    "type": "object",
+                    "propertyNames": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "additionalProperties": {
+                      "type": "object",
+                      "properties": {
+                        "json": {
+                          "description": "A field of the JSON answer: object keys joined by '.', without '[]'. It is read before response.select and omit, and after xmlToJson.",
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 1000
+                        },
+                        "header": {
+                          "description": "A header of the answer, such as Location.",
+                          "type": "string",
+                          "maxLength": 128,
+                          "pattern": "^[!#$%&'*+.^_`|~0-9A-Za-z-]+$"
+                        },
+                        "argument": {
+                          "description": "The value the agent gave this operation under this argument name, such as a project.",
+                          "type": "string",
+                          "minLength": 1
+                        }
+                      },
+                      "additionalProperties": false,
+                      "description": "Where the value of this argument is: one of json, header and argument."
+                    }
+                  },
+                  "address": {
+                    "description": "Where the answer has an address of that operation, for an API that gives a link in place of an id. The path and query arguments are read out of it. It is never requested, and one of another origin or path gives no arguments. An entry in arguments wins.",
+                    "type": "object",
+                    "properties": {
+                      "json": {
+                        "description": "A field of the JSON answer: object keys joined by '.', without '[]'. It is read before response.select and omit, and after xmlToJson.",
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 1000
+                      },
+                      "header": {
+                        "description": "A header of the answer, such as Location.",
+                        "type": "string",
+                        "maxLength": 128,
+                        "pattern": "^[!#$%&'*+.^_`|~0-9A-Za-z-]+$"
+                      }
+                    },
+                    "additionalProperties": false
+                  }
+                },
+                "required": [
+                  "operation"
+                ],
+                "additionalProperties": false
+              },
               "access": {
                 "description": "With api.mcp: whether the tool of the MCP server is a read or a write. Without it the tool is a write, whatever the server says of it, and needs allowWrite: true. With api.graphql: write makes a query a write; a mutation is always one, and read is refused for it. With api.soap: an operation is a write unless this says read, because a WSDL cannot say it. With request: write makes a GET or HEAD a write, for an API where one changes something. With api.openapi the HTTP method decides, and access is refused, except that read makes an operation from additionalOperations (OpenAPI 3.2) a read.",
                 "type": "string",

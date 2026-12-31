@@ -2,7 +2,11 @@
 // operations plus the validated operation allowlist into MCP tool
 // definitions. Only allowlisted operations that policy allows become tools;
 // policy is checked again at invocation (see src/policy).
-import type { OperationPolicy, ToolSettings } from "../config/index.js";
+import type {
+  ContinuesInSettings,
+  OperationPolicy,
+  ToolSettings,
+} from "../config/index.js";
 import { ownOperation, type LoginAddresses } from "../described/login.js";
 import {
   isHttpOperation,
@@ -21,6 +25,7 @@ import {
   type Operation,
   type ParameterLocation,
 } from "../openapi/types.js";
+import { addressParameters } from "../openapi/address.js";
 import { sameCookieName, sameQueryName } from "../openapi/query-name.js";
 import { withoutSuppliedKeys } from "../openapi/supplied-keys.js";
 import { hoistDefinitions } from "../openapi/definitions.js";
@@ -380,6 +385,30 @@ export function buildToolCatalog<O extends Operation = NormalizedOperation>(
     );
   }
 
+  for (const [id, { continuesIn }] of operations) {
+    const start = byId.get(id);
+    if (continuesIn === undefined || start === undefined) continue;
+    const target = byId.get(continuesIn.operation);
+    if (target === undefined) continue;
+    const at = `operations.${id}.continuesIn`;
+    // Also without `allowWrite`: what is wrong does not depend on it.
+    if (
+      withAccess(target, operations.get(continuesIn.operation), []).isWrite !==
+      false
+    ) {
+      issues.push(
+        `${at}.operation must be a read: ${quote(continuesIn.operation)} is a write. Name the operation that says how the work stands`,
+      );
+      continue;
+    }
+    const toolOf = (operationId: string) =>
+      tools.find((tool) => tool.operation.operationId === operationId) as
+        CatalogTool<Operation> | undefined;
+    const next = toolOf(continuesIn.operation);
+    if (next !== undefined && isHttpTool(next))
+      issues.push(...continuesInIssues(at, continuesIn, next, toolOf(id)));
+  }
+
   if (issues.length > 0) throw new CatalogError(issues);
 
   tools.sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
@@ -389,6 +418,57 @@ export function buildToolCatalog<O extends Operation = NormalizedOperation>(
     excluded: Object.freeze(excluded),
     get: (name: string) => index.get(name),
   });
+}
+
+/**
+ * What is wrong with the arguments of a `continuesIn` section. `start` is
+ * absent for a write without `allowWrite`: its own arguments are not checked.
+ */
+function continuesInIssues(
+  at: string,
+  rule: ContinuesInSettings,
+  next: HttpCatalogTool,
+  start: CatalogTool<Operation> | undefined,
+): string[] {
+  const issues: string[] = [];
+  const known = new Set(next.bindings.map((b) => b.argument));
+  for (const [name, from] of rule.arguments) {
+    if (!known.has(name))
+      issues.push(
+        `${at}.arguments: ${quote(name)} is not an argument of ${next.name}`,
+      );
+    if (
+      from.argument !== undefined &&
+      start !== undefined &&
+      !Object.hasOwn(start.inputSchema.properties ?? {}, from.argument)
+    )
+      issues.push(
+        `${at}.arguments: ${quote(from.argument)} is not an argument of ${start.name}`,
+      );
+  }
+  const read =
+    rule.address === undefined
+      ? new Set<NormalizedParameter>()
+      : addressParameters(next.operation);
+  if (rule.address !== undefined && read.size === 0)
+    issues.push(
+      `${at}.address: no argument of ${next.name} can be read out of an address. Use arguments`,
+    );
+  const inAddress = new Set(
+    next.bindings.flatMap((b) =>
+      [...read].some(
+        (p) => p.in === b.in && p.name === ("name" in b ? b.name : ""),
+      )
+        ? [b.argument]
+        : [],
+    ),
+  );
+  for (const name of next.inputSchema.required ?? [])
+    if (!rule.arguments.has(name) && !inAddress.has(name))
+      issues.push(
+        `${at}: nothing says where ${quote(name)} is, a required argument of ${next.name}. Add it to arguments`,
+      );
+  return issues;
 }
 
 /**

@@ -75,7 +75,35 @@ which it was. If the API leaves the field out until the end, add `whenMissing: r
 The calls are [described by hand](describe-an-api-by-hand.md). `wait` works the same for an operation
 of an OpenAPI document.
 
-### 4. Change the times, if you need to
+### 4. Name the next call
+
+After the call that starts the work, the agent has to guess which operation says how it stands, and with
+which arguments. Say it with `continuesIn` on the start. In releases after 0.23.0. For the archive above,
+the next call takes the argument the agent gave the first:
+
+```yaml
+  prepareDownload:
+    allowWrite: true
+    # description and request as above
+    continuesIn:
+      operation: downloadState
+      arguments:
+        swhid: { argument: swhid }
+```
+
+Most APIs answer with an id or with a link:
+
+| The API answers with | Write |
+| --- | --- |
+| `{"id": "42"}` | `arguments: { exportId: { json: id } }` |
+| a header `X-Job-Id: 42` | `arguments: { exportId: { header: X-Job-Id } }` |
+| a header `Location: /v1/exports/42` | `address: { header: Location }` |
+| `{"links": {"self": "https://..."}}` | `address: { json: links.self }` |
+
+`exportId` stands for the argument's name in the status tool. An address is only read: the server never
+requests it.
+
+### 5. Change the times, if you need to
 
 ```yaml
     wait:
@@ -107,15 +135,30 @@ When the work takes longer than `maxSeconds`, the answer ends with a line for th
 [Not finished after 44 seconds and 12 checks: status is "running". Call getExport again with the same arguments.]
 ```
 
-If this line comes for work that is done, the value it names is missing from `finished` or `failed`.
+With `continuesIn`, the answer of the start ends with the next call:
+
+```text
+{"id":7301,"status":"queued"}
+
+[The work may go on after this answer. Do not call createExport again for it. Call getExport with {"exportId":"7301"}: it waits up to 45 seconds for the end.]
+```
+
+If it says that an argument `was not found in the answer`, look at the answer above it and correct the path
+or the header.
+
+If the line `Not finished` comes for work that is done, the value it names is missing from `finished` or `failed`.
 
 ## Related
 
 - [Work that finishes later](../configuration.md#work-that-finishes-later) in the configuration
   reference: every rule
+- [Naming the next call](../configuration.md#naming-the-next-call): what is read, and what is refused
 - [Allow a write operation safely](allow-a-write.md), for the operation that starts the work
 
 Run on 2026-12-30 against a build after 0.22.0. GitHub's statistics came after two checks. The archive
 said `new` through two calls of 45 seconds for a directory it was asked to prepare, each with the line
 above, and `done` at once for one that was ready; no job was seen to change from one to the other. The
 export with the id 42 is a local test API, called from Claude Code.
+
+`continuesIn` was run on the same day against a build after 0.23.0, from Claude Code, with a local test API
+only. The archive's configuration with it was checked with `validate`, and not called.

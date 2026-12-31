@@ -908,8 +908,8 @@ the local OpenAPI document, so the hosted server stops if the document it
 downloads is another one.
 
 A configuration that says something no variable can say is refused, and
-nothing is printed: an operation with allowWrite: true, a response or wait
-section, an accept or a name of its own, api.headers, api.accept,
+nothing is printed: an operation with allowWrite: true, a response, wait or
+continuesIn section, an accept or a name of its own, api.headers, api.accept,
 http.maxCallsPerMinute, server.cors, several server.auth tokens, OAuth
 requiredScopes, writeScopes, impliedScopes, tokens, allow or resource,
 per-person sign-in (server.auth.type: upstream), a store section, or a
