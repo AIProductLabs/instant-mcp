@@ -33,7 +33,13 @@ export const REDIRECT_STATUSES = new Set([301, 302, 303, 307, 308]);
 
 const notCarried = (
   place:
-    "cookie" | "digest" | "envelope" | "header" | "soap-header" | undefined,
+    | "aws-key"
+    | "cookie"
+    | "digest"
+    | "envelope"
+    | "header"
+    | "soap-header"
+    | undefined,
 ): string =>
   place === "header"
     ? "a header cannot carry"
@@ -43,7 +49,9 @@ const notCarried = (
         ? "a username token cannot carry"
         : place === "soap-header"
           ? "a SOAP header cannot carry"
-          : `HTTP ${place === "digest" ? "Digest" : "Basic"} does not allow there`;
+          : place === "aws-key"
+            ? "an AWS key does not have"
+            : `HTTP ${place === "digest" ? "Digest" : "Basic"} does not allow there`;
 
 /**
  * The message for each reason a credential is unavailable. Fixed text plus,
@@ -123,6 +131,62 @@ export interface Exchange {
   readonly url: URL;
   /** The credential the request carried, as the provider gave it. */
   readonly applied: AppliedCredential;
+  /** What to add to the answer when the clocks differ: {@link clockNote}. */
+  readonly clock?: string;
+}
+
+/** Clocks closer than this are not mentioned. */
+const CLOCK_TOLERANCE_MS = 30_000;
+const CLOCK_STATUSES = new Set([400, 401, 403]);
+
+/**
+ * The line that says that this machine's clock is wrong, for a refused
+ * request whose credential is valid for a short time. It compares the
+ * answer's `Date` with the time the request took, `sentAt` to `receivedAt`,
+ * so a slow answer is no difference. The clock is reported and not corrected:
+ * one that is wrong breaks tokens and TLS as well.
+ */
+export function clockNote(
+  applied: AppliedCredential,
+  response: Pick<HttpResponse, "status" | "headers">,
+  sentAt: number,
+  receivedAt: number,
+): string | undefined {
+  if (
+    applied.perRequest?.usesClock !== true ||
+    !CLOCK_STATUSES.has(response.status)
+  )
+    return undefined;
+  const theirs = Date.parse(response.headers["date"] ?? "");
+  if (Number.isNaN(theirs)) return undefined;
+  const behind = theirs - receivedAt;
+  const off = behind > 0 ? behind : sentAt - theirs;
+  if (off <= CLOCK_TOLERANCE_MS) return undefined;
+  return `[this machine's clock is ${duration(off)} ${behind > 0 ? "behind" : "ahead of"} the API's, and a signature is only valid for a short time]`;
+}
+
+const clocked = (clock: string | undefined): Pick<Exchange, "clock"> =>
+  clock === undefined ? {} : { clock };
+
+function duration(ms: number): string {
+  const seconds = Math.round(ms / 1000);
+  for (const [unit, size] of [
+    ["day", 86_400],
+    ["hour", 3600],
+    ["minute", 60],
+  ] as const)
+    if (seconds >= 2 * size) return `${Math.round(seconds / size)} ${unit}s`;
+  return `${seconds} seconds`;
+}
+
+/** `result`, the answer of `exchanged`, with its line about the clocks. */
+export function withClock(
+  result: OperationResult,
+  { clock }: Pick<Exchange, "clock">,
+): OperationResult {
+  return clock === undefined
+    ? result
+    : { ...result, body: `${result.body}\n\n${clock}` };
 }
 
 /** The request as it leaves first, before the credential is added. */
@@ -339,6 +403,7 @@ export async function exchange(
       const sent = typeof body === "function" ? body(applied) : body;
       let response: HttpResponse | CredentialUnavailable;
       slot?.use();
+      const sentAt = Date.now();
       try {
         response = await sendWith(
           applied,
@@ -375,7 +440,13 @@ export async function exchange(
 
       const location = response.headers["location"];
       if (!REDIRECT_STATUSES.has(response.status) || location === undefined)
-        return { response, method, url, applied };
+        return {
+          response,
+          method,
+          url,
+          applied,
+          ...clocked(clockNote(applied, response, sentAt, Date.now())),
+        };
 
       let next: URL;
       try {

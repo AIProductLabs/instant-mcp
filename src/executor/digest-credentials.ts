@@ -13,13 +13,13 @@ import {
 import {
   HttpClientError,
   type AppliedCredential,
-  type ChallengeOptions,
   type CredentialProvider,
   type CredentialRequest,
   type CredentialUnavailable,
   type HttpClient,
   type HttpRequest,
   type HttpResponse,
+  type PerRequestOptions,
   type RefusedCredentialRequest,
 } from "./types.js";
 import { UsernamePassword, type Pair } from "./username-password.js";
@@ -64,7 +64,7 @@ export class DigestCredentialProvider implements CredentialProvider {
     if ("unavailable" in pair) return pair;
     const applied: AppliedCredential = {
       headers: {},
-      challenge: {
+      perRequest: {
         send: (client, request, options) =>
           this.#send(pair, client, request, options),
       },
@@ -95,7 +95,7 @@ export class DigestCredentialProvider implements CredentialProvider {
     pair: Pair,
     client: HttpClient,
     request: HttpRequest,
-    { isWrite, secrets }: ChallengeOptions,
+    { isWrite, secrets }: PerRequestOptions,
   ): Promise<HttpResponse | CredentialUnavailable> {
     const deadline = Date.now() + request.timeoutMs;
     const { origin } = request.url;

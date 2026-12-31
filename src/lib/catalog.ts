@@ -12,6 +12,7 @@ import {
 import {
   credentialCookies,
   credentialParameters,
+  signerHeaders,
   type RuntimeConfig,
   type ToolMode,
 } from "../config/index.js";
@@ -137,6 +138,7 @@ export function buildCatalog(
     description,
     operations: config.operations,
     credentialParameters: credentialParameters(config.credentials),
+    signerHeaders: signerHeaders(config.credentials),
     credentialCookies: credentialCookies(config.credentials),
     ...catalogLogin(config.credentials, config.api.baseUrl),
     ...(config.api.headers !== undefined && {

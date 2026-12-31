@@ -15,10 +15,15 @@ export function isJsonSuffixType(type: string): boolean {
   return type.length <= MAX_MEDIA_TYPE_LENGTH && JSON_SUFFIX_TYPE.test(type);
 }
 
+/** True for the types of AWS's JSON protocol, which have no `+json`. */
+export function isAwsJsonType(type: string): boolean {
+  return /^application\/x-amz-json-1\.[01]$/i.test(type);
+}
+
 export const MULTIPART_MEDIA_TYPE = /^multipart\/form-data\s*(;.*)?$/i;
 
 const TEXT_ANSWER_TYPE =
-  /^(text\/[^;]+|application\/(json|[^;]*\+json|xml|[^;]*\+xml|javascript|x-www-form-urlencoded|yaml|x-yaml|problem\+json))\s*(;|$)/i;
+  /^(text\/[^;]+|application\/(json|x-amz-json-1\.[01]|[^;]*\+json|xml|[^;]*\+xml|javascript|x-www-form-urlencoded|yaml|x-yaml|problem\+json))\s*(;|$)/i;
 
 /**
  * True for the type of an answer that is given to the agent as text. An

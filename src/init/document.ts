@@ -857,6 +857,14 @@ function describeScheme(
   }
   if (type === "apiKey") {
     const header = raw["name"];
+    // How AWS's own descriptions and API Gateway's exports declare it: an
+    // Authorization header, with this beside it.
+    const signed = raw["x-amazon-apigateway-authtype"];
+    if (typeof signed === "string" && signed.toLowerCase() === "awssigv4")
+      return {
+        name,
+        kind: "AWS Signature Version 4, credentials.type: aws-sigv4",
+      };
     if (raw["in"] === "query" && typeof header === "string")
       return isCredentialParameterName(header)
         ? {

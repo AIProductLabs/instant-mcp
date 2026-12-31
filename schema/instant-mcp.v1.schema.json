@@ -696,7 +696,7 @@
                         "const": true
                       },
                       "contentType": {
-                        "description": "The media type sent. With json: application/json (the default) or an application/...+json type. With form it can only be application/x-www-form-urlencoded. With xml: application/xml (the default), text/xml or a type that ends in +xml. With raw: any other type, application/octet-stream by default, or a range such as image/*, for which the agent states the type.",
+                        "description": "The media type sent. With json: application/json (the default), an application/...+json type, or application/x-amz-json-1.0 or -1.1 for AWS. With form it can only be application/x-www-form-urlencoded. With xml: application/xml (the default), text/xml or a type that ends in +xml. With raw: any other type, application/octet-stream by default, or a range such as image/*, for which the agent states the type.",
                         "type": "string"
                       }
                     },
@@ -1349,6 +1349,103 @@
                       },
                       "required": [
                         "usernameKeychain"
+                      ]
+                    }
+                  ]
+                },
+                {
+                  "oneOf": [
+                    {
+                      "type": "object",
+                      "properties": {
+                        "env": {}
+                      },
+                      "required": [
+                        "env"
+                      ]
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "keychain": {}
+                      },
+                      "required": [
+                        "keychain"
+                      ]
+                    }
+                  ]
+                }
+              ]
+            },
+            {
+              "type": "object",
+              "properties": {
+                "type": {
+                  "type": "string",
+                  "const": "aws-sigv4",
+                  "description": "Signs each request with AWS Signature Version 4, for Amazon SQS, S3, IoT Core, or a private API behind API Gateway or a Lambda function URL. The secret itself is never sent."
+                },
+                "region": {
+                  "type": "string",
+                  "pattern": "^[a-z0-9-]{1,64}$",
+                  "description": "The AWS region the request is signed for, for example eu-west-1. It is not read from the address."
+                },
+                "service": {
+                  "type": "string",
+                  "pattern": "^[a-z0-9-]{1,64}$",
+                  "description": "The name AWS uses for the service in a signature: sqs, s3, execute-api for API Gateway, lambda for a function URL."
+                },
+                "accessKeyId": {
+                  "description": "The access key id as it is. It is an identifier and not a secret. Give accessKeyId or accessKeyIdEnv, not both.",
+                  "type": "string",
+                  "maxLength": 2048
+                },
+                "accessKeyIdEnv": {
+                  "description": "Name of the environment variable that holds the access key id, for example AWS_ACCESS_KEY_ID.",
+                  "type": "string",
+                  "pattern": "^[A-Za-z_][A-Za-z0-9_]*$"
+                },
+                "env": {
+                  "description": "Name of the environment variable that holds the secret access key, for example AWS_SECRET_ACCESS_KEY. The key itself never goes in this file. Give env or keychain, not both.",
+                  "type": "string",
+                  "pattern": "^[A-Za-z_][A-Za-z0-9_]*$"
+                },
+                "keychain": {
+                  "description": "Name of an entry in the operating system's keychain that holds the secret access key, as <service>/<account>, stored with 'instant-mcp secret set'.",
+                  "type": "string",
+                  "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,63}\\/[A-Za-z0-9][A-Za-z0-9._-]{0,63}$"
+                },
+                "sessionTokenEnv": {
+                  "description": "Name of the environment variable that holds the session token, for temporary keys only, for example AWS_SESSION_TOKEN. When it is named, it must have a value.",
+                  "type": "string",
+                  "pattern": "^[A-Za-z_][A-Za-z0-9_]*$"
+                }
+              },
+              "required": [
+                "type",
+                "region",
+                "service"
+              ],
+              "additionalProperties": false,
+              "allOf": [
+                {
+                  "oneOf": [
+                    {
+                      "type": "object",
+                      "properties": {
+                        "accessKeyId": {}
+                      },
+                      "required": [
+                        "accessKeyId"
+                      ]
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "accessKeyIdEnv": {}
+                      },
+                      "required": [
+                        "accessKeyIdEnv"
                       ]
                     }
                   ]

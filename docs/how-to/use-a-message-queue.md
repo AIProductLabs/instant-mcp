@@ -12,7 +12,8 @@ have. The calls are [described by hand](describe-an-api-by-hand.md).
 | Kafka | A REST proxy, here Redpanda's | [Yes](#send-to-kafka) | [From an offset](#read-from-an-offset) |
 | Google Pub/Sub | Its own API | Yes, not shown here | [With a lease](#read-with-a-lease-and-an-acknowledgement) |
 | EMQX (MQTT) | Its REST API | [Yes](#send-to-an-mqtt-topic) | Only the last retained message of a topic |
-| Amazon SQS, AWS IoT Core | Yes, with signed requests | [Not yet](#amazon-sqs-and-aws-iot-core) | Not yet |
+| Amazon SQS | Yes, with signed requests | [Yes](#amazon-sqs-and-aws-iot-core) | [With a lease](#amazon-sqs-and-aws-iot-core) |
+| AWS IoT Core (MQTT) | Yes, with signed requests | [Yes](#amazon-sqs-and-aws-iot-core) | No |
 
 ## Four rules first
 
@@ -395,9 +396,14 @@ it an input.
 
 ## Amazon SQS and AWS IoT Core
 
-**These do not work yet.** Both have an HTTP interface, but want every request signed with AWS's own scheme, which
-Instant MCP cannot do ([#276](https://github.com/AIProductLabs/instant-mcp/issues/276)).
-[The specification](../../specs/276-signed-requests/spec.md) has the design, with SQS as its example.
+In releases after 0.24.0. Both have an HTTP interface and want every request signed with AWS's own scheme, which
+`credentials.type: aws-sigv4` does. [Call an AWS service](call-an-aws-service.md) has the three tools for SQS (send, take
+with a lease, and remove) and an IAM policy for one queue.
+
+- **Reading from SQS is a lease**, as [above](#read-with-a-lease-and-an-acknowledgement): `VisibilityTimeout` is its length in seconds.
+- **IoT Core publishes** with `POST /topics/{topic}`. It has no call that reads a queue.
+- **AWS itself has not accepted a request from Instant MCP yet.** Emulators have: see
+  [what has been run](call-an-aws-service.md#what-has-been-run).
 
 ## Check it worked
 

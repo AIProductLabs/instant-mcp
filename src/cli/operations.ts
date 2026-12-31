@@ -247,7 +247,7 @@ export async function operationsCommand(
     `Base URL: ${base.ok ? base.value.baseUrl : "unknown"}`,
     credential === null
       ? schemes.length > 0
-        ? `Credential: ${schemes.map((s) => `${s.name} (${s.kind})`).join(", ")}, which instant-mcp cannot send`
+        ? `Credential: ${schemes.map((s) => `${s.name} (${s.kind})`).join(", ")}, which this command cannot set up`
         : "Credential: none (the document declares no security scheme)"
       : `Credential: ${
           credential["type"] === "bearer"

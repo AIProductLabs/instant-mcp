@@ -242,7 +242,7 @@ describe("configuration: credentials of type oauth2-client-credentials", () => {
         }),
       )[0]?.message,
     ).toBe(
-      "type must be 'bearer', 'header', 'query', 'cookie', 'soap-header', 'basic', 'digest', 'wss-username', 'login', 'oauth2-client-credentials', 'oauth2-jwt-bearer', 'oauth2-refresh-token', 'signed-jwt' or 'person'",
+      "type must be 'bearer', 'header', 'query', 'cookie', 'soap-header', 'basic', 'digest', 'aws-sigv4', 'wss-username', 'login', 'oauth2-client-credentials', 'oauth2-jwt-bearer', 'oauth2-refresh-token', 'signed-jwt' or 'person'",
     );
   });
 });

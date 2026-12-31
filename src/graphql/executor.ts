@@ -19,6 +19,7 @@ import {
   DEFAULT_MAX_REDIRECTS,
   exchange,
   postRedirect,
+  withClock,
   type RedirectStep,
 } from "../executor/exchange.js";
 import { NodeHttpClient } from "../executor/node-http-client.js";
@@ -277,12 +278,9 @@ export class GraphqlExecutor {
       reject,
     });
     if ("refused" in exchanged) return exchanged.refused;
-    return this.#answer(
-      operation,
-      exchanged.response,
-      exchanged.url,
-      secrets,
-      log,
+    return withClock(
+      this.#answer(operation, exchanged.response, exchanged.url, secrets, log),
+      exchanged,
     );
   }
 

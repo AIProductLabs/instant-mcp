@@ -8,18 +8,21 @@
 import { Ajv2020 } from "ajv/dist/2020.js";
 import type {
   CredentialsRef,
+  CredentialTarget,
   OperationPolicy,
   RequestInput,
   RequestSettings,
 } from "../config/schema.js";
 import {
   credentialTargets,
+  takenByCredential,
   isUnquotedReference,
   QUERY_CREDENTIALS,
   UNQUOTED_REFERENCE,
 } from "../config/schema.js";
 import {
   JSON_MEDIA_TYPE,
+  isAwsJsonType,
   isJsonSuffixType,
   isSingleBodyType,
   isXmlType,
@@ -111,13 +114,15 @@ export function describeOperation(
     use(name, { place: "path", name, path: ["path"] });
 
   const query: { name: string; value?: string }[] = [];
-  // Where the credentials go, each with the field that says so.
-  const secretParameters: { name: string; field: string }[] = [];
-  const secretHeaders = new Map<string, string>();
-  for (const { field, to } of credentialTargets(credentials)) {
+  // Where the credentials go, each with what says so.
+  const secretParameters: { name: string; target: CredentialTarget }[] = [];
+  const secretHeaders = new Map<string, CredentialTarget>();
+  for (const target of credentialTargets(credentials)) {
+    const { to } = target;
     if (to.type === QUERY_CREDENTIALS)
-      secretParameters.push({ name: to.parameter, field });
-    if (to.type === "header") secretHeaders.set(to.header.toLowerCase(), field);
+      secretParameters.push({ name: to.parameter, target });
+    if (to.type === "header")
+      secretHeaders.set(to.header.toLowerCase(), target);
   }
   for (const [name, value] of Object.entries(request.query ?? {})) {
     const path = ["query", name];
@@ -125,10 +130,7 @@ export function describeOperation(
       problem(path, "is not a valid parameter name");
     const secret = secretParameters.find((p) => sameQueryName(name, p.name));
     if (secret !== undefined)
-      problem(
-        path,
-        `must not be the query parameter named by ${secret.field}, which carries the credential`,
-      );
+      problem(path, takenByCredential(secret.target, "query parameter"));
     const text = readText(value);
     if (text.kind === "refused") problem(path, text.problem);
     else if (text.kind === "input") {
@@ -145,10 +147,7 @@ export function describeOperation(
     const path = ["headers", name];
     const secret = secretHeaders.get(name.toLowerCase());
     if (secret !== undefined)
-      problem(
-        path,
-        `must not be the header named by ${secret}, which carries the credential`,
-      );
+      problem(path, takenByCredential(secret, "header"));
     const text = readText(value);
     if (text.kind === "refused") problem(path, text.problem);
     else if (text.kind === "input")
@@ -340,11 +339,12 @@ export function readBody(
   if (
     contentType !== undefined &&
     !JSON_MEDIA_TYPE.test(contentType) &&
-    !isJsonSuffixType(contentType)
+    !isJsonSuffixType(contentType) &&
+    !isAwsJsonType(contentType)
   )
     problem(
       ["body", "contentType"],
-      "must be application/json or an application/...+json type with json",
+      "must be application/json, an application/...+json type, or application/x-amz-json-1.0 or -1.1 with json",
     );
   if (body.json === null) problem(["body", "json"], "must have a value");
   return {

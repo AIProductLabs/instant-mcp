@@ -1155,7 +1155,7 @@ const requestBody = z
         .string({ error: "must be a string" })
         .optional()
         .describe(
-          "The media type sent. With json: application/json (the default) or an application/...+json type. With form it can only be application/x-www-form-urlencoded. With xml: application/xml (the default), text/xml or a type that ends in +xml. With raw: any other type, application/octet-stream by default, or a range such as image/*, for which the agent states the type.",
+          "The media type sent. With json: application/json (the default), an application/...+json type, or application/x-amz-json-1.0 or -1.1 for AWS. With form it can only be application/x-www-form-urlencoded. With xml: application/xml (the default), text/xml or a type that ends in +xml. With raw: any other type, application/octet-stream by default, or a range such as image/*, for which the agent states the type.",
         ),
     },
     { error: "must be a mapping with json, form, xml or raw" },
@@ -1458,6 +1458,53 @@ export function basicValueProblem(
     return "must not contain a line break or other control character";
   return undefined;
 }
+
+/**
+ * The `credentials.type` that signs each request with AWS Signature Version 4.
+ * See specs/276-signed-requests.
+ */
+export const AWS_CREDENTIALS = "aws-sigv4";
+
+/** What the signer sets. No argument and no fixed value may. */
+const AWS_SIGNED_HEADERS = [
+  "X-Amz-Date",
+  "X-Amz-Security-Token",
+  "X-Amz-Content-Sha256",
+] as const;
+/** The parameters of a presigned address, which would be a second signature. */
+const AWS_SIGNED_PARAMETERS = [
+  "X-Amz-Algorithm",
+  "X-Amz-Credential",
+  "X-Amz-Date",
+  "X-Amz-Expires",
+  "X-Amz-SignedHeaders",
+  "X-Amz-Signature",
+  "X-Amz-Security-Token",
+  "X-Amz-Content-Sha256",
+] as const;
+
+export type AwsKeyPart = "accessKeyId" | "secretAccessKey" | "sessionToken";
+
+/**
+ * Why a value cannot be a part of an AWS key, or undefined when it can. The id
+ * is followed by a "/" and a "," in the header, so it has neither. The value
+ * is never in the message.
+ */
+export function awsValueProblem(
+  part: AwsKeyPart,
+  value: string,
+): string | undefined {
+  if (part === "accessKeyId")
+    return /^[\x21-\x2b\x2d\x2e\x30-\x7e]+$/.test(value)
+      ? undefined
+      : "must be an access key id: printable ASCII without a space, ',' or '/'";
+  return /^[\x21-\x7e]+$/.test(value)
+    ? undefined
+    : "must be printable ASCII without a space or a line break";
+}
+
+/** True for the id of temporary keys, which are no use without their token. */
+const isTemporaryKeyId = (value: string): boolean => value.startsWith("ASIA");
 
 /**
  * The `credentials.type` that writes a WS-Security username token in the
@@ -2033,6 +2080,100 @@ const digestCredentials = z
       ),
   })
   .meta({ allOf: [ONE_USERNAME, ...ONE_SOURCE.allOf] });
+
+/** A region or a service, as it is in what is signed. */
+const awsScopeName = z
+  .string({ error: "must be a string" })
+  .regex(/^[a-z0-9-]{1,64}$/, {
+    error: "must be 1 to 64 lower-case letters, digits or '-'",
+  });
+
+const awsCredentials = z
+  .strictObject({
+    type: z
+      .literal(AWS_CREDENTIALS)
+      .describe(
+        "Signs each request with AWS Signature Version 4, for Amazon SQS, S3, IoT Core, or a private API behind API Gateway or a Lambda function URL. The secret itself is never sent.",
+      ),
+    region: awsScopeName.describe(
+      "The AWS region the request is signed for, for example eu-west-1. It is not read from the address.",
+    ),
+    service: awsScopeName.describe(
+      "The name AWS uses for the service in a signature: sqs, s3, execute-api for API Gateway, lambda for a function URL.",
+    ),
+    accessKeyId: z
+      .string({ error: "must be a string" })
+      .max(MAX_AUTH_VALUE_LENGTH, { error: "is too long" })
+      .superRefine((value, ctx) => {
+        const problem = awsValueProblem("accessKeyId", value);
+        if (problem !== undefined)
+          ctx.addIssue({ code: "custom", message: problem });
+      })
+      .optional()
+      .describe(
+        "The access key id as it is. It is an identifier and not a secret. Give accessKeyId or accessKeyIdEnv, not both.",
+      ),
+    accessKeyIdEnv: envVarName
+      .optional()
+      .describe(
+        "Name of the environment variable that holds the access key id, for example AWS_ACCESS_KEY_ID.",
+      ),
+    env: envVarName
+      .optional()
+      .describe(
+        "Name of the environment variable that holds the secret access key, for example AWS_SECRET_ACCESS_KEY. The key itself never goes in this file. Give env or keychain, not both.",
+      ),
+    keychain: keychainName
+      .optional()
+      .describe(
+        "Name of an entry in the operating system's keychain that holds the secret access key, as <service>/<account>, stored with 'instant-mcp secret set'.",
+      ),
+    sessionTokenEnv: envVarName
+      .optional()
+      .describe(
+        "Name of the environment variable that holds the session token, for temporary keys only, for example AWS_SESSION_TOKEN. When it is named, it must have a value.",
+      ),
+  })
+  .meta({
+    allOf: [
+      { oneOf: [oneSource("accessKeyId"), oneSource("accessKeyIdEnv")] },
+      ...ONE_SOURCE.allOf,
+    ],
+  });
+
+/** What is wrong with the places an `aws-sigv4` section names, if anything. */
+function awsSourceIssues(
+  value: z.output<typeof awsCredentials>,
+): { path: string[]; message: string }[] {
+  const issues: { path: string[]; message: string }[] = [];
+  for (const [first, second] of [
+    ["accessKeyId", "accessKeyIdEnv"],
+    ["env", "keychain"],
+  ] as const) {
+    const given = [value[first], value[second]].filter((v) => v !== undefined);
+    if (given.length === 0)
+      issues.push({
+        path: [first],
+        message: `is required, unless ${second} is given`,
+      });
+    if (given.length === 2)
+      issues.push({
+        path: [],
+        message: `must have ${first} or ${second}, not both`,
+      });
+  }
+  if (
+    value.accessKeyId !== undefined &&
+    isTemporaryKeyId(value.accessKeyId) &&
+    value.sessionTokenEnv === undefined
+  )
+    issues.push({
+      path: ["sessionTokenEnv"],
+      message:
+        "is required: an accessKeyId that begins with ASIA is a temporary one, which AWS accepts only with its session token",
+    });
+  return issues;
+}
 
 const wssUsernameCredentials = z
   .strictObject({
@@ -2980,6 +3121,7 @@ const oneCredential = z
       ...valueSections,
       basicCredentials,
       digestCredentials,
+      awsCredentials,
       wssUsernameCredentials,
       loginCredentials,
       z
@@ -3064,7 +3206,7 @@ const oneCredential = z
       }),
     ],
     {
-      error: `type must be 'bearer', 'header', '${QUERY_CREDENTIALS}', '${COOKIE_CREDENTIALS}', '${SOAP_HEADER_CREDENTIALS}', '${BASIC_CREDENTIALS}', '${DIGEST_CREDENTIALS}', '${WSS_USERNAME_CREDENTIALS}', '${LOGIN_CREDENTIALS}', '${OAUTH_CLIENT_CREDENTIALS}', '${OAUTH_JWT_BEARER}', '${ACCOUNT_CREDENTIALS}', '${SIGNED_JWT}' or '${PERSON_CREDENTIALS}'`,
+      error: `type must be 'bearer', 'header', '${QUERY_CREDENTIALS}', '${COOKIE_CREDENTIALS}', '${SOAP_HEADER_CREDENTIALS}', '${BASIC_CREDENTIALS}', '${DIGEST_CREDENTIALS}', '${AWS_CREDENTIALS}', '${WSS_USERNAME_CREDENTIALS}', '${LOGIN_CREDENTIALS}', '${OAUTH_CLIENT_CREDENTIALS}', '${OAUTH_JWT_BEARER}', '${ACCOUNT_CREDENTIALS}', '${SIGNED_JWT}' or '${PERSON_CREDENTIALS}'`,
     },
   )
   .superRefine((value, ctx) => {
@@ -3125,6 +3267,11 @@ const oneCredential = z
           message:
             "is required without refreshTokenEnv: instant-mcp auth login opens it to sign in",
         });
+      return;
+    }
+    if (value.type === AWS_CREDENTIALS) {
+      for (const issue of awsSourceIssues(value))
+        ctx.addIssue({ code: "custom", ...issue });
       return;
     }
     if (
@@ -3202,6 +3349,21 @@ const oneCredential = z
           ? { keychain: value.keychain }
           : { env: value.env ?? "" }),
         ...(value.allowMd5 === true && { allowMd5: true as const }),
+      };
+    if (value.type === AWS_CREDENTIALS)
+      return {
+        type: value.type,
+        region: value.region,
+        service: value.service,
+        ...(value.accessKeyIdEnv !== undefined
+          ? { accessKeyIdEnv: value.accessKeyIdEnv }
+          : { accessKeyId: value.accessKeyId ?? "" }),
+        ...(value.keychain !== undefined
+          ? { keychain: value.keychain }
+          : { env: value.env ?? "" }),
+        ...(value.sessionTokenEnv !== undefined && {
+          sessionTokenEnv: value.sessionTokenEnv,
+        }),
       };
     if (value.type === WSS_USERNAME_CREDENTIALS) {
       const { type, passwordType } = value;
@@ -4637,6 +4799,23 @@ export type DigestCredentialsRef = {
   CredentialSource;
 
 /**
+ * An AWS access key that signs each request. `env` and `keychain` name the
+ * secret access key.
+ */
+export type AwsCredentialsRef = {
+  readonly type: typeof AWS_CREDENTIALS;
+  readonly region: string;
+  /** The name used for signing, such as `execute-api`. */
+  readonly service: string;
+  /** Of temporary keys only. */
+  readonly sessionTokenEnv?: string;
+} & (
+  | { readonly accessKeyId: string; readonly accessKeyIdEnv?: undefined }
+  | { readonly accessKeyIdEnv: string; readonly accessKeyId?: undefined }
+) &
+  CredentialSource;
+
+/**
  * A username and a password, sent as a WS-Security username token in the
  * header of a SOAP envelope. `env` and `keychain` name the password.
  */
@@ -4831,6 +5010,7 @@ export type CredentialsRef =
   | LoginCredentialsRef
   | BasicCredentialsRef
   | DigestCredentialsRef
+  | AwsCredentialsRef
   | WssUsernameCredentialsRef
   | OAuthClientCredentialsRef
   | OAuthJwtBearerCredentialsRef
@@ -4868,12 +5048,24 @@ export interface CredentialTarget {
   /** The field that names it, such as `credentials.header`. */
   readonly field: string;
   readonly to: CredentialDestination;
+  /** Set for what a signature adds to a request beside `Authorization`. */
+  readonly signer?: true;
+}
+
+/** Why a name of the file cannot be used: a credential has the place. */
+export function takenByCredential(
+  { field, signer }: CredentialTarget,
+  what: "header" | "query parameter",
+): string {
+  return signer === true
+    ? `must not be set: it belongs to the signature that ${field}: ${AWS_CREDENTIALS} adds to each request`
+    : `must not be the ${what} named by ${field}, which carries the credential`;
 }
 
 /**
  * The headers, query parameters and cookies the file names for its
- * credentials. Not those of `basic`, `digest` and the OAuth types, which
- * are always the `Authorization` header.
+ * credentials, and those a signature needs. Not those of `basic`, `digest` and
+ * the OAuth types, which are always the `Authorization` header.
  */
 export function credentialTargets(
   ref: CredentialsRef | undefined,
@@ -4884,6 +5076,15 @@ export function credentialTargets(
         field: `${path}.tokens[${index}].to.${to.type === "bearer" ? "header" : to.type}`,
         to,
       }));
+    if (one.type === AWS_CREDENTIALS)
+      return [
+        ...AWS_SIGNED_HEADERS.map(
+          (header) => ({ type: "header", header }) as const,
+        ),
+        ...AWS_SIGNED_PARAMETERS.map(
+          (parameter) => ({ type: QUERY_CREDENTIALS, parameter }) as const,
+        ),
+      ].map((to) => ({ field: `${path}.type`, to, signer: true as const }));
     if (one.type === "bearer") return [{ field: `${path}.type`, to: one }];
     if (one.type === "header") return [{ field: `${path}.header`, to: one }];
     if (one.type === QUERY_CREDENTIALS)
@@ -4894,12 +5095,21 @@ export function credentialTargets(
   });
 }
 
-/** The query parameters credentials are sent in. Usually none. */
+/** The query parameters credentials are sent in, or a signature could be. Usually none. */
 export function credentialParameters(
   ref: CredentialsRef | undefined,
 ): readonly string[] {
   return credentialTargets(ref).flatMap(({ to }) =>
     to.type === QUERY_CREDENTIALS ? [to.parameter] : [],
+  );
+}
+
+/** The headers a signature sets beside `Authorization`. Usually none. */
+export function signerHeaders(
+  ref: CredentialsRef | undefined,
+): readonly string[] {
+  return credentialTargets(ref).flatMap(({ to, signer }) =>
+    signer === true && to.type === "header" ? [to.header] : [],
   );
 }
 
@@ -5089,6 +5299,7 @@ function places(
           },
         ];
   }
+  if (ref.type === AWS_CREDENTIALS) return awsPlaces(path, ref, source);
   const name = ref[source];
   if (
     ref.type !== BASIC_CREDENTIALS &&
@@ -5141,6 +5352,35 @@ function places(
             problem: problemOf("password"),
           },
         ]),
+  ];
+}
+
+function awsPlaces(
+  path: string,
+  ref: AwsCredentialsRef,
+  source: "env" | "keychain",
+): CredentialPlace[] {
+  const secret = ref[source];
+  const place = (
+    field: string,
+    name: string | undefined,
+    problem: NonNullable<CredentialPlace["problem"]>,
+  ) =>
+    name === undefined ? [] : [{ path: `${path}.${field}`, name, problem }];
+  const ofSecret = place(source, secret, (value) =>
+    awsValueProblem("secretAccessKey", value),
+  );
+  if (source === "keychain") return ofSecret;
+  return [
+    ...place("accessKeyIdEnv", ref.accessKeyIdEnv, (value) =>
+      isTemporaryKeyId(value) && ref.sessionTokenEnv === undefined
+        ? "holds the id of a temporary key (it begins with ASIA), which AWS accepts only with its session token: name the token's variable in credentials.sessionTokenEnv"
+        : awsValueProblem("accessKeyId", value),
+    ),
+    ...ofSecret,
+    ...place("sessionTokenEnv", ref.sessionTokenEnv, (value) =>
+      awsValueProblem("sessionToken", value),
+    ),
   ];
 }
 

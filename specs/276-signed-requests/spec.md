@@ -4,8 +4,9 @@
 
 **Created**: 2026-12-31
 
-**Status**: Proposed. This document and [plan.md](plan.md) are the deliverable of #276: a specification with a
-recommendation, for a decision. No runtime code changes with them.
+**Status**: Decision 1 accepted: `aws-sigv4` is built as designed. The first step is AIProductLabs/instant-mcp#380
+(FR-001 to FR-008 and FR-012); the second step (FR-009) is not built. The general `hmac` type and RFC 9421 are not
+built and wait for a named API. This document and [plan.md](plan.md) were the deliverable of #276, without runtime code.
 
 **Input**: "Some APIs want each request signed with a secret that is never sent. AWS uses Signature Version 4; others
 have their own HMAC scheme. No credential type can do this today."
@@ -102,11 +103,13 @@ operations:
   that is sent and builds nothing from the arguments.
 - **These headers**: `host`, `content-type` when there is one, and every `x-amz-*`. Not `user-agent` or `accept`, which a proxy
   may change.
-- **Path**: encoded once more than it is sent, as AWS wants for all services but S3. For `s3`, encoded once.
+- **Path**: encoded once more than it is sent, as AWS wants for all services but S3. For `s3`, `s3express`, `s3-outposts` and
+  `s3-object-lambda`, encoded once.
 - **Query**: each name and value decoded, encoded again by AWS's rule and sorted, for signing only. The query that is sent stays as
   it was. The rule differs from ours: `!`, `(`, `)` and `*` are encoded.
-- **Body**: its SHA-256. For `s3` it is also sent, as `x-amz-content-sha256`. A body is always in memory here, so `UNSIGNED-PAYLOAD`
-  is never needed.
+- **Body**: its SHA-256, which is also sent to every service, as `x-amz-content-sha256`. S3 and OpenSearch Serverless require it,
+  and AWS's SDK for JavaScript sends it to all. The signer owns the header, so a list of the services that require it would shut out
+  each one it had missed. One exception: VPC Lattice (`vpc-lattice-svcs`) requires `UNSIGNED-PAYLOAD` there.
 - **In the `Authorization` header only.** A signature in the query ends up in logs.
 - **Names that the signer owns are refused** in `api.headers`, in a described call, and left out of a tool's inputs when a description has
   them: `Authorization`, `X-Amz-Date`, `X-Amz-Security-Token`, `X-Amz-Content-Sha256`, and the `X-Amz-*` query parameters of a

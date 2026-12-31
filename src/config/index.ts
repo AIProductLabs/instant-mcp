@@ -25,6 +25,10 @@ export {
 } from "./pin.js";
 export {
   ACCOUNT_CREDENTIALS,
+  AWS_CREDENTIALS,
+  awsValueProblem,
+  type AwsCredentialsRef,
+  type AwsKeyPart,
   BASIC_CREDENTIALS,
   DIGEST_CREDENTIALS,
   NO_SOAP_HEADERS,
@@ -50,6 +54,8 @@ export {
   stdioEnvNames,
   credentialCookies,
   credentialParameters,
+  signerHeaders,
+  takenByCredential,
   DEFAULT_MAX_DOCUMENT_BYTES,
   DEFAULT_MAX_RESPONSE_BYTES,
   DEFAULT_MAX_UPLOAD_BYTES,

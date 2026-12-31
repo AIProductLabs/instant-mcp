@@ -1,5 +1,6 @@
 import {
   ACCOUNT_CREDENTIALS,
+  AWS_CREDENTIALS,
   BASIC_CREDENTIALS,
   DIGEST_CREDENTIALS,
   COOKIE_CREDENTIALS,
@@ -25,6 +26,7 @@ import {
   type Keychain,
   type SecretName,
 } from "../keychain/index.js";
+import { AwsCredentialProvider } from "./aws-credentials.js";
 import { DigestCredentialProvider } from "./digest-credentials.js";
 import { PairCredentialProvider } from "./pair-credentials.js";
 import { PAIR_PART } from "./username-password.js";
@@ -319,6 +321,8 @@ export function credentialProviderFor(
     return new PairCredentialProvider(ref, partProviderFor);
   if (ref.type === DIGEST_CREDENTIALS)
     return new DigestCredentialProvider(ref, partProviderFor);
+  if (ref.type === AWS_CREDENTIALS)
+    return new AwsCredentialProvider(ref, partProviderFor);
   if (ref.type === TOGETHER_CREDENTIALS)
     return new TogetherCredentialProvider(ref.all.map(valueProviderFor));
   return valueProviderFor(ref);

@@ -5,6 +5,7 @@ import { CatalogError } from "../catalog/index.js";
 import {
   ACCOUNT_CREDENTIALS,
   BASIC_CREDENTIALS,
+  AWS_CREDENTIALS,
   DIGEST_CREDENTIALS,
   WSS_USERNAME_CREDENTIALS,
   ConfigError,
@@ -2842,6 +2843,11 @@ async function checkCredentials(
   if (ref.type === BASIC_CREDENTIALS || ref.type === WSS_USERNAME_CREDENTIALS)
     return {
       line: "Credentials: the username and the password are there. They are sent as they are, so there is nothing more to check without calling the API",
+      fields: { type: ref.type, checked: false },
+    };
+  if (ref.type === AWS_CREDENTIALS)
+    return {
+      line: `Credentials: the AWS keys are there, to sign requests for ${ref.service} in ${ref.region}. Whether AWS accepts them shows at the first call`,
       fields: { type: ref.type, checked: false },
     };
   if (ref.type === DIGEST_CREDENTIALS)
