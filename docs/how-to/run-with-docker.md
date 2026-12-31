@@ -7,8 +7,8 @@ The image is `ghcr.io/aiproductlabs/instant-mcp`. It contains the same `instant-
 is on npm, on the official Node.js LTS slim image, and runs as a user that is not root. It is built
 for `linux/amd64` and `linux/arm64`.
 
-> The first image is published with the first release after 0.3.0. Until then, build it yourself:
-> see [Build the image yourself](#build-the-image-yourself).
+There is an image for each release since 0.4.0. You can also
+[build it yourself](#build-the-image-yourself).
 
 | Tag              | What it is                                                         |
 | ---------------- | ------------------------------------------------------------------ |
