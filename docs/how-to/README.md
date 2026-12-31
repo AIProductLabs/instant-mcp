@@ -17,6 +17,7 @@ with [Getting started](../getting-started.md). Every field is described in the
 | Use Google Calendar, Drive, Gmail or another Google API | [Use a Google API](use-a-google-api.md) |
 | Use a SOAP service                                  | [Use a SOAP service](use-a-soap-service.md) |
 | Use a gRPC service                                  | [Use a gRPC service](use-a-grpc-service.md) |
+| Send a message to RabbitMQ, Kafka, MQTT or Pub/Sub, or read from a queue | [Use a message queue](use-a-message-queue.md) |
 | Use an API described in RAML, API Blueprint, WADL, TypeSpec or Smithy | [Convert the description to OpenAPI](convert-another-format.md) |
 | Use an API that has only a Postman collection       | [Import a Postman collection](import-a-postman-collection.md) |
 | Use an API that I have only as requests in Insomnia | [Import an Insomnia export](import-an-insomnia-export.md) |

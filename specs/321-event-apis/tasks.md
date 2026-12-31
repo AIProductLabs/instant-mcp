@@ -25,4 +25,4 @@ Issue #321 is for a specification and a decision. Phases 1 to 3 are that work an
 
 - [ ] T009 Review of spec.md and plan.md, and the seven decisions in "Decisions for the reviewer"
 - [ ] T010 The decision recorded in #321 and in the status line of spec.md
-- [ ] T011 An issue for the guide "Use a message queue", if decision 2 is accepted
+- [x] T011 #377: an issue for the guide "Use a message queue", if decision 2 is accepted

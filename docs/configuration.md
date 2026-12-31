@@ -827,7 +827,7 @@ credentials:
   env: BILLING_TOKEN
 ```
 
-The agent gets two tools. `listInvoices` takes `customer` and `limit`; `addNote` takes `number` and `body`, an object with `text`. [Describe an API that has no description](how-to/describe-an-api-by-hand.md) is the guide.
+The agent gets two tools. `listInvoices` takes `customer` and `limit`; `addNote` takes `number` and `body`, an object with `text`. [Describe an API that has no description](how-to/describe-an-api-by-hand.md) is the guide. For a message queue with an HTTP interface, see [Use a message queue](how-to/use-a-message-queue.md).
 
 - **An input is a whole value, in quotes: `"{name}"`.** The argument takes its place as a value, so it cannot change what is around it. `"Hello {name}"` is refused. Only `path` is a template: `/files/{name}.pdf` works, and an argument with `/`, `\` or `..` is refused, as for any operation. `"{{name}}"` is the text `{name}`.
 - **The quotes are needed.** Without them YAML reads `{name}` as a mapping. The error says so. For the same reason `{ "a": null }` alone, a mapping with one member that is null, cannot be written in a body.
