@@ -325,6 +325,14 @@ export function buildToolCatalog<O extends Operation = NormalizedOperation>(
       continue;
     }
     const operation = withAccess(found, operations.get(id), issues);
+    const wait = operations.get(id)?.wait;
+    // Before policy, so that it is said also without `allowWrite`.
+    if (wait !== undefined && operation.isWrite !== false) {
+      issues.push(
+        `operations.${id}.wait is only used on a read: a write is never sent again. Put it on the operation that says how the work stands`,
+      );
+      continue;
+    }
     const decision = policy.evaluate(operation);
     if (!decision.allowed) {
       excluded.push({ operationId: id, reason: decision.reason });
@@ -347,12 +355,21 @@ export function buildToolCatalog<O extends Operation = NormalizedOperation>(
     // The operator's own text for the tool, in place of the upstream's. It
     // was cleaned when the configuration was read.
     const described = operations.get(id)?.description;
+    const waits =
+      wait === undefined
+        ? ""
+        : `\n\nWaits up to ${wait.maxSeconds} second${wait.maxSeconds === 1 ? "" : "s"} for the work to finish.`;
     tools.push(
       described === undefined
-        ? tool
+        ? waits === ""
+          ? tool
+          : (Object.freeze({
+              ...(tool as object),
+              description: tool.description + waits,
+            }) as CatalogTool<O>)
         : (Object.freeze({
             ...(tool as object),
-            description: described,
+            description: described + waits,
             // The operation's too: search mode indexes and summarizes that,
             // and the text that was replaced must not come back there.
             operation: Object.freeze({

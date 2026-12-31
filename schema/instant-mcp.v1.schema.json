@@ -416,6 +416,95 @@
                 },
                 "additionalProperties": false
               },
+              "wait": {
+                "title": "operations.<id>.wait",
+                "description": "For a read that says how work stands which the API finishes later, such as an export: one call checks again and again until the work is done, for up to maxSeconds. Not with a write, response.stream, api.mcp, api.graphql or api.soap.",
+                "type": "object",
+                "properties": {
+                  "state": {
+                    "description": "The path of the field that says how the work stands, such as status or job.state: object keys joined by '.', without '[]'. It is read before response.select and omit, and after xmlToJson.",
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 1000
+                  },
+                  "finished": {
+                    "description": "The values of state that mean finished: texts, numbers, true or false, compared exactly, upper and lower case too. A value in neither list means not finished.",
+                    "minItems": 1,
+                    "maxItems": 20,
+                    "type": "array",
+                    "items": {
+                      "anyOf": [
+                        {
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 200
+                        },
+                        {
+                          "type": "number"
+                        },
+                        {
+                          "type": "boolean"
+                        }
+                      ]
+                    }
+                  },
+                  "failed": {
+                    "description": "The values of state that mean the work failed. The call is then an error, whatever the HTTP status. Default: none.",
+                    "minItems": 1,
+                    "maxItems": 20,
+                    "type": "array",
+                    "items": {
+                      "anyOf": [
+                        {
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 200
+                        },
+                        {
+                          "type": "number"
+                        },
+                        {
+                          "type": "boolean"
+                        }
+                      ]
+                    }
+                  },
+                  "whenMissing": {
+                    "description": "What a successful answer without the field means. Default: finished.",
+                    "type": "string",
+                    "enum": [
+                      "finished",
+                      "running"
+                    ]
+                  },
+                  "runningStatus": {
+                    "description": "In place of state, finished, failed and whenMissing: the 2xx statuses that mean not finished yet, such as 202.",
+                    "minItems": 1,
+                    "maxItems": 20,
+                    "type": "array",
+                    "items": {
+                      "type": "integer",
+                      "minimum": 200,
+                      "maximum": 299
+                    }
+                  },
+                  "everySeconds": {
+                    "default": 5,
+                    "description": "The time between two checks, in seconds. A longer Retry-After of the API wins.",
+                    "type": "integer",
+                    "exclusiveMinimum": 0,
+                    "maximum": 60
+                  },
+                  "maxSeconds": {
+                    "default": 45,
+                    "description": "The longest wait of one call, in seconds. The last answer is then returned with a note. Many MCP clients give a call up after 60 seconds.",
+                    "type": "integer",
+                    "exclusiveMinimum": 0,
+                    "maximum": 240
+                  }
+                },
+                "additionalProperties": false
+              },
               "access": {
                 "description": "With api.mcp: whether the tool of the MCP server is a read or a write. Without it the tool is a write, whatever the server says of it, and needs allowWrite: true. With api.graphql: write makes a query a write; a mutation is always one, and read is refused for it. With api.soap: an operation is a write unless this says read, because a WSDL cannot say it. With request: write makes a GET or HEAD a write, for an API where one changes something. With api.openapi the HTTP method decides, and access is refused, except that read makes an operation from additionalOperations (OpenAPI 3.2) a read.",
                 "type": "string",

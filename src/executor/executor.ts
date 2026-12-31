@@ -1,8 +1,12 @@
 import { ownCall, type LoginAddresses } from "../described/login.js";
-import type { HttpSettings, ResponseOptions } from "../config/index.js";
+import type {
+  HttpSettings,
+  ResponseOptions,
+  WaitSettings,
+} from "../config/index.js";
 import type { NormalizedOperation } from "../openapi/index.js";
 import { readVersion } from "../cli/version.js";
-import { ResponseShaper } from "../response/index.js";
+import { parseJsonExact, ResponseShaper } from "../response/index.js";
 import { collectStoreReads } from "../store/index.js";
 import { ArgumentValidator } from "./arguments.js";
 import type { CallLimiter } from "./call-limit.js";
@@ -19,6 +23,7 @@ import {
   redactPath,
   encodedForms,
   needsXmlReader,
+  redact,
   renderResponse,
   type ExecutorErrorCode,
   type OperationResult,
@@ -30,12 +35,21 @@ import type {
   ExecutionLogEntry,
   ExecutionLogger,
   HttpClient,
+  HttpResponse,
 } from "./types.js";
+import { decodeXml } from "../xml/decode.js";
 import { DEFAULT_ACCEPT } from "./accept.js";
 import { emptyRecord, setOwn } from "./own.js";
 import { acceptFiles, fileRule, type FileRule } from "./file.js";
-import { DEFAULT_MAX_REDIRECTS, exchange } from "./exchange.js";
+import { DEFAULT_MAX_REDIRECTS, exchange, type Exchange } from "./exchange.js";
 import { ACCEPT_STREAM, streamReading, type StreamRule } from "./stream.js";
+import {
+  readState,
+  waitForEnd,
+  type Checked,
+  type StateRead,
+  type WaitClock,
+} from "./wait.js";
 
 export { DEFAULT_MAX_REDIRECTS, unavailableMessage } from "./exchange.js";
 
@@ -72,6 +86,13 @@ export interface ApiExecutorOptions {
    */
   readonly responses?: ReadonlyMap<string, ResponseOptions>;
   /**
+   * The `wait` section of each operation that has one, by operationId. A
+   * call of it checks until the work is done. Only for reads.
+   */
+  readonly waits?: ReadonlyMap<string, WaitSettings>;
+  /** The clock of the waits. Default: the system's. */
+  readonly waitClock?: WaitClock;
+  /**
    * The limit of `http.maxCallsPerMinute`, shared by every executor of the
    * process. Default: none.
    */
@@ -89,8 +110,41 @@ export interface ApiExecutorOptions {
   readonly maxRedirects?: number;
 }
 
+/** Why a request got no answer, to log and to return. */
+interface Refusal {
+  readonly code: ExecutorErrorCode;
+  readonly message: string;
+  readonly path?: string;
+}
+
 /**
- * Runs one allowlisted operation as one bounded upstream request. Policy
+ * A JSON answer that is not shaped, for redaction. Its text is kept, unless
+ * a secret shows only once it is written again: an API may escape any
+ * character of a string (`\u0026` for `&`).
+ */
+function withPlainSecrets(
+  response: HttpResponse,
+  forms: readonly string[],
+): HttpResponse {
+  let written: string;
+  try {
+    written = JSON.stringify(
+      parseJsonExact(new TextDecoder().decode(response.body)),
+    );
+  } catch {
+    return response;
+  }
+  return redact(written, forms) === written
+    ? response
+    : { ...response, body: new TextEncoder().encode(written) };
+}
+
+/** What one request of the operation gave. */
+type Sent = Exchange | { readonly refusal: Refusal };
+
+/**
+ * Runs one allowlisted operation as one bounded upstream request, or, with a
+ * `wait` section, as several of the same one. Policy
  * (which operations may run, and whether writes are allowed) is checked by
  * the caller before {@link ApiExecutor.execute}; this class only ensures the
  * request stays on the configured origin and within the configured limits.
@@ -195,9 +249,11 @@ export class ApiExecutor {
       code: ExecutorErrorCode,
       message: string,
       path?: string,
+      checks?: number,
     ) => {
       log({
         method: operation.method,
+        ...(checks !== undefined && { checks }),
         ...(path !== undefined && { path }),
         outcome:
           code === "invalid-arguments" || code === "call-limit"
@@ -261,66 +317,138 @@ export class ApiExecutor {
       setOwn(headers, lower, value);
     }
 
-    const exchanged = await exchange({
-      request: {
-        method: prepared.method,
-        url: prepared.url,
-        headers,
-        ...(prepared.body !== undefined && { body: prepared.body }),
-      },
-      http: this.options.http,
-      httpClient:
-        stream === undefined
-          ? this.httpClient
-          : streamReading(this.httpClient, stream),
-      credentialProvider: this.credentialProvider,
-      callLimiter: this.options.callLimiter,
-      maxRedirects: this.maxRedirects,
-      context,
-      signal,
-      secrets,
-      isWrite: operation.isWrite,
-      redirect: (status, method, _from, next) => {
-        // Never follow a redirect off the configured origin and base path.
-        // Userinfo would become an Authorization header in node:http.
-        if (
-          !isWithinBase(next, this.base) ||
-          next.username !== "" ||
-          next.password !== ""
-        )
-          return {
-            refuse:
-              "the upstream redirected outside the configured origin and base path",
-          };
-        // Fetch semantics: 303 (and 301/302 after POST) become a GET without a body.
-        const toGet =
-          (status === 303 && method !== "GET" && method !== "HEAD") ||
-          ((status === 301 || status === 302) && method === "POST");
-        // The method it is sent with decides whether it is the login.
-        const own = login && ownCall(login, toGet ? "GET" : method, next);
-        if (own !== undefined)
-          return {
-            refuse: `the upstream redirected to the ${own} that the server makes itself, which is not a tool`,
-          };
-        return toGet
-          ? { method: "GET", dropBody: true }
-          : { method, dropBody: false };
-      },
-      reject,
-    });
-    if ("refused" in exchanged) return exchanged.refused;
-    const { response, method, url } = exchanged;
+    /** One request, with its redirects. A refusal is not logged here. */
+    const send = async (stop: AbortSignal | undefined): Promise<Sent> => {
+      let refusal: Refusal | undefined;
+      const exchanged = await exchange({
+        request: {
+          method: prepared.method,
+          url: prepared.url,
+          headers,
+          ...(prepared.body !== undefined && { body: prepared.body }),
+        },
+        http: this.options.http,
+        httpClient:
+          stream === undefined
+            ? this.httpClient
+            : streamReading(this.httpClient, stream),
+        credentialProvider: this.credentialProvider,
+        callLimiter: this.options.callLimiter,
+        maxRedirects: this.maxRedirects,
+        context,
+        signal: stop,
+        secrets,
+        isWrite: operation.isWrite,
+        redirect: (status, method, _from, next) => {
+          // Never follow a redirect off the configured origin and base path.
+          // Userinfo would become an Authorization header in node:http.
+          if (
+            !isWithinBase(next, this.base) ||
+            next.username !== "" ||
+            next.password !== ""
+          )
+            return {
+              refuse:
+                "the upstream redirected outside the configured origin and base path",
+            };
+          // Fetch semantics: 303 (and 301/302 after POST) become a GET without a body.
+          const toGet =
+            (status === 303 && method !== "GET" && method !== "HEAD") ||
+            ((status === 301 || status === 302) && method === "POST");
+          // The method it is sent with decides whether it is the login.
+          const own = login && ownCall(login, toGet ? "GET" : method, next);
+          if (own !== undefined)
+            return {
+              refuse: `the upstream redirected to the ${own} that the server makes itself, which is not a tool`,
+            };
+          return toGet
+            ? { method: "GET", dropBody: true }
+            : { method, dropBody: false };
+        },
+        reject: (code, message, path) => {
+          refusal = { code, message, ...(path !== undefined && { path }) };
+          return errorResult(code, message);
+        },
+      });
+      return "refused" in exchanged
+        ? {
+            refusal: refusal ?? {
+              code: "network",
+              message: exchanged.refused.body,
+            },
+          }
+        : exchanged;
+    };
+
+    const rule = this.options.waits?.get(operation.operationId);
+    let sent: Sent;
+    let checks: number | undefined;
+    let note: string | undefined;
+    let failed = false;
+    if (rule === undefined || operation.isWrite !== false) {
+      sent = await send(signal);
+    } else {
+      const wait = await waitForEnd<Sent>({
+        rule,
+        check: async (drop) =>
+          this.checked(
+            await send(
+              drop === undefined || signal === undefined
+                ? (drop ?? signal)
+                : AbortSignal.any([signal, drop]),
+            ),
+            prepared.url,
+            rule,
+            operation.operationId,
+          ),
+        signal,
+        tool: options.tool,
+        redact: (text) => redact(text, encodedForms(secrets)),
+        ...(options.deadline !== undefined && {
+          remainingMs: options.deadline - started,
+        }),
+        ...(this.options.waitClock !== undefined && {
+          clock: this.options.waitClock,
+        }),
+      });
+      ({ checks, note } = wait);
+      failed = wait.end === "failed";
+      sent =
+        wait.end === "cancelled"
+          ? {
+              refusal: {
+                code: "cancelled",
+                message: "the request was cancelled",
+                path: prepared.url.pathname,
+              },
+            }
+          : wait.last.value;
+    }
+    if ("refusal" in sent) {
+      const { code, message, path } = sent.refusal;
+      return reject(code, message, path, checks);
+    }
+    const { response, method, url } = sent;
 
     const ok = response.status >= 200 && response.status < 300;
     // An error response is never shaped: the agent sees what the API said.
+    // Nor is the answer that says the work failed, which is one: it is whole,
+    // but XML still becomes JSON, and what shaping redacts is redacted.
     // An API that repeats the credential repeats it inside JSON or a URL,
     // where a quote, a backslash or a space is written another way.
-    const shaper = ok ? this.shapers.get(operation.operationId) : undefined;
+    const configured = ok ? this.shapers.get(operation.operationId) : undefined;
+    const shaper = !failed
+      ? configured
+      : configured?.xmlToJson === true
+        ? new ResponseShaper({ xmlToJson: true })
+        : undefined;
     const readXml = needsXmlReader(response, shaper)
       ? (await import("../xml/read.js")).xmlToJson
       : undefined;
     const rendered = renderResponse(
-      response,
+      failed && readXml === undefined
+        ? withPlainSecrets(response, encodedForms(secrets))
+        : response,
       this.options.http.maxResponseBytes,
       encodedForms(secrets),
       shaper,
@@ -334,13 +462,73 @@ export class ApiExecutor {
       status: response.status,
       ...(response.stream?.end === "broken"
         ? { outcome: "failed", errorCode: "network" }
-        : { outcome: ok ? "ok" : "http-error" }),
+        : failed
+          ? { outcome: "failed", errorCode: "work-failed" }
+          : { outcome: ok ? "ok" : "http-error" }),
       responseBytes: response.stream?.bytes ?? response.body.byteLength,
       truncated: response.truncated,
       ...(rendered.returnedBytes !== undefined && {
         returnedBytes: rendered.returnedBytes,
       }),
+      ...(checks !== undefined && { checks }),
     });
-    return rendered.result;
+    if (note === undefined) return rendered.result;
+    return {
+      ...rendered.result,
+      ok: rendered.result.ok && !failed,
+      body: `${rendered.result.body}\n\n${note}`,
+    };
+  }
+
+  /** What the wait needs to know of one request. */
+  private async checked(
+    sent: Sent,
+    asked: URL,
+    rule: WaitSettings,
+    operationId: string,
+  ): Promise<Checked<Sent>> {
+    if ("refusal" in sent) {
+      const { code, message } = sent.refusal;
+      return { kind: "refused", value: sent, code, message };
+    }
+    const { response } = sent;
+    return {
+      kind: "answer",
+      value: sent,
+      status: response.status,
+      // The exchange makes a new URL for every redirect it follows.
+      redirected: sent.url !== asked,
+      retryAfter: response.headers["retry-after"],
+      state:
+        rule.state === undefined
+          ? { found: false }
+          : await this.stateOf(response, rule.state, operationId),
+    };
+  }
+
+  /**
+   * The state in an answer, before `select` and `omit`. An answer that is not
+   * whole, or not JSON (or XML with `xmlToJson`), has none.
+   */
+  private async stateOf(
+    response: HttpResponse,
+    path: string,
+    operationId: string,
+  ): Promise<StateRead> {
+    if (response.truncated) return { found: false };
+    if (needsXmlReader(response, this.shapers.get(operationId))) {
+      const { xmlToJson } = await import("../xml/read.js");
+      const type = response.headers["content-type"] ?? "";
+      const read = xmlToJson(decodeXml(response.body, type).text);
+      return read.ok ? readState(read.value, path) : { found: false };
+    }
+    try {
+      return readState(
+        JSON.parse(new TextDecoder().decode(response.body)) as unknown,
+        path,
+      );
+    } catch {
+      return { found: false };
+    }
   }
 }

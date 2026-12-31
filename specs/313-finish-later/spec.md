@@ -4,8 +4,8 @@
 
 **Created**: 2026-12-30
 
-**Status**: Proposed. This document and [plan.md](plan.md) are the deliverable of #313: a specification and a
-recommendation, for a decision. No runtime code changes with them.
+**Status**: Accepted, with the recommendations in "Decisions for the reviewer". `wait` is built (#366);
+`continuesIn` is not.
 
 **Input**: "Many APIs answer `202 Accepted` and finish the work later: exports, reports, video, provisioning. The agent
 must find the status operation, call it again and guess how long to wait."

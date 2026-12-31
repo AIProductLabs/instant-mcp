@@ -340,6 +340,10 @@ export async function envCommand(
       problems.push(
         `operations: ${JSON.stringify(id)} has a response section, and response shaping needs a configuration file`,
       );
+    } else if (policy.wait !== undefined) {
+      problems.push(
+        `operations: ${JSON.stringify(id)} has a wait section, and waiting for work to finish needs a configuration file`,
+      );
     } else if (policy.accept !== undefined) {
       problems.push(
         `operations: ${JSON.stringify(id)} has accept, and an Accept header of its own needs a configuration file`,

@@ -6,10 +6,12 @@ import type { Server } from "@modelcontextprotocol/sdk/server/index.js";
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
 import { WebStandardStreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js";
 import type { Transport } from "@modelcontextprotocol/sdk/shared/transport.js";
+import type { RuntimeConfig } from "../config/index.js";
 import type { InboundAuthenticator } from "./auth.js";
 import {
   currentWriteChallenge,
   setRequestCaller,
+  setRequestDeadline,
   withRequestId,
 } from "./request-context.js";
 
@@ -33,6 +35,21 @@ export const DEFAULT_REQUEST_TIMEOUT_MS = 35_000;
  * on a request: room for the response to be written after the call ends.
  */
 export const REQUEST_TIMEOUT_MARGIN_MS = 5_000;
+
+/**
+ * The limit on a request for a configuration: the longest a tool call may
+ * take, which is `http.timeoutMs` or the longest `wait.maxSeconds`, and the
+ * margin.
+ */
+export function requestTimeoutFor(
+  config: Pick<RuntimeConfig, "http" | "operations">,
+): number {
+  const waits = [...config.operations.values()].map(
+    ({ wait }) => (wait?.maxSeconds ?? 0) * 1000,
+  );
+  return Math.max(config.http.timeoutMs, ...waits) + REQUEST_TIMEOUT_MARGIN_MS;
+}
+
 /** How long `close` waits for requests in flight before cutting them off. */
 export const DEFAULT_SHUTDOWN_GRACE_MS = 10_000;
 
@@ -473,12 +490,14 @@ export class McpRequestHandler {
     // request.
     const whenOver: (() => void)[] = [];
     let over = false;
+    const limit = this.#options.requestTimeoutMs ?? DEFAULT_REQUEST_TIMEOUT_MS;
+    setRequestDeadline(Date.now() + limit);
     const timer = setTimeout(() => {
       over = true;
       if (res.headersSent) res.destroy();
       else
         send(res, failure(504, "request timed out", { connection: "close" }));
-    }, this.#options.requestTimeoutMs ?? DEFAULT_REQUEST_TIMEOUT_MS);
+    }, limit);
     res.once("close", () => {
       over = true;
       clearTimeout(timer);
@@ -533,6 +552,7 @@ export class McpRequestHandler {
     );
     // No time is left: nothing is started that would have to be stopped.
     if (!(limit > 0)) return toResponse(failure(504, "request timed out"), {});
+    setRequestDeadline(Date.now() + limit);
     // The headers every answer carries, known once the checks have run.
     let carried: Record<string, string> = {};
     let timer: NodeJS.Timeout | undefined;

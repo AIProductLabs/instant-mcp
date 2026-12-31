@@ -81,6 +81,8 @@ These follow `Invalid configuration in <file>:`, one per line, each starting wit
 | `operations.<id>.response.headers[0]: is always returned, so it is not listed` | Remove `Content-Type`. |
 | `operations.<id>.response.headers: is not used with api.mcp: ...` (also `api.graphql`, `api.soap`) | Remove `headers`. Only an HTTP API's headers are returned. |
 | `operations.<id>.response.stream: is not used with api.mcp: ...` (also `api.graphql`, `api.soap`) | Remove `stream`. Only an HTTP API's answer is read as a stream. |
+| `operations.<id>.wait is only used on a read: ...` | Move `wait` from the operation that starts the work to the one that [says how it stands](wait-for-work.md). |
+| `operations.<id>.wait: must have state and finished, or runningStatus` (also `is not used with api.mcp: ...`, `is not used together with response.stream: ...`) | See [Work that finishes later](../configuration.md#work-that-finishes-later). |
 | `operations.<id>.response.stream: must be a mapping with maxItems, ...` | Write `stream: {}` for the defaults, not `stream: true`. |
 | `the SOAP operation "NAME" cannot be used: ...` | The configuration lists an operation of a WSDL that has no safe form, such as one that is rpc/encoded or needs an abstract type. The message names the part. Remove the entry. When it says that a file was not read, allow the file's origin with `init --wsdl <url> --import-origin <origin>`. |
 | `cannot load the snapshot of the WSDL: ... does not match api.soap.sha256: ...` | The snapshot changed since it was pinned. Restore it, or see what the service's WSDL is now with `instant-mcp refresh`, and pin it with `--write`. |

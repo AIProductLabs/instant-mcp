@@ -140,4 +140,5 @@ export {
   type UpstreamAllow,
   type UpstreamAuthRef,
   type UpstreamProvider,
+  type WaitSettings,
 } from "./schema.js";

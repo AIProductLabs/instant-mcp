@@ -64,7 +64,7 @@ import {
   HttpListenError,
   HttpTransportAdapter,
   InboundAuthError,
-  REQUEST_TIMEOUT_MARGIN_MS,
+  requestTimeoutFor,
   requireUpstreamSecrets,
   resolveBearerTokens,
   resolveInboundAuth,
@@ -908,12 +908,12 @@ the local OpenAPI document, so the hosted server stops if the document it
 downloads is another one.
 
 A configuration that says something no variable can say is refused, and
-nothing is printed: an operation with allowWrite: true, a response section, an
-accept or a name of its own, api.headers, api.accept, http.maxCallsPerMinute,
-server.cors, several server.auth tokens, OAuth requiredScopes, writeScopes,
-impliedScopes, tokens, allow or resource, per-person sign-in
-(server.auth.type: upstream), a store section, or a credential sent another
-way than the OpenAPI document declares.
+nothing is printed: an operation with allowWrite: true, a response or wait
+section, an accept or a name of its own, api.headers, api.accept,
+http.maxCallsPerMinute, server.cors, several server.auth tokens, OAuth
+requiredScopes, writeScopes, impliedScopes, tokens, allow or resource,
+per-person sign-in (server.auth.type: upstream), a store section, or a
+credential sent another way than the OpenAPI document declares.
 
 Options:
   -c, --config <path>             Configuration file (YAML or JSON)
@@ -3189,7 +3189,7 @@ async function serveHttp(
     refuseWrite: (toolName) => runtime.refuseWrite(toolName),
     callerRefused: () => runtime.callerRefused(),
     ...(cors !== undefined && { corsOrigins: cors.allowedOrigins }),
-    requestTimeoutMs: config.http.timeoutMs + REQUEST_TIMEOUT_MARGIN_MS,
+    requestTimeoutMs: requestTimeoutFor(config),
   });
   let url: string;
   try {

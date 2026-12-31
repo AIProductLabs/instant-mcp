@@ -414,6 +414,17 @@ describe("the schema and the loader agree", () => {
     "an unknown field of a stream": base({
       operations: { listPets: { response: { stream: { maxBytes: 1 } } } },
     }),
+    "a wait that is not a mapping": base({
+      operations: { listPets: { wait: 45 } },
+    }),
+    "a wait of more than 240 seconds": base({
+      operations: {
+        listPets: { wait: { runningStatus: [202], maxSeconds: 241 } },
+      },
+    }),
+    "a running status that is not a 2xx": base({
+      operations: { listPets: { wait: { runningStatus: [404] } } },
+    }),
     "a response header that is not a name": base({
       operations: { listPets: { response: { headers: ["a b"] } } },
     }),
@@ -738,6 +749,9 @@ describe("the schema and the loader agree", () => {
     }),
     "space around the end of a stream": base({
       operations: { listPets: { response: { stream: { endData: " x" } } } },
+    }),
+    "a wait with neither state nor runningStatus": base({
+      operations: { listPets: { wait: {} } },
     }),
     "headers with an MCP server": base({
       api: {

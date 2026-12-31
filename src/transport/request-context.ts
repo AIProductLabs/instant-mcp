@@ -5,6 +5,7 @@ interface RequestContext {
   subject?: string;
   token?: string;
   writeChallenge?: string;
+  deadline?: number;
 }
 
 const storage = new AsyncLocalStorage<RequestContext>();
@@ -46,6 +47,17 @@ export function setRequestCaller(caller: {
  */
 export function currentSubject(): string | undefined {
   return storage.getStore()?.subject;
+}
+
+/** Record when the current request is given up, in milliseconds since the epoch. */
+export function setRequestDeadline(deadline: number): void {
+  const store = storage.getStore();
+  if (store !== undefined) store.deadline = deadline;
+}
+
+/** When the current request is given up. Undefined outside an HTTP request. */
+export function currentRequestDeadline(): number | undefined {
+  return storage.getStore()?.deadline;
 }
 
 /** The access token the current request carried, to redact; never to forward. */

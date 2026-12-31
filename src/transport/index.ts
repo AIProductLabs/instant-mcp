@@ -41,6 +41,7 @@ export {
   MCP_PATH,
   McpRequestHandler,
   REQUEST_TIMEOUT_MARGIN_MS,
+  requestTimeoutFor,
   urlHostname,
   type HttpRoutes,
   type HttpTransportOptions,
