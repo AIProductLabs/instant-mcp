@@ -7,29 +7,16 @@ import type { HttpRequest } from "./types.js";
 const ALGORITHM = "AWS4-HMAC-SHA256";
 const UNSIGNED = "UNSIGNED-PAYLOAD";
 
-interface ServiceRules {
-  /** The path is signed as an object's key: encoded once, not normalized. */
-  readonly keyPath?: true;
-  /** What `x-amz-content-sha256` says. Without it, the header is not sent. */
-  readonly contentHash?: "body" | typeof UNSIGNED;
-}
-
-const S3_RULES: ServiceRules = { keyPath: true, contentHash: "body" };
-
-/**
- * The services that differ from the common rules, by the name they are signed
- * with. The header with the hash belongs to the signer, so nobody can add it
- * in a configuration: a service that requires it must be here.
- */
-const SERVICE_RULES: ReadonlyMap<string, ServiceRules> = new Map([
-  ["s3", S3_RULES],
-  ["s3express", S3_RULES],
-  ["s3-outposts", S3_RULES],
-  ["s3-object-lambda", S3_RULES],
-  // OpenSearch Serverless: the header is required, also without a body.
-  ["aoss", { contentHash: "body" }],
-  // VPC Lattice cannot check the hash of a body and requires this text.
-  ["vpc-lattice-svcs", { contentHash: UNSIGNED }],
+/** Services whose path is an object's key: encoded once, not normalized. */
+const KEY_PATH_SERVICES: ReadonlySet<string> = new Set([
+  "s3",
+  "s3express",
+  "s3-outposts",
+  "s3-object-lambda",
+]);
+/** VPC Lattice cannot check the hash of a body: it requires UNSIGNED. */
+const UNSIGNED_BODY_SERVICES: ReadonlySet<string> = new Set([
+  "vpc-lattice-svcs",
 ]);
 
 export interface AwsKeys {
@@ -222,18 +209,21 @@ export function signRequest(
   readonly signature: string;
 } {
   const { url } = request;
-  const { keyPath = false, contentHash } =
-    SERVICE_RULES.get(scope.service) ?? {};
+  const keyPath = KEY_PATH_SERVICES.has(scope.service);
   const time = awsTime(now);
-  const bodyHash =
-    contentHash === UNSIGNED ? UNSIGNED : sha256Hex(request.body ?? "");
+  const bodyHash = UNSIGNED_BODY_SERVICES.has(scope.service)
+    ? UNSIGNED
+    : sha256Hex(request.body ?? "");
   const headers: Record<string, string> = {
     ...request.headers,
     "x-amz-date": time,
     ...(keys.sessionToken !== undefined && {
       "x-amz-security-token": keys.sessionToken,
     }),
-    ...(contentHash !== undefined && { "x-amz-content-sha256": bodyHash }),
+    // Some services require it and the others accept it, so every service gets
+    // it, as from AWS's SDK for JavaScript. The header belongs to the signer:
+    // nobody could add it for a service that a list here had left out.
+    "x-amz-content-sha256": bodyHash,
   };
   const { authorization, signature } = authorize(
     {

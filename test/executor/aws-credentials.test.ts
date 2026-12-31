@@ -138,7 +138,7 @@ describe("a request", () => {
     expect(isSigned(req)).toBe(true);
     expect(req?.headers["x-amz-security-token"]).toBe(TOKEN);
     expect(req?.headers.authorization).toContain(
-      "SignedHeaders=content-type;host;x-amz-date;x-amz-meta-fixed;x-amz-security-token,",
+      "SignedHeaders=content-type;host;x-amz-content-sha256;x-amz-date;x-amz-meta-fixed;x-amz-security-token,",
     );
   });
 

@@ -344,7 +344,7 @@ describe("the runtime", () => {
     await runtime.close();
     expect(seen[0]?.headers["content-type"]).toBe("application/x-amz-json-1.0");
     expect(seen[0]?.headers.authorization).toContain(
-      "SignedHeaders=content-type;host;x-amz-date;x-amz-target,",
+      "SignedHeaders=content-type;host;x-amz-content-sha256;x-amz-date;x-amz-target,",
     );
     expect(seen[0]?.body).toBe('{"MessageBody":"hi"}');
   });

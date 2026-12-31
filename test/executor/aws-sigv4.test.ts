@@ -204,7 +204,7 @@ describe("signRequest", () => {
       },
     });
     expect(headers["authorization"]).toContain(
-      "SignedHeaders=content-type;host;x-amz-date;x-amz-target,",
+      "SignedHeaders=content-type;host;x-amz-content-sha256;x-amz-date;x-amz-target,",
     );
     expect(headers["x-amz-date"]).toBe("19700101T000000Z");
     expect(headers["accept"]).toBe("*/*");
@@ -215,7 +215,7 @@ describe("signRequest", () => {
       ...(body !== undefined && { body: new TextEncoder().encode(body) }),
     }).headers["x-amz-content-sha256"];
 
-  it.each(["s3", "s3express", "s3-outposts", "s3-object-lambda", "aoss"])(
+  it.each(["s3", "s3-outposts", "aoss", "lambda", "sqs", "one-we-do-not-know"])(
     "sends the hash of the body to %s, also without a body",
     (service) => {
       expect(hashHeader(service, "abc")).toBe(sha256Hex("abc"));
@@ -235,12 +235,7 @@ describe("signRequest", () => {
     expect(authorization("abc")).toBe(authorization("other"));
   });
 
-  it("sends no hash to a service that does not ask for it", () => {
-    for (const service of ["sqs", "es", "execute-api", "lambda"])
-      expect(hashHeader(service, "abc")).toBeUndefined();
-  });
-
-  it("signs the path of OpenSearch Serverless by the common rule", () => {
+  it("signs the path by the common rule, but for S3's names", () => {
     const url = "https://a.example/logs*%20a/_search";
     const headers = {
       host: "a.example",
@@ -260,12 +255,19 @@ describe("signRequest", () => {
         { region: "r", service },
         "19700101T000000Z",
       ).authorization;
-    expect(signed(url, "aoss").headers["authorization"]).toBe(
-      expected("/logs%2A%2520a/_search", "aoss"),
-    );
-    expect(signed(url, "s3-outposts").headers["authorization"]).toBe(
-      expected("/logs%2A%20a/_search", "s3-outposts"),
-    );
+    for (const service of ["aoss", "lambda"])
+      expect(signed(url, service).headers["authorization"]).toBe(
+        expected("/logs%2A%2520a/_search", service),
+      );
+    for (const service of [
+      "s3",
+      "s3express",
+      "s3-outposts",
+      "s3-object-lambda",
+    ])
+      expect(signed(url, service).headers["authorization"]).toBe(
+        expected("/logs%2A%20a/_search", service),
+      );
   });
 
   it("changes neither the address nor the body that is sent", () => {

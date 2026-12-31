@@ -107,9 +107,9 @@ operations:
   `s3-object-lambda`, encoded once.
 - **Query**: each name and value decoded, encoded again by AWS's rule and sorted, for signing only. The query that is sent stays as
   it was. The rule differs from ours: `!`, `(`, `)` and `*` are encoded.
-- **Body**: its SHA-256. For S3's four names and `aoss` (OpenSearch Serverless) it is also sent, as `x-amz-content-sha256`, which
-  they require. VPC Lattice (`vpc-lattice-svcs`) does not check a body and requires `UNSIGNED-PAYLOAD` in that header. The signer
-  owns the header, so each service that requires it is in one table in `src/executor/aws-sigv4.ts`.
+- **Body**: its SHA-256, which is also sent to every service, as `x-amz-content-sha256`. S3 and OpenSearch Serverless require it,
+  and AWS's SDK for JavaScript sends it to all. The signer owns the header, so a list of the services that require it would shut out
+  each one it had missed. One exception: VPC Lattice (`vpc-lattice-svcs`) requires `UNSIGNED-PAYLOAD` there.
 - **In the `Authorization` header only.** A signature in the query ends up in logs.
 - **Names that the signer owns are refused** in `api.headers`, in a described call, and left out of a tool's inputs when a description has
   them: `Authorization`, `X-Amz-Date`, `X-Amz-Security-Token`, `X-Amz-Content-Sha256`, and the `X-Amz-*` query parameters of a

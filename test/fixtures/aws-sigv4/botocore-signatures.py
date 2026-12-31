@@ -2,6 +2,7 @@
 signatures back. See README.md. The tests only read the result."""
 
 import datetime
+import hashlib
 import json
 import pathlib
 from unittest import mock
@@ -21,14 +22,16 @@ for case in data["cases"]:
     # What Instant MCP sends: encodeURIComponent, and "'". Botocore encodes
     # that again, but for S3, where it sends and signs its own encoding.
     path = quote(case["key"], safe="~" if s3 else "!*()~")
-    headers = {}
+    body = case.get("body", "").encode()
+    # Botocore adds this header for S3 only. Instant MCP sends it to all.
+    headers = {"X-Amz-Content-SHA256": hashlib.sha256(body).hexdigest()}
     if "contentType" in case:
         headers["Content-Type"] = case["contentType"]
     request = AWSRequest(
         method="POST" if "body" in case else "GET",
         url=f"{data['baseUrl']}/items/{path}",
         params=case.get("query"),
-        data=case.get("body", "").encode(),
+        data=body,
         headers=headers,
     )
     signer = botocore.auth.S3SigV4Auth if s3 else botocore.auth.SigV4Auth
