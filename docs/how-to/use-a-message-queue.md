@@ -397,6 +397,7 @@ it an input.
 
 **These do not work yet.** Both have an HTTP interface, but want every request signed with AWS's own scheme, which
 Instant MCP cannot do ([#276](https://github.com/AIProductLabs/instant-mcp/issues/276)).
+[The specification](../../specs/276-signed-requests/spec.md) has the design, with SQS as its example.
 
 ## Check it worked
 
