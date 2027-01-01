@@ -2,6 +2,7 @@
 // draws new cases; these pin the ones that were wrong, so each stays fixed
 // whatever the seed.
 import { describe, expect, it } from "vitest";
+import { shellWords } from "../../src/curl/words.js";
 import {
   ArgumentError,
   buildRequest,
@@ -322,4 +323,62 @@ describe("loader: YAML nested too deeply is refused before it is composed", () =
       "invalid-document",
     );
   });
+});
+
+describe("import curl: a byte order mark at the start of a word stays (#383)", () => {
+  // Found by "reads a quoted word back as it was": the decoder that replaces
+  // half of a surrogate pair also removed a leading U+FEFF.
+  it.each([
+    ["'\ufeff' ''", ["\ufeff", ""]],
+    ["curl '\ufeffa'", ["curl", "\ufeffa"]],
+    ["'\ufeff\ufeffa\ufeff'", ["\ufeff\ufeffa\ufeff"]],
+    ["'\ufeff\ud83d'", ["\ufeff\ufffd"]],
+  ])("%j", (text, words) => {
+    expect(shellWords(text)).toEqual(words);
+  });
+
+  it("is still removed at the start of the command", () => {
+    expect(shellWords("\ufeffcurl '\ufeffa'")).toEqual(["curl", "\ufeffa"]);
+  });
+});
+
+describe("loader: a cookie parameter is one of the described places (#383)", () => {
+  // Found by "loads any generated document to a sanitized, bounded description
+  // or a reported error": the property knew only path, query and header.
+  const load = (...names: string[]) =>
+    normalizeOpenApiDocument({
+      openapi: "3.0.3",
+      info: { title: "t", version: "1" },
+      paths: {
+        "/items": {
+          get: {
+            operationId: "op",
+            parameters: names.map((name) => ({
+              name,
+              in: "cookie",
+              schema: { type: "string" },
+            })),
+            responses: {},
+          },
+        },
+      },
+    } as Json);
+
+  it("loads it, and names that differ in case are two cookies", () => {
+    const { operations, warnings } = load("session", "Session");
+    expect(warnings).toEqual([]);
+    expect(operations[0]?.parameters.map((p) => [p.in, p.name])).toEqual([
+      ["cookie", "session"],
+      ["cookie", "Session"],
+    ]);
+  });
+
+  it.each(["a b", "a;b", "a=b", "caf\u00e9"])(
+    "skips the operation when the name is %j",
+    (name) => {
+      const { operations, warnings } = load(name);
+      expect(operations).toEqual([]);
+      expect(warnings.map((w) => w.code)).toEqual(["invalid-operation"]);
+    },
+  );
 });
