@@ -44,9 +44,14 @@ function unescaped(text: string): string {
   );
 }
 
-/** Half of a surrogate pair cannot be encoded; it becomes U+FFFD. */
+/**
+ * Half of a surrogate pair cannot be encoded; it becomes U+FFFD. A byte order
+ * mark at the start of a word is a part of it, and stays.
+ */
 const wellFormed = (value: string): string =>
-  new TextDecoder().decode(new TextEncoder().encode(value));
+  new TextDecoder("utf-8", { ignoreBOM: true }).decode(
+    new TextEncoder().encode(value),
+  );
 
 const VARIABLE = /\$(?:([A-Za-z_][A-Za-z0-9_]*|[0-9])|\{(\w+)\}|([({]))?/y;
 const PLAIN = /[^\s\\'"$`|&;<>^#]+/y;

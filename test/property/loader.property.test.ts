@@ -226,8 +226,8 @@ function checkDescription(
     for (const p of op.parameters) {
       const where = `${at} ${p.in} parameter ${JSON.stringify(p.name)}`;
       expectName(p.name, 128, where);
-      expect(["path", "query", "header"]).toContain(p.in);
-      if (p.in === "header")
+      expect(["path", "query", "header", "cookie"]).toContain(p.in);
+      if (p.in === "header" || p.in === "cookie")
         expect(p.name).toMatch(/^[!#$%&'*+.^_`|~0-9A-Za-z-]+$/);
       if (p.in === "path") {
         expect(p.required, where).toBe(true);
